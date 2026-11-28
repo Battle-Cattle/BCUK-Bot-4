@@ -5,14 +5,8 @@ import { withShortLockTimeout } from './shortLockTimeout';
 import { fromBit, buildInClausePlaceholders } from './utils';
 
 
-export const AccessLevel = {
-  USER: 0,
-  MOD: 1,
-  MANAGER: 2,
-  ADMIN: 3,
-} as const;
-
-export type AccessLevelValue = (typeof AccessLevel)[keyof typeof AccessLevel];
+export { AccessLevel } from '../shared/accessLevel';
+export type { AccessLevelValue } from '../shared/accessLevel';
 
 export const ACCESS_LEVEL_LABELS: Record<number, string> = {
   0: 'User',
