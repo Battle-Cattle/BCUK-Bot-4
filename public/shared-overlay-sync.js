@@ -196,7 +196,7 @@ async function applyVideoList(s, list, seq) {
   }
   for (const url of plan.clear) {
     // Leftover chunks of a stored video; the one being stored right now clears its own.
-    if (url !== s.active) await s.deps.storage.clearChunks(url);
+    if (url !== s.current) await s.deps.storage.clearChunks(url);
   }
   s.queue = rebuildSyncQueue(s, plan.download);
   if (!s.running && s.queue.length > 0) s.running = drainSyncQueue(s);
