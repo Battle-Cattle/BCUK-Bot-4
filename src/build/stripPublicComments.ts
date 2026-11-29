@@ -4,8 +4,11 @@
  *
  * It uses real parsers (acorn for JS, postcss for CSS) and cuts out only the comment ranges they
  * report, so every other byte is unchanged: no re-printing, no renaming, no syntax lowering.
- * Each output is checked against its source (JS: identical syntax tree; CSS: identical rules,
- * properties and values), and any failure throws, which fails the build and rolls the deploy back.
+ * Each output is checked against its source (JS: identical syntax tree; CSS: no comment node left
+ * and identical rules, properties and values), and any failure throws, which fails the build and
+ * rolls the deploy back. A comment that postcss keeps inside a selector, value or at-rule's
+ * parameters (one glued between two tokens, as in `red/**\/blue`) is the author's own text and is
+ * left as it is: removing it would mean re-implementing CSS tokenising, which is not worth the risk.
  *
  * Build-only: `deploy.sh` runs the compiled file before `npm prune --omit=dev`. Nothing in the
  * running app may import this module, because acorn and postcss are dev dependencies.
@@ -15,12 +18,11 @@ import path from 'path';
 import { parse as parseJs } from 'acorn';
 import type { Comment } from 'acorn';
 import { parse as parseCss } from 'postcss';
-import type { AnyNode, Container, Root } from 'postcss';
+import type { AnyNode, Container } from 'postcss';
+import { STRIP_MANIFEST_FILE, buildManifest, listAssetFiles } from '../web/publicManifest';
 
 const CACHE_VERSION_PLACEHOLDER = '__CACHE_VERSION__';
 const SERVICE_WORKER_FILE = 'service-worker.js';
-/** Top-level entries of `public/` that are never copied: runtime-generated content. */
-const SKIPPED_TOP_LEVEL_ENTRIES = new Set(['downloads']);
 const CSS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\//g;
 // Built from code points: a literal U+2028 or U+2029 in a regex literal is easily mangled by tools.
 const LINE_BREAK_PATTERN = new RegExp(`\\r\\n|[\\r\\n${String.fromCharCode(0x2028, 0x2029)}]`, 'g');
@@ -91,125 +93,10 @@ export function stripJs(src: string): string {
 }
 
 /**
- * Whether a character can be part of a CSS identifier or number, so two of them side by side
- * would merge into one token.
- * @param ch a single character, or undefined at the start or end of the text
- * @returns true when the character is a letter, digit, hyphen, underscore, backslash or non-ASCII
- */
-function isTokenChar(ch: string | undefined): boolean {
-  if (ch === undefined) return false;
-  return ch.charCodeAt(0) > 0x7f || /[\w\\-]/.test(ch);
-}
-
-/**
- * Finds where a comment-free scan should resume after `url(` with an unquoted address, whose
- * contents (which may include `/*`) are not comments.
- * @param text the CSS text
- * @param start index just after the opening parenthesis
- * @returns the index just after the closing parenthesis, or `start` when the address is quoted
- */
-function skipUnquotedUrl(text: string, start: number): number {
-  let i = start;
-  // CSS whitespace: space, tab, line feed, carriage return and form feed (not JavaScript's wider \s)
-  while (text[i] === ' ' || text[i] === '\t' || text[i] === '\n' || text[i] === '\r' || text[i] === '\f') i++;
-  if (text[i] === '"' || text[i] === "'") return start;
-  // The first closing parenthesis that is not escaped with a backslash
-  while (i < text.length && text[i] !== ')') i += text[i] === '\\' ? 2 : 1;
-  return Math.min(i + 1, text.length);
-}
-
-/**
- * Reads the CSS identifier that starts at `start` and decodes its escapes: a backslash followed
- * by one to six hex digits (and one optional whitespace character) is that code point, and a
- * backslash followed by anything else is that character.
- * @param text the CSS text
- * @param start index of the identifier's first character
- * @returns the decoded name and the index just after the identifier
- */
-function readIdentifier(text: string, start: number): { name: string; end: number } {
-  let name = '';
-  let i = start;
-  while (i < text.length && isTokenChar(text[i])) {
-    if (text[i] !== '\\') {
-      name += text[i];
-      i++;
-      continue;
-    }
-    const hex = /^[0-9a-f]{1,6}/i.exec(text.slice(i + 1, i + 7));
-    i += 1 + (hex ? hex[0].length : 0);
-    name += hex ? String.fromCodePoint(Math.min(parseInt(hex[0], 16), 0x10ffff)) : (text[i] ?? '');
-    i += hex ? Number(/^(\r\n|[ \t\n\r\f])/.exec(text.slice(i, i + 2))?.[0].length ?? 0) : 1;
-  }
-  return { name, end: i };
-}
-
-/**
- * Finds where the unquoted `url(` address begins when a url function name starts at `start`.
- * The name is matched as a whole identifier, without regard to case and after decoding escapes
- * (`URL(`, `\url(` and `\75rl(` all name it), so MYURL( and x-url( are other functions whose
- * contents are not a URL.
- * @param text the CSS text
- * @param start index to look at
- * @returns the index just after the opening parenthesis, or -1 when no url( starts there
- */
-function urlOpenEnd(text: string, start: number): number {
-  if (isTokenChar(text[start - 1])) return -1;
-  const { name, end } = readIdentifier(text, start);
-  return name.toLowerCase() === 'url' && text[end] === '(' ? end + 1 : -1;
-}
-
-/**
- * Finds the end of a quoted string or an unquoted `url(...)` address that starts at `start`,
- * both of which can contain comment-like text that is not a comment.
- * @param text the CSS text
- * @param start index to look at
- * @returns the index just after the literal, or `start` when none begins there
- */
-function literalEnd(text: string, start: number): number {
-  const ch = text[start];
-  if (ch === '"' || ch === "'") {
-    let j = start + 1;
-    while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
-    return Math.min(j + 1, text.length);
-  }
-  const open = urlOpenEnd(text, start);
-  return open === -1 ? start : Math.max(skipUnquotedUrl(text, open), open);
-}
-
-/**
- * Removes every comment from a piece of CSS text (a selector, a value or at-rule parameters),
- * leaving quoted strings and unquoted `url(...)` addresses alone. A comment between two
- * characters that would merge into one token (`red/**\/blue`) becomes a space, so it still reads
- * as two tokens; any other comment (`.a/**\/.b`) is removed outright.
- * @param text the CSS text to clean
- * @returns the text without comments
- */
-export function removeCssComments(text: string): string {
-  let out = '';
-  let i = 0;
-  while (i < text.length) {
-    const kept = literalEnd(text, i);
-    if (kept > i) {
-      out += text.slice(i, kept);
-      i = kept;
-    } else if (text.startsWith('/*', i)) {
-      const close = text.indexOf('*/', i + 2);
-      const next = close === -1 ? text.length : close + 2;
-      out += isTokenChar(out.at(-1)) && isTokenChar(text[next]) ? ' ' : '';
-      i = next;
-    } else {
-      out += text[i];
-      i++;
-    }
-  }
-  return out;
-}
-
-/**
- * Removes comments from everything postcss keeps on a node: the raw whitespace strings, the
- * selector, the value and the at-rule parameters. Postcss keeps a comment that sits directly
- * between two tokens inside `selector`, `value` or `params` themselves, and keeps another copy
- * with the comments in `raws.value`, `raws.selector` and `raws.params`, which are dropped.
+ * Removes comments from what postcss keeps on a node besides its comment nodes: the raw whitespace
+ * strings between tokens, and the raw copies of a value, selector or at-rule's parameters, which
+ * is where postcss keeps a comment that has whitespace beside it. The cleaned `value`, `selector`
+ * and `params` are used instead.
  * @param node a postcss node to clean in place
  */
 function cleanRaws(node: AnyNode): void {
@@ -219,74 +106,35 @@ function cleanRaws(node: AnyNode): void {
     if (key === 'value' || key === 'selector' || key === 'params') delete raws[key];
     else if (typeof raw === 'string') raws[key] = raw.replace(CSS_COMMENT_PATTERN, '');
   }
-  if (node.type === 'rule') node.selector = removeCssComments(node.selector);
-  else if (node.type === 'decl') node.value = removeCssComments(node.value);
-  else if (node.type === 'atrule') node.params = removeCssComments(node.params);
 }
 
 /**
  * Lists a CSS tree's rules, at-rules and declarations in order, ignoring comments and layout.
+ * Whitespace is collapsed, because removing a comment can leave a different amount of it.
  * @param node the container to describe (a root, rule or at-rule)
  * @param into the list to append to
  * @returns the same list, for chaining
  */
 function describeCss(node: Container, into: string[] = []): string[] {
+  const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
   node.each((child) => {
-    if (child.type === 'decl') into.push(`decl ${child.prop}:${child.value}${child.important ? '!' : ''}`);
-    else if (child.type === 'rule') into.push(`rule ${child.selector}`);
-    else if (child.type === 'atrule') into.push(`at ${child.name} ${child.params}`);
+    if (child.type === 'decl') into.push(`decl ${child.prop}:${squash(child.value)}${child.important ? '!' : ''}`);
+    else if (child.type === 'rule') into.push(squash(`rule ${child.selector}`));
+    else if (child.type === 'atrule') into.push(squash(`at ${child.name} ${child.params}`));
     if (child.type === 'rule' || child.type === 'atrule') describeCss(child, into);
   });
   return into;
 }
 
 /**
- * Lists what is wrong with a node's raw token strings: a `/*` left in one, or a raw copy of a
- * value, selector or parameter list that was meant to be dropped.
- * @param node a postcss node
- * @returns one description per problem found
- */
-function rawProblems(node: AnyNode): string[] {
-  const found: string[] = [];
-  for (const [key, raw] of Object.entries(node.raws as Record<string, unknown>)) {
-    if (key === 'value' || key === 'selector' || key === 'params') found.push(`raws.${key} kept`);
-    else if (typeof raw === 'string' && raw.includes('/*')) found.push(`/* in raws.${key}`);
-  }
-  return found;
-}
-
-/**
- * Confirms a stylesheet holds no comments: not as nodes, not inside raw token text and not inside
- * a selector, value or parameter list.
- * @param root a parsed stylesheet
- * @returns true when no comment is left
- */
-function hasNoComments(root: Root): boolean {
-  const found: string[] = [];
-  root.walk((node) => {
-    if (node.type === 'comment') found.push('comment node');
-    found.push(...rawProblems(node));
-  });
-  // Postcss keeps a comment glued between two tokens inside these fields themselves
-  const checkField = (text: string, what: string): void => {
-    if (removeCssComments(text) !== text) found.push(`comment inside a ${what}`);
-  };
-  root.walkRules((rule) => checkField(rule.selector, 'selector'));
-  root.walkDecls((decl) => checkField(decl.value, 'value'));
-  root.walkAtRules((atRule) => checkField(atRule.params, 'at-rule'));
-  if ((root.raws.after ?? '').includes('/*')) found.push('/* after the last rule');
-  return found.length === 0;
-}
-
-/**
- * Removes every comment from a stylesheet, changing nothing else.
+ * Removes every comment postcss reports from a stylesheet, changing nothing else.
  * @param src CSS source text
- * @returns the stylesheet without comments
- * @throws if the source does not parse, or if the result has a comment left or different rules
+ * @returns the stylesheet without those comments
+ * @throws if the source does not parse, or if the result still has a comment node or different rules
  */
 export function stripCss(src: string): string {
   const root = parseCss(src);
-  const before = describeCss(root).map(removeCssComments);
+  const before = describeCss(root);
   root.walkComments((comment) => {
     comment.remove();
   });
@@ -294,26 +142,13 @@ export function stripCss(src: string): string {
   root.raws.after = (root.raws.after ?? '').replace(CSS_COMMENT_PATTERN, '');
   const out = root.toString();
   const stripped = parseCss(out);
-  ensure(hasNoComments(stripped), 'comments remain after stripping CSS');
+  let commentNodes = 0;
+  stripped.walkComments(() => {
+    commentNodes++;
+  });
+  ensure(commentNodes === 0, 'comments remain after stripping CSS');
   ensure(JSON.stringify(describeCss(stripped)) === JSON.stringify(before), 'stripping comments changed the CSS rules');
   return out;
-}
-
-/**
- * Lists every `.js` and `.css` file under a directory, as paths relative to it, skipping the
- * top-level entries in {@link SKIPPED_TOP_LEVEL_ENTRIES}.
- * @param root absolute path of the directory being scanned
- * @param dir directory to read on this call (the recursion's current directory)
- * @returns relative file paths
- */
-function listAssetFiles(root: string, dir: string = root): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const full = path.join(dir, entry.name);
-    const relative = path.relative(root, full);
-    if (SKIPPED_TOP_LEVEL_ENTRIES.has(relative.split(path.sep)[0]!)) return []; // split() always returns one element
-    if (entry.isDirectory()) return listAssetFiles(root, full);
-    return /\.(js|css)$/.test(entry.name) ? [relative] : [];
-  });
 }
 
 /**
@@ -348,6 +183,9 @@ export function stripPublicTree(srcDir: string, outDir: string): string[] {
     const { atime, mtime } = fs.statSync(source);
     fs.utimesSync(target, atime, mtime);
   }
+  // Which sources this strip was made from, so the app can tell when the copies have gone stale
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, STRIP_MANIFEST_FILE), `${JSON.stringify(buildManifest(srcDir, files), null, 2)}\n`);
   return files;
 }
 

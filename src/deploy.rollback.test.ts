@@ -118,6 +118,13 @@ describe.skipIf(notLinux)('deploy.sh (rollback)', { timeout: SCRIPT_TEST_TIMEOUT
     expect(script.search(/^mv "\$BUILD_DIR" dist$/m)).toBeGreaterThan(strip);
   });
 
+  it('runs a stripper that the real build emits at the path deploy.sh calls (the sandbox uses a stand-in)', () => {
+    // `npm run build -- --outDir $BUILD_DIR` compiles src/ (rootDir) to $BUILD_DIR, so build/stripPublicComments.js needs this source
+    expect(fs.existsSync(path.join(__dirname, 'build/stripPublicComments.ts'))).toBe(true);
+    const tsconfig = JSON.parse(fs.readFileSync(path.join(__dirname, '../tsconfig.build.json'), 'utf8')) as { exclude?: string[] };
+    expect((tsconfig.exclude ?? []).some((entry) => entry.includes('build') && !entry.includes('node_modules') && entry !== 'dist')).toBe(false);
+  });
+
   it('rolls back without restarting when stripping the served CSS and JS fails', () => {
     const before = workHead();
     pushV2();

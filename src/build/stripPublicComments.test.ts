@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { ensure, removeCssComments, runCli, stripCss, stripJs, stripPublicTree } from './stripPublicComments';
+import { ensure, runCli, stripCss, stripJs, stripPublicTree } from './stripPublicComments';
+import { STRIP_MANIFEST_FILE, manifestStaleReason } from '../web/publicManifest';
 
 const PUBLIC_DIR = path.join(__dirname, '../../public');
 
@@ -66,66 +67,30 @@ describe('stripCss', () => {
     expect(stripCss(src)).toBe(src);
   });
 
-  it('removes a comment placed directly between two tokens in a selector, a value or at-rule parameters', () => {
-    const out = stripCss('.a/**/.b { color: red/**/blue; margin: 1px/**/2px } @media/**/(max-width: 1px)/**/and/**/(min-width: 0) { .c { top: 0 } }');
-    expect(out).not.toContain('/*');
-    expect(out).toContain('.a.b {'); // `.a/**/.b` is the compound selector .a.b
-    expect(out).toContain('color: red blue'); // not `redblue`, which is one token
-    expect(out).toContain('margin: 1px 2px');
-    expect(out).toMatch(/@media\s*\(max-width: 1px\)\s*and\s*\(min-width: 0\)/);
+  it('strips a comment before a semicolon or an !important flag, the usual places for one', () => {
+    expect(stripCss('a{color: red /* fallback */;}')).not.toContain('/*');
+    expect(stripCss('a{margin: 0 /* reset */ !important;}')).not.toContain('/*');
+    expect(stripCss('a{margin: 0 !important /* why */;}')).not.toContain('/*');
+    expect(stripCss('a{color:red /* a */ ; /* b */ margin:0 /* c */}')).not.toContain('/*');
+    expect(stripCss('@media /* c */ (max-width: 1px) /* d */ { a { top: 0 } }')).not.toContain('/*');
+    const out = stripCss('a{margin: 0 /* reset */ !important;}');
+    expect(out).toMatch(/margin:\s*0\s*!important/);
+  });
+
+  it('leaves a comment glued directly between two tokens as the author wrote it, without failing', () => {
+    // postcss keeps these inside the selector, value or parameters; removing them would mean
+    // re-implementing CSS tokenising, so they stay (a few harmless bytes of our own text)
+    const src = '.a/**/.b { color: red/**/blue; background: url(a/*b*/c) } .c { top: 0 }\n';
+    expect(stripCss(src)).toBe(src);
+  });
+
+  it('removes a comment between an at-rule name and its parameters', () => {
+    expect(stripCss('@media/**/(max-width: 1px) { .c { top: 0 } }')).toBe('@media(max-width: 1px) { .c { top: 0 } }');
   });
 
   it('keeps at-rules, custom properties and important flags', () => {
     const src = '@media (max-width: 600px) { :root { --x: 1px !important } }\n';
     expect(stripCss(src)).toBe(src);
-  });
-});
-
-describe('removeCssComments', () => {
-  it('drops a comment between non-merging characters and spaces one between merging characters', () => {
-    expect(removeCssComments('.a/**/.b')).toBe('.a.b');
-    expect(removeCssComments('red/**/blue')).toBe('red blue');
-    expect(removeCssComments('1px /* x */ 2px')).toBe('1px  2px');
-    expect(removeCssComments('a/**/-b')).toBe('a -b');
-  });
-
-  it('leaves comment-like text in quoted strings and unquoted url() addresses', () => {
-    expect(removeCssComments('"/* a */"')).toBe('"/* a */"');
-    expect(removeCssComments("'it\\'s /* a */' /* b */")).toBe("'it\\'s /* a */' ");
-    expect(removeCssComments('url(http://a/*b/c.png) /* d */')).toBe('url(http://a/*b/c.png) ');
-    expect(removeCssComments('url( "a/* b */.png" ) /* c */')).toBe('url( "a/* b */.png" ) ');
-  });
-
-  it('treats url( case-insensitively, and an escaped ) or any CSS whitespace before a quote as part of the url', () => {
-    expect(removeCssComments('URL(/a/*keep*/b.png) /* c */')).toBe('URL(/a/*keep*/b.png) ');
-    expect(removeCssComments('Url(/a/*keep*/b.png)')).toBe('Url(/a/*keep*/b.png)');
-    expect(removeCssComments('url(/a\\)/*keep*/b.png) /* c */')).toBe('url(/a\\)/*keep*/b.png) ');
-    expect(removeCssComments('url(\f"/a)/*keep*/b.png") /* c */')).toBe('url(\f"/a)/*keep*/b.png") ');
-    expect(removeCssComments('url(\r\n"/a)/*keep*/b.png")')).toBe('url(\r\n"/a)/*keep*/b.png")');
-  });
-
-  it('treats url( as a url only when url is a whole name, so MYURL(a/**/b) loses its comment', () => {
-    expect(removeCssComments('MYURL(a/**/b)')).toBe('MYURL(a b)');
-    expect(removeCssComments('x-url(a/**/b)')).toBe('x-url(a b)');
-    expect(removeCssComments('a:url(x/**/y)')).toBe('a:url(x/**/y)');
-    expect(removeCssComments('(url(x/**/y))')).toBe('(url(x/**/y))');
-    expect(removeCssComments('url(x/**/y)')).toBe('url(x/**/y)');
-  });
-
-  it('recognises a url function name written with CSS escapes, and not other functions', () => {
-    expect(removeCssComments('\\url(/a/*keep*/b.png) /* c */')).toBe('\\url(/a/*keep*/b.png) ');
-    expect(removeCssComments('\\75rl(/a/*keep*/b.png)')).toBe('\\75rl(/a/*keep*/b.png)');
-    expect(removeCssComments('\\75 rl(/a/*keep*/b.png)')).toBe('\\75 rl(/a/*keep*/b.png)');
-    expect(removeCssComments('u\\72l(/a/*keep*/b.png)')).toBe('u\\72l(/a/*keep*/b.png)');
-    expect(removeCssComments('U\\52 L(/a/*keep*/b.png)')).toBe('U\\52 L(/a/*keep*/b.png)');
-    expect(removeCssComments('\\75\r\nrl(/a/*keep*/b.png)')).toBe('\\75\r\nrl(/a/*keep*/b.png)');
-    expect(removeCssComments('\\MYurl(a/**/b)')).toBe('\\MYurl(a b)');
-    expect(removeCssComments('\\75rls(a/**/b)')).toBe('\\75rls(a b)');
-  });
-
-  it('copes with an unterminated comment or url', () => {
-    expect(removeCssComments('a /* never closed')).toBe('a ');
-    expect(removeCssComments('url(never-closed')).toBe('url(never-closed');
   });
 });
 
@@ -171,6 +136,19 @@ describe('stripPublicTree', () => {
     expect(fs.statSync(path.join(root, 'out/a.js')).mtime.getTime()).toBe(old.getTime());
   });
 
+  it('writes a manifest of the source hashes, which matches until a source changes', () => {
+    put('a.js', '// c\nrun();');
+    put('sub/b.css', '/* c */ a { color: red }');
+    const out = path.join(root, 'out');
+    stripPublicTree(path.join(root, 'src'), out);
+    const manifest = JSON.parse(fs.readFileSync(path.join(out, STRIP_MANIFEST_FILE), 'utf8')) as Record<string, string>;
+    expect(Object.keys(manifest).sort()).toEqual(['a.js', path.join('sub', 'b.css')]);
+    expect(Object.values(manifest).every((hash) => /^[0-9a-f]{64}$/.test(hash))).toBe(true);
+    expect(manifestStaleReason(path.join(root, 'src'), out)).toBeNull();
+    put('a.js', '// c\nrun(2);');
+    expect(manifestStaleReason(path.join(root, 'src'), out)).toMatch(/a\.js changed/);
+  });
+
   it('fails, naming the file, when one does not parse', () => {
     put('bad.js', 'const = ;');
     expect(() => stripPublicTree(path.join(root, 'src'), path.join(root, 'out'))).toThrow(/bad\.js/);
@@ -200,6 +178,9 @@ describe('the real public/ tree', () => {
         const text = fs.readFileSync(path.join(out, file), 'utf8');
         expect(text, file).not.toMatch(/^\s*\/\//m);
       }
+      // A comment left in a served stylesheet fails here, in CI, rather than showing up after a deploy
+      const cssWithComments = written.filter((file) => file.endsWith('.css') && fs.readFileSync(path.join(out, file), 'utf8').includes('/*'));
+      expect(cssWithComments).toEqual([]);
       expect(fs.readFileSync(path.join(out, 'service-worker.js'), 'utf8')).toContain('__CACHE_VERSION__');
     } finally {
       fs.rmSync(out, { recursive: true, force: true });

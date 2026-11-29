@@ -263,6 +263,20 @@ describe('buildServiceWorkerBody', () => {
     expect(buildServiceWorkerBody([dir])).toBe(`const V = '${computeStaticAssetsVersion([dir])}';`);
   });
 
+  it('reads the template from, and hashes, the built copy ahead of the repository copy', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-repo-test-'));
+    try {
+      fs.writeFileSync(path.join(repo, 'service-worker.js'), "// repo copy\nconst V = '__CACHE_VERSION__';");
+      fs.writeFileSync(path.join(repo, 'app.js'), '// c\nrun();');
+      fs.writeFileSync(path.join(dir, 'app.js'), 'run();');
+      const body = buildServiceWorkerBody([dir, repo]);
+      expect(body).toBe(`const V = '${computeStaticAssetsVersion([dir, repo])}';`);
+      expect(body).not.toContain('repo copy');
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it('serves the unsubstituted template, and logs, when the hash cannot be computed', () => {
     // A symlink whose target is missing makes the directory walk throw
     fs.symlinkSync(path.join(dir, 'missing-target'), path.join(dir, 'broken-link'));
