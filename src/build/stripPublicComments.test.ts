@@ -112,6 +112,17 @@ describe('removeCssComments', () => {
     expect(removeCssComments('url(x/**/y)')).toBe('url(x/**/y)');
   });
 
+  it('recognises a url function name written with CSS escapes, and not other functions', () => {
+    expect(removeCssComments('\\url(/a/*keep*/b.png) /* c */')).toBe('\\url(/a/*keep*/b.png) ');
+    expect(removeCssComments('\\75rl(/a/*keep*/b.png)')).toBe('\\75rl(/a/*keep*/b.png)');
+    expect(removeCssComments('\\75 rl(/a/*keep*/b.png)')).toBe('\\75 rl(/a/*keep*/b.png)');
+    expect(removeCssComments('u\\72l(/a/*keep*/b.png)')).toBe('u\\72l(/a/*keep*/b.png)');
+    expect(removeCssComments('U\\52 L(/a/*keep*/b.png)')).toBe('U\\52 L(/a/*keep*/b.png)');
+    expect(removeCssComments('\\75\r\nrl(/a/*keep*/b.png)')).toBe('\\75\r\nrl(/a/*keep*/b.png)');
+    expect(removeCssComments('\\MYurl(a/**/b)')).toBe('\\MYurl(a b)');
+    expect(removeCssComments('\\75rls(a/**/b)')).toBe('\\75rls(a b)');
+  });
+
   it('copes with an unterminated comment or url', () => {
     expect(removeCssComments('a /* never closed')).toBe('a ');
     expect(removeCssComments('url(never-closed')).toBe('url(never-closed');

@@ -119,6 +119,46 @@ function skipUnquotedUrl(text: string, start: number): number {
 }
 
 /**
+ * Reads the CSS identifier that starts at `start` and decodes its escapes: a backslash followed
+ * by one to six hex digits (and one optional whitespace character) is that code point, and a
+ * backslash followed by anything else is that character.
+ * @param text the CSS text
+ * @param start index of the identifier's first character
+ * @returns the decoded name and the index just after the identifier
+ */
+function readIdentifier(text: string, start: number): { name: string; end: number } {
+  let name = '';
+  let i = start;
+  while (i < text.length && isTokenChar(text[i])) {
+    if (text[i] !== '\\') {
+      name += text[i];
+      i++;
+      continue;
+    }
+    const hex = /^[0-9a-f]{1,6}/i.exec(text.slice(i + 1, i + 7));
+    i += 1 + (hex ? hex[0].length : 0);
+    name += hex ? String.fromCodePoint(Math.min(parseInt(hex[0], 16), 0x10ffff)) : (text[i] ?? '');
+    i += hex ? Number(/^(\r\n|[ \t\n\r\f])/.exec(text.slice(i, i + 2))?.[0].length ?? 0) : 1;
+  }
+  return { name, end: i };
+}
+
+/**
+ * Finds where the unquoted `url(` address begins when a url function name starts at `start`.
+ * The name is matched as a whole identifier, without regard to case and after decoding escapes
+ * (`URL(`, `\url(` and `\75rl(` all name it), so MYURL( and x-url( are other functions whose
+ * contents are not a URL.
+ * @param text the CSS text
+ * @param start index to look at
+ * @returns the index just after the opening parenthesis, or -1 when no url( starts there
+ */
+function urlOpenEnd(text: string, start: number): number {
+  if (isTokenChar(text[start - 1])) return -1;
+  const { name, end } = readIdentifier(text, start);
+  return name.toLowerCase() === 'url' && text[end] === '(' ? end + 1 : -1;
+}
+
+/**
  * Finds the end of a quoted string or an unquoted `url(...)` address that starts at `start`,
  * both of which can contain comment-like text that is not a comment.
  * @param text the CSS text
@@ -132,11 +172,8 @@ function literalEnd(text: string, start: number): number {
     while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
     return Math.min(j + 1, text.length);
   }
-  // `url(` is matched without regard to case (URL( and Url( are the same token), and only as a whole
-  // identifier: in MYURL( the name is a different function, whose contents are not a URL
-  const startsUrl = text.slice(start, start + 4).toLowerCase() === 'url(' && !isTokenChar(text[start - 1]);
-  if (startsUrl) return Math.max(skipUnquotedUrl(text, start + 4), start + 4);
-  return start;
+  const open = urlOpenEnd(text, start);
+  return open === -1 ? start : Math.max(skipUnquotedUrl(text, open), open);
 }
 
 /**
