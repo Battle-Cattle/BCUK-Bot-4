@@ -12,6 +12,7 @@
     "config": [
       "vitest.config.*",
       "vitest.toolchain.config.*",
+      "vitest.scripts.config.*",
       "vitest.db.config.*"
     ],
     "entry": [

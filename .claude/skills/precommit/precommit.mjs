@@ -6,8 +6,9 @@
 //   node .claude/skills/precommit/precommit.mjs --quick   typecheck and ESLint only, for work-in-progress commits
 //
 // Runs typecheck, the tests (the full suite when shared infrastructure changed, otherwise the
-// tests that import a changed file), the self-test of each skill whose folder changed, and ESLint
-// on every file the branch adds or changes, and
+// tests that import a changed file), the shell-script tests (`npm run test:scripts`, which
+// `npm test` leaves out) on a full run or when a change touches what they exercise, the self-test
+// of each skill whose folder changed, and ESLint on every file the branch adds or changes, and
 // reports every failure rather than stopping at the first. Only when all pass, and nothing changed
 // while they ran, does it record the working tree it checked; the commit hook allows a commit of
 // exactly that content.
@@ -32,6 +33,14 @@ import { addedLines, formatReport, parseLcov, uncoveredAdded } from './diffCover
  * them, so `vitest --changed` can't see that it depends on them.
  */
 const FULL_SUITE_PATHS = /^(src\/db\.ts|migrations\/|DATABASE-SCHEMA\.md|src\/shared\/|src\/test-utils\/|package(-lock)?\.json|tsconfig[^/]*|vitest[^/]*|eslint[^/]*|\.claude\/hooks\/|\.claude\/skills\/precommit\/)/;
+
+/**
+ * Changes, beyond FULL_SUITE_PATHS, that the shell-script tests exercise (`npm run test:scripts`, the
+ * SCRIPT_TESTS list in vitest.config.mts): the scripts they run, their settings and the test files
+ * themselves. `npm test` leaves those tests out, and `vitest --changed` can't link them to what they
+ * spawn, so a change here runs them in full. A full run (FULL_SUITE_PATHS or `--full`) always does.
+ */
+const SCRIPT_TEST_PATHS = /^(deploy\.sh|deploy\/|scripts\/|\.claude\/settings\.json|src\/(workflowGuard|deploy\.[^/]+|restoreDb|backupDb|systemdInstaller|shellEnvSettings)\.test\.ts)/;
 
 const LINTED = /\.(ts|js|mjs|mts)$/;
 
@@ -115,6 +124,16 @@ function needsFullSuite(paths) {
 }
 
 /**
+ * Decides whether the shell-script tests (`npm run test:scripts`) need to run.
+ * @param paths the paths the branch changes
+ * @param full whether the full suite is running
+ * @returns true on a full run, or when any path is one those tests exercise
+ */
+function needsScriptTests(paths, full) {
+  return full || paths.some((p) => SCRIPT_TEST_PATHS.test(p));
+}
+
+/**
  * Runs one check with its output shown live.
  * @param cwd the repository folder
  * @param label the name to report it under
@@ -190,11 +209,12 @@ function fetchBase(cwd) {
 /**
  * Runs every check, then lists the added lines no test ran, and reports which checks failed.
  * @param plan what to run: the repository folder `cwd`, the merge-base `base`, whether it is a
- *   `quick` or `full` run, the ESLint `files` and the skill `selftests`
+ *   `quick` or `full` run, whether to run the shell-script tests (`scripts`), the ESLint `files` and
+ *   the skill `selftests`
  * @returns the labels of the checks that failed
  */
 function runChecks(plan) {
-  const { cwd, base, quick, full, files, selftests } = plan;
+  const { cwd, base, quick, full, scripts, files, selftests } = plan;
   const reportsDir = mkdtempSync(path.join(tmpdir(), 'precommit-coverage-'));
   try {
     const flags = coverageArgs(reportsDir);
@@ -204,6 +224,7 @@ function runChecks(plan) {
     const failed = [
       runCheck(cwd, 'typecheck', 'npm', ['run', 'typecheck']),
       quick ? null : runCheck(cwd, ...tests),
+      !quick && scripts ? runCheck(cwd, 'tests (scripts)', 'npm', ['run', 'test:scripts']) : null,
       !quick && selftests.length ? runCheck(cwd, 'skill self-tests', 'node', ['--test', ...selftests]) : null,
       files.length ? runCheck(cwd, 'eslint', 'npx', ['eslint', ...files]) : null,
     ].filter(Boolean);
@@ -251,7 +272,8 @@ function main(argv, cwd) {
   const full = argv.includes('--full') || needsFullSuite(paths);
   const files = lintTargets(cwd, base);
   const selftests = skillSelftests(cwd, paths);
-  const failed = runChecks({ cwd, base, quick, full, files, selftests });
+  const scripts = needsScriptTests(paths, full);
+  const failed = runChecks({ cwd, base, quick, full, scripts, files, selftests });
 
   const scope = quick ? 'quick: typecheck and eslint only' : (full ? 'full suite' : 'changed tests');
   if (failed.length) {
