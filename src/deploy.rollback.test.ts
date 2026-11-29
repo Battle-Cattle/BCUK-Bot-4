@@ -108,6 +108,19 @@ describe.skipIf(notLinux)('deploy.sh (rollback)', { timeout: SCRIPT_TEST_TIMEOUT
     expect(failureReport()).toContain('the bot is still running the previous build');
   });
 
+  it('rolls back without restarting when stripping the served CSS and JS fails', () => {
+    const before = workHead();
+    pushV2();
+    const result = deploy({ STRIP_EXIT: '1' });
+
+    expect(result.status).toBe(1);
+    expect(workHead()).toBe(before);
+    expect(read(path.join(sandbox.work, 'dist/marker'))).toBe('v1');
+    expect(fs.existsSync(path.join(sandbox.work, 'dist/public'))).toBe(false);
+    expect(restarts()).toEqual([]);
+    expect(failureReport()).toContain('stripping comments from the served CSS and JS failed');
+  });
+
   it('rolls back a failed restart when the deploy adds no migrations', () => {
     const before = workHead();
     pushV2();

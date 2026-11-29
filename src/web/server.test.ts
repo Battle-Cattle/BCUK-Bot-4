@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import express, { Router } from 'express';
 import request from 'supertest';
 import { EventEmitter } from 'events';
@@ -6,6 +6,18 @@ import http from 'http';
 import net from 'net';
 import type { AddressInfo } from 'net';
 import { waitFor } from '../test-utils/waitFor';
+import fs from 'fs';
+import path from 'path';
+
+// A stand-in for the deployed build's comment-stripped dist/public, served ahead of the repository's public/.
+vi.mock('./publicDirs', async () => {
+  const nodeFs = await import('fs');
+  const nodePath = await import('path');
+  const nodeOs = await import('os');
+  const built = nodeFs.mkdtempSync(nodePath.join(nodeOs.tmpdir(), 'server-built-public-'));
+  nodeFs.writeFileSync(nodePath.join(built, 'style.css'), 'body{color:red}');
+  return { SERVED_PUBLIC_DIRS: [built, nodePath.join(process.cwd(), 'public')] };
+});
 
 vi.mock('../shared/config', () => ({
   WEB_PORT: 3000,
@@ -169,6 +181,7 @@ vi.mock('./routes/serviceWorker', () => ({ default: emptyRouter() }));
 vi.mock('./routes/health', () => ({ default: markerRouter('health') }));
 vi.mock('./routes/healthStatusEvents', () => ({ default: emptyRouter() }));
 
+import { SERVED_PUBLIC_DIRS } from './publicDirs';
 import { app, generalLimiter, preSessionLimiter, sessionLimiter, startWebPanel, stopWebPanel } from './server';
 import { registerSessionStream, resetSessionStreamsForTests } from './sessionStreams';
 import { attachSseConnection, setSseConnectionsAccepted } from './routes/sseChannel';
@@ -281,10 +294,34 @@ describe('GET /healthz', () => {
 });
 
 describe('static assets', () => {
+  const [builtPublicDir, repoPublicDir] = SERVED_PUBLIC_DIRS as [string, string];
+
+  afterAll(() => {
+    fs.rmSync(builtPublicDir, { recursive: true, force: true });
+  });
+
   it('sends Cache-Control: no-cache so browsers always revalidate against the server', async () => {
     const res = await request(app).get('/style.css');
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('no-cache');
+  });
+
+  it('serves the built copy ahead of the repository copy, with an ETag that revalidates to 304', async () => {
+    const res = await request(app).get('/style.css');
+    expect(res.text).toBe('body{color:red}');
+    const etag = res.headers['etag'];
+    expect(etag).toBeTruthy();
+    const revalidated = await request(app).get('/style.css').set('If-None-Match', etag as string);
+    expect(revalidated.status).toBe(304);
+  });
+
+  it('falls through to the repository public/ for files the built copy lacks', async () => {
+    const script = await request(app).get('/utils.js');
+    expect(script.status).toBe(200);
+    expect(script.text).toBe(fs.readFileSync(path.join(repoPublicDir, 'utils.js'), 'utf8'));
+    expect(script.headers['cache-control']).toBe('no-cache');
+    expect((await request(app).get('/icons/BCUK-192.svg')).status).toBe(200);
+    expect((await request(app).get('/manifest.json')).status).toBe(200);
   });
 });
 

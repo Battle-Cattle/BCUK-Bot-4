@@ -199,3 +199,49 @@ describe('path traversal containment', () => {
     expect(hash).not.toBe(newHash);
   });
 });
+
+describe('computeStaticAssetsVersion with a built copy ahead of the repository copy', () => {
+  let builtDir: string;
+  let repoDir: string;
+
+  beforeEach(() => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-built-test-'));
+    builtDir = path.join(root, 'dist-public');
+    repoDir = path.join(root, 'public');
+    fs.mkdirSync(builtDir);
+    fs.mkdirSync(repoDir);
+    fs.writeFileSync(path.join(repoDir, 'app.js'), '// comment\nrun();');
+    fs.writeFileSync(path.join(repoDir, 'offline.html'), '<p>offline</p>');
+    fs.writeFileSync(path.join(builtDir, 'app.js'), 'run();');
+  });
+
+  afterEach(() => {
+    fs.rmSync(path.dirname(builtDir), { recursive: true, force: true });
+  });
+
+  it('hashes the built copy, so a change to it changes the version', () => {
+    const before = computeStaticAssetsVersion([builtDir, repoDir]);
+    fs.writeFileSync(path.join(builtDir, 'app.js'), 'run(2);');
+    expect(computeStaticAssetsVersion([builtDir, repoDir])).not.toBe(before);
+  });
+
+  it('ignores the shadowed repository copy of a file the built copy replaces', () => {
+    const before = computeStaticAssetsVersion([builtDir, repoDir]);
+    fs.writeFileSync(path.join(repoDir, 'app.js'), '// a different comment\nrun();');
+    expect(computeStaticAssetsVersion([builtDir, repoDir])).toBe(before);
+  });
+
+  it('hashes files only the repository has, such as the offline page', () => {
+    const before = computeStaticAssetsVersion([builtDir, repoDir]);
+    fs.writeFileSync(path.join(repoDir, 'offline.html'), '<p>changed</p>');
+    expect(computeStaticAssetsVersion([builtDir, repoDir])).not.toBe(before);
+  });
+
+  it('gives the same version as before for a single directory, whether passed as a string or a list', () => {
+    expect(computeStaticAssetsVersion([repoDir])).toBe(computeStaticAssetsVersion(repoDir));
+  });
+
+  it('still substitutes the version into a service worker whose comments were stripped', () => {
+    expect(renderServiceWorker("const V = '__CACHE_VERSION__';", 'abc')).toBe("const V = 'abc';");
+  });
+});
