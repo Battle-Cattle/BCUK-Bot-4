@@ -25,7 +25,9 @@ const ejs = require('ejs');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const PUBLIC_DIR = path.join(ROOT, 'public');
+// UI_CHECK_PUBLIC_DIR serves another tree instead of the repo's public/ (e.g. a copy overlaid with the
+// deploy's comment-stripped CSS and JS), to check that a built tree renders the same as the sources.
+const PUBLIC_DIR = process.env.UI_CHECK_PUBLIC_DIR ? path.resolve(process.env.UI_CHECK_PUBLIC_DIR) : path.join(ROOT, 'public');
 
 const CSP = [
   "default-src 'self'", "script-src 'self'", "script-src-attr 'none'", "style-src 'self'",

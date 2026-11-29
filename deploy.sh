@@ -592,6 +592,15 @@ if [ "$BUILD_STATUS" -ne 0 ] || [ "$TEST_STATUS" -ne 0 ]; then
     rollback
 fi
 
+# Write comment-stripped copies of the CSS and JS into the new build, which the app serves ahead
+# of the repository's public/ (src/web/publicDirs.ts). It has to run before the prune below,
+# because it uses acorn and postcss, which are dev dependencies. A failure rolls back with
+# dist/ still untouched.
+echo "==> Stripping comments from the served CSS and JS..."
+FAILURE_REASON="stripping comments from the served CSS and JS failed (see its output above)"
+node "$BUILD_DIR/build/stripPublicComments.js" public "$BUILD_DIR/public"
+FAILURE_REASON=""
+
 # Prune before the swap: a failure here rolls back with dist/ still untouched.
 echo "==> Pruning dev dependencies..."
 npm prune --omit=dev
