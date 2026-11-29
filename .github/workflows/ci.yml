@@ -78,19 +78,19 @@ jobs:
       # The tests run straight from src/ (Vitest transforms on the fly), so nothing here depends on
       # the build's output: the build, the full type-check (the build skips test files; this covers
       # them too), lint (type-aware ESLint, about as long as the tests and mostly single-threaded),
-      # the circular-dependency and unused-code (knip) checks and the ts-node toolchain check all
+      # the circular-dependency and unused-code (knip) checks and the ts-node toolchain check, and the shell-script tests (`test:scripts`, ~25s of CPU that `npm test` leaves out) all
       # run in the background while the tests stream in the foreground (scripts/ci-parallel.sh).
       # Coverage is only uploaded from Ubuntu, so Windows runs plain `npm test`; the type-check, lint
       # and the circular and unused-code checks are platform-independent, so they run on Ubuntu only.
-      - name: Build, type-check, lint, circular-dependency and unused-code checks, toolchain check and tests with coverage
+      - name: Build, type-check, lint, circular-dependency and unused-code checks, toolchain check, script tests and tests with coverage
         if: matrix.os == 'ubuntu-latest'
         shell: bash
-        run: bash scripts/ci-parallel.sh test:coverage build typecheck lint check:circular check:unused test:toolchain
+        run: bash scripts/ci-parallel.sh test:coverage build typecheck lint check:circular check:unused test:toolchain test:scripts:coverage
 
-      - name: Build, toolchain check and tests
+      - name: Build, toolchain check, script tests and tests
         if: matrix.os == 'windows-latest'
         shell: bash
-        run: bash scripts/ci-parallel.sh test build test:toolchain
+        run: bash scripts/ci-parallel.sh test build test:toolchain test:scripts
 
       - name: Upload coverage report
         if: always() && matrix.os == 'ubuntu-latest'
@@ -107,6 +107,15 @@ jobs:
         with:
           name: coverage-lcov
           path: coverage/lcov.info
+          retention-days: 1
+
+      # test:scripts:coverage's report: the code only the shell-script tests reach (see vitest.scripts.config.mts).
+      - name: Keep script-test lcov coverage for the Qlty upload
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-scripts-lcov
+          path: coverage-scripts/lcov.info
           retention-days: 1
 
   # The real-MySQL tests (`*.db.test.ts`, `npm run test:db`): what MySQL does with the DB layer's
@@ -197,7 +206,8 @@ jobs:
   # fork and Dependabot pull requests no OIDC token, and qlty-action fails the job when it can't
   # get one, so those runs skip the upload.
   # It also waits for both test jobs to pass: a failed one leaves no report to upload. Qlty merges
-  # the two reports, so code only the real-MySQL tests reach (e.g. their harness) counts as covered.
+  # the three reports, so code only the real-MySQL tests reach (e.g. their harness), or only the
+  # shell-script tests (src/test-utils/deploySandbox.ts), counts as covered.
   coverage:
     name: Publish coverage to Qlty
     needs: [ci, db]
@@ -228,8 +238,14 @@ jobs:
           name: coverage-db-lcov
           path: coverage-db
 
+      - name: Download script-test lcov coverage
+        uses: actions/download-artifact@v8
+        with:
+          name: coverage-scripts-lcov
+          path: coverage-scripts
+
       - name: Publish coverage to Qlty
         uses: qltysh/qlty-action/coverage@56bee2d751c94b7bd8de22f64c9b5f398048e13f # v2.8.1
         with:
           oidc: true
-          files: coverage/lcov.info,coverage-db/lcov.info
+          files: coverage/lcov.info,coverage-db/lcov.info,coverage-scripts/lcov.info

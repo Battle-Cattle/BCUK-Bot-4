@@ -79,11 +79,15 @@ function runPrecommitWithFakeNpxIn(env: NodeJS.ProcessEnv, script: string, npxEx
   return { status: result.status, stdout: result.stdout, calls };
 }
 
-/** Writes a package.json whose typecheck and test scripts exit with the given codes. */
-function fakeScripts(typecheck: number, test: number): void {
+/** Writes a package.json whose typecheck, test and test:scripts scripts exit with the given codes. */
+function fakeScripts(typecheck: number, test: number, scripts = 0): void {
   write('package.json', JSON.stringify({
     name: 'fixture',
-    scripts: { typecheck: `node -e "process.exit(${typecheck})"`, test: `node -e "process.exit(${test})"` },
+    scripts: {
+      typecheck: `node -e "process.exit(${typecheck})"`,
+      test: `node -e "process.exit(${test})"`,
+      'test:scripts': `node -e "process.exit(${scripts})"`,
+    },
   }));
 }
 
@@ -350,7 +354,7 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
   it('records nothing when files change while the checks run', () => {
     write('package.json', JSON.stringify({
       name: 'fixture',
-      scripts: { typecheck: 'node -e "0"', test: 'node -e "require(\'fs\').writeFileSync(\'during.txt\', \'x\')"' },
+      scripts: { typecheck: 'node -e "0"', test: 'node -e "require(\'fs\').writeFileSync(\'during.txt\', \'x\')"', 'test:scripts': 'node -e "0"' },
     }));
     const result = runScript(PRECOMMIT);
     expect(result.status).toBe(1);
@@ -379,6 +383,36 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
       expect(result.calls.some((c) => c.startsWith('vitest'))).toBe(false);
     },
   );
+
+  it('leaves the shell-script tests out of a run that changed nothing they exercise', () => {
+    commitAll('fixture scripts');
+    git('push', '-q', 'origin', 'HEAD:main');
+    write('src/feature.ts', 'export const a = 2;\n');
+    expect(runPrecommitWithFakeNpx(0).stdout).not.toContain('tests (scripts)');
+  });
+
+  it.each([['deploy.sh'], ['deploy/bcuk-bot.service'], ['scripts/backup-db.sh'], ['.claude/settings.json'], ['src/deploy.health.test.ts']])(
+    'runs the shell-script tests when %s changes, and fails when they fail',
+    (file) => {
+      commitAll('fixture scripts');
+      git('push', '-q', 'origin', 'HEAD:main');
+      write(file, '# x\n');
+      const passing = runPrecommitWithFakeNpx(0);
+      expect(passing.status).toBe(0);
+      expect(passing.stdout).toContain('tests (scripts): npm run test:scripts');
+      expect(passing.stdout).toContain('precommit passed (changed tests;');
+
+      fakeScripts(0, 0, 1);
+      const failing = runPrecommitWithFakeNpx(0);
+      expect(failing.status).toBe(1);
+      expect(failing.stdout).toContain('precommit failed (full suite): tests (scripts)');
+    },
+  );
+
+  it('runs the shell-script tests on a full run, and skips them under --quick', () => {
+    expect(runPrecommitWithFakeNpx(0).stdout).toContain('tests (scripts): npm run test:scripts');
+    expect(runPrecommitWithFakeNpx(0, '--quick').stdout).not.toContain('tests (scripts)');
+  });
 
   it('runs the self-test of a skill whose folder changed, and fails when it fails', () => {
     write('.claude/skills/demo/selftest.mjs', "import { it } from 'node:test';\nit('passes', () => {});\n");
@@ -481,7 +515,7 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
   it('writes the coverage report outside the working tree, and passes the flags through a vitest `test` script', () => {
     write('package.json', JSON.stringify({
       name: 'fixture',
-      scripts: { typecheck: 'node -e "0"', test: 'vitest run' },
+      scripts: { typecheck: 'node -e "0"', test: 'vitest run', 'test:scripts': 'node -e "0"' },
     }));
     commitAll('vitest test script');
     git('push', '-q', 'origin', 'HEAD:main');
