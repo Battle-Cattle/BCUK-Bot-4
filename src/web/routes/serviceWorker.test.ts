@@ -8,7 +8,7 @@ import os from 'os';
 import path from 'path';
 import express from 'express';
 import supertest from 'supertest';
-import router, { computeStaticAssetsVersion, renderServiceWorker } from './serviceWorker';
+import router, { buildServiceWorkerBody, computeStaticAssetsVersion, renderServiceWorker } from './serviceWorker';
 
 describe('computeStaticAssetsVersion', () => {
   let tempDir: string;
@@ -243,5 +243,29 @@ describe('computeStaticAssetsVersion with a built copy ahead of the repository c
 
   it('still substitutes the version into a service worker whose comments were stripped', () => {
     expect(renderServiceWorker("const V = '__CACHE_VERSION__';", 'abc')).toBe("const V = 'abc';");
+  });
+});
+
+describe('buildServiceWorkerBody', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-body-test-'));
+    fs.writeFileSync(path.join(dir, 'service-worker.js'), "const V = '__CACHE_VERSION__';");
+    fs.writeFileSync(path.join(dir, 'app.js'), 'run();');
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('substitutes the content hash of the served files into the template', () => {
+    expect(buildServiceWorkerBody([dir])).toBe(`const V = '${computeStaticAssetsVersion([dir])}';`);
+  });
+
+  it('serves the unsubstituted template, and logs, when the hash cannot be computed', () => {
+    // A symlink whose target is missing makes the directory walk throw
+    fs.symlinkSync(path.join(dir, 'missing-target'), path.join(dir, 'broken-link'));
+    expect(buildServiceWorkerBody([dir])).toBe("const V = '__CACHE_VERSION__';");
   });
 });

@@ -105,18 +105,28 @@ export function renderServiceWorker(template: string, version: string): string {
   return template.split(CACHE_VERSION_PLACEHOLDER).join(version);
 }
 
-// Computed once at startup — public/ only changes between deploys (process restarts), not
-// while the process is running. A failure here (e.g. a missing public/ dir in some unusual
-// deployment) falls back to serving the raw, unsubstituted template rather than crashing
-// startup — the service worker still functions, just without automatic cache invalidation.
-let serviceWorkerBody: string;
-try {
-  const template = fs.readFileSync(servedPathOf(SERVED_PUBLIC_DIRS, SERVICE_WORKER_FILE), 'utf8');
-  serviceWorkerBody = renderServiceWorker(template, computeStaticAssetsVersion());
-} catch (err) {
-  log.error('Failed to prepare service-worker.js — serving the unsubstituted template as a fallback:', err);
-  serviceWorkerBody = fs.readFileSync(servedPathOf(SERVED_PUBLIC_DIRS, SERVICE_WORKER_FILE), 'utf8');
+/**
+ * Builds the service worker script the panel serves: the template from the highest-priority
+ * served directory with its cache-version placeholder replaced by the content hash. A failure
+ * computing the hash (e.g. a broken symlink in a served directory) falls back to the raw,
+ * unsubstituted template rather than crashing startup — the service worker still functions, just
+ * without automatic cache invalidation.
+ * @param publicDirs - Served directories, highest priority first.
+ * @returns The service worker source to send.
+ */
+export function buildServiceWorkerBody(publicDirs: string[]): string {
+  const template = fs.readFileSync(servedPathOf(publicDirs, SERVICE_WORKER_FILE), 'utf8');
+  try {
+    return renderServiceWorker(template, computeStaticAssetsVersion(publicDirs));
+  } catch (err) {
+    log.error('Failed to prepare service-worker.js — serving the unsubstituted template as a fallback:', err);
+    return template;
+  }
 }
+
+// Computed once at startup — the served files only change between deploys (process restarts),
+// not while the process is running.
+const serviceWorkerBody = buildServiceWorkerBody(SERVED_PUBLIC_DIRS);
 
 /**
  * GET /service-worker.js — serves the service worker script with its cache-version
