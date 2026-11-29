@@ -7,6 +7,10 @@ import { STRIP_MANIFEST_FILE, listAssetFiles, manifestStaleReason } from '../web
 
 const PUBLIC_DIR = path.join(__dirname, '../../public');
 
+/** Quoted strings and unquoted url() addresses, where the function name may use CSS escapes (`\75rl(`). */
+const URL_OR_STRING =
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:u|\\0{0,4}75 ?|\\u)(?:r|\\0{0,4}72 ?|\\r)(?:l|\\0{0,4}6c ?|\\l)\([^)]*\)/gi;
+
 /**
  * Whether CSS text still holds a comment, ignoring comment-like text inside quoted strings and
  * url() addresses, which is valid CSS content and not a comment.
@@ -14,7 +18,7 @@ const PUBLIC_DIR = path.join(__dirname, '../../public');
  * @returns true when a `/*` is left outside a string or a url()
  */
 function hasCssComment(css: string): boolean {
-  const withoutLiterals = css.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]*\)/gi, '');
+  const withoutLiterals = css.replace(URL_OR_STRING, '');
   return withoutLiterals.includes('/*');
 }
 
@@ -226,6 +230,7 @@ describe('hasCssComment', () => {
     expect(hasCssComment('a{content:"/* x */"}')).toBe(false);
     expect(hasCssComment("a{content:'it\\'s /* x */'}")).toBe(false);
     expect(hasCssComment('a{background:url(a/*b*/c)}')).toBe(false);
+    expect(hasCssComment('a{background:\\75rl(a/*b*/c)}')).toBe(false);
     expect(hasCssComment('a{color:red/**/blue}')).toBe(true);
     expect(hasCssComment('/* top */ a{color:red}')).toBe(true);
   });
