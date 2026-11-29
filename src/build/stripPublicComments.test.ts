@@ -96,6 +96,14 @@ describe('removeCssComments', () => {
     expect(removeCssComments('url( "a/* b */.png" ) /* c */')).toBe('url( "a/* b */.png" ) ');
   });
 
+  it('treats url( case-insensitively, and an escaped ) or any CSS whitespace before a quote as part of the url', () => {
+    expect(removeCssComments('URL(/a/*keep*/b.png) /* c */')).toBe('URL(/a/*keep*/b.png) ');
+    expect(removeCssComments('Url(/a/*keep*/b.png)')).toBe('Url(/a/*keep*/b.png)');
+    expect(removeCssComments('url(/a\\)/*keep*/b.png) /* c */')).toBe('url(/a\\)/*keep*/b.png) ');
+    expect(removeCssComments('url(\f"/a)/*keep*/b.png") /* c */')).toBe('url(\f"/a)/*keep*/b.png") ');
+    expect(removeCssComments('url(\r\n"/a)/*keep*/b.png")')).toBe('url(\r\n"/a)/*keep*/b.png")');
+  });
+
   it('copes with an unterminated comment or url', () => {
     expect(removeCssComments('a /* never closed')).toBe('a ');
     expect(removeCssComments('url(never-closed')).toBe('url(never-closed');

@@ -110,10 +110,12 @@ function isTokenChar(ch: string | undefined): boolean {
  */
 function skipUnquotedUrl(text: string, start: number): number {
   let i = start;
-  while (text[i] === ' ' || text[i] === '\t' || text[i] === '\n') i++;
+  // CSS whitespace: space, tab, line feed, carriage return and form feed (not JavaScript's wider \s)
+  while (text[i] === ' ' || text[i] === '\t' || text[i] === '\n' || text[i] === '\r' || text[i] === '\f') i++;
   if (text[i] === '"' || text[i] === "'") return start;
-  const close = text.indexOf(')', i);
-  return close === -1 ? text.length : close + 1;
+  // The first closing parenthesis that is not escaped with a backslash
+  while (i < text.length && text[i] !== ')') i += text[i] === '\\' ? 2 : 1;
+  return Math.min(i + 1, text.length);
 }
 
 /**
@@ -130,7 +132,8 @@ function literalEnd(text: string, start: number): number {
     while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
     return Math.min(j + 1, text.length);
   }
-  if (text.startsWith('url(', start)) return Math.max(skipUnquotedUrl(text, start + 4), start + 4);
+  // `url(` is matched without regard to case: URL( and Url( are the same token
+  if (text.slice(start, start + 4).toLowerCase() === 'url(') return Math.max(skipUnquotedUrl(text, start + 4), start + 4);
   return start;
 }
 
