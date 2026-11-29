@@ -117,6 +117,16 @@ describe('resolveServedPublicDirs', () => {
     expect(warnings[0]).toMatch(/style\.css is missing/);
   });
 
+  it('falls back to the repository public/, with a warning, when checking the manifest fails, instead of crashing startup', () => {
+    makeBuiltCopy();
+    // A tracked source that becomes unreadable after the strip (here a dangling symlink in its place) makes hashing it throw
+    fs.rmSync(path.join(repoDir(), 'app.js'));
+    fs.symlinkSync(path.join(root, 'missing-target.js'), path.join(repoDir(), 'app.js'));
+    expect(resolve()).toEqual([repoDir()]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/could not be checked/);
+  });
+
   it('does not track downloads/ or other file types, so changing them does not stale the copy', () => {
     makeBuiltCopy();
     put('public/downloads/tool.js', 'changed();');

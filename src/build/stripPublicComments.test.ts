@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { ensure, runCli, stripCss, stripJs, stripPublicTree } from './stripPublicComments';
-import { STRIP_MANIFEST_FILE, manifestStaleReason } from '../web/publicManifest';
+import { STRIP_MANIFEST_FILE, listAssetFiles, manifestStaleReason } from '../web/publicManifest';
 
 const PUBLIC_DIR = path.join(__dirname, '../../public');
 
@@ -162,7 +162,8 @@ describe('stripPublicTree', () => {
 
 describe('the real public/ tree', () => {
   it('has no licence or source map comment that stripping would drop', () => {
-    const files = fs.readdirSync(PUBLIC_DIR, { recursive: true, encoding: 'utf8' }).filter((f) => /\.(js|css)$/.test(f));
+    // The files the stripper reads: downloads/ is left out, because it is never stripped
+    const files = listAssetFiles(PUBLIC_DIR);
     for (const file of files) {
       const text = fs.readFileSync(path.join(PUBLIC_DIR, file), 'utf8');
       expect(text, file).not.toMatch(/\/\*!|@license|@preserve|sourceMappingURL/);
