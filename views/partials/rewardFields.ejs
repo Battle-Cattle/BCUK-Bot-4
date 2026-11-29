@@ -1,8 +1,8 @@
-<!-- Shared Twitch custom reward field set, used by both the create form and each reward's
+<%# Shared Twitch custom reward field set, used by both the create form and each reward's
      edit form. Expects locals: idPrefix (string, unique per form instance) and values
      (an object shaped like TwitchCustomReward — title/cost/prompt/is_enabled/background_color/
      is_user_input_required/should_redemptions_skip_request_queue/max_per_stream_setting/
-     max_per_user_per_stream_setting/global_cooldown_setting). -->
+     max_per_user_per_stream_setting/global_cooldown_setting). %>
 <div class="form-row-wrap items-end">
   <div>
     <label class="hint hint-compact" for="title-<%= idPrefix %>">Title</label>

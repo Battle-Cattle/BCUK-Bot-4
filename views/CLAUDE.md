@@ -7,6 +7,7 @@ Loaded when working in `views/`; the root `CLAUDE.md` points here for `public/` 
 
 ## EJS views (`views/`)
 - **Escaping:** use `<%= %>`. `<%- %>` is only for `include(...)` and for values already made safe on purpose, with a comment saying why (e.g. `htmlAttrJson()` for `data-*` JSON, which escapes the value itself).
+- **Comments** use `<%# ... %>`, never `<!-- ... -->`: an HTML comment is rendered into the page and sent to every browser, while an EJS comment is dropped when the view renders. `viewsNoHtmlComments.test.ts` fails on any `<!--` in `views/` or `public/*.html`. Keep a `%>` out of the comment text, because it would end the comment early.
 - **Page data for scripts** goes in `data-*` attributes on `<body>` (e.g. `data-initial-status`, `data-csrf-token`). Never write data into an inline script.
 - **Forms** that POST carry `<input type="hidden" name="_csrf" value="<%= csrfToken %>">`. Field names are part of the route's contract: don't rename one without changing the route.
 - **Shared pieces** live in `views/partials/` (`head`, `nav`, `footer`, `page-end`, …): change a shared look there, not per page. `renderView` only accepts views that exist in `views/`.

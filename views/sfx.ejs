@@ -46,7 +46,7 @@
     <% } %>
 
     <% if (canManage) { %>
-    <!-- ── Add Trigger ── -->
+    <%# ── Add Trigger ── %>
     <section class="section">
       <div class="card card-spaced">
         <div class="card-header"><span class="card-icon">➕</span><span class="card-label">Add SFX Trigger</span></div>
@@ -83,7 +83,7 @@
     </section>
     <% } %>
 
-    <!-- ── SFX Commands ── -->
+    <%# ── SFX Commands ── %>
     <section class="section">
       <div class="section-header">
         <h2 class="section-title">SFX Commands (<span id="cmd-count"><%= triggers.length %></span>)</h2>
@@ -131,7 +131,7 @@
               </td>
             </tr>
 
-            <!-- Sounds (read-only for everyone; management controls for Mod+) -->
+            <%# Sounds (read-only for everyone; management controls for Mod+) %>
             <tr class="files-row detail-row is-hidden" id="files-<%= t.triggerId %>" data-parent="<%= t.triggerId %>">
               <td colspan="5">
                 <% if (t.files.length > 0) { %>
@@ -183,8 +183,8 @@
 
                 <% if (canManage) { %>
                 <div class="command-edit-panel">
-                  <!-- Submitted via fetch in sfx.js with the CSRF token in an X-CSRF-Token
-                       header, so the session token is never placed in the URL (history/Referer). -->
+                  <%# Submitted via fetch in sfx.js with the CSRF token in an X-CSRF-Token
+                       header, so the session token is never placed in the URL (history/Referer). %>
                   <form method="POST" action="/sfx/file/upload" enctype="multipart/form-data" class="js-sfx-upload">
                     <input type="hidden" name="trigger_id" value="<%= t.triggerId %>">
                     <div class="form-row-wrap form-section-gap items-end">
@@ -208,7 +208,7 @@
             </tr>
 
             <% if (canManage) { %>
-            <!-- Edit trigger -->
+            <%# Edit trigger %>
             <tr class="files-row detail-row is-hidden" id="trigger-edit-<%= t.triggerId %>" data-parent="<%= t.triggerId %>">
               <td colspan="5">
                 <div class="command-edit-panel">
@@ -266,7 +266,7 @@
     </section>
 
     <% if (canManage) { %>
-    <!-- ── Categories ── -->
+    <%# ── Categories ── %>
     <section class="section">
       <div class="card card-spaced">
         <div class="card-header"><span class="card-icon">🏷️</span><span class="card-label">Categories</span></div>

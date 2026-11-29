@@ -168,6 +168,21 @@ The backup and restore scripts, `deploy.sh` and the systemd installer read `.env
 
 The web panel must only be reachable through the reverse proxy. It trusts exactly one `X-Forwarded-For` hop (`trust proxy: 1`, for Caddy), so a client that can reach `WEB_PORT` directly can set that header itself, pick its own `req.ip` and get round the IP-keyed rate limiters. The panel binds to `WEB_HOST`, which defaults to `127.0.0.1`; if Caddy runs on another host or in a container, set `WEB_HOST` to the private interface it connects through, and keep `WEB_PORT` firewalled from the internet either way.
 
+Caddy's `encode` compresses the panel's responses with gzip: rendered pages, the CSS and JS, and the live-event streams (`text/event-stream`). Measured in production on 2026-11-20 (Caddy v2.11.7): `/style.css` went from 52,284 to 14,197 bytes and `/privacy` from 9,253 to 3,337 bytes. Conditional requests still work: the app's static files already carry a weak ETag (`express.static` sends one), Caddy keeps a weak ETag as it is (it adds an encoding suffix to a strong one), and a request with `If-None-Match` still gets `304`. The app does no compression of its own. The streams (the dashboard status and Recent Events streams, the OBS overlays, channel points pricing and the companion app) are compressed and flushed as each event is written, and the panel and the overlays rely on that: a proxy that buffered them would leave the dashboard and OBS overlays stale without any error. If events ever arrive late after a Caddy upgrade or config change, stop compressing the streams by giving `encode` an explicit `match` of the page and asset types, which leaves the savings on pages and assets unchanged. The list below covers every text type the panel serves, SVG icons included; the panel serves no WebAssembly or fonts, so those lose nothing, but add a line for any other type you want compressed, because an explicit `match` replaces Caddy's longer default list:
+
+```
+encode gzip {
+    match {
+        header Content-Type text/html*
+        header Content-Type text/css*
+        header Content-Type text/javascript*
+        header Content-Type application/javascript*
+        header Content-Type application/json*
+        header Content-Type image/svg+xml*
+    }
+}
+```
+
 When a client goes over one of the panel's rate limits, the bot logs it as an error (in `logs/error-*.log` and on the owner Health page), naming the limiter (`pre-session`, `general`, `session`, `streamdeck`, `auth` or `streamdeck-auth-failure`), the IP, account or hashed key it counted, and the path. It's logged once per client per window, not on every blocked request. A `pre-session` or `general` entry for many users at once, or for the proxy's own address, means the IP limits are catching people who share an address, or `trust proxy` doesn't match your proxy setup.
 
 ### Rotating EVENTSUB_TOKEN_SECRET
