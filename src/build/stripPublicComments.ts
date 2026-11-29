@@ -132,8 +132,10 @@ function literalEnd(text: string, start: number): number {
     while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
     return Math.min(j + 1, text.length);
   }
-  // `url(` is matched without regard to case: URL( and Url( are the same token
-  if (text.slice(start, start + 4).toLowerCase() === 'url(') return Math.max(skipUnquotedUrl(text, start + 4), start + 4);
+  // `url(` is matched without regard to case (URL( and Url( are the same token), and only as a whole
+  // identifier: in MYURL( the name is a different function, whose contents are not a URL
+  const startsUrl = text.slice(start, start + 4).toLowerCase() === 'url(' && !isTokenChar(text[start - 1]);
+  if (startsUrl) return Math.max(skipUnquotedUrl(text, start + 4), start + 4);
   return start;
 }
 

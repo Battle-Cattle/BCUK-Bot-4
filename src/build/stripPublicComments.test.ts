@@ -104,6 +104,14 @@ describe('removeCssComments', () => {
     expect(removeCssComments('url(\r\n"/a)/*keep*/b.png")')).toBe('url(\r\n"/a)/*keep*/b.png")');
   });
 
+  it('treats url( as a url only when url is a whole name, so MYURL(a/**/b) loses its comment', () => {
+    expect(removeCssComments('MYURL(a/**/b)')).toBe('MYURL(a b)');
+    expect(removeCssComments('x-url(a/**/b)')).toBe('x-url(a b)');
+    expect(removeCssComments('a:url(x/**/y)')).toBe('a:url(x/**/y)');
+    expect(removeCssComments('(url(x/**/y))')).toBe('(url(x/**/y))');
+    expect(removeCssComments('url(x/**/y)')).toBe('url(x/**/y)');
+  });
+
   it('copes with an unterminated comment or url', () => {
     expect(removeCssComments('a /* never closed')).toBe('a ');
     expect(removeCssComments('url(never-closed')).toBe('url(never-closed');
