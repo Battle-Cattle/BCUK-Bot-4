@@ -12,7 +12,11 @@ export default defineConfig({
     include: SCRIPT_TESTS,
     pool: 'vmThreads',
     vmMemoryLimit: '300MB',
-    maxWorkers: '100%',
+    // Several deploy tests assert a wall-clock bound (a whole deploy.sh run under 4s). In CI this pool
+    // starts alongside test:coverage, the build, lint and the type-check (scripts/ci-parallel.sh), and
+    // at a worker per core three of them overshot to 4.4-4.6s on a loaded Ubuntu runner. Two workers
+    // leave those runs room; a local run keeps one per core.
+    maxWorkers: process.env.CI ? 2 : '100%',
     fsModuleCache: true,
     fsModuleCachePath: '.vitest-cache',
   },
