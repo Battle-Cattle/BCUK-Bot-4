@@ -19,7 +19,7 @@ import { parse as parseJs } from 'acorn';
 import type { Comment } from 'acorn';
 import { parse as parseCss } from 'postcss';
 import type { AnyNode, Container } from 'postcss';
-import { STRIP_MANIFEST_FILE, buildManifest, listAssetFiles } from '../web/publicManifest';
+import { STRIP_MANIFEST_FILE, hashBytes, listAssetFiles } from '../web/publicManifest';
 
 const CACHE_VERSION_PLACEHOLDER = '__CACHE_VERSION__';
 const SERVICE_WORKER_FILE = 'service-worker.js';
@@ -164,9 +164,13 @@ export function stripCss(src: string): string {
  */
 export function stripPublicTree(srcDir: string, outDir: string): string[] {
   const files = listAssetFiles(srcDir);
+  // The hash of the bytes each copy was made from, taken when they are read, not read again afterwards
+  const sourceHashes: Array<[string, string]> = [];
   for (const relative of files) {
     const source = path.join(srcDir, relative);
-    const text = fs.readFileSync(source, 'utf8');
+    const bytes = fs.readFileSync(source);
+    sourceHashes.push([relative, hashBytes(bytes)]);
+    const text = bytes.toString('utf8');
     let stripped: string;
     try {
       stripped = relative.endsWith('.css') ? stripCss(text) : stripJs(text);
@@ -185,7 +189,8 @@ export function stripPublicTree(srcDir: string, outDir: string): string[] {
   }
   // Which sources this strip was made from, so the app can tell when the copies have gone stale
   fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(path.join(outDir, STRIP_MANIFEST_FILE), `${JSON.stringify(buildManifest(srcDir, files), null, 2)}\n`);
+  const manifest = Object.fromEntries(sourceHashes.sort(([a], [b]) => a.localeCompare(b)));
+  fs.writeFileSync(path.join(outDir, STRIP_MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
   return files;
 }
 

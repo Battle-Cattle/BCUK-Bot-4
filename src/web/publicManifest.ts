@@ -29,12 +29,21 @@ export function listAssetFiles(root: string, dir: string = root): string[] {
 }
 
 /**
+ * Hashes bytes.
+ * @param bytes the content to hash
+ * @returns the SHA-256 digest, as hex
+ */
+export function hashBytes(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
  * Hashes a file's contents.
  * @param file path of the file to read
  * @returns the SHA-256 digest of its bytes, as hex
  */
 function hashFile(file: string): string {
-  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  return hashBytes(fs.readFileSync(file));
 }
 
 /**

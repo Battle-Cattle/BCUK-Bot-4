@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -6,6 +6,17 @@ import { ensure, runCli, stripCss, stripJs, stripPublicTree } from './stripPubli
 import { STRIP_MANIFEST_FILE, listAssetFiles, manifestStaleReason } from '../web/publicManifest';
 
 const PUBLIC_DIR = path.join(__dirname, '../../public');
+
+/**
+ * Whether CSS text still holds a comment, ignoring comment-like text inside quoted strings and
+ * url() addresses, which is valid CSS content and not a comment.
+ * @param css stylesheet text
+ * @returns true when a `/*` is left outside a string or a url()
+ */
+function hasCssComment(css: string): boolean {
+  const withoutLiterals = css.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]*\)/gi, '');
+  return withoutLiterals.includes('/*');
+}
 
 describe('stripJs', () => {
   it('removes line, block and JSDoc comments and keeps the code', () => {
@@ -149,6 +160,27 @@ describe('stripPublicTree', () => {
     expect(manifestStaleReason(path.join(root, 'src'), out)).toMatch(/a\.js changed/);
   });
 
+  it('records the hash of the bytes it stripped, so a source edited mid-strip is reported stale', () => {
+    put('a.js', '// c\nrun();');
+    const out = path.join(root, 'out');
+    const realUtimes = fs.utimesSync;
+    let edited = false;
+    const spy = vi.spyOn(fs, 'utimesSync').mockImplementation((target, atime, mtime) => {
+      if (!edited) {
+        edited = true;
+        put('a.js', '// c\nrun(2);'); // edited after it was read and stripped, before the manifest is written
+      }
+      realUtimes(target, atime, mtime);
+    });
+    try {
+      stripPublicTree(path.join(root, 'src'), out);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(edited).toBe(true);
+    expect(manifestStaleReason(path.join(root, 'src'), out)).toMatch(/a\.js changed/);
+  });
+
   it('fails, naming the file, when one does not parse', () => {
     put('bad.js', 'const = ;');
     expect(() => stripPublicTree(path.join(root, 'src'), path.join(root, 'out'))).toThrow(/bad\.js/);
@@ -180,12 +212,22 @@ describe('the real public/ tree', () => {
         expect(text, file).not.toMatch(/^\s*\/\//m);
       }
       // A comment left in a served stylesheet fails here, in CI, rather than showing up after a deploy
-      const cssWithComments = written.filter((file) => file.endsWith('.css') && fs.readFileSync(path.join(out, file), 'utf8').includes('/*'));
+      const cssWithComments = written.filter((file) => file.endsWith('.css') && hasCssComment(fs.readFileSync(path.join(out, file), 'utf8')));
       expect(cssWithComments).toEqual([]);
       expect(fs.readFileSync(path.join(out, 'service-worker.js'), 'utf8')).toContain('__CACHE_VERSION__');
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }
+  });
+});
+
+describe('hasCssComment', () => {
+  it('ignores comment-like text in strings and urls, and finds a real comment', () => {
+    expect(hasCssComment('a{content:"/* x */"}')).toBe(false);
+    expect(hasCssComment("a{content:'it\\'s /* x */'}")).toBe(false);
+    expect(hasCssComment('a{background:url(a/*b*/c)}')).toBe(false);
+    expect(hasCssComment('a{color:red/**/blue}')).toBe(true);
+    expect(hasCssComment('/* top */ a{color:red}')).toBe(true);
   });
 });
 
