@@ -7,21 +7,6 @@ import { STRIP_MANIFEST_FILE, listAssetFiles, manifestStaleReason } from '../web
 
 const PUBLIC_DIR = path.join(__dirname, '../../public');
 
-/** Quoted strings and unquoted url() addresses, where the function name may use CSS escapes (`\75rl(`) and escaped parentheses in the address. */
-const URL_OR_STRING =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?<![\w\\\u0080-\uFFFF-])(?:u|\\0{0,4}75[ \t\n]?|\\u)(?:r|\\0{0,4}72[ \t\n]?|\\r)(?:l|\\0{0,4}6c[ \t\n]?|\\l)\((?:\\.|[^)\\])*\)/gi;
-
-/**
- * Whether CSS text still holds a comment, ignoring comment-like text inside quoted strings and
- * url() addresses, which is valid CSS content and not a comment.
- * @param css stylesheet text
- * @returns true when a `/*` is left outside a string or a url()
- */
-function hasCssComment(css: string): boolean {
-  const withoutLiterals = css.replace(URL_OR_STRING, '');
-  return withoutLiterals.includes('/*');
-}
-
 describe('stripJs', () => {
   it('removes line, block and JSDoc comments and keeps the code', () => {
     const out = stripJs('/** doc */\nconst a = 1; // trailing\n/* block */ const b = 2;\n');
@@ -215,27 +200,14 @@ describe('the real public/ tree', () => {
         const text = fs.readFileSync(path.join(out, file), 'utf8');
         expect(text, file).not.toMatch(/^\s*\/\//m);
       }
-      // A comment left in a served stylesheet fails here, in CI, rather than showing up after a deploy
-      const cssWithComments = written.filter((file) => file.endsWith('.css') && hasCssComment(fs.readFileSync(path.join(out, file), 'utf8')));
+      // A comment left in a served stylesheet fails here, in CI, rather than showing up after a deploy.
+      // The real stylesheets hold no `/*` inside a string or url(), so any `/*` left is a comment, glued ones included.
+      const cssWithComments = written.filter((file) => file.endsWith('.css') && fs.readFileSync(path.join(out, file), 'utf8').includes('/*'));
       expect(cssWithComments).toEqual([]);
       expect(fs.readFileSync(path.join(out, 'service-worker.js'), 'utf8')).toContain('__CACHE_VERSION__');
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }
-  });
-});
-
-describe('hasCssComment', () => {
-  it('ignores comment-like text in strings and urls, and finds a real comment', () => {
-    expect(hasCssComment('a{content:"/* x */"}')).toBe(false);
-    expect(hasCssComment("a{content:'it\\'s /* x */'}")).toBe(false);
-    expect(hasCssComment('a{background:url(a/*b*/c)}')).toBe(false);
-    expect(hasCssComment('a{background:\\75rl(a/*b*/c)}')).toBe(false);
-    expect(hasCssComment('a{background:url(a\\)/*b*/c)}')).toBe(false);
-    expect(hasCssComment('a{--x:myurl(red/**/blue)}')).toBe(true);
-    expect(hasCssComment('a{--x:\u00e9url(red/**/blue)}')).toBe(true);
-    expect(hasCssComment('a{color:red/**/blue}')).toBe(true);
-    expect(hasCssComment('/* top */ a{color:red}')).toBe(true);
   });
 });
 
