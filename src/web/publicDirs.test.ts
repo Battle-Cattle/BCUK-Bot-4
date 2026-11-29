@@ -82,6 +82,12 @@ describe('resolveServedPublicDirs', () => {
     expect(warnings[0]).toMatch(/app\.js changed since the strip/);
   });
 
+  it('works without a warning callback, ignoring a stale copy silently', () => {
+    makeBuiltCopy();
+    put('public/app.js', '// edited by hand\nrun(2);');
+    expect(resolveServedPublicDirs(moduleDir())).toEqual([repoDir()]);
+  });
+
   it('ignores a built copy when a source file was added or removed after the strip', () => {
     makeBuiltCopy();
     put('public/extra.js', 'run();');
