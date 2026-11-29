@@ -108,6 +108,16 @@ describe.skipIf(notLinux)('deploy.sh (rollback)', { timeout: SCRIPT_TEST_TIMEOUT
     expect(failureReport()).toContain('the bot is still running the previous build');
   });
 
+  it('strips the served CSS and JS before pruning dev dependencies, which the stripper needs', () => {
+    const script = fs.readFileSync(path.join(__dirname, '../deploy.sh'), 'utf8');
+    // The command lines themselves (at the start of a line), not mentions in comments
+    const strip = script.search(/^node "\$BUILD_DIR\/build\/stripPublicComments\.js"/m);
+    const prune = script.search(/^npm prune --omit=dev$/m);
+    expect(strip).toBeGreaterThan(-1);
+    expect(prune).toBeGreaterThan(strip);
+    expect(script.search(/^mv "\$BUILD_DIR" dist$/m)).toBeGreaterThan(strip);
+  });
+
   it('rolls back without restarting when stripping the served CSS and JS fails', () => {
     const before = workHead();
     pushV2();

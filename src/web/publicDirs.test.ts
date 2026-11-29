@@ -31,6 +31,14 @@ describe('resolveServedPublicDirs', () => {
     expect(resolveServedPublicDirs(path.join(root, 'src/web'))).toEqual([path.join(root, 'public')]);
   });
 
+  it('goes back to the repository public/ alone once dist/public is deleted (the rollback)', () => {
+    fs.mkdirSync(path.join(root, 'dist/web'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'dist/public'));
+    expect(resolveServedPublicDirs(path.join(root, 'dist/web'))).toHaveLength(2);
+    fs.rmSync(path.join(root, 'dist/public'), { recursive: true });
+    expect(resolveServedPublicDirs(path.join(root, 'dist/web'))).toEqual([path.join(root, 'public')]);
+  });
+
   it('never mistakes a stray src/public for a built copy of the repository checkout', () => {
     expect(fs.existsSync(path.join(__dirname, '../public'))).toBe(false);
   });
