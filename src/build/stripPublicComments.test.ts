@@ -9,7 +9,7 @@ const PUBLIC_DIR = path.join(__dirname, '../../public');
 
 /** Quoted strings and unquoted url() addresses, where the function name may use CSS escapes (`\75rl(`) and escaped parentheses in the address. */
 const URL_OR_STRING =
-  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?<![\w\\-])(?:u|\\0{0,4}75[ \t\n]?|\\u)(?:r|\\0{0,4}72[ \t\n]?|\\r)(?:l|\\0{0,4}6c[ \t\n]?|\\l)\((?:\\.|[^)\\])*\)/gi;
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?<![\w\\\u0080-\uFFFF-])(?:u|\\0{0,4}75[ \t\n]?|\\u)(?:r|\\0{0,4}72[ \t\n]?|\\r)(?:l|\\0{0,4}6c[ \t\n]?|\\l)\((?:\\.|[^)\\])*\)/gi;
 
 /**
  * Whether CSS text still holds a comment, ignoring comment-like text inside quoted strings and
@@ -233,6 +233,7 @@ describe('hasCssComment', () => {
     expect(hasCssComment('a{background:\\75rl(a/*b*/c)}')).toBe(false);
     expect(hasCssComment('a{background:url(a\\)/*b*/c)}')).toBe(false);
     expect(hasCssComment('a{--x:myurl(red/**/blue)}')).toBe(true);
+    expect(hasCssComment('a{--x:\u00e9url(red/**/blue)}')).toBe(true);
     expect(hasCssComment('a{color:red/**/blue}')).toBe(true);
     expect(hasCssComment('/* top */ a{color:red}')).toBe(true);
   });
