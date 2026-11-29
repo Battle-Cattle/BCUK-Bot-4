@@ -43,7 +43,7 @@ module.exports = tseslint.config(
       },
     },
     rules: {
-      '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       // The two type-aware checks worth the parserOptions.projectService cost: everything
       // else in the *TypeChecked rule sets floods on Express's untyped req.body/req.session,
       // which is a pre-existing, codebase-wide pattern well beyond the scope of adding lint.
@@ -52,7 +52,7 @@ module.exports = tseslint.config(
       // EventEmitter.on) is this codebase's established pattern for handlers that already
       // catch their own errors internally; only flag misuse in conditionals/properties/etc.
       '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { arguments: false } }],
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-non-null-assertion': 'off',
       'no-console': 'error',
       // Cyclomatic complexity cap. Every source function is under it.
