@@ -17,6 +17,16 @@ export default defineConfig({
     // at a worker per core three of them overshot to 4.4-4.6s on a loaded Ubuntu runner. Two workers
     // leave those runs room; a local run keeps one per core.
     maxWorkers: process.env.CI ? 2 : '100%',
+    // `npm run test:scripts:coverage` (CI, Ubuntu): src/test-utils/deploySandbox.ts and the other src/
+    // files only these tests reach. Qlty merges this report with the main and real-MySQL ones, so
+    // moving the tests out of `npm test` doesn't count that code as uncovered.
+    coverage: {
+      provider: 'v8',
+      reporter: ['lcov'],
+      reportsDirectory: 'coverage-scripts',
+      include: ['src/**/*.ts'],
+      exclude: ['src/**/*.test.ts'],
+    },
     fsModuleCache: true,
     fsModuleCachePath: '.vitest-cache',
   },
