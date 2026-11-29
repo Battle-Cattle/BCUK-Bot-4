@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { ensure, runCli, stripCss, stripJs, stripPublicTree } from './stripPublicComments';
+import { ensure, removeCssComments, runCli, stripCss, stripJs, stripPublicTree } from './stripPublicComments';
 
 const PUBLIC_DIR = path.join(__dirname, '../../public');
 
@@ -35,6 +35,14 @@ describe('stripJs', () => {
     expect(out).toMatch(/return\n/);
   });
 
+  it('handles BigInt literals, which a JSON comparison of the syntax tree cannot print as they are', () => {
+    const src = '// big\nconst a = 1n;\nconst b = 0x1fn; /* hex */\n';
+    const out = stripJs(src);
+    expect(out).not.toMatch(/big|hex/);
+    expect(out).toContain('const a = 1n;');
+    expect(out).toContain('const b = 0x1fn;');
+  });
+
   it('keeps the cache version placeholder', () => {
     expect(stripJs("// header\nconst V = '__CACHE_VERSION__';")).toContain("'__CACHE_VERSION__'");
   });
@@ -58,9 +66,39 @@ describe('stripCss', () => {
     expect(stripCss(src)).toBe(src);
   });
 
+  it('removes a comment placed directly between two tokens in a selector, a value or at-rule parameters', () => {
+    const out = stripCss('.a/**/.b { color: red/**/blue; margin: 1px/**/2px } @media/**/(max-width: 1px)/**/and/**/(min-width: 0) { .c { top: 0 } }');
+    expect(out).not.toContain('/*');
+    expect(out).toContain('.a.b {'); // `.a/**/.b` is the compound selector .a.b
+    expect(out).toContain('color: red blue'); // not `redblue`, which is one token
+    expect(out).toContain('margin: 1px 2px');
+    expect(out).toMatch(/@media\s*\(max-width: 1px\)\s*and\s*\(min-width: 0\)/);
+  });
+
   it('keeps at-rules, custom properties and important flags', () => {
     const src = '@media (max-width: 600px) { :root { --x: 1px !important } }\n';
     expect(stripCss(src)).toBe(src);
+  });
+});
+
+describe('removeCssComments', () => {
+  it('drops a comment between non-merging characters and spaces one between merging characters', () => {
+    expect(removeCssComments('.a/**/.b')).toBe('.a.b');
+    expect(removeCssComments('red/**/blue')).toBe('red blue');
+    expect(removeCssComments('1px /* x */ 2px')).toBe('1px  2px');
+    expect(removeCssComments('a/**/-b')).toBe('a -b');
+  });
+
+  it('leaves comment-like text in quoted strings and unquoted url() addresses', () => {
+    expect(removeCssComments('"/* a */"')).toBe('"/* a */"');
+    expect(removeCssComments("'it\\'s /* a */' /* b */")).toBe("'it\\'s /* a */' ");
+    expect(removeCssComments('url(http://a/*b/c.png) /* d */')).toBe('url(http://a/*b/c.png) ');
+    expect(removeCssComments('url( "a/* b */.png" ) /* c */')).toBe('url( "a/* b */.png" ) ');
+  });
+
+  it('copes with an unterminated comment or url', () => {
+    expect(removeCssComments('a /* never closed')).toBe('a ');
+    expect(removeCssComments('url(never-closed')).toBe('url(never-closed');
   });
 });
 

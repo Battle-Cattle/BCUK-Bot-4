@@ -53,7 +53,10 @@ function parseScript(src: string): { ast: unknown; comments: Comment[] } {
  * @returns a JSON string of the tree with `start` and `end` left out
  */
 function positionFreeJson(ast: unknown): string {
-  return JSON.stringify(ast, (key, value: unknown) => (key === 'start' || key === 'end' ? undefined : value));
+  return JSON.stringify(ast, (key, value: unknown) => {
+    if (key === 'start' || key === 'end') return undefined;
+    return typeof value === 'bigint' ? String(value) : value; // BigInt literals (1n) can't be serialised as they are
+  });
 }
 
 /**
@@ -88,9 +91,83 @@ export function stripJs(src: string): string {
 }
 
 /**
- * Removes comments from the raw whitespace strings postcss keeps between tokens, and drops the
- * raw copies of values, selectors and at-rule parameters, which is where postcss keeps comments
- * that sit inside them. The cleaned `value`, `selector` and `params` are used instead.
+ * Whether a character can be part of a CSS identifier or number, so two of them side by side
+ * would merge into one token.
+ * @param ch a single character, or undefined at the start or end of the text
+ * @returns true when the character is a letter, digit, hyphen, underscore, backslash or non-ASCII
+ */
+function isTokenChar(ch: string | undefined): boolean {
+  if (ch === undefined) return false;
+  return ch.charCodeAt(0) > 0x7f || /[\w\\-]/.test(ch);
+}
+
+/**
+ * Finds where a comment-free scan should resume after `url(` with an unquoted address, whose
+ * contents (which may include `/*`) are not comments.
+ * @param text the CSS text
+ * @param start index just after the opening parenthesis
+ * @returns the index just after the closing parenthesis, or `start` when the address is quoted
+ */
+function skipUnquotedUrl(text: string, start: number): number {
+  let i = start;
+  while (text[i] === ' ' || text[i] === '\t' || text[i] === '\n') i++;
+  if (text[i] === '"' || text[i] === "'") return start;
+  const close = text.indexOf(')', i);
+  return close === -1 ? text.length : close + 1;
+}
+
+/**
+ * Finds the end of a quoted string or an unquoted `url(...)` address that starts at `start`,
+ * both of which can contain comment-like text that is not a comment.
+ * @param text the CSS text
+ * @param start index to look at
+ * @returns the index just after the literal, or `start` when none begins there
+ */
+function literalEnd(text: string, start: number): number {
+  const ch = text[start];
+  if (ch === '"' || ch === "'") {
+    let j = start + 1;
+    while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
+    return Math.min(j + 1, text.length);
+  }
+  if (text.startsWith('url(', start)) return Math.max(skipUnquotedUrl(text, start + 4), start + 4);
+  return start;
+}
+
+/**
+ * Removes every comment from a piece of CSS text (a selector, a value or at-rule parameters),
+ * leaving quoted strings and unquoted `url(...)` addresses alone. A comment between two
+ * characters that would merge into one token (`red/**\/blue`) becomes a space, so it still reads
+ * as two tokens; any other comment (`.a/**\/.b`) is removed outright.
+ * @param text the CSS text to clean
+ * @returns the text without comments
+ */
+export function removeCssComments(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const kept = literalEnd(text, i);
+    if (kept > i) {
+      out += text.slice(i, kept);
+      i = kept;
+    } else if (text.startsWith('/*', i)) {
+      const close = text.indexOf('*/', i + 2);
+      const next = close === -1 ? text.length : close + 2;
+      out += isTokenChar(out.at(-1)) && isTokenChar(text[next]) ? ' ' : '';
+      i = next;
+    } else {
+      out += text[i];
+      i++;
+    }
+  }
+  return out;
+}
+
+/**
+ * Removes comments from everything postcss keeps on a node: the raw whitespace strings, the
+ * selector, the value and the at-rule parameters. Postcss keeps a comment that sits directly
+ * between two tokens inside `selector`, `value` or `params` themselves, and keeps another copy
+ * with the comments in `raws.value`, `raws.selector` and `raws.params`, which are dropped.
  * @param node a postcss node to clean in place
  */
 function cleanRaws(node: AnyNode): void {
@@ -100,6 +177,9 @@ function cleanRaws(node: AnyNode): void {
     if (key === 'value' || key === 'selector' || key === 'params') delete raws[key];
     else if (typeof raw === 'string') raws[key] = raw.replace(CSS_COMMENT_PATTERN, '');
   }
+  if (node.type === 'rule') node.selector = removeCssComments(node.selector);
+  else if (node.type === 'decl') node.value = removeCssComments(node.value);
+  else if (node.type === 'atrule') node.params = removeCssComments(node.params);
 }
 
 /**
@@ -119,7 +199,23 @@ function describeCss(node: Container, into: string[] = []): string[] {
 }
 
 /**
- * Confirms a stylesheet holds no comments: not as nodes and not inside raw token text.
+ * Lists what is wrong with a node's raw token strings: a `/*` left in one, or a raw copy of a
+ * value, selector or parameter list that was meant to be dropped.
+ * @param node a postcss node
+ * @returns one description per problem found
+ */
+function rawProblems(node: AnyNode): string[] {
+  const found: string[] = [];
+  for (const [key, raw] of Object.entries(node.raws as Record<string, unknown>)) {
+    if (key === 'value' || key === 'selector' || key === 'params') found.push(`raws.${key} kept`);
+    else if (typeof raw === 'string' && raw.includes('/*')) found.push(`/* in raws.${key}`);
+  }
+  return found;
+}
+
+/**
+ * Confirms a stylesheet holds no comments: not as nodes, not inside raw token text and not inside
+ * a selector, value or parameter list.
  * @param root a parsed stylesheet
  * @returns true when no comment is left
  */
@@ -127,12 +223,15 @@ function hasNoComments(root: Root): boolean {
   const found: string[] = [];
   root.walk((node) => {
     if (node.type === 'comment') found.push('comment node');
-    for (const [key, raw] of Object.entries(node.raws as Record<string, unknown>)) {
-      const text = typeof raw === 'string' ? raw : (raw as { raw?: string } | undefined)?.raw;
-      if (key !== 'value' && typeof text === 'string' && text.includes('/*')) found.push(`/* in raws.${key}`);
-      if (key === 'value' || key === 'selector' || key === 'params') found.push(`raws.${key} kept`);
-    }
+    found.push(...rawProblems(node));
   });
+  // Postcss keeps a comment glued between two tokens inside these fields themselves
+  const checkField = (text: string, what: string): void => {
+    if (removeCssComments(text) !== text) found.push(`comment inside a ${what}`);
+  };
+  root.walkRules((rule) => checkField(rule.selector, 'selector'));
+  root.walkDecls((decl) => checkField(decl.value, 'value'));
+  root.walkAtRules((atRule) => checkField(atRule.params, 'at-rule'));
   if ((root.raws.after ?? '').includes('/*')) found.push('/* after the last rule');
   return found.length === 0;
 }
@@ -145,7 +244,7 @@ function hasNoComments(root: Root): boolean {
  */
 export function stripCss(src: string): string {
   const root = parseCss(src);
-  const before = describeCss(root);
+  const before = describeCss(root).map(removeCssComments);
   root.walkComments((comment) => {
     comment.remove();
   });
