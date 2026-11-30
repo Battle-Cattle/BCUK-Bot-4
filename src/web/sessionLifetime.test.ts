@@ -3,17 +3,18 @@ import express from 'express';
 import session from 'express-session';
 import supertest from 'supertest';
 import {
-  enforceSessionLifetime, isPageLoad, isSessionPastLifetime, sessionEndsAt, startSessionLifetime,
+  enforceSessionLifetime, isPageLoad, isUserAction, isSessionPastLifetime, sessionEndsAt, startSessionLifetime,
   SESSION_ABSOLUTE_MAX_MS, SESSION_IDLE_MS, SESSION_RENEW_INTERVAL_MS,
 } from './sessionLifetime';
 import { isSessionStoreBusyError } from './rateLimits';
+import { csrfProtection, ensureSessionCsrfToken } from './csrf';
 
 const NOW = Date.UTC(2026, 10, 13, 12);
 const USER = { discordId: '1', discordName: 'a', discordAvatar: null, isOwner: false, accessLevel: 0, currentGuildId: null, guilds: [] };
 
 /** A request stub with the given fetch-metadata headers and session data. */
-function makeReq(headers: Record<string, string>, sessionData: Record<string, unknown>, regenerate = vi.fn((cb: (e?: unknown) => void) => cb())) {
-  return { get: (name: string) => headers[name.toLowerCase()], session: { ...sessionData, regenerate } } as any;
+function makeReq(headers: Record<string, string>, sessionData: Record<string, unknown>, regenerate = vi.fn((cb: (e?: unknown) => void) => cb()), method = 'GET') {
+  return { method, get: (name: string) => headers[name.toLowerCase()], session: { ...sessionData, regenerate } } as any;
 }
 
 const NAVIGATE = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
@@ -38,6 +39,12 @@ describe('isPageLoad', () => {
     ['a browser without fetch metadata', {}, false],
   ])('%s → %s', (_label, headers, expected) => {
     expect(isPageLoad(makeReq(headers, {}))).toBe(expected);
+  });
+});
+
+describe('isUserAction', () => {
+  it.each([['GET', false], ['HEAD', false], ['OPTIONS', false], ['POST', true], ['PUT', true], ['DELETE', true]])('%s → %s', (method, expected) => {
+    expect(isUserAction(makeReq({}, {}, undefined, method))).toBe(expected);
   });
 });
 
@@ -96,6 +103,12 @@ describe('enforceSessionLifetime', () => {
     expect(next).toHaveBeenCalledWith();
   });
 
+  it('renews a session on a non-GET fetch() action', async () => {
+    const req = makeReq(FETCH, { user: USER, loginAt: NOW - 3_600_000, lastSeenAt: NOW - 3_600_000 }, undefined, 'POST');
+    await enforceSessionLifetime(req, {} as any, vi.fn());
+    expect(req.session.lastSeenAt).toBe(NOW);
+  });
+
   it('gives a session from before the change its login time on its first page load', async () => {
     const req = makeReq(NAVIGATE, { user: USER });
     await enforceSessionLifetime(req, {} as any, vi.fn());
@@ -138,10 +151,14 @@ describe('with express-session', () => {
       cookie: { secure: true, httpOnly: true, sameSite: 'lax', maxAge: SESSION_IDLE_MS },
     }));
     app.use(enforceSessionLifetime);
+    app.use(csrfProtection);
     app.get('/login', (req, res) => {
       req.session.user = USER as any;
       startSessionLifetime(req.session, Date.now());
-      res.send('ok');
+      res.send(ensureSessionCsrfToken(req));
+    });
+    app.post('/action', (req, res) => {
+      res.status(req.session.user ? 200 : 401).send('done');
     });
     app.get(['/page', '/api'], (req, res) => {
       res.status(req.session.user ? 200 : 401).send(req.session.user ? 'in' : 'out');
@@ -155,13 +172,21 @@ describe('with express-session', () => {
    */
   function makeClient(app: express.Express) {
     let cookie = '';
+    let csrf = '';
     const get = async (path: string, headers: Record<string, string> = {}) => {
       const res = await supertest(app).get(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie });
+      if (path === '/login') csrf = res.text;
       const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? [])[0];
       if (setCookie) cookie = setCookie.split(';')[0]!;
       return res;
     };
-    return { get };
+    const post = async (path: string, headers: Record<string, string> = {}) => {
+      const res = await supertest(app).post(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie, 'X-CSRF-Token': csrf });
+      const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? [])[0];
+      if (setCookie) cookie = setCookie.split(';')[0]!;
+      return res;
+    };
+    return { get, post };
   }
 
   /** The `Expires` date of a response's session cookie, or undefined if none was set. */
@@ -185,6 +210,28 @@ describe('with express-session', () => {
     const page = await agent.get('/page', NAVIGATE);
     expect(page.status).toBe(200);
     expect(cookieExpiry(page)).toBe(Math.floor((NOW + 6 * 3_600_000 + SESSION_IDLE_MS) / 1000) * 1000);
+  });
+
+  it('keeps a session alive past 24h after the last page load when the user acted since', async () => {
+    const { app } = buildApp();
+    const agent = makeClient(app);
+    await agent.get('/login');
+    vi.setSystemTime(NOW + 23 * 3_600_000);
+    const action = await agent.post('/action', FETCH);
+    expect(action.status).toBe(200);
+    expect(cookieExpiry(action)).toBe(Math.floor((NOW + 23 * 3_600_000 + SESSION_IDLE_MS) / 1000) * 1000);
+    vi.setSystemTime(NOW + 40 * 3_600_000);
+    expect((await agent.get('/api', FETCH)).status).toBe(200);
+  });
+
+  it('still ends a session that only polls, 24h after its last renewing request', async () => {
+    const { app } = buildApp();
+    const agent = makeClient(app);
+    await agent.get('/login');
+    vi.setSystemTime(NOW + 23 * 3_600_000);
+    expect((await agent.get('/api', FETCH)).status).toBe(200);
+    vi.setSystemTime(NOW + SESSION_IDLE_MS + 1000);
+    expect((await agent.get('/api', FETCH)).status).toBe(401);
   });
 
   it('logs the user out once the absolute cap has passed, even with daily page loads', async () => {
