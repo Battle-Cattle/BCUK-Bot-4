@@ -108,6 +108,36 @@ describe.skipIf(notLinux)('deploy.sh (rollback)', { timeout: SCRIPT_TEST_TIMEOUT
     expect(failureReport()).toContain('the bot is still running the previous build');
   });
 
+  it('strips the served CSS and JS before pruning dev dependencies, which the stripper needs', () => {
+    const script = fs.readFileSync(path.join(__dirname, '../deploy.sh'), 'utf8');
+    // The command lines themselves (at the start of a line), not mentions in comments
+    const strip = script.search(/^node "\$BUILD_DIR\/build\/stripPublicComments\.js"/m);
+    const prune = script.search(/^npm prune --omit=dev$/m);
+    expect(strip).toBeGreaterThan(-1);
+    expect(prune).toBeGreaterThan(strip);
+    expect(script.search(/^mv "\$BUILD_DIR" dist$/m)).toBeGreaterThan(strip);
+  });
+
+  it('runs a stripper that the real build emits at the path deploy.sh calls (the sandbox uses a stand-in)', () => {
+    // `npm run build -- --outDir $BUILD_DIR` compiles src/ (rootDir) to $BUILD_DIR, so build/stripPublicComments.js needs this source
+    expect(fs.existsSync(path.join(__dirname, 'build/stripPublicComments.ts'))).toBe(true);
+    const tsconfig = JSON.parse(fs.readFileSync(path.join(__dirname, '../tsconfig.build.json'), 'utf8')) as { exclude?: string[] };
+    expect((tsconfig.exclude ?? []).some((entry) => entry.includes('build') && !entry.includes('node_modules') && entry !== 'dist')).toBe(false);
+  });
+
+  it('rolls back without restarting when stripping the served CSS and JS fails', () => {
+    const before = workHead();
+    pushV2();
+    const result = deploy({ STRIP_EXIT: '1' });
+
+    expect(result.status).toBe(1);
+    expect(workHead()).toBe(before);
+    expect(read(path.join(sandbox.work, 'dist/marker'))).toBe('v1');
+    expect(fs.existsSync(path.join(sandbox.work, 'dist/public'))).toBe(false);
+    expect(restarts()).toEqual([]);
+    expect(failureReport()).toContain('stripping comments from the served CSS and JS failed');
+  });
+
   it('rolls back a failed restart when the deploy adds no migrations', () => {
     const before = workHead();
     pushV2();

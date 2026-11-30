@@ -255,6 +255,57 @@ describe('switchSessionGuild (the session picked another guild)', () => {
     expect(otherSession.end).not.toHaveBeenCalled();
   });
 
+  it('closes an own-channel stats stream on a guild switch, like the status stream, and refuses a late one under the old guild (#1183)', () => {
+    const oldGuild = fakeRes();
+    const newGuild = fakeRes();
+    registerSessionStream(guildReq('s1', 'gX'), oldGuild, 'stats');
+    registerSessionStream(guildReq('s1', 'gY'), newGuild, 'stats');
+
+    switchSessionGuild('s1', 'gY');
+
+    expect(oldGuild.write).toHaveBeenCalledWith(CONTEXT_CHANGED_FRAME);
+    expect(oldGuild.end).toHaveBeenCalledTimes(1);
+    expect(newGuild.end).not.toHaveBeenCalled();
+    const late = fakeRes();
+    expect(registerSessionStream(guildReq('s1', 'gX'), late, 'stats')).toBe(false);
+    expect(late.end).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a stats stream opened under a guild the session lost (a revoked membership)', () => {
+    const lost = fakeRes();
+    const kept = fakeRes();
+    registerSessionStream(guildReq('s1', 'gX'), lost, 'stats');
+    registerSessionStream(guildReq('s1', 'gY'), kept, 'stats');
+
+    closeSessionStreamsForGuild('s1', 'gX');
+
+    expect(lost.end).toHaveBeenCalledTimes(1);
+    expect(kept.end).not.toHaveBeenCalled();
+  });
+
+  it('closes a user\'s stats streams from older session generations on "sign out other sessions"', () => {
+    const old = fakeRes();
+    const current = fakeRes();
+    registerSessionStream(fakeReq('s1', '42', 1), old, 'stats');
+    registerSessionStream(fakeReq('s2', '42', 2), current, 'stats');
+
+    closeUserStreams('42', 2);
+
+    expect(old.write).toHaveBeenCalledWith(CONTEXT_CHANGED_FRAME);
+    expect(old.end).toHaveBeenCalledTimes(1);
+    expect(current.end).not.toHaveBeenCalled();
+  });
+
+  it('closes a stats stream, with the reload frame, when its session is destroyed', () => {
+    const stats = fakeRes();
+    registerSessionStream(guildReq('s1', 'gX'), stats, 'stats');
+
+    closeSessionStreams('s1');
+
+    expect(stats.write).toHaveBeenCalledWith(CONTEXT_CHANGED_FRAME);
+    expect(stats.end).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a status stream that registers afterwards under the old guild (its request loaded the session before the switch)', () => {
     switchSessionGuild('s1', 'gY');
     const late = fakeRes();
@@ -555,6 +606,24 @@ describe('wrapStoreDestroy', () => {
     expect(destroy).toHaveBeenCalledWith('s1', cb);
     expect(cb).toHaveBeenCalledTimes(1);
     expect(returned).toBe('result');
+  });
+
+  it('has already written the frame and ended the stream when the real destroy never calls back: no barrier waits for the store (#1164, #1193)', () => {
+    const res = fakeRes();
+    res.end = vi.fn(() => { res.emit('close'); return res; });
+    registerSessionStream(fakeReq('s1'), res, 'status');
+    // A store whose destroy never invokes its callback (a hung write): the wrapper must not hold the close back for it.
+    const destroy = vi.fn();
+    const store = { destroy } as unknown as session.Store;
+    wrapStoreDestroy(store);
+    const cb = vi.fn();
+
+    (store.destroy as unknown as (sid: string, cb: () => void) => unknown)('s1', cb);
+
+    expect(res.write).toHaveBeenCalledWith(CONTEXT_CHANGED_FRAME);
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(destroy).toHaveBeenCalledWith('s1', cb);
+    expect(cb).not.toHaveBeenCalled();
   });
 
   it('still destroys the session, and passes its error on, when closing a stream throws', async () => {

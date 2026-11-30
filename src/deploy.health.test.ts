@@ -14,6 +14,7 @@ describe.skipIf(notLinux)('deploy.sh (health)', { timeout: SCRIPT_TEST_TIMEOUT_M
     expect(result.stdout).toContain('Deploy complete');
     expect(result.status).toBe(0);
     expect(read(path.join(sandbox.work, 'dist/marker'))).toBe('v2');
+    expect(fs.existsSync(path.join(sandbox.work, 'dist/public/stripped.js'))).toBe(true); // the comment-stripped copies swapped in with the build
     expect(read(path.join(sandbox.work, 'node_modules/marker'))).toBe('v2');
     expect(fs.existsSync(path.join(sandbox.work, 'dist.old'))).toBe(false);
     expect(fs.existsSync(path.join(sandbox.work, 'node_modules.old'))).toBe(false);

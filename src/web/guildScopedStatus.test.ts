@@ -18,10 +18,11 @@ import { getGuildScopedStatus, clearGuildScopedStatusCache, onGuildStatusInvalid
 import { getStatus } from '../shared/statusStore';
 import { getGuildById, getGuildMemberUsers } from '../db';
 import { notifyGuildInfoChanged } from '../db/guildInfoEvents';
+import { recordStreamStatsPoll, resetStreamStatsForTests } from '../twitch/monitor/streamStatsStore';
 
 const BASE_STATUS = {
   discord: { ready: true, tag: 'Bot#1234' },
-  voice: { connected: false, channelName: null, playing: false, currentFile: null, lastCommand: null, lastSource: null, lastPlayedAt: null },
+  voice: { connected: false, channelName: null, playing: false, currentFile: null, lastCommand: null, lastSource: null, lastPlayedAt: null, lastFile: null, lastUser: null, lastChannel: null },
   twitch: {
     ourstreamer: { connected: true, lastConnectedAt: null, lastDisconnectedAt: null, isLive: false },
     otherguildstreamer: { connected: true, lastConnectedAt: null, lastDisconnectedAt: null, isLive: true },
@@ -103,6 +104,13 @@ describe('getGuildScopedStatus — voice', () => {
   it('passes through the already guild-scoped voice status unchanged', async () => {
     const result = await getGuildScopedStatus('guild-A');
     expect(result.voice).toEqual(BASE_STATUS.voice);
+  });
+
+  it('carries the last-played fields in both the guild and the no-guild snapshot, and nothing else is added', async () => {
+    const expected = Object.keys(BASE_STATUS.voice).sort();
+    expect(expected).toEqual(expect.arrayContaining(['lastFile', 'lastUser', 'lastChannel']));
+    expect(Object.keys((await getGuildScopedStatus('guild-A')).voice).sort()).toEqual(expected);
+    expect(Object.keys((await getGuildScopedStatus(null)).voice).sort()).toEqual(expected);
   });
 });
 
@@ -316,5 +324,58 @@ describe('onGuildStatusInvalidated', () => {
     expect(after).toHaveBeenCalledExactlyOnceWith('guild-A');
     offBad();
     offAfter();
+  });
+});
+
+// ─── live-check time in the snapshot (#1083) ─────────────────────────────────────
+
+describe('getGuildScopedStatus — liveCheckedAt', () => {
+  it('carries each channel\'s liveCheckedAt through, as a time that serialises to ISO and as null before the first check', async () => {
+    const checked = new Date('2026-11-23T10:00:00Z');
+    vi.mocked(getGuildMemberUsers).mockResolvedValue([MEMBER('ourstreamer'), MEMBER('otherguildstreamer')] as any);
+    vi.mocked(getStatus).mockReturnValue({
+      ...BASE_STATUS,
+      twitch: {
+        ourstreamer: { connected: true, lastConnectedAt: null, lastDisconnectedAt: null, isLive: true, liveCheckedAt: checked },
+        otherguildstreamer: { connected: true, lastConnectedAt: null, lastDisconnectedAt: null, isLive: false, liveCheckedAt: null },
+      },
+    } as any);
+
+    const result = await getGuildScopedStatus('guild-A');
+
+    expect(result.twitch['ourstreamer']!.liveCheckedAt).toBe(checked);
+    expect(JSON.parse(JSON.stringify(result)).twitch.ourstreamer.liveCheckedAt).toBe('2026-11-23T10:00:00.000Z');
+    expect(result.twitch['otherguildstreamer']!.liveCheckedAt).toBeNull();
+  });
+
+  it('still scopes by guild: another guild\'s channel and its time are not included', async () => {
+    vi.mocked(getStatus).mockReturnValue({
+      ...BASE_STATUS,
+      twitch: {
+        ourstreamer: { connected: true, lastConnectedAt: null, lastDisconnectedAt: null, isLive: false, liveCheckedAt: new Date() },
+        stranger: { connected: true, lastConnectedAt: null, lastDisconnectedAt: null, isLive: false, liveCheckedAt: new Date() },
+      },
+    } as any);
+
+    const result = await getGuildScopedStatus('guild-A');
+
+    expect(Object.keys(result.twitch)).toEqual(['ourstreamer']);
+  });
+});
+
+describe('getGuildScopedStatus — own-channel stream stats (#1182)', () => {
+  it('never carries them: the status payload stays as it was', async () => {
+    recordStreamStatsPoll(new Map([['ourstreamer', 'u1']]), new Map([['u1', {
+      user_id: 'u1', user_login: 'ourstreamer', game_name: 'Just Chatting', title: 'A title', thumbnail_url: '', type: 'live',
+      started_at: '2026-11-26T09:00:00Z', viewer_count: 42,
+    }]]));
+    vi.mocked(getStatus).mockReturnValue(BASE_STATUS as any);
+    vi.mocked(getGuildById).mockResolvedValue({ guild_id: 'g1', name: 'Guild One' } as any);
+    vi.mocked(getGuildMemberUsers).mockResolvedValue([{ discord_id: '1', twitch_name: 'ourstreamer', is_twitch_bot_enabled: true }] as any);
+
+    const text = JSON.stringify(await getGuildScopedStatus('g1'));
+
+    for (const key of ['viewerCount', 'viewer_count', 'A title', 'Just Chatting', 'startedAt']) expect(text).not.toContain(key);
+    resetStreamStatsForTests();
   });
 });

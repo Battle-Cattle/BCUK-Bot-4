@@ -198,7 +198,7 @@ describe('views/partials/nav.ejs navbar end', () => {
   it('offers a server switcher with several guilds, naming the current one', async () => {
     const user = { ...makeUser(AccessLevel.USER), guilds: [guild('1', 'Alpha'), guild('2', 'Beta')], currentGuildId: '2' };
 
-    expect(endOf(await renderNav(user))).toContain('<a href="/guild/select" class="nav-item guild-switcher" title="Switch server">🏠 Beta ▾</a>');
+    expect(endOf(await renderNav(user))).toContain('<a href="/guild/select" class="nav-item guild-switcher" title="Switch server (current: Beta)">🏠 Beta ▾</a>');
   });
 
   it('asks to choose a server when several guilds and none current', async () => {
@@ -207,10 +207,24 @@ describe('views/partials/nav.ejs navbar end', () => {
     expect(endOf(await renderNav(user))).toContain('🏠 Choose server ▾</a>');
   });
 
+  it('escapes the current server name in the switcher link title', async () => {
+    const user = { ...makeUser(AccessLevel.USER), guilds: [guild('1', 'x"<i>'), guild('2', 'Beta')], currentGuildId: '1' };
+    const end = endOf(await renderNav(user));
+
+    expect(end).toContain('title="Switch server (current: x&#34;&lt;i&gt;)"');
+    expect(end).not.toContain('<i>');
+  });
+
+  it('says no server is current in the switcher title when none is chosen', async () => {
+    const user = { ...makeUser(AccessLevel.USER), guilds: [guild('1', 'Alpha'), guild('2', 'Beta')], currentGuildId: null };
+
+    expect(endOf(await renderNav(user))).toContain('title="Switch server (current: none)"');
+  });
+
   it('shows the single guild as plain text, not a switcher', async () => {
     const end = endOf(await renderNav({ ...makeUser(AccessLevel.USER), guilds: [guild('1', 'Alpha')], currentGuildId: '1' }));
 
-    expect(end).toContain('<span class="guild-name">🏠 Alpha</span>');
+    expect(end).toContain('<span class="guild-name" title="Alpha">🏠 Alpha</span>');
     expect(end).not.toContain('guild-switcher');
   });
 
@@ -239,7 +253,16 @@ describe('views/partials/nav.ejs navbar end', () => {
   });
 
   it("shows the signed-in user's name", async () => {
-    expect(endOf(await renderNav(makeUser(AccessLevel.USER)))).toContain('<span class="username">Someone</span>');
+    expect(endOf(await renderNav(makeUser(AccessLevel.USER)))).toContain('<span class="username" title="Someone">Someone</span>');
+  });
+
+  it('escapes quotes and tags in the full-name title attributes', async () => {
+    const user = { ...makeUser(AccessLevel.USER), discordName: 'a"<b>', guilds: [guild('1', 'x"<i>')], currentGuildId: '1' };
+    const end = endOf(await renderNav(user));
+
+    expect(end).toContain('title="a&#34;&lt;b&gt;"');
+    expect(end).toContain('title="x&#34;&lt;i&gt;"');
+    expect(end).not.toContain('<b>');
   });
 
   it('shows the avatar only when the user has one', async () => {
@@ -308,9 +331,23 @@ describe('public/style.css nav collapse breakpoint (#1109)', () => {
     }
   });
 
+  it('draws the disclosure toggle focus ring with --focus-ring like every other control', () => {
+    expect(css).toMatch(/\.disclosure-toggle:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/);
+  });
+
+  it('colours the disclosure toggle text with a light token, not --primary, which fails WCAG AA on the dark backgrounds', () => {
+    const rule = /\.disclosure-toggle\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/(?<![-\w])color:\s*var\(--accent-indigo\)/);
+    expect(rule).not.toMatch(/(?<![-\w])color:\s*var\(--primary\)/);
+  });
+
   it('caps the username and server name with an ellipsis, so the full nav has a worst-case width', () => {
     expect(css).toMatch(/\.username\s*\{[^}]*max-width:\s*9rem;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/);
     expect(css).toMatch(/\.guild-name,\s*\.guild-switcher\s*\{[^}]*max-width:\s*11rem;[^}]*text-overflow:\s*ellipsis;/);
+  });
+
+  it('raises the name caps only on wide windows, where the nav has room to show names in full', () => {
+    expect(css).toMatch(/@media \(min-width: 1600px\) \{[^}]*\.username \{ max-width: 14rem; \}[^}]*\.guild-name, \.guild-switcher \{ max-width: 20rem; \}/);
   });
 
   it('lets the navbar wrap to a second row rather than clip when the menu does not fit beside the brand', () => {

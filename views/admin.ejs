@@ -62,7 +62,7 @@
       </div>
       <% } %>
 
-      <!-- Add user (Admin only) -->
+      <%# Add user (Admin only) %>
       <% if (user.accessLevel >= 3) { %>
       <div class="card card-spaced">
         <div class="card-header"><span class="card-icon">➕</span><span class="card-label">Add / Update User</span></div>
@@ -87,7 +87,7 @@
       </div>
       <% } %>
 
-      <!-- User list -->
+      <%# User list %>
       <div class="card">
         <div class="table-scroll">
         <table class="table" aria-label="Users">
@@ -136,7 +136,7 @@
               <% if (user.accessLevel >= 3) { %>
               <td>
                 <div class="actions">
-                <!-- Change level -->
+                <%# Change level %>
                 <form method="POST" action="/admin/users/update" class="inline-form-sm">
                   <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                   <input type="hidden" name="guild_id" value="<%= user.currentGuildId %>">
@@ -148,7 +148,7 @@
                   </select>
                   <button type="submit" class="btn btn-sm">Set</button>
                 </form>
-                <!-- Remove -->
+                <%# Remove %>
                 <% if (u.discord_id !== user.discordId) { %>
                 <form method="POST" action="/admin/users/remove" class="inline-form-sm js-confirm-remove-user" data-user-name="<%= u.discord_name || u.discord_id %>">
                   <input type="hidden" name="_csrf" value="<%= csrfToken %>">

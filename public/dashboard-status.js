@@ -1,4 +1,4 @@
-/* global applyStreamOverview, clearChildren, deriveHealth, relativeTime, renderHealth, setStatusDot, setText, twitchHealth */
+/* global applyStreamOverview, clearChildren, deriveHealth, formatLiveCheckAge, isLiveCheckStale, liveCheckAgeMs, relativeTime, renderHealth, renderLastPlayed, setStatusDot, setText, twitchHealth */
 /* ── Status rendering & polling ──────────────────────────── */
 
 /**
@@ -20,6 +20,88 @@ function twitchRollupState(twitch) {
 }
 
 /**
+ * Builds the left side of a channel row: its name, its last connected/disconnected time and, when its live status
+ * hasn't been re-checked for about 3 polls, how long ago it was last checked.
+ * @param name - The channel's login.
+ * @param info - The channel's entry from /api/status.
+ * @param liveStale - True when the channel's live state is stale (shown as last known, not current).
+ * @returns The `channel-info` element.
+ */
+function buildChannelInfo(name, info, liveStale) {
+  const ts = info.connected ? info.lastConnectedAt : info.lastDisconnectedAt;
+
+  const left = document.createElement('div');
+  left.className = 'channel-info';
+
+  const channelName = document.createElement('div');
+  channelName.className = 'channel-name';
+  channelName.textContent = name;
+
+  const channelMeta = document.createElement('div');
+  channelMeta.className = 'channel-meta';
+  channelMeta.textContent = ts ? relativeTime(ts) : 'Never seen';
+
+  left.appendChild(channelName);
+  left.appendChild(channelMeta);
+  if (liveStale) {
+    const checked = document.createElement('div');
+    checked.className = 'channel-meta channel-meta--stale';
+    checked.textContent = `Live status last checked ${formatLiveCheckAge(liveCheckAgeMs(info, Date.now()))}`;
+    left.appendChild(checked);
+  }
+  return left;
+}
+
+/**
+ * Builds the right side of a channel row: the LIVE badge (a dashed "WAS LIVE" one when the live state is stale, so
+ * it never reads as current) and the Connected/Disconnected badge.
+ * @param info - The channel's entry from /api/status.
+ * @param liveStale - True when the channel's live state is stale.
+ * @returns The `channel-badges` element.
+ */
+function buildChannelBadges(info, liveStale) {
+  const online = info.connected;
+  const right = document.createElement('div');
+  right.className = 'channel-badges';
+
+  if (online && info.isLive) {
+    const liveBadge = document.createElement('span');
+    liveBadge.className = liveStale ? 'badge badge-live-stale' : 'badge badge-live';
+    liveBadge.textContent = liveStale ? 'WAS LIVE' : 'LIVE';
+    right.appendChild(liveBadge);
+  }
+
+  const badge = document.createElement('span');
+  badge.className = `badge ${online ? 'badge-online' : 'badge-offline'}`;
+  badge.textContent = online ? 'Connected' : 'Disconnected';
+  right.appendChild(badge);
+  return right;
+}
+
+/** The Twitch dot's class for each roll-up state: a shape of its own per state, so it reads without colour. */
+const TWITCH_DOT_CLASSES = {
+  neutral: 'dot dot--inactive',
+  unknown: 'dot dot--unknown',
+  healthy: 'dot dot--online',
+  degraded: 'dot dot--degraded',
+  unhealthy: 'dot dot--offline',
+};
+
+/**
+ * Picks the Twitch service's status dot from the same twitchHealth() roll-up as the state text and the header
+ * indicator: filled disc connected, hollow red ring disconnected, up triangle degraded, grey ring no channels, dashed
+ * ring unknown. Its accessible name repeats the state in words.
+ * @param twitch - The `twitch` section of an /api/status response: channel login to `{ connected, ... }`.
+ * @returns The dot's classes and its accessible name.
+ */
+function twitchDotState(twitch) {
+  return {
+    dotClass: TWITCH_DOT_CLASSES[twitchHealth(twitch)] || TWITCH_DOT_CLASSES.unknown,
+    label: `Twitch: ${twitchRollupState(twitch).text}`,
+  };
+}
+
+/**
  * Lists each monitored channel with its connection badge, last connected/disconnected time and LIVE badge, or
  * "No Twitch channels configured." when there are none.
  * @param container - The element the channel list is rendered into.
@@ -37,46 +119,13 @@ function renderChannels(container, channelMap) {
   }
 
   for (const [name, info] of entries) {
-    const online = info.connected;
-    const ts = online ? info.lastConnectedAt : info.lastDisconnectedAt;
-    const label = online ? 'Connected' : 'Disconnected';
-    const cls = online ? 'badge-online' : 'badge-offline';
-    const meta = ts ? relativeTime(ts) : 'Never seen';
+    // Live status not re-checked for about 3 polls: show it as last known, with its age, not as current.
+    const liveStale = Boolean(info.connected) && typeof info.isLive === 'boolean' && isLiveCheckStale(info, Date.now());
 
     const item = document.createElement('div');
     item.className = 'channel-item';
-
-    const left = document.createElement('div');
-    left.className = 'channel-info';
-
-    const channelName = document.createElement('div');
-    channelName.className = 'channel-name';
-    channelName.textContent = name;
-
-    const channelMeta = document.createElement('div');
-    channelMeta.className = 'channel-meta';
-    channelMeta.textContent = meta;
-
-    left.appendChild(channelName);
-    left.appendChild(channelMeta);
-
-    const right = document.createElement('div');
-    right.className = 'channel-badges';
-
-    if (online && info.isLive) {
-      const liveBadge = document.createElement('span');
-      liveBadge.className = 'badge badge-live';
-      liveBadge.textContent = 'LIVE';
-      right.appendChild(liveBadge);
-    }
-
-    const badge = document.createElement('span');
-    badge.className = `badge ${cls}`;
-    badge.textContent = label;
-    right.appendChild(badge);
-
-    item.appendChild(left);
-    item.appendChild(right);
+    item.appendChild(buildChannelInfo(name, info, liveStale));
+    item.appendChild(buildChannelBadges(info, liveStale));
     container.appendChild(item);
   }
 }
@@ -128,7 +177,7 @@ function setStatusText(id, state) {
  * The cards go first, so a malformed payload that throws part-way never clears the not-current marking; instead
  * the indicator goes to Unknown and the error propagates (the stream handler drops it, fetchStatus counts it).
  * Each successful call counts as a newer update (see statusGeneration), so an in-flight fetch can't overwrite it.
- * @param status - The parsed /api/status JSON (`discord`, `voice`, `twitch` sections, plus the last played sound).
+ * @param status - The parsed /api/status JSON (`discord`, `voice` and `twitch` sections).
  */
 function applyStatus(status) {
   try {
@@ -148,7 +197,7 @@ function applyStatus(status) {
 }
 
 /**
- * Writes a status payload into the Discord, Voice, Last Played and Twitch cards; throws on a malformed payload.
+ * Writes a status payload into the Discord, Voice and Twitch cards (the Voice card includes the last-played line); throws on a malformed payload.
  * @param status - The parsed /api/status JSON (`discord`, `voice`, `twitch` sections, plus the last played sound).
  */
 function applyStatusCards(status) {
@@ -172,18 +221,15 @@ function applyStatusCards(status) {
     voiceBtn.textContent = voiceOn ? 'Leave Voice' : 'Join Voice';
   }
 
-  // Last played
-  setText('last-command', status.voice.lastCommand);
-  setText('last-file',    status.voice.currentFile || (status.voice.lastCommand && '—'));
-  setText('last-source',  status.voice.lastSource);
-  setText('last-when',    relativeTime(status.voice.lastPlayedAt));
+  // Last played: one line in the Voice service
+  renderLastPlayed(document.getElementById('voice-last-played'), status.voice);
 
   // Channels
   setStatusText('twitch-state', twitchRollupState(status.twitch));
+  const twitchDot = twitchDotState(status.twitch);
+  setStatusDot('dot-twitch', twitchDot.dotClass, twitchDot.label);
   const twitchEl = document.getElementById('twitch-channels');
   if (twitchEl) renderChannels(twitchEl, status.twitch);
-  // The Usage tile's count follows the list: a channel added, removed or moved reaches an open dashboard live. String(), as setText turns 0 into a dash.
-  setText('twitch-channel-count', String(Object.keys(status.twitch).length));
 
   // Stream Overview: last, so a malformed payload that throws above never updates it. `false` and not
   // isStatusFeedStale(): applyStatus clears the stale flag only after the cards are written, so a recovering
@@ -218,6 +264,7 @@ function markStatusStale(stale) {
   applyStreamOverview(null, true);
   setStatusDot('dot-discord', 'dot dot--unknown', 'Discord: Status unknown');
   setStatusDot('dot-voice', 'dot dot--unknown', 'Voice: Status unknown');
+  setStatusDot('dot-twitch', 'dot dot--unknown', 'Twitch: Status unknown');
 }
 
 /**

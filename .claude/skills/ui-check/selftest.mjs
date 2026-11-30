@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { auditContrast, auditFocus, contrastRatio, effectiveColours, hasFocusIndicator, requiredRatio } from './a11y.mjs';
 import { deepMerge, loadFixture } from './fixture.mjs';
 import { findClippedContent } from './layout.mjs';
-import { renderPage, settle, startServer } from './render.mjs';
+import { renderPage, seedSessionStorage, settle, startServer } from './render.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -119,7 +119,7 @@ describe('audit maths', () => {
 /**
  * Measures the System Status panel's Twitch list in the page (runs in the browser).
  * @returns How many channel rows sit fully inside the list, its height and widths, how many badges poke out of the
- *   panel's right edge, and the bottoms of the Usage section and the sidebar.
+ *   panel's right edge, and the bottoms of the System Status section (the main column's last section) and the sidebar.
  */
 function measureTwitchList() {
   const doc = globalThis.document;
@@ -135,7 +135,7 @@ function measureTwitchList() {
     scrollWidth: list.scrollWidth,
     clientWidth: list.clientWidth,
     badgesOutside: badges.filter((b) => rect(b).right > panel.right + 1).length,
-    usageBottom: rect(doc.querySelector('.dashboard-usage')).bottom,
+    mainBottom: rect(doc.querySelector('.dashboard-status')).bottom,
     sidebarBottom: rect(doc.querySelector('.dashboard-sidebar')).bottom,
     pageOver: doc.documentElement.scrollHeight - doc.documentElement.clientHeight,
   };
@@ -349,6 +349,103 @@ describe('in the browser', () => {
     }
   });
 
+  /**
+   * Reads the own-channel stats block of a loaded fixture.
+   * @param {string} name - Fixture file name in the fixtures folder.
+   * @returns {Promise<{ blockHidden: boolean, rows: Record<string, string | null>, note: string | null }>} Whether the block is hidden, each row's text (null when its row is hidden) and the note's text (null when hidden).
+   */
+  async function readStreamStats(name) {
+    const fixture = await loadFixture(path.join(FIXTURES, name));
+    const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
+    const page = await browser.newPage();
+    try {
+      await page.goto(baseUrl);
+      await settle(page, fixture);
+      return await page.evaluate(() => {
+        const doc = globalThis.document;
+        const rows = {};
+        for (const row of ['viewers', 'uptime', 'category', 'title']) {
+          rows[row] = doc.getElementById(`stream-stat-${row}`).hidden ? null : doc.getElementById(`stream-stat-${row}-value`).textContent;
+        }
+        const note = doc.getElementById('stream-stats-note');
+        return { blockHidden: doc.getElementById('stream-stats').hidden, rows, note: note.hidden ? null : note.textContent };
+      });
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+
+  it('shows the own channel\'s live stats from the stream: all four rows, partial data without placeholders, the last known age when stale, nothing offline (#1184)', async () => {
+    const live = await readStreamStats('dashboard-stream-stats-live.json');
+    assert.equal(live.blockHidden, false);
+    assert.equal(live.rows.viewers, '1,234');
+    assert.match(live.rows.uptime, /^1:24:[0-9]{2}$/, 'uptime counts on from the server time (1:24:15 at the first payload)');
+    assert.equal(live.rows.category, 'Just Chatting');
+    assert.equal(live.rows.title, 'Late night run, chat picks the route');
+    assert.equal(live.note, null, 'current stats carry no note');
+
+    const partial = await readStreamStats('dashboard-stream-stats-partial.json');
+    assert.deepEqual({ ...partial.rows, uptime: Boolean(partial.rows.uptime) }, { viewers: null, uptime: true, category: null, title: null }, 'only the uptime row shows');
+
+    const stale = await readStreamStats('dashboard-stream-stats-stale.json');
+    assert.match(stale.note, /^Last known; stats last checked 12 minutes ago\.$/);
+    assert.equal(stale.rows.uptime, '1:23:45', 'the uptime stops at the last check');
+
+    assert.equal((await readStreamStats('dashboard-stream-own-offline.json')).blockHidden, true, 'an offline channel shows no stats');
+    assert.equal((await readStreamStats('dashboard.json')).blockHidden, true, 'no channel, no stats');
+  });
+
+  it('keeps the longest own-channel stats inside the panel, unclipped at every width, with readable text (#1184)', async () => {
+    const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-stream-stats-long.json'));
+    const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(baseUrl);
+      await settle(page, fixture);
+      for (const width of [390, 768, 820, 1101, 1250, 1440, 1700]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert.deepEqual(await findClippedContent(page), [], `nothing is clipped at ${width}px`);
+        const m = await page.evaluate(() => {
+          const rect = (sel) => globalThis.document.querySelector(sel).getBoundingClientRect();
+          const panel = rect('.stream-card');
+          const title = globalThis.document.getElementById('stream-stat-title-dd');
+          return { panelRight: panel.right, viewport: globalThis.innerWidth, scrollOver: title.scrollWidth - title.clientWidth, lines: Math.round(title.clientHeight / parseFloat(globalThis.getComputedStyle(title).lineHeight)) };
+        });
+        assert.ok(m.panelRight <= m.viewport, `the panel stays inside the viewport at ${width}px`);
+        assert.ok(m.scrollOver <= 1, `the title doesn't overflow sideways at ${width}px`);
+        assert.ok(m.lines <= 2, `the title keeps to two lines at ${width}px (${m.lines})`);
+      }
+      assert.deepEqual((await auditContrast(page)).failures, [], 'the stats text meets AA contrast');
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it('still fits the page when the right-hand column carries the longest own-channel stats (#1184)', async () => {
+    const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-stream-stats-busy-feed.json'));
+    const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(baseUrl);
+      await settle(page, fixture);
+      for (const height of [768, 900, 1000, 1200]) {
+        await page.setViewportSize({ width: 1440, height });
+        const m = await page.evaluate(measureRightColumn);
+        assert.ok(m.pageOver <= 0, `no page scrollbar at 1440x${height} (${m.pageOver}px over)`);
+        assert.ok(m.feedTitleHeight > 10, `the feed's heading is still there at ${height}`);
+        assert.ok(m.feedBodyHeight >= 90, `the feed keeps a few rows at ${height} (${m.feedBodyHeight}px)`);
+      }
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
   it('tells the Stream Overview states apart by icon as well as colour, and nothing in it moves (#1114)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-stream-own-live.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
@@ -381,10 +478,12 @@ describe('in the browser', () => {
         const m = await at(1440, height);
         assert.ok(m.pageOver <= 0, `no page scrollbar at 1440x${height} (${m.pageOver}px over)`);
         assert.ok(m.visible >= previous, `the visible count never drops as the viewport grows (${m.visible} at ${height})`);
-        assert.ok(m.usageBottom <= m.sidebarBottom, `Usage doesn't extend past the sidebar at ${height} (${m.usageBottom} > ${m.sidebarBottom})`);
+        assert.ok(m.mainBottom <= m.sidebarBottom, `System Status doesn't extend past the sidebar at ${height} (${m.mainBottom} > ${m.sidebarBottom})`);
         previous = m.visible;
       }
-      assert.ok(previous >= base.visible + 3, `the list gains at least 3 rows by 1200px high (${base.visible} to ${previous})`);
+      // The page is shorter now (no health row above the grid, no Usage row), so the list already shows most of the
+      // fourteen channels at 900px high: by 1200px every one shows.
+      assert.equal(previous, 14, `all fourteen channels show by 1200px high (${previous})`);
     });
   });
 
@@ -406,28 +505,115 @@ describe('in the browser', () => {
       await page.goto(baseUrl);
       await settle(page, fixture);
       assert.ok((await page.locator('#recent-events-list > *').count()) >= 20, 'the fixture fills the feed');
-      // The feed is the tallest column here, so the page only fits when its cap leaves room for everything around it,
-      // the health indicator included. Below ~900px the main column (status cards, links, usage) is itself taller
-      // than the viewport, so the page scrolls by design whatever the feed does: sweep the heights above that.
-      for (const height of [900, 1000, 1080, 1200]) {
+      // The feed is the tallest column here, so the page only fits when its cap leaves room for everything around it.
+      // With no health row above the grid and no Usage row (#1178, #1189) the main column is about 670px tall with a
+      // short feed, so the page fits down to a 700px-high window and 768px laptops no longer scroll (#1132 is solved,
+      // not just accepted: it measured 839px tall at 1440x768 and 1064px at 1366x768 before; see views/CLAUDE.md).
+      for (const height of [700, 768, 900, 1000, 1080, 1200]) {
         await page.setViewportSize({ width: 1440, height });
         const over = await page.evaluate(() => globalThis.document.documentElement.scrollHeight - globalThis.document.documentElement.clientHeight);
         assert.ok(over <= 0, `no page scrollbar at 1440x${height} (page is ${over}px taller than the viewport)`);
       }
-      // At 768px high the page scrolls by design, but the feed must not be the reason: it scrolls inside itself, ends
-      // above the bottom of the layout (the main column sets that), and the sticky sidebar still clears the navbar
-      // once scrolled to the end.
+      await page.setViewportSize({ width: 1366, height: 768 });
+      const laptop = await page.evaluate(() => globalThis.document.documentElement.scrollHeight - globalThis.document.documentElement.clientHeight);
+      assert.ok(laptop <= 0, `no page scrollbar at 1366x768 (page is ${laptop}px taller than the viewport)`);
+      // The feed scrolls inside itself, and the sticky sidebar still clears the navbar once scrolled to the end.
       for (const height of [768, 900]) {
         await page.setViewportSize({ width: 1440, height });
         await page.evaluate(() => globalThis.scrollTo(0, globalThis.document.documentElement.scrollHeight));
         const m = await page.evaluate(() => {
           const rect = (sel) => globalThis.document.querySelector(sel).getBoundingClientRect();
           const feed = globalThis.document.querySelector('.dashboard-events-body');
-          return { scrolls: feed.scrollHeight > feed.clientHeight, feedBottom: rect('.dashboard-events-body').bottom, usageBottom: rect('.dashboard-usage').bottom, sidebarTop: rect('.dashboard-sidebar').top, navBottom: rect('.navbar').bottom };
+          return { scrolls: feed.scrollHeight > feed.clientHeight, sidebarTop: rect('.dashboard-sidebar').top, navBottom: rect('.navbar').bottom };
         });
         assert.ok(m.scrolls, `the feed scrolls inside itself at 1440x${height}`);
-        if (height === 768) assert.ok(m.feedBottom <= m.usageBottom, `the feed doesn't set the page height at 1440x${height} (feed ends ${m.feedBottom}, main column ${m.usageBottom})`);
         assert.ok(m.sidebarTop >= m.navBottom, `the sidebar stays below the navbar at the end of the scroll at 1440x${height} (${m.sidebarTop} vs ${m.navBottom})`);
+      }
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it('keeps the page free of a scrollbar while the status feed is unreachable, with the note showing (#1134)', async () => {
+    const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-feed-unavailable-busy.json'));
+    const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.clock.install();
+      await page.goto(baseUrl);
+      await settle(page, fixture);
+      assert.equal(await page.locator('#status-stale-note').isVisible(), true, 'the stale note shows');
+      // The note takes ~3rem more, so this sweep starts at 768px high (a 700px window overflows by ~16px with it showing).
+      for (const height of [768, 900, 1000, 1080, 1200]) {
+        await page.setViewportSize({ width: 1440, height });
+        const over = await page.evaluate(() => globalThis.document.documentElement.scrollHeight - globalThis.document.documentElement.clientHeight);
+        assert.ok(over <= 0, `no page scrollbar at 1440x${height} while the feed is unavailable (page is ${over}px taller than the viewport)`);
+      }
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it('keeps a Reconnect link in the Twitch service, with the page still fitting and nothing clipped (#1136)', async () => {
+    const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-needs-reconnect.json'));
+    const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await seedSessionStorage(page, fixture.sessionStorage);
+      assert.deepEqual(fixture.sessionStorage, { twitch_reconnect_dismissed: '1' });
+      await page.goto(baseUrl);
+      await settle(page, fixture);
+      assert.equal(await page.locator('#reconnect-modal').isVisible(), false, 'the modal stays dismissed');
+      assert.equal(await page.locator('#card-twitch #twitch-reconnect-link').isVisible(), true, 'the link shows in the Twitch service');
+      for (const height of [768, 900, 1000, 1080, 1200]) {
+        await page.setViewportSize({ width: 1440, height });
+        const over = await page.evaluate(() => globalThis.document.documentElement.scrollHeight - globalThis.document.documentElement.clientHeight);
+        assert.ok(over <= 0, `no page scrollbar at 1440x${height} with the reconnect link (page is ${over}px taller than the viewport)`);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      const right = await page.evaluate(() => globalThis.document.querySelector('#twitch-reconnect-link').getBoundingClientRect().right);
+      assert.ok(right <= 390, `the link isn't clipped at 390px (right edge ${right})`);
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  it('keeps the health indicator visible and the Quick Links chips inside their links at every width (#1178, #1189)', async () => {
+    const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-last-played-long.json'));
+    const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+      await page.goto(baseUrl);
+      await settle(page, fixture);
+      for (const width of [390, 820, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        const m = await page.evaluate(() => {
+          const doc = globalThis.document;
+          const rect = (el) => el.getBoundingClientRect();
+          const pill = rect(doc.getElementById('health-indicator'));
+          const heroActions = doc.querySelector('.hero-actions');
+          const links = [...doc.querySelectorAll('.hero-action')];
+          return {
+            pillRight: pill.right,
+            pillVisible: pill.width > 0 && pill.height > 0,
+            sideways: doc.documentElement.scrollWidth - doc.documentElement.clientWidth,
+            heroOver: heroActions.scrollWidth - heroActions.clientWidth,
+            linkRight: Math.max(...links.map((l) => rect(l).right)),
+            chipsOutside: [...doc.querySelectorAll('.hero-count')].filter((c) => rect(c).right > rect(c.parentElement).right + 1).length,
+          };
+        });
+        assert.ok(m.pillVisible, `the health indicator is visible at ${width}px`);
+        assert.ok(m.pillRight <= width, `the health indicator is inside the viewport at ${width}px (right edge ${m.pillRight})`);
+        assert.ok(m.sideways <= 0, `no sideways overflow at ${width}px (${m.sideways}px)`);
+        assert.ok(m.heroOver <= 0, `the Quick Links don't scroll sideways at ${width}px (${m.heroOver}px)`);
+        assert.ok(m.linkRight <= width, `no Quick Link pokes out of the viewport at ${width}px (right edge ${m.linkRight})`);
+        assert.equal(m.chipsOutside, 0, `no count chip pokes out of its link at ${width}px, long counts included`);
       }
     } finally {
       await page.close();
@@ -455,6 +641,18 @@ describe('in the browser', () => {
     assert.equal((await renderTexts('dashboard-stream-own-offline.json', ['#stream-own-state']))['#stream-own-state'], 'Offline');
     assert.equal((await renderTexts('dashboard-stream-not-monitored.json', ['#stream-own-state']))['#stream-own-state'], 'Not monitored');
     assert.equal((await renderTexts('dashboard.json', ['#stream-own-state']))['#stream-own-state'], 'No channel');
+    // The Twitch service's reconnect link (#1136) only while the viewer's token needs reconnecting.
+    assert.equal((await renderTexts('dashboard-needs-reconnect.json', ['#twitch-reconnect-link']))['#twitch-reconnect-link'], 'Reconnect your Twitch account');
+    // The last-played line in the Voice service (#1141): the sound, where it came from, who and when, or an explicit empty state.
+    const lastPlayed = (await renderTexts('dashboard.json', ['#voice-last-played']))['#voice-last-played'];
+    assert.match(lastPlayed, /^!clap \(clap\.mp3\) · Twitch #streamer_one · user1 · .+ ago$/);
+    assert.equal((await renderTexts('dashboard-last-played-empty.json', ['#voice-last-played']))['#voice-last-played'], 'Nothing played since the bot started');
+    const deck = (await renderTexts('dashboard-last-played-streamdeck.json', ['#voice-last-played']))['#voice-last-played'];
+    assert.match(deck, /^!clap \(clap\.mp3\) · Stream Deck · user1 · .+ ago$/, 'a Stream Deck sound names the source and the user, no channel');
+    // The Quick Links carry the counts (#1189), including a long one.
+    const chips = (await renderTexts('dashboard-last-played-long.json', ['.hero-actions']))['.hero-actions'];
+    assert.match(chips, /SFX\s+12345/);
+    assert.match(chips, /Counters\s+34567/);
     // The Twitch card's roll-up (#1074): some, all and no channels connected, and none configured.
     assert.equal((await renderTexts('dashboard.json', ['#twitch-state']))['#twitch-state'], 'Degraded (2 of 4)');
     assert.equal((await renderTexts('dashboard-all-connected.json', ['#twitch-state']))['#twitch-state'], 'Connected');

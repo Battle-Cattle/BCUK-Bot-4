@@ -71,6 +71,12 @@ a:hover { text-decoration: underline; }
    width, which --nav-collapse-max (below) is set above. */
 .username { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .guild-name, .guild-switcher { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* On wide windows the nav has hundreds of spare pixels (the breakpoint is sized for 1201px), so let names show in full
+   instead of cutting a 18-character server name. The extra (~224px) is far below the room gained over 1201px. */
+@media (min-width: 1600px) {
+  .username { max-width: 14rem; }
+  .guild-name, .guild-switcher { max-width: 20rem; }
+}
 
 /* Nav groups (dropdown) */
 .nav-group { position: relative; }
@@ -162,9 +168,6 @@ a:hover { text-decoration: underline; }
 .card-label  { font-size: .9rem; flex: 1; }
 .card-body   { padding: 1rem; }
 
-/* ── Status grid ───────────────────────────────────────── */
-.status-grid  { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
-
 /* ── Welcome hero (dashboard) ─────────────────────────── */
 /* Slim: a one-line greeting with a subtitle and the Quick Links as compact chips, in the left column only. The text sits
    on the solid card colour; the gradient is a faint decoration on a separate layer, so contrast is checked on a plain
@@ -181,13 +184,9 @@ a:hover { text-decoration: underline; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .hero-action { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.25rem; padding: .25rem .8rem; border: 1px solid var(--border);
   border-radius: 99px; background: var(--bg); color: var(--text); font-size: .88rem; font-weight: 600; white-space: nowrap; transition: background .15s, border-color .15s; }
+.hero-count { padding: 0 .5rem; border-radius: 99px; background: var(--bg-hover); color: var(--text); font-size: .78rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .hero-action:hover,
 .hero-action:focus-visible { background: var(--bg-hover); border-color: var(--primary); text-decoration: none; }
-
-/* ── Usage stat cards (dashboard) ─────────────────────── */
-.stat-card-body  { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; padding: 1.25rem 1rem; }
-.stat-big        { font-size: 2rem; font-weight: 800; line-height: 1; }
-.stat-big-label  { color: var(--muted); font-size: .82rem; text-transform: uppercase; letter-spacing: .06em; }
 
 /* ── Recent events feed (dashboard) ───────────────────── */
 /* position: relative keeps each row's visually hidden source label inside the feed's scroll box: without it the label's containing block is the page, so it escapes the clip and stretches the page. */
@@ -206,37 +205,40 @@ a:hover { text-decoration: underline; }
    --dashboard-nav-offset is the sticky .navbar's height: this is the fallback, and
    dashboard-layout.js keeps it in step with the rendered navbar (which wraps taller on some widths). */
 :root { --dashboard-nav-offset: 3.75rem; }
-/* The overall health indicator (.health) sits above the dashboard grid, so the event feed's height cap has to leave
-   room for it as well: its height (one line of text, 0.9rem of padding and a border) plus its 1.25rem bottom margin,
-   a little over 3.5rem. If .health's padding, margin or font size changes, change this to match. */
-:root { --dashboard-health-offset: 3.6rem; }
 .container--wide { max-width: 1600px; }
 .dashboard-layout {
-  display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr auto;
-  grid-template-areas: "hero events" "status events" "usage events";
+  display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr;
+  grid-template-areas: "hero events" "status events";
   column-gap: 1.5rem; align-items: start;
 }
 /* The status row is the 1fr one: when the feed is the tallest column, the spare height goes to System Status (which
-   fills it with more Twitch channels) instead of opening a gap under Usage, and when it is not, the row is only as
+   fills it with more Twitch channels) instead of opening a gap under System Status, and when it is not, the row is only as
    tall as its content. The section stretches to the row and passes the height down a flex/grid chain whose every link
    needs min-height: 0, so the list scrolls inside it rather than growing the page (#1130). It is also the container
    the panel's width queries read, because the main column's width does not follow the viewport's. */
 .dashboard-status  { grid-area: status; align-self: stretch; display: flex; flex-direction: column; container-type: inline-size; }
 .dashboard-side    { grid-area: events; position: sticky; top: calc(var(--dashboard-nav-offset) + 1rem); display: flex; flex-direction: column; gap: 1rem; min-height: 0; }
-.dashboard-usage   { grid-area: usage; }
 .dashboard-sidebar .section { margin-bottom: 0; }
-/* The Usage tiles use .status-grid: a lower column floor than its 280px keeps the four tiles on one row next to the
-   sidebar, and auto-fit stretches them over any spare column on wide screens. */
-.dashboard-layout .status-grid { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+/* The System Status heading row: the title and, beside it, the overall health indicator (a compact pill, so the row is
+   barely taller than the title alone). It wraps on a narrow screen so the indicator stays visible under the title. */
+.dashboard-status .section-header { flex-wrap: wrap; gap: .4rem 1rem; }
+/* The last sound played, inside the Voice service: one wrapping line (command, file, source, who, when). Each name is its
+   own isolated <bdi>, so a right-to-left name can't reorder the separators or the time. */
+.last-played { margin: .35rem 0 0; font-size: .85rem; overflow-wrap: anywhere; }
+.last-played-line bdi { unicode-bidi: isolate; }
+.last-played-line .mono { font-family: var(--mono); }
+.last-played-line time { white-space: nowrap; }
+.is-stale .last-played-line { color: var(--muted); }
 
 /* ── System Status panel ───────────────────────────────────
    One card holding the bot's services (Discord, Voice, Twitch chat), each a .service with a header (icon, name, state
-   in words, dot) and a body, with Last Played beside it. The base rules are the stacked layout (phones); wider
+   in words, dot) and a body. The base rules are the stacked layout (phones); wider
    containers switch to Discord and Voice stacked on the left and Twitch on the right, spanning both. */
 .status-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; flex: 1 1 auto; min-height: 0; }
 .system-status { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; min-height: 0; }
 .service { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-top: 1px solid var(--border); }
 .service:first-child { border-top: none; }
+.service-foot { flex: none; padding: .4rem 1rem; border-top: 1px solid var(--border); }
 .service-header { display: flex; align-items: center; gap: .5rem; padding: .4rem 1rem; border-bottom: 1px solid var(--border); font-weight: 600; }
 .service-label { flex: 1; margin: 0; font-size: .9rem; font-weight: 600; }
 /* A service's state sits on its header line; unlike the stat rows' values it may wrap ("No channels configured"). */
@@ -262,10 +264,6 @@ a:hover { text-decoration: underline; }
   .service--voice   { grid-area: voice; }
   .service--twitch  { grid-area: twitch; border-top: none; border-left: 1px solid var(--border); }
 }
-@container (min-width: 60rem) {
-  .status-layout { grid-template-columns: minmax(0, 1fr) 15rem; }
-  .last-played { align-self: start; }
-}
 @container (max-width: 39.99rem) {
   .dashboard-twitch-body { flex: none; min-height: 0; max-height: 13.5rem; }
 }
@@ -278,19 +276,25 @@ a:hover { text-decoration: underline; }
 .dashboard-scroll::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 /* The right-hand column (Stream Overview above the live feed) is sticky and capped to the viewport, and the feed takes
    whatever height the panel leaves. When the feed is the tallest column it sets the page height, so the column's cap
-   leaves room for everything else in the viewport: the navbar, the health indicator above the grid
-   (--dashboard-health-offset), the container's top padding (1.5rem), the feed's section title and card chrome
-   (~2.6rem, which is inside the column) and the container padding + footer below the layout (~7.6rem). The reserve
-   outside the column is therefore 9.375rem (the old 12rem feed cap less that 2.625rem of chrome): the column's total
+   leaves room for everything else in the viewport: the navbar, the container's top padding (1.5rem), the feed's section
+   title and card chrome (~2.6rem, which is inside the column) and the container padding + footer below the layout
+   (~7.6rem). There is no row above the grid any more (the health indicator sits on the System Status heading row), so
+   the reserve outside the column is 9.375rem (the old 12rem feed cap less that 2.625rem of chrome): the column's total
    height is what the feed alone used to be, so the page stays clear of a scrollbar with a few pixels to spare and the
    column's top stays below the navbar at the end of the scroll. Every flex link down to the feed needs min-height: 0,
    or the feed's content would size the column and grow the page. The feed's 6rem floor keeps a few rows visible on very
    short windows, where the cap would otherwise reach zero. */
-.dashboard-side { max-height: calc(100vh - var(--dashboard-nav-offset) - var(--dashboard-health-offset) - 9.375rem); }
+.dashboard-side { max-height: calc(100vh - var(--dashboard-nav-offset) - 9.375rem); }
 .dashboard-side > .dashboard-sidebar { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .dashboard-sidebar > .dashboard-events { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .dashboard-events > .card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .dashboard-events-body { flex: 1 1 auto; min-height: 6rem; overflow-y: auto; padding-top: .25rem; padding-bottom: .25rem; }
+/* While the status feed is unreachable, #status-stale-note appears above the status panel and pushes the main column
+   down by its own height: its two paddings (.5rem each), one line of text (.85rem at line-height 1.5 = 1.275rem) and
+   its .75rem bottom margin, 3.025rem. The column's cap gives that up for as long as the note shows (#1134), so the
+   page doesn't gain a scrollbar just when it is already degraded. dashboardView.test.ts ties this to the note's CSS. */
+:root { --dashboard-stale-note-offset: 3.05rem; }
+.dashboard-layout:has(> .dashboard-status.is-stale) > .dashboard-side { max-height: calc(100vh - var(--dashboard-nav-offset) - 9.375rem - var(--dashboard-stale-note-offset)); }
 /* The reserve above assumes a one-line title, so keep it on one line even with very large text. */
 /* `flex: none`: the title is a flex item whose overflow: hidden gives it no minimum height, so without it a squeezed
    column would shrink the heading away to nothing. */
@@ -300,11 +304,10 @@ a:hover { text-decoration: underline; }
 /* ── Stream Overview ───────────────────────────────────────
    "Is my channel broadcasting?", about the signed-in user's own channel only (the Twitch Channels list already marks
    every channel that is live, so this panel doesn't repeat it). Its own panel, not a variant of System Status: its own
-   heading, a brand-coloured top edge, a state pill (filled, outlined or dashed) instead of coloured text, and its own
+   heading, a state pill (filled, outlined or dashed) instead of coloured text, and its own
    icons (◉ live, ◇ offline, ? unknown, – unavailable). It never uses status red, amber or green (those mark a service
    fault or health) and nothing in it moves. Every state also says what it is in words. */
 .dashboard-stream { flex: none; margin: 0; }
-.stream-card { border-top: 3px solid var(--primary); }
 .stream-own { min-width: 0; padding: .65rem 1rem .75rem; }
 .stream-heading { margin: 0 0 .4rem; color: var(--muted); font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .stream-state { display: inline-block; margin: 0; padding: .1em .65em; border: 1px solid transparent; border-radius: 99px; font-size: .85rem; font-weight: 700; }
@@ -323,9 +326,19 @@ a:hover { text-decoration: underline; }
 .stream-link { display: inline-block; margin-top: .3rem; font-size: .82rem; color: var(--accent-indigo); }
 .stream-link[hidden], .stream-note[hidden], .stream-channel[hidden] { display: none; }
 
+/* Live stats for the user's own channel (#1184): a two-column grid for the numbers, then the category and title across the
+   full width. Twitch's text wraps anywhere and the title keeps to two lines, so nothing a streamer types can widen the panel. */
+.stream-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .9rem; margin: .6rem 0 0; }
+.stream-stats[hidden], .stream-stat[hidden] { display: none; }
+.stream-stat { min-width: 0; }
+.stream-stat--wide { grid-column: 1 / -1; }
+.stream-stat dt { color: var(--muted); font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.stream-stat dd { margin: 0; font-size: .88rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.stream-stat--wide dd { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
 /* Narrower screens: one column in source order, with Stream Overview and the event feed straight after System Status. */
 @media (max-width: 1100px) {
-  .dashboard-layout  { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "hero" "status" "events" "usage"; }
+  .dashboard-layout  { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "hero" "status" "events"; }
   .dashboard-side    { position: static; display: block; max-height: none; }
   .dashboard-stream  { margin-bottom: 2rem; }
   .dashboard-sidebar .section { margin-bottom: 2rem; }
@@ -351,13 +364,14 @@ a:hover { text-decoration: underline; }
 /* ── Online dot ────────────────────────────────────────── */
 .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 /* Each state has its own shape as well as colour, so it reads without colour (greyscale, colour blindness):
-   filled disc = connected, hollow ring = disconnected/inactive, play triangle = playing. The dot's role="img" and
+   filled disc = connected, hollow ring = disconnected/inactive, play triangle = playing, up triangle = degraded. The dot's role="img" and
    aria-label (setStatusDot in dashboard-utils.js) give it a name in words. Red is only for a required service
    being down (Discord); voice is informational, so "not connected" is a neutral grey ring and "playing" uses
    the brand accent rather than warning amber. */
 .dot--online   { background: var(--success); box-shadow: 0 0 6px var(--success); }
 .dot--offline  { background: transparent; border: 2px solid var(--danger); }
 .dot--inactive { background: transparent; border: 2px solid var(--muted); }
+.dot--degraded { background: var(--warning); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .dot--playing  { background: var(--accent-blue); border-radius: 0; clip-path: polygon(10% 0, 100% 50%, 10% 100%); animation: pulse 1s infinite; }
 @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.5; } }
 
@@ -385,7 +399,7 @@ a:hover { text-decoration: underline; }
 /* ── Overall health indicator (dashboard-health.js) ───────
    One roll-up of the required services. Every state has its own icon and words as well as colour; Unknown is
    neutral grey and never green. */
-.health { display: inline-flex; align-items: center; gap: .5rem; margin-bottom: 1.25rem; padding: .45rem .9rem; border: 1px solid var(--border); border-radius: 99px; background: var(--bg-card); font-weight: 700; }
+.health { display: inline-flex; align-items: center; gap: .5rem; padding: .2rem .75rem; font-size: .85rem; border: 1px solid var(--border); border-radius: 99px; background: var(--bg-card); font-weight: 700; }
 .health--healthy   { color: var(--success); }
 .health--healthy::before   { content: "\2713"; content: "\2713" / ""; }
 .health--degraded  { color: var(--warning); }
@@ -407,6 +421,8 @@ a:hover { text-decoration: underline; }
 .overlay-status { display: flex; align-items: center; gap: .5rem; margin-top: .5rem; font-size: .85rem; color: var(--muted); }
 
 /* ── Channel list (inside card-body) ──────────────────── */
+.channel-meta--stale { flex-basis: 100%; }
+.channel-info:has(.channel-meta--stale) { flex-wrap: wrap; }
 .channel-item { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .3rem 0; border-bottom: 1px solid var(--border); }
 .channel-item:last-child { border-bottom: none; }
 .channel-name { font-family: var(--mono); font-size: .85rem; }
@@ -415,10 +431,17 @@ a:hover { text-decoration: underline; }
 /* An icon on each Twitch channel badge, so Connected / Disconnected / LIVE differ by shape as well as colour.
    The `/ ""` alt text keeps the icon out of the accessible name (the badge's own text already says it); the
    plain declaration before it is the fallback for browsers without that syntax. */
+.channel-badges .badge { display: inline-flex; align-items: center; }
 .channel-badges .badge::before { margin-right: .3em; }
 .channel-badges .badge-online::before  { content: "\2713"; content: "\2713" / ""; }
 .channel-badges .badge-offline::before { content: "\2715"; content: "\2715" / ""; }
-.channel-badges .badge-live::before    { content: "\25CF"; content: "\25CF" / ""; }
+/* The LIVE dot is a drawn circle, not a text glyph: a glyph sits on the text baseline and its size depends on the
+   font, so it looked off-centre. As a flex item the circle centres on the label at any zoom or font. Filled = live,
+   outlined = was live (stale). Neither has a name of its own: the badge's text says what it is. */
+.channel-badges .badge-live::before,
+.channel-badges .badge-live-stale::before { content: ""; box-sizing: border-box; width: .5em; height: .5em; border-radius: 50%; margin-right: .4em; flex: none; }
+.channel-badges .badge-live::before       { background: currentColor; }
+.channel-badges .badge-live-stale::before { border: 1.5px solid currentColor; }
 
 /* ── Badges ────────────────────────────────────────────── */
 .badge           { display: inline-block; padding: .15em .55em; border-radius: 99px; font-size: .75rem; font-weight: 600; white-space: nowrap; }
@@ -429,6 +452,8 @@ a:hover { text-decoration: underline; }
 /* The LIVE pulse darkens the fill instead of fading the badge, so the white label never drops below
    5.7:1 (the shared opacity `pulse` took it to about 3.3:1 at its trough). */
 .badge-live      { background: var(--danger-solid); color: #fff; animation: live-pulse 1.5s ease-in-out infinite; }
+/* A LIVE state whose last check is old: an outline, no pulse, so it never reads as current. */
+.badge-live-stale { background: transparent; border: 1px dashed var(--muted); color: var(--muted); }
 @keyframes live-pulse { 0%,100% { background-color: var(--danger-solid); } 50% { background-color: var(--danger-deep); } }
 /* Access levels are identity, not state, so they use brand hues (never status green/amber/red); the label carries the meaning. */
 .level-0 { background: rgba(113,113,122,.2); color: var(--muted); }
@@ -648,9 +673,6 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
   /* Container: claw back horizontal space on narrow phones */
   .container { padding: 1.5rem 1rem; }
 
-  /* Status grid: lower the column floor so a single card fits ~320px phones */
-  .status-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
-
   /* Rows that otherwise refuse to wrap and push content off-screen */
   .twitch-bot-controls { flex-wrap: wrap; }
   .hint-inline-row { white-space: normal; flex-wrap: wrap; }
@@ -686,11 +708,11 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
    as an explicit link-colored control with a chevron that rotates on open. */
 .disclosure-toggle {
   display: inline-flex; align-items: center; gap: .35rem; cursor: pointer;
-  color: var(--primary); list-style: none;
+  color: var(--accent-indigo); list-style: none;
 }
 .disclosure-toggle::-webkit-details-marker { display: none; }
 .disclosure-toggle:hover { text-decoration: underline; }
-.disclosure-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.disclosure-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .disclosure-toggle::before {
   content: '▸'; display: inline-block; font-size: .75em;
   transition: transform .15s ease;
@@ -793,3 +815,7 @@ details[open] > .disclosure-toggle::before { transform: rotate(90deg); }
 
 /* ── Public video library previews (overlay settings) ─── */
 .library-preview { display: block; width: 10rem; max-width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: var(--radius); }
+
+/* Shared overlay admin: readiness values shown while the stream is down are the last known state, not live.
+   The note at the top says so; the dashed underline and muted text are the non-colour cue. */
+.stale { color: var(--muted); text-decoration: underline dashed; text-underline-offset: .2em; }

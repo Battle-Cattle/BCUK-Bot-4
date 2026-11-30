@@ -3,12 +3,12 @@ import { Router } from 'express';
 import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { SERVED_PUBLIC_DIRS } from '../publicDirs';
 
 const log = createLogger('ServiceWorker');
 const router = Router();
 
-const PUBLIC_DIR = path.join(__dirname, '../../../public');
-const SERVICE_WORKER_TEMPLATE_PATH = path.join(PUBLIC_DIR, 'service-worker.js');
+const SERVICE_WORKER_FILE = 'service-worker.js';
 const CACHE_VERSION_PLACEHOLDER = '__CACHE_VERSION__';
 
 // Excluded from the version hash: `downloads/` holds runtime-generated content unrelated to
@@ -62,18 +62,34 @@ function listFilesRecursive(
 }
 
 /**
- * Computes a short content hash of every file under `publicDir` (excluding `downloads/` and
- * `service-worker.js` itself), used as the service worker's cache-busting version — so any
- * static-asset change automatically invalidates old caches, with no version string to
- * remember to bump by hand.
- * @param publicDir - Directory to hash (defaults to this app's `public/`; overridable for tests).
+ * Finds the directory that serves a file: the first of `dirs` that has it, the same precedence
+ * as the static mounts in `server.ts`, so the hash covers the bytes a browser actually gets.
+ * @param dirs - Served directories, highest priority first.
+ * @param relativePath - File path relative to each directory.
+ * @returns Absolute path of the file in the highest-priority directory that has it.
+ */
+function servedPathOf(dirs: string[], relativePath: string): string {
+  const owner = dirs.find((dir) => fs.existsSync(path.join(dir, relativePath))) ?? dirs[0]!; // dirs is never empty
+  return path.join(owner, relativePath);
+}
+
+/**
+ * Computes a short content hash of every file the panel serves from `publicDirs` (excluding
+ * `downloads/` and `service-worker.js` itself), used as the service worker's cache-busting
+ * version — so any static-asset change automatically invalidates old caches, with no version
+ * string to remember to bump by hand. When a file exists in more than one directory, the copy
+ * in the first directory is the one hashed, matching what is served.
+ * @param publicDirs - Served directories, highest priority first (a single path is accepted too).
+ *   Defaults to this process's served directories; overridable for tests.
  * @returns A 16-character hex digest.
  */
-export function computeStaticAssetsVersion(publicDir: string = PUBLIC_DIR): string {
+export function computeStaticAssetsVersion(publicDirs: string | string[] = SERVED_PUBLIC_DIRS): string {
+  const dirs = Array.isArray(publicDirs) ? publicDirs : [publicDirs];
+  const relativePaths = new Set(dirs.flatMap((dir) => (fs.existsSync(dir) ? listFilesRecursive(dir) : [])));
   const hash = createHash('sha256');
-  for (const relativePath of listFilesRecursive(publicDir).sort()) {
+  for (const relativePath of [...relativePaths].sort()) {
     hash.update(relativePath);
-    hash.update(fs.readFileSync(path.join(publicDir, relativePath)));
+    hash.update(fs.readFileSync(servedPathOf(dirs, relativePath)));
   }
   return hash.digest('hex').slice(0, 16);
 }
@@ -89,18 +105,28 @@ export function renderServiceWorker(template: string, version: string): string {
   return template.split(CACHE_VERSION_PLACEHOLDER).join(version);
 }
 
-// Computed once at startup — public/ only changes between deploys (process restarts), not
-// while the process is running. A failure here (e.g. a missing public/ dir in some unusual
-// deployment) falls back to serving the raw, unsubstituted template rather than crashing
-// startup — the service worker still functions, just without automatic cache invalidation.
-let serviceWorkerBody: string;
-try {
-  const template = fs.readFileSync(SERVICE_WORKER_TEMPLATE_PATH, 'utf8');
-  serviceWorkerBody = renderServiceWorker(template, computeStaticAssetsVersion());
-} catch (err) {
-  log.error('Failed to prepare service-worker.js — serving the unsubstituted template as a fallback:', err);
-  serviceWorkerBody = fs.readFileSync(SERVICE_WORKER_TEMPLATE_PATH, 'utf8');
+/**
+ * Builds the service worker script the panel serves: the template from the highest-priority
+ * served directory with its cache-version placeholder replaced by the content hash. A failure
+ * computing the hash (e.g. a broken symlink in a served directory) falls back to the raw,
+ * unsubstituted template rather than crashing startup — the service worker still functions, just
+ * without automatic cache invalidation.
+ * @param publicDirs - Served directories, highest priority first.
+ * @returns The service worker source to send.
+ */
+export function buildServiceWorkerBody(publicDirs: string[]): string {
+  const template = fs.readFileSync(servedPathOf(publicDirs, SERVICE_WORKER_FILE), 'utf8');
+  try {
+    return renderServiceWorker(template, computeStaticAssetsVersion(publicDirs));
+  } catch (err) {
+    log.error('Failed to prepare service-worker.js — serving the unsubstituted template as a fallback:', err);
+    return template;
+  }
 }
+
+// Computed once at startup — the served files only change between deploys (process restarts),
+// not while the process is running.
+const serviceWorkerBody = buildServiceWorkerBody(SERVED_PUBLIC_DIRS);
 
 /**
  * GET /service-worker.js — serves the service worker script with its cache-version

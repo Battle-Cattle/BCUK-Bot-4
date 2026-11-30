@@ -343,6 +343,38 @@ describe('createSharedSyncer', () => {
     expect(fetchRange).not.toHaveBeenCalled();
   });
 
+  it('leaves the chunks of the video being stored alone when a list update clears leftovers', async () => {
+    const storage = memoryStorage();
+    let storing: () => void = () => {};
+    const storeStarted = new Promise<void>((resolve) => { storing = resolve; });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const basePut = storage.putVideo;
+    storage.putVideo = async (u: string, c: string[]) => {
+      await basePut(u, c);
+      storing();
+      await gate; // /a is stored but its chunks are not cleared yet
+    };
+    const cleared: string[] = [];
+    const baseClear = storage.clearChunks;
+    storage.clearChunks = async (u: string) => { cleared.push(u); await baseClear(u); };
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    await syncer.sync([v('/a')]);
+    await storeStarted;
+    // /b is stored with leftover chunks only now, so the second list's plan clears both /a and /b.
+    storage.videos.set('/b', ['/b:0']);
+    storage.chunks.set('/b', ['/b:0']);
+    cleared.length = 0;
+    await syncer.sync([v('/a'), v('/b')]);
+    expect(cleared).toEqual(['/b']);
+    expect(storage.chunks.has('/a')).toBe(true);
+    release();
+    await syncer.idle();
+    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(cleared).toContain('/a'); // the store clears its own chunks once it is done
+    expect(storage.chunks.has('/a')).toBe(false);
+  });
+
   it('clears the chunks of a stored video on a retry when their first cleanup failed, with no new list', async () => {
     const storage = memoryStorage();
     const { timing } = fakeClock();

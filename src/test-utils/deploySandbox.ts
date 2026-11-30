@@ -100,7 +100,15 @@ case "$1" in
       ignore-term) (trap '' TERM; exec sleep 30) & echo "$!" > "$STATE/build-child"; wait ;;
       ?*) sleep 30 & echo "$!" > "$STATE/build-child"; wait ;;
     esac
-    mkdir -p "$out" && echo "$version" > "$out/marker" && : > "$out/index.js" ;;
+    mkdir -p "$out/build" && echo "$version" > "$out/marker" && : > "$out/index.js"
+    # The comment stripper deploy.sh runs from the new build: STRIP_EXIT makes it fail.
+    cat > "$out/build/stripPublicComments.js" <<'JS'
+if (process.env.STRIP_EXIT && process.env.STRIP_EXIT !== '0') process.exit(Number(process.env.STRIP_EXIT));
+const fs = require('fs');
+fs.mkdirSync(process.argv[3], { recursive: true });
+fs.writeFileSync(require('path').join(process.argv[3], 'stripped.js'), '');
+JS
+    ;;
 esac
 `,
   mysqldump: `#!/usr/bin/env bash

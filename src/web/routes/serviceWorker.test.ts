@@ -8,7 +8,7 @@ import os from 'os';
 import path from 'path';
 import express from 'express';
 import supertest from 'supertest';
-import router, { computeStaticAssetsVersion, renderServiceWorker } from './serviceWorker';
+import router, { buildServiceWorkerBody, computeStaticAssetsVersion, renderServiceWorker } from './serviceWorker';
 
 describe('computeStaticAssetsVersion', () => {
   let tempDir: string;
@@ -197,5 +197,89 @@ describe('path traversal containment', () => {
     expect(hash).toMatch(/^[0-9a-f]{16}$/);
     expect(newHash).toMatch(/^[0-9a-f]{16}$/);
     expect(hash).not.toBe(newHash);
+  });
+});
+
+describe('computeStaticAssetsVersion with a built copy ahead of the repository copy', () => {
+  let builtDir: string;
+  let repoDir: string;
+
+  beforeEach(() => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-built-test-'));
+    builtDir = path.join(root, 'dist-public');
+    repoDir = path.join(root, 'public');
+    fs.mkdirSync(builtDir);
+    fs.mkdirSync(repoDir);
+    fs.writeFileSync(path.join(repoDir, 'app.js'), '// comment\nrun();');
+    fs.writeFileSync(path.join(repoDir, 'offline.html'), '<p>offline</p>');
+    fs.writeFileSync(path.join(builtDir, 'app.js'), 'run();');
+  });
+
+  afterEach(() => {
+    fs.rmSync(path.dirname(builtDir), { recursive: true, force: true });
+  });
+
+  it('hashes the built copy, so a change to it changes the version', () => {
+    const before = computeStaticAssetsVersion([builtDir, repoDir]);
+    fs.writeFileSync(path.join(builtDir, 'app.js'), 'run(2);');
+    expect(computeStaticAssetsVersion([builtDir, repoDir])).not.toBe(before);
+  });
+
+  it('ignores the shadowed repository copy of a file the built copy replaces', () => {
+    const before = computeStaticAssetsVersion([builtDir, repoDir]);
+    fs.writeFileSync(path.join(repoDir, 'app.js'), '// a different comment\nrun();');
+    expect(computeStaticAssetsVersion([builtDir, repoDir])).toBe(before);
+  });
+
+  it('hashes files only the repository has, such as the offline page', () => {
+    const before = computeStaticAssetsVersion([builtDir, repoDir]);
+    fs.writeFileSync(path.join(repoDir, 'offline.html'), '<p>changed</p>');
+    expect(computeStaticAssetsVersion([builtDir, repoDir])).not.toBe(before);
+  });
+
+  it('gives the same version as before for a single directory, whether passed as a string or a list', () => {
+    expect(computeStaticAssetsVersion([repoDir])).toBe(computeStaticAssetsVersion(repoDir));
+  });
+
+  it('still substitutes the version into a service worker whose comments were stripped', () => {
+    expect(renderServiceWorker("const V = '__CACHE_VERSION__';", 'abc')).toBe("const V = 'abc';");
+  });
+});
+
+describe('buildServiceWorkerBody', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-body-test-'));
+    fs.writeFileSync(path.join(dir, 'service-worker.js'), "const V = '__CACHE_VERSION__';");
+    fs.writeFileSync(path.join(dir, 'app.js'), 'run();');
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('substitutes the content hash of the served files into the template', () => {
+    expect(buildServiceWorkerBody([dir])).toBe(`const V = '${computeStaticAssetsVersion([dir])}';`);
+  });
+
+  it('reads the template from, and hashes, the built copy ahead of the repository copy', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-repo-test-'));
+    try {
+      fs.writeFileSync(path.join(repo, 'service-worker.js'), "// repo copy\nconst V = '__CACHE_VERSION__';");
+      fs.writeFileSync(path.join(repo, 'app.js'), '// c\nrun();');
+      fs.writeFileSync(path.join(dir, 'app.js'), 'run();');
+      const body = buildServiceWorkerBody([dir, repo]);
+      expect(body).toBe(`const V = '${computeStaticAssetsVersion([dir, repo])}';`);
+      expect(body).not.toContain('repo copy');
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('serves the unsubstituted template, and logs, when the hash cannot be computed', () => {
+    // A symlink whose target is missing makes the directory walk throw
+    fs.symlinkSync(path.join(dir, 'missing-target'), path.join(dir, 'broken-link'));
+    expect(buildServiceWorkerBody([dir])).toBe("const V = '__CACHE_VERSION__';");
   });
 });

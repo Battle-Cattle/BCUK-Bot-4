@@ -96,7 +96,7 @@ describe('views/dashboard.ejs layout', () => {
     const stream = between(html, '<section class="section dashboard-stream"', '</section>');
 
     expect(stream).not.toMatch(/Live now|<ul|<li|stream-live/);
-    expect(fs.readFileSync(path.join(__dirname, '../../public/dashboard-status.js'), 'utf8')).toContain("liveBadge.textContent = 'LIVE'");
+    expect(fs.readFileSync(path.join(__dirname, '../../public/dashboard-status.js'), 'utf8')).toContain("liveBadge.textContent = liveStale ? 'WAS LIVE' : 'LIVE'");
   });
 
   it('loads the Stream Overview script before the status script that calls it (#1114)', async () => {
@@ -104,6 +104,50 @@ describe('views/dashboard.ejs layout', () => {
 
     expect(html.indexOf('/dashboard-stream.js')).toBeGreaterThan(html.indexOf('/dashboard-health.js'));
     expect(html.indexOf('/dashboard-stream.js')).toBeLessThan(html.indexOf('/dashboard-status.js'));
+  });
+
+  it('has the own-channel stats block inside Your channel: four rows hidden until the stream sends values, title and category in <bdi> (#1184)', async () => {
+    const html = await render({ ownChannel: 'streamer_one' });
+    const own = divBlock(html, '<div class="stream-own" id="stream-own">');
+
+    const block = between(own, '<dl class="stream-stats" id="stream-stats" hidden>', '</dl>');
+    for (const name of ['viewers', 'uptime', 'category', 'title']) {
+      expect(block).toContain(`id="stream-stat-${name}" hidden`);
+      expect(block).toContain(`id="stream-stat-${name}-value"`);
+    }
+    expect(block).toContain('<bdi id="stream-stat-title-value"></bdi>');
+    expect(block).toContain('<bdi id="stream-stat-category-value"></bdi>');
+    expect(block).toMatch(/<dt>Viewers<\/dt>[\s\S]*<dt>Uptime<\/dt>[\s\S]*<dt>Category<\/dt>[\s\S]*<dt>Title<\/dt>/);
+    expect(own).toContain('<p class="stream-note" id="stream-stats-note" hidden></p>');
+    // Nothing from the server is written into it: the script fills it from the stream.
+    expect(block).not.toMatch(/<%/);
+  });
+
+  it('loads the stats script after the context watcher and the Stream Overview script it uses, once (#1184)', async () => {
+    const html = await render({ ownChannel: 'streamer_one' });
+    const at = (name: string) => html.indexOf(`<script src="/${name}.js"></script>`);
+
+    expect(at('dashboard-stream-stats')).toBeGreaterThan(at('dashboard-context'));
+    expect(at('dashboard-stream-stats')).toBeGreaterThan(at('dashboard-stream'));
+    expect(html.match(/<script src="\/dashboard-stream-stats\.js"><\/script>/g)).toHaveLength(1);
+  });
+
+  it('styles the stats so Twitch\'s text can never widen the panel: anywhere-wrapping, and the title on two lines (#1184)', () => {
+    const css = fs.readFileSync(stylePath, 'utf8');
+
+    expect(css).toMatch(/\.stream-stat dd\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(css).toMatch(/\.stream-stat--wide dd\s*\{[^}]*-webkit-line-clamp:\s*2[^}]*overflow:\s*hidden/);
+    expect(css).toMatch(/\.stream-stats\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+    expect(css).toMatch(/\.stream-stats\[hidden\][^{]*\{\s*display:\s*none/);
+  });
+
+  it('loads the last-played script after the utils it uses and before the status script that calls it (#1141)', async () => {
+    const html = await render();
+    const at = (name: string) => html.indexOf(`<script src="/${name}.js"></script>`);
+
+    expect(at('dashboard-last-played')).toBeGreaterThan(at('dashboard-utils'));
+    expect(at('dashboard-last-played')).toBeLessThan(at('dashboard-status'));
+    expect(html.match(/dashboard-last-played\.js/g)).toHaveLength(1);
   });
 
   it('loads the context-change script before the two scripts that open the dashboard streams', async () => {
@@ -132,7 +176,22 @@ describe('views/dashboard.ejs layout', () => {
     expect(rules).not.toMatch(/animation|transition/);
   });
 
-  it('presents the bot\'s services as one System Status panel, with Last Played beside it and no overall badge (#1076)', async () => {
+  it('draws the LIVE dot as a shape centred on its label, not a text glyph, and drops the Stream Overview\'s purple edge (#1148, #1140)', () => {
+    const css = fs.readFileSync(stylePath, 'utf8');
+    const dot = /\.channel-badges \.badge-live::before,\s*\.channel-badges \.badge-live-stale::before\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+
+    expect(dot).toMatch(/content:\s*"";/);
+    // Filled when live, an outlined ring when the check is stale ("was live"): two shapes, not just two colours.
+    expect(css).toMatch(/\.channel-badges \.badge-live::before\s*\{\s*background:\s*currentColor;/);
+    expect(css).toMatch(/\.channel-badges \.badge-live-stale::before\s*\{\s*border:\s*1\.5px solid currentColor;/);
+    expect(dot).toMatch(/width:\s*\.5em;\s*height:\s*\.5em;\s*border-radius:\s*50%/);
+    expect(css).toMatch(/\.channel-badges \.badge\s*\{[^}]*display:\s*inline-flex;\s*align-items:\s*center;/);
+    // No text glyph for the dot any more (the Connected and Disconnected ticks and crosses stay).
+    expect(css).not.toMatch(/\.badge-live(-stale)?::before\s*\{[^}]*"\\25(CF|CB)"/);
+    expect(css).not.toMatch(/\.stream-card\s*\{[^}]*border/);
+  });
+
+  it('presents the bot\'s services as one System Status panel, with the last sound inside the Voice service (#1076, #1141)', async () => {
     const html = await render();
     const status = between(html, '<section class="section dashboard-status" id="bot-status">', '</section>');
     const panel = divBlock(status, '<div class="card system-status">');
@@ -145,12 +204,12 @@ describe('views/dashboard.ejs layout', () => {
       'dot-voice', 'voice-state', 'voice-channel', 'twitch-state', 'twitch-channels']) {
       expect(panel).toContain(`id="${id}"`);
     }
-    // Last Played is playback information, not a service: beside the panel, inside the section (so staleness mutes it).
-    expect(status).toContain('class="card last-played"');
-    expect(panel).not.toContain('last-command');
-    for (const id of ['last-command', 'last-file', 'last-source', 'last-when']) expect(status).toContain(`id="${id}"`);
+    // The last sound is a line inside the Voice service (so staleness mutes it); the separate Last Played card is gone.
+    expect(divBlock(panel, '<div class="service service--voice"')).toContain('id="voice-last-played"');
+    expect(status).not.toContain('class="card last-played"');
+    for (const id of ['last-command', 'last-file', 'last-source', 'last-when']) expect(status).not.toContain(`id="${id}"`);
     // No second overall status, no Active Services card, no sparklines, no Hytale row.
-    expect(status).not.toMatch(/All Good|All Systems Operational|Active Services|<svg|<canvas|Hytale/i);
+    expect(status).not.toMatch(/All Good|Active Services|<svg|<canvas|Hytale/i);
   });
 
   it('keeps each service\'s state on its header line, beside its dot, so the panel stays compact (#1076)', async () => {
@@ -164,14 +223,13 @@ describe('views/dashboard.ejs layout', () => {
     expect(between(html, '<div class="service service--twitch"', 'id="twitch-channels"')).toContain('id="twitch-state"');
   });
 
-  it('puts the sections in source order welcome hero, System Status, events sidebar, Usage', async () => {
+  it('puts the sections in source order welcome hero, System Status, events sidebar', async () => {
     const layout = divBlock(await render(), '<div class="dashboard-layout">');
 
     const positions = [
       '<section class="dashboard-hero"',
       '<section class="section dashboard-status" id="bot-status">',
       '<aside class="dashboard-sidebar"',
-      '<section class="section dashboard-usage">',
     ].map((tag) => layout.indexOf(tag));
     expect(positions[0]).toBeGreaterThanOrEqual(0);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
@@ -192,13 +250,13 @@ describe('views/dashboard.ejs layout', () => {
     const narrowRules = /@media \(max-width: 1100px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
 
     expect(narrowRules).toMatch(/\.dashboard-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/);
-    expect(narrowRules).toMatch(/grid-template-areas:\s*"hero" "status" "events" "usage"/);
+    expect(narrowRules).toMatch(/grid-template-areas:\s*"hero" "status" "events"[^"]/);
   });
 
   it('keeps the welcome hero in the left column on desktop, above System Status', () => {
     const css = fs.readFileSync(stylePath, 'utf8');
 
-    expect(css).toMatch(/grid-template-areas:\s*"hero events" "status events" "usage events"/);
+    expect(css).toMatch(/grid-template-areas:\s*"hero events" "status events"[^"]/);
     expect(css).toMatch(/\.dashboard-hero\s*\{[^}]*grid-area:\s*hero/);
   });
 
@@ -232,29 +290,61 @@ describe('views/dashboard.ejs layout', () => {
 
     expect(html).toMatch(/class="[^"]*\bdashboard-twitch-body\b[^"]*" id="twitch-channels"/);
     // `flex: 1 1 0px`, never `flex: 1`: a 0% basis becomes the content's height when the container's is indefinite,
-    // which would stretch the row and push Usage down. The 7rem floor is what shows when nothing is spare.
+    // which would stretch the row and push the page taller. The 7rem floor is what shows when nothing is spare.
     expect(list).toMatch(/flex:\s*1 1 0px;/);
     expect(list).toMatch(/min-height:\s*7rem;/);
     expect(list).toMatch(/overflow-y:\s*auto/);
     expect(list).not.toContain('max-height');
-    // The status row is the 1fr one (between the hero and Usage), stretched, with min-height: 0 down the chain, so the spare height lands there.
-    expect(css).toMatch(/\.dashboard-layout\s*\{[^}]*grid-template-rows:\s*auto 1fr auto;/);
+    // The status row is the 1fr one (below the hero), stretched, with min-height: 0 down the chain, so the spare height lands there.
+    expect(css).toMatch(/\.dashboard-layout\s*\{[^}]*grid-template-rows:\s*auto 1fr;/);
     expect(css).toMatch(/\.dashboard-status\s*\{[^}]*align-self:\s*stretch;[^}]*container-type:\s*inline-size/);
     for (const rule of ['status-layout', 'system-status', 'service']) {
       expect(new RegExp(`\\n\\.${rule}\\s*\\{[^}]*min-height:\\s*0;`).test(css)).toBe(true);
     }
   });
 
-  it('lays the panel out by its own width: stacked on phones, two columns wider, with Last Played beside it when there is room (#1076)', () => {
+  it('lays the panel out by its own width: stacked on phones and two columns wider (#1076)', () => {
     const css = fs.readFileSync(stylePath, 'utf8');
 
     expect(css).toMatch(/@container \(min-width: 40rem\) \{[^@]*grid-template-areas:\s*"discord twitch" "voice twitch"/);
-    expect(css).toMatch(/@container \(min-width: 60rem\) \{[^@]*\.status-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) 15rem/);
+    // No third column for Last Played any more: it is a line inside the Voice service.
+    expect(css).not.toContain('@container (min-width: 60rem)');
     // Phones stack, and there the page scrolls anyway, so the list gets a fixed height instead.
     expect(css).toMatch(/@container \(max-width: 39\.99rem\) \{[^@]*\.dashboard-twitch-body\s*\{[^}]*max-height:\s*13\.5rem/);
     // One line per channel: the name, then its time, then its badges.
     expect(css).toMatch(/\.channel-info\s*\{[^}]*display:\s*flex;/);
     expect(css).toMatch(/\.channel-meta\s*\{[^}]*white-space:\s*nowrap/);
+  });
+
+  it('gives the Twitch service a status dot in its header like Discord and Voice, with a role and a name (#1137)', async () => {
+    const html = await render();
+    const header = between(html, '<div class="service service--twitch"', 'id="twitch-channels"');
+
+    expect(header).toMatch(/<span class="dot dot--unknown" id="dot-twitch" role="img" aria-label="Twitch: Status unknown" title="Twitch: Status unknown"><\/span>/);
+    expect(header.indexOf('id="twitch-state"')).toBeLessThan(header.indexOf('id="dot-twitch"'));
+  });
+
+  it('gives each Twitch dot state a shape of its own, the degraded one a triangle (#1137)', () => {
+    const css = fs.readFileSync(stylePath, 'utf8');
+
+    expect(css).toMatch(/\.dot--degraded\s*\{[^}]*clip-path:\s*polygon\(50% 0, 100% 100%, 0 100%\)/);
+    expect(css).not.toMatch(/\.dot--degraded\s*\{[^}]*animation/);
+  });
+
+  it('keeps a Reconnect link in the Twitch service only while the viewer\'s Twitch token needs reconnecting (#1136)', async () => {
+    const needs = await render({ needsReconnect: true });
+    const card = divBlock(needs, '<div class="service service--twitch"');
+
+    expect(card).toMatch(/<a href="\/user\/settings\/twitch-connect" class="btn btn-sm" id="twitch-reconnect-link">Reconnect your Twitch account<\/a>/);
+    // It sits outside the scroll region, so the list's own scrolling never hides it.
+    expect(card.indexOf('id="twitch-reconnect-link"')).toBeGreaterThan(card.indexOf('id="twitch-channels"'));
+    expect(divBlock(card, '<div class="service-body dashboard-twitch-body dashboard-scroll" id="twitch-channels"')).not.toContain('twitch-reconnect-link');
+    // The modal is unchanged.
+    expect(needs).toContain('id="reconnect-modal"');
+
+    const fine = await render({ needsReconnect: false });
+    expect(fine).not.toContain('twitch-reconnect-link');
+    expect(fine).not.toContain('Reconnect your Twitch account');
   });
 
   it('puts a connection roll-up above the Twitch channel list, outside its scroll region (#1074)', async () => {
@@ -264,15 +354,8 @@ describe('views/dashboard.ejs layout', () => {
     expect(html).toMatch(/<h3 class="service-label">Twitch Channels<\/h3>\s*<span class="stat-value status-text" id="twitch-state">/);
     expect(rollup).toBeGreaterThan(html.indexOf('id="card-twitch"'));
     expect(rollup).toBeLessThan(html.indexOf('id="twitch-channels"'));
-    // The scroll region keeps its label and focus stop, and the Usage tile keeps its count.
+    // The scroll region keeps its label and focus stop.
     expect(html).toMatch(/id="twitch-channels" tabindex="0" role="region" aria-label="Twitch channels"/);
-    expect(html).toMatch(/<span class="stat-big" id="twitch-channel-count">\d+<\/span><span class="stat-big-label">Twitch Channels<\/span>/);
-  });
-
-  it('renders the Usage tile\'s Twitch Channels count from the same channels the status carries, so the first paint agrees with later pushes (#1117)', async () => {
-    const html = await render();
-    // The fixture's status carries one channel.
-    expect(html).toMatch(/id="twitch-channel-count">1<\/span>/);
   });
 
   it.each([
@@ -296,10 +379,10 @@ describe('views/dashboard.ejs layout', () => {
     expect(css).toMatch(/\.service-header \.stat-value\s*\{[^}]*white-space:\s*normal/);
   });
 
-  it('caps the right-hand column to leave room for the navbar, the health indicator and the footer, and lets the feed take what the panel leaves (#1114)', () => {
+  it('caps the right-hand column to leave room for the navbar, and the footer, and lets the feed take what the panel leaves (#1114)', () => {
     const css = fs.readFileSync(stylePath, 'utf8');
     const desktopRules = css.slice(0, css.indexOf('@media (max-width: 1100px)'));
-    const cap = /\.dashboard-side\s*\{[^}]*max-height:\s*calc\(100vh - var\(--dashboard-nav-offset\) - var\(--dashboard-health-offset\) - ([\d.]+)rem\)/.exec(desktopRules);
+    const cap = /\.dashboard-side\s*\{[^}]*max-height:\s*calc\(100vh - var\(--dashboard-nav-offset\) - ([\d.]+)rem\)/.exec(desktopRules);
 
     // A static guard on the stylesheet, not a rendered check (the suite has no browser). The column holds Stream
     // Overview and the feed with its title and card chrome (~2.6rem, inside the column), so its reserve is the old 12rem
@@ -320,17 +403,29 @@ describe('views/dashboard.ejs layout', () => {
     expect(desktopRules).toMatch(/\.dashboard-sidebar \.section-title,\s*\.dashboard-stream \.section-title\s*\{[^}]*flex:\s*none;/);
   });
 
-  it('reserves room for the health indicator above the grid in the feed cap (#1130)', () => {
+  it('reserves nothing for the health indicator any more: it sits on the System Status heading row, not above the grid (#1178)', () => {
     const css = fs.readFileSync(stylePath, 'utf8');
-    const reserve = /--dashboard-health-offset:\s*([\d.]+)rem/.exec(css);
-    const health = /\n\.health\s*\{[^}]*margin-bottom:\s*([\d.]+)rem;\s*padding:\s*([\d.]+)rem[^}]*\}/.exec(css);
 
-    // The indicator's height is its margin, its top and bottom padding, a 1px border either side (0.125rem) and one
-    // line of text (the body's 14px at line-height 1.5 = 1.3125rem). The reserve must cover all of it, or the feed
-    // grows past the viewport and the page scrolls again. Changing .health's spacing fails this until the reserve follows.
-    const indicator = Number(health?.[1]) + 2 * Number(health?.[2]) + 0.125 + 1.3125;
-    expect(Number(reserve?.[1])).toBeGreaterThanOrEqual(indicator);
-    expect(Number(reserve?.[1])).toBeLessThanOrEqual(indicator + 0.25);
+    expect(css).not.toContain('--dashboard-health-offset');
+    // The pill is compact, and has no bottom margin of its own that would add a row's worth of height.
+    const health = /\n\.health\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(health).not.toContain('margin-bottom');
+    expect(health).toMatch(/padding:\s*\.2rem \.75rem/);
+  });
+
+  it('gives the feed cap the stale note\'s height while the note shows, so the page keeps no scrollbar when the feed is down (#1134)', () => {
+    const css = fs.readFileSync(stylePath, 'utf8');
+    const reserve = /--dashboard-stale-note-offset:\s*([\d.]+)rem/.exec(css);
+    const note = /\n\.status-stale-note\s*\{[^}]*margin-bottom:\s*([\d.]+)rem;\s*padding:\s*([\d.]+)rem[^}]*font-size:\s*([\d.]+)rem/.exec(css);
+    const capRule = /\.dashboard-layout:has\(> \.dashboard-status\.is-stale\) > \.dashboard-side\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+
+    // The note's height is its bottom margin, both paddings and one line of text at the body's 1.5 line height. The
+    // reserve must cover it, or the page scrolls again just when the feed is unreachable.
+    const height = Number(note?.[1]) + 2 * Number(note?.[2]) + 1.5 * Number(note?.[3]);
+    expect(Number(reserve?.[1])).toBeGreaterThanOrEqual(height);
+    expect(Number(reserve?.[1])).toBeLessThanOrEqual(height + 0.25);
+    // It is taken off the same cap as the normal reserve, and only while the status section is marked stale.
+    expect(capRule).toMatch(/max-height:\s*calc\(100vh - var\(--dashboard-nav-offset\) - 9\.375rem - var\(--dashboard-stale-note-offset\)\)/);
   });
 });
 
@@ -392,7 +487,6 @@ describe('dashboard status cues without colour or motion', () => {
   it.each([
     ['badge-online', '\\2713'],
     ['badge-offline', '\\2715'],
-    ['badge-live', '\\25CF'],
   ])('puts a decorative icon on the %s channel badge, hidden from screen readers', (cls, icon) => {
     const rule = new RegExp(`\\.channel-badges \\.${cls}::before\\s*\\{[^}]*content:\\s*"\\${icon}"\\s*/\\s*""`);
 
@@ -452,22 +546,54 @@ describe('Discord and Voice card text states', () => {
     expect(voice.includes('id="btn-rejoin-voice"')).toBe(shown);
   });
 
-  it('keeps the Last Played card and its fields', async () => {
+  it('puts the last-played line in the Voice service, starting as a dash until status loads, and drops the old card (#1141)', async () => {
     const html = await render();
+    const voice = divBlock(html, '<div class="service service--voice"');
 
-    for (const id of ['last-command', 'last-file', 'last-source', 'last-when']) expect(html).toContain(`id="${id}"`);
+    expect(voice).toMatch(/<p class="last-played"><span class="stat-label">Last played<\/span> <span class="last-played-line" id="voice-last-played">—<\/span><\/p>/);
+    expect(html).not.toContain('Last Played');
+    for (const id of ['last-command', 'last-file', 'last-source', 'last-when']) expect(html).not.toContain(`id="${id}"`);
+  });
+
+  it('renders no user-controlled name on the server: the line is filled by the script as text (#1141)', async () => {
+    const html = await render({ status: { voice: { connected: false, lastUser: '<script>x</script>', lastChannel: 'secret' }, twitch: {} } });
+    const voice = divBlock(html, '<div class="service service--voice"');
+
+    expect(voice).not.toContain('<script>x');
+    expect(voice).toContain('id="voice-last-played">—<');
+  });
+
+  it('draws the last-played line without a status colour, one wrapping line with isolated names (#1141)', () => {
+    const css = fs.readFileSync(stylePath, 'utf8');
+    const rules = (css.match(/\n\.last-played[^{]*\{[^}]*\}/g) ?? []).join('\n');
+
+    expect(rules).not.toMatch(/--danger|--success|--warning/);
+    expect(css).toMatch(/\.last-played-line bdi\s*\{[^}]*unicode-bidi:\s*isolate/);
+    expect(css).toMatch(/\.last-played\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    // The time stays whole ("6d ago") however the line wraps.
+    expect(css).toMatch(/\.last-played-line time\s*\{[^}]*white-space:\s*nowrap/);
   });
 });
 
 describe('overall health indicator', () => {
   const css = fs.readFileSync(stylePath, 'utf8');
 
-  it('renders exactly one indicator, as a polite live region above the dashboard layout', async () => {
+  it('renders exactly one indicator, as a polite live region on the System Status heading row (#1178)', async () => {
     const html = await render();
+    const status = between(html, '<section class="section dashboard-status" id="bot-status">', '</section>');
 
     expect(html.match(/id="health-indicator"/g)).toHaveLength(1);
     expect(html).toMatch(/<div id="health-indicator" class="health health--unknown" data-state="unknown" role="status">Status unknown<\/div>/);
-    expect(html.indexOf('id="health-indicator"')).toBeLessThan(html.indexOf('<div class="dashboard-layout">'));
+    // On the heading row with the title, ahead of the stale note and the panel; nothing above the layout any more.
+    expect(status).toMatch(/<div class="section-header">\s*<h2 class="section-title">System Status<\/h2>\s*<div id="health-indicator"[^>]*>Status unknown<\/div>\s*<\/div>/);
+    expect(status.indexOf('id="health-indicator"')).toBeLessThan(status.indexOf('id="status-stale-note"'));
+    expect(html.indexOf('<main class="container container--wide">')).toBeLessThan(html.indexOf('<div class="dashboard-layout">'));
+    expect(between(html, '<main class="container container--wide">', '<div class="dashboard-layout">')).not.toContain('health');
+  });
+
+  it('leaves the navbar alone: the indicator is not in it (#1178)', async () => {
+    const html = await render();
+    expect(between(html, '<nav class="navbar">', '</nav>')).not.toContain('health');
   });
 
   it.each([
@@ -576,5 +702,53 @@ describe('views/dashboard.ejs welcome hero', () => {
     expect(heroOf(html).match(/class="hero-action-icon" aria-hidden="true"/g)).toHaveLength(6);
     expect(html).not.toContain('Quick Links</h2>');
     expect(html).not.toContain('quick-link-card');
+  });
+
+  it('shows the SFX, command and counter counts as chips on their own quick links (#1189)', async () => {
+    const hero = heroOf(await render({ user: { ...USER, accessLevel: 2 }, usageStats: { sfxCount: 220, commandCount: 17, counterCount: 25 } }));
+
+    expect(hero).toMatch(/<a href="\/sfx" class="hero-action">[^]*?SFX <span class="hero-count">220<\/span><\/a>/);
+    expect(hero).toMatch(/<a href="\/commands" class="hero-action">[^]*?Commands <span class="hero-count">17<\/span><\/a>/);
+    expect(hero).toMatch(/<a href="\/counters" class="hero-action">[^]*?Counters <span class="hero-count">25<\/span><\/a>/);
+    // Only those three links get a count; the others and every destination are unchanged.
+    expect(hero.match(/class="hero-count"/g)).toHaveLength(3);
+    for (const href of ['/channel-points', '/loyalty-points', '/alerts/settings']) {
+      expect(between(hero, `<a href="${href}"`, '</a>')).not.toContain('hero-count');
+    }
+  });
+
+  it('shows the SFX chip wherever the SFX link shows, and the other two only for a Manager and above (#1189)', async () => {
+    const hero = heroOf(await render({ user: { ...USER, accessLevel: 1 }, usageStats: { sfxCount: 220, commandCount: 17, counterCount: 25 } }));
+
+    expect(hero.match(/class="hero-count"/g)).toHaveLength(1);
+    expect(hero).toContain('SFX <span class="hero-count">220</span>');
+    expect(hero).not.toContain('>17<');
+    expect(hero).not.toContain('>25<');
+  });
+
+  it('keeps a zero count as 0 and a long one whole, so a chip never reads blank or cut (#1189)', async () => {
+    const hero = heroOf(await render({ user: { ...USER, accessLevel: 2 }, usageStats: { sfxCount: 0, commandCount: 12345, counterCount: 5 } }));
+
+    expect(hero).toContain('SFX <span class="hero-count">0</span>');
+    expect(hero).toContain('Commands <span class="hero-count">12345</span>');
+  });
+
+  it('has no Usage row and no Twitch channel count any more (#1189)', async () => {
+    const html = await render();
+    const css = fs.readFileSync(stylePath, 'utf8');
+
+    expect(html).not.toContain('dashboard-usage');
+    expect(html).not.toContain('>Usage<');
+    expect(html).not.toContain('twitch-channel-count');
+    expect(html).not.toContain('stat-big');
+    expect(css).not.toMatch(/dashboard-usage|\.stat-big|\.stat-card-body|\.status-grid/);
+  });
+
+  it('draws the chip as plain text on a pill, no status colour (#1189)', () => {
+    const css = fs.readFileSync(stylePath, 'utf8');
+    const chip = /\n\.hero-count\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+
+    expect(chip).toMatch(/border-radius:\s*99px/);
+    expect(chip).not.toMatch(/--danger|--success|--warning/);
   });
 });
