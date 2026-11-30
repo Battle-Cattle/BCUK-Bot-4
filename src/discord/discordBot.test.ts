@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mockLogger } from '../test-utils/loggerMock';
+import { waitFor } from '../test-utils/waitFor';
 import { flushMicrotasks } from '../test-utils/flushMicrotasks';
 import { deferred } from '../test-utils/deferredPromise';
 
@@ -12,7 +13,10 @@ vi.mock('../shared/config', () => ({
 }));
 vi.mock('../shared/statusStore', () => ({ setDiscordReady: vi.fn() }));
 vi.mock('../shared/healthStore', () => ({ recordDiscordConnected: vi.fn() }));
-vi.mock('../audio/audioPlayer', () => ({ disconnect: vi.fn() }));
+vi.mock('../audio/audioPlayer', () => ({
+  disconnectAllRemembering: vi.fn(() => []),
+  connect: vi.fn().mockResolvedValue(undefined),
+}));
 // The message and guild handlers are tested in discordMessageDispatch.test.ts and
 // discordGuildEvents.test.ts; here they're stubs, so the tests below can check they're registered.
 vi.mock('./discordMessageDispatch', () => ({ registerMessageCreateHandler: vi.fn() }));
@@ -339,10 +343,42 @@ describe('startDiscordBot — gateway watchdog', () => {
     handler({ code: 4004 }, 0);
 
     // No guildId — every guild loses its client here, not just one.
-    expect(vi.mocked(audioPlayer.disconnect)).toHaveBeenCalledWith();
-    const [disconnectOrder] = vi.mocked(audioPlayer.disconnect).mock.invocationCallOrder;
+    expect(vi.mocked(audioPlayer.disconnectAllRemembering)).toHaveBeenCalledWith();
+    const [disconnectOrder] = vi.mocked(audioPlayer.disconnectAllRemembering).mock.invocationCallOrder;
     const [destroyOrder] = mockInstance.destroy.mock.invocationCallOrder;
     expect(disconnectOrder).toBeLessThan(destroyOrder!);
+  });
+
+  it('rejoins the remembered voice channels once the replacement client is ready, and only once', async () => {
+    const audioPlayer = await import('../audio/audioPlayer.js');
+    vi.mocked(audioPlayer.disconnectAllRemembering).mockReturnValueOnce([{ guildId: 'g1', channelId: 'c1' }]);
+    mod.startDiscordBot();
+    findHandler('shardDisconnect')({ code: 4004 }, 0);
+    expect(vi.mocked(audioPlayer.connect)).not.toHaveBeenCalled();
+
+    const readyCb = mockInstance.once.mock.calls.find(([event]: string[]) => event === 'clientReady')?.[1];
+    await readyCb({ user: { tag: 'Bot#1234' }, destroy: vi.fn() });
+    expect(vi.mocked(audioPlayer.connect)).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'g1', 'c1');
+  });
+
+  it('logs and carries on when a rejoin attempt rejects', async () => {
+    const audioPlayer = await import('../audio/audioPlayer.js');
+    vi.mocked(audioPlayer.disconnectAllRemembering).mockReturnValueOnce([{ guildId: 'g1', channelId: 'c1' }]);
+    vi.mocked(audioPlayer.connect).mockRejectedValueOnce(new Error('boom'));
+    mod.startDiscordBot();
+    findHandler('shardDisconnect')({ code: 4004 }, 0);
+    const readyCb = mockInstance.once.mock.calls.find(([event]: string[]) => event === 'clientReady')?.[1];
+    await readyCb({ user: { tag: 'Bot#1234' }, destroy: vi.fn() });
+    await waitFor(() => expect(mockLog.error).toHaveBeenCalledWith(expect.stringContaining('g1'), expect.any(Error)));
+  });
+
+  it('does not rejoin guilds the user had disconnected (none remembered)', async () => {
+    const audioPlayer = await import('../audio/audioPlayer.js');
+    mod.startDiscordBot();
+    findHandler('shardDisconnect')({ code: 4004 }, 0);
+    const readyCb = mockInstance.once.mock.calls.find(([event]: string[]) => event === 'clientReady')?.[1];
+    await readyCb({ user: { tag: 'Bot#1234' }, destroy: vi.fn() });
+    expect(vi.mocked(audioPlayer.connect)).not.toHaveBeenCalled();
   });
 });
 
