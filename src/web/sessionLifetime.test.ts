@@ -7,6 +7,7 @@ import {
   SESSION_ABSOLUTE_MAX_MS, SESSION_IDLE_MS, SESSION_RENEW_INTERVAL_MS,
 } from './sessionLifetime';
 import { isSessionStoreBusyError } from './rateLimits';
+import { csrfProtection, ensureSessionCsrfToken } from './csrf';
 
 const NOW = Date.UTC(2026, 10, 13, 12);
 const USER = { discordId: '1', discordName: 'a', discordAvatar: null, isOwner: false, accessLevel: 0, currentGuildId: null, guilds: [] };
@@ -150,10 +151,11 @@ describe('with express-session', () => {
       cookie: { secure: true, httpOnly: true, sameSite: 'lax', maxAge: SESSION_IDLE_MS },
     }));
     app.use(enforceSessionLifetime);
+    app.use(csrfProtection);
     app.get('/login', (req, res) => {
       req.session.user = USER as any;
       startSessionLifetime(req.session, Date.now());
-      res.send('ok');
+      res.send(ensureSessionCsrfToken(req));
     });
     app.post('/action', (req, res) => {
       res.status(req.session.user ? 200 : 401).send('done');
@@ -170,14 +172,16 @@ describe('with express-session', () => {
    */
   function makeClient(app: express.Express) {
     let cookie = '';
+    let csrf = '';
     const get = async (path: string, headers: Record<string, string> = {}) => {
       const res = await supertest(app).get(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie });
+      if (path === '/login') csrf = res.text;
       const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? [])[0];
       if (setCookie) cookie = setCookie.split(';')[0]!;
       return res;
     };
     const post = async (path: string, headers: Record<string, string> = {}) => {
-      const res = await supertest(app).post(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie });
+      const res = await supertest(app).post(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie, 'X-CSRF-Token': csrf });
       const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? [])[0];
       if (setCookie) cookie = setCookie.split(';')[0]!;
       return res;
