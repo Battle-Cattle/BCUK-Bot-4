@@ -124,7 +124,7 @@ The web panel serves uploaded files straight from disk: overlay videos from `OVE
 
 ### Web panel sessions
 
-A web panel login lasts 24 hours from the last time a page of the panel was loaded or the user acted in it (any non-GET request, such as a toggle or SFX control), and never more than 7 days from login; after that the user logs in again. Only those renew it: the dashboard's background refreshes, polling and live connections (GETs) don't, so a tab left open still logs out a day after it was last used. A renewal happens at most once every 5 minutes. Browsers that don't send `Sec-Fetch-Mode` headers never renew, so their sessions end 24 hours after login, as before.
+A web panel login lasts 24 hours from the last time a page of the panel was loaded or the user acted in it (any non-GET request, such as a toggle or SFX control), and never more than 7 days from login; after that the user logs in again. Only those renew it: the dashboard's background refreshes, polling and live connections (GETs) don't, so a tab left open still logs out a day after it was last used. A renewal happens at most once every 5 minutes. Browsers that don't send `Sec-Fetch-Mode` headers can't renew through page loads, but their non-GET actions still renew; if they make none, their sessions end 24 hours after login, as before.
 
 A user can end every other session of theirs with **Sign out other sessions** on User Settings; the browser that pressed it stays signed in, under a new session cookie. Removing a passkey does the same, since it may have been used to sign in elsewhere. The other sessions are ended on their next request (`user.session_generation`, copied into each session at login).
 
