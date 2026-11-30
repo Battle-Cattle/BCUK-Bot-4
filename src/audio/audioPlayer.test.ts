@@ -221,6 +221,20 @@ describe('per-guild isolation', () => {
   });
 });
 
+describe('disconnectAllRemembering', () => {
+  it('returns the channels of connected guilds, omits user-disconnected ones, and disconnects everything', async () => {
+    const a = makeClient();
+    const b = makeClient();
+    await mod.connect(a.client as never, 'guild-A', 'chan-A');
+    await mod.connect(b.client as never, 'guild-B', 'chan-B');
+    mod.disconnect('guild-B');
+
+    expect(mod.disconnectAllRemembering()).toEqual([{ guildId: 'guild-A', channelId: 'chan-A' }]);
+    expect(mod.isConnected()).toBe(false);
+    expect(mod.disconnectAllRemembering()).toEqual([]);
+  });
+});
+
 describe('isReady', () => {
   it('is true for a guild whose connection is Ready', async () => {
     const { client } = makeClient();
