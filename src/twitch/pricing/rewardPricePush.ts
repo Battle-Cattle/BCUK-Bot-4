@@ -49,6 +49,25 @@ export async function resolveBroadcasterToken(streamerId: number): Promise<Resol
 const MIN_PUSH_INTERVAL_MS = 5_000;
 const lastPushedAt = new Map<string, number>();
 
+/**
+ * Forgets a reward's last-push timestamp so `lastPushedAt` doesn't keep an entry for a reward whose
+ * pricing config or Twitch reward has been deleted. Safe to call for a reward with no entry.
+ * @param streamerId - DB row ID of the owning streamer.
+ * @param twitchRewardId - Twitch reward UUID.
+ * @returns void
+ */
+export function clearRewardPushRecord(streamerId: number, twitchRewardId: string): void {
+  lastPushedAt.delete(rewardKey(streamerId, twitchRewardId));
+}
+
+/**
+ * Test-only: number of rewards currently tracked by the push rate limiter.
+ * @returns The size of `lastPushedAt`.
+ */
+export function __pushRateLimiterSizeForTests(): number {
+  return lastPushedAt.size;
+}
+
 /** Test-only: clears the in-memory last-pushed-at cache so each test starts from a clean slate. */
 export function __resetPushRateLimiterForTests(): void {
   lastPushedAt.clear();

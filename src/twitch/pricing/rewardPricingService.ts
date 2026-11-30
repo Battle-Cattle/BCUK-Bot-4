@@ -5,7 +5,7 @@ import {
   type StreamerPricingSettings, type RewardPricingRow,
 } from '../../db';
 import { updateRewardCost, deleteCustomReward } from '../twitchRewardsApi';
-import { rewardKey, resolveBroadcasterToken, pushRewardCostUpdate } from './rewardPricePush';
+import { rewardKey, resolveBroadcasterToken, pushRewardCostUpdate, clearRewardPushRecord } from './rewardPricePush';
 import { computePrice, decayDemand, applyRedemption, computeRedemptionIncrement, revertRedemption } from './rewardPricingMath';
 import { createLogger } from '../../shared/logger';
 import { createRuntimeRegistry } from '../../shared/runtimeRegistry';
@@ -310,6 +310,7 @@ export async function resetAndDeletePricing(streamerId: number, twitchRewardId: 
       }
     }
     await deletePricingConfig(row.id, streamerId);
+    clearRewardPushRecord(streamerId, twitchRewardId);
   });
 }
 
@@ -337,5 +338,6 @@ export async function deleteRewardAndPricing(streamerId: number, twitchRewardId:
 
     const row = await getPricingForReward(streamerId, twitchRewardId);
     if (row) await deletePricingConfig(row.id, streamerId);
+    clearRewardPushRecord(streamerId, twitchRewardId);
   });
 }
