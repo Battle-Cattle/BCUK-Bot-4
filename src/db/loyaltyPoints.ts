@@ -205,19 +205,35 @@ export async function resolveGambleOutcome(
  *   with no row at all).
  */
 export async function spendBalance(streamerId: number, twitchUsername: string, cost: number): Promise<number | null> {
-  return withTransaction(async (conn) => {
-    const [result] = await conn.execute<mysql.ResultSetHeader>(
-      `UPDATE loyalty_points
-       SET balance = LAST_INSERT_ID(balance - ?)
-       WHERE streamer_id = ? AND twitch_username = ? AND balance >= ?`,
-      [cost, streamerId, twitchUsername, cost],
-    );
-    if (result.affectedRows === 0) return null;
-    const [rows] = await conn.execute<mysql.RowDataPacket[]>('SELECT LAST_INSERT_ID() AS balance');
-    // See adjustBalanceOnConn's identical comment: LAST_INSERT_ID() is a BIGINT expression that can
-    // come back as a string, safely parsed back here since this is a bounded points balance.
-    return Number(rows[0]!.balance); // SELECT LAST_INSERT_ID() always returns one row
-  });
+  return withTransaction((conn) => spendBalanceOnConn(conn, streamerId, twitchUsername, cost));
+}
+
+/**
+ * {@link spendBalance} on a connection the caller owns, so the debit can share a transaction with
+ * other writes (it neither begins, commits nor releases anything).
+ * @param conn - Pool connection, inside the caller's transaction.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param twitchUsername - The viewer's Twitch login.
+ * @param cost - The positive number of points to spend.
+ * @returns The viewer's balance after spending, or null if it was too low (nothing is changed then).
+ */
+export async function spendBalanceOnConn(
+  conn: PoolConnection,
+  streamerId: number,
+  twitchUsername: string,
+  cost: number,
+): Promise<number | null> {
+  const [result] = await conn.execute<mysql.ResultSetHeader>(
+    `UPDATE loyalty_points
+     SET balance = LAST_INSERT_ID(balance - ?)
+     WHERE streamer_id = ? AND twitch_username = ? AND balance >= ?`,
+    [cost, streamerId, twitchUsername, cost],
+  );
+  if (result.affectedRows === 0) return null;
+  const [rows] = await conn.execute<mysql.RowDataPacket[]>('SELECT LAST_INSERT_ID() AS balance');
+  // See adjustBalanceOnConn's identical comment: LAST_INSERT_ID() is a BIGINT expression that can
+  // come back as a string, safely parsed back here since this is a bounded points balance.
+  return Number(rows[0]!.balance); // SELECT LAST_INSERT_ID() always returns one row
 }
 
 /**

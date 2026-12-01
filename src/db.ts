@@ -223,7 +223,7 @@ export type {
   AdvancedCommandUsageEntry, AdvancedCommandUsageWindow, NewAdvancedCommandUsage, ResolvedAdvancedCommandUsage,
 } from './db/advancedCommandUsage';
 export {
-  recordAdvancedCommandUsage, countAdvancedCommandUses, resolveAdvancedCommandUsage,
+  recordAdvancedCommandUsage, spendAndRecordAdvancedCommandUsage, countAdvancedCommandUses, resolveAdvancedCommandUsage,
   getAdvancedCommandUsageStreamerId, listPendingAdvancedCommandUsage, listRecentAdvancedCommandUsage,
 } from './db/advancedCommandUsage';
 

@@ -1,6 +1,6 @@
 // Advanced commands: per-streamer commands a viewer buys with loyalty points from chat, or the
 // streamer fires free (and silently in chat) from their Stream Deck. A chat use runs the gates (role, live-only,
-// cooldowns, per-stream caps), charges the escalating cost, records the use, then fires the
+// cooldowns, per-stream caps), charges the escalating cost and records the use together, then fires the
 // effects; a use whose companion push can't be delivered or isn't acknowledged is refunded.
 import { randomUUID } from 'node:crypto';
 import {
@@ -11,8 +11,7 @@ import {
   getLoyaltyPointsConfig,
   isExcludedFromLoyaltyPoints,
   recordAdvancedCommandUsage,
-  adjustLoyaltyPointsBalance,
-  spendLoyaltyPoints,
+  spendAndRecordAdvancedCommandUsage,
   type AdvancedCommandChatRoute,
   type AdvancedCommandUsageWindow,
   type DbAdvancedCommand,
@@ -176,25 +175,23 @@ async function cooldownNotice(
 }
 
 /**
- * Charges a viewer for a use. A free use (a free command, or the broadcaster) always succeeds and
- * reports the viewer's current balance for `{balance}`; a paid one needs Loyalty Points on for the
- * streamer, the viewer not excluded, and enough balance.
+ * Checks a viewer can be charged for a use, without charging them (the points are spent together
+ * with the usage row by {@link recordUse}). A free use (a free command, or the broadcaster) always
+ * passes and reports the viewer's current balance for `{balance}`; a paid one needs Loyalty Points
+ * on for the streamer and the viewer not excluded (the balance itself is checked when it's spent).
  * @param command - The command.
  * @param login - The viewer's login.
- * @param cost - The points to charge.
- * @returns The balance after paying (or the current one for a free use), or a notice (null to stay silent).
+ * @param cost - The points the use costs.
+ * @returns The viewer's current balance (null for a paid use: it's set once they've paid), or a notice (null to stay silent).
  */
-async function charge(
+async function checkPayer(
   command: DbAdvancedCommand,
   login: string,
   cost: number,
 ): Promise<{ balance: number | null } | { notice: string | null }> {
   if (cost === 0) return { balance: await getLoyaltyPointsBalance(command.streamerId, login) };
   if (!await paysWithPoints(command, login)) return { notice: null };
-  const balance = await spendLoyaltyPoints(command.streamerId, login, cost);
-  if (balance !== null) return { balance };
-  const current = await getLoyaltyPointsBalance(command.streamerId, login);
-  return { notice: `@${login} ${command.name} ${shortfallText(cost, current)}.` };
+  return { balance: null };
 }
 
 /**
@@ -218,31 +215,32 @@ function checkChatGates(
 }
 
 /**
- * Records a use in the usage ledger, which is what later cap and price checks count. If recording
- * fails after points were spent, the points are credited back before rethrowing.
- * @param use - The use.
+ * Records a use in the usage ledger, which is what later cap and price checks count. A paid use
+ * spends its points in the same transaction as the row, so either both happen or neither does.
+ * @param use - The use; a paid one has its `balance` set to the viewer's balance after paying.
  * @param streamStartedAt - The live stream's start, or null offline.
- * @returns Resolves once the use is recorded.
+ * @returns True once the use is recorded; false if a paid use's viewer couldn't afford it (nothing recorded or spent).
  */
-async function recordUse(use: AdvancedCommandUse, streamStartedAt: Date | null): Promise<void> {
-  try {
-    await recordAdvancedCommandUsage({
-      eventId: use.eventId,
-      commandId: use.command.id,
-      streamerId: use.command.streamerId,
-      commandName: use.command.name,
-      source: use.source,
-      twitchUsername: use.userLogin,
-      pointsSpent: use.pointsSpent,
-      streamStartedAt,
-      status: use.command.companionEnabled ? 'pending' : 'no_ack_needed',
-    });
-  } catch (err) {
-    if (use.pointsSpent > 0 && use.userLogin) {
-      await adjustLoyaltyPointsBalance(use.command.streamerId, use.userLogin, use.pointsSpent);
-    }
-    throw err;
+async function recordUse(use: AdvancedCommandUse, streamStartedAt: Date | null): Promise<boolean> {
+  const usage = {
+    eventId: use.eventId,
+    commandId: use.command.id,
+    streamerId: use.command.streamerId,
+    commandName: use.command.name,
+    source: use.source,
+    twitchUsername: use.userLogin,
+    pointsSpent: use.pointsSpent,
+    streamStartedAt,
+    status: use.command.companionEnabled ? 'pending' : 'no_ack_needed',
+  } as const;
+  if (use.pointsSpent > 0 && use.userLogin) {
+    const balance = await spendAndRecordAdvancedCommandUsage(usage);
+    if (balance === null) return false;
+    use.balance = balance;
+    return true;
   }
+  await recordAdvancedCommandUsage(usage);
+  return true;
 }
 
 /**
@@ -269,8 +267,7 @@ async function runUseEffects(use: AdvancedCommandUse): Promise<void> {
 }
 
 /**
- * Records a use, fires its effects, and starts (or short-circuits) the companion acknowledgement.
- * If recording fails after points were spent, the points are credited back before rethrowing.
+ * Records a free use, fires its effects, and starts (or short-circuits) the companion acknowledgement.
  * @param use - The use.
  * @param streamStartedAt - The live stream's start, or null offline.
  * @returns Resolves once the use is recorded and its effects have run.
@@ -301,8 +298,8 @@ type ChatUseDecision = { use: AdvancedCommandUse } | { notice: ChatNotice | null
 
 /**
  * Decides one chat use, run inside {@link chatUseQueue} for the command so it sees every earlier
- * use: checks the gates (role, live-only, cooldowns), the caps and the price, charges the viewer,
- * starts the cooldowns and records the use. Sends nothing, so a slow chat send never holds the
+ * use: checks the gates (role, live-only, cooldowns), the caps and the price, records the use and charges the viewer
+ * in one transaction, then starts the cooldowns. Sends nothing, so a slow chat send never holds the
  * queue; the caller sends the notice or fires the effects.
  * @param command - The command.
  * @param route - The chat route the message matched.
@@ -324,10 +321,9 @@ async function claimChatUse(
   }
   const priced = await capsAndCost(command, msg, window);
   if ('notice' in priced) return { notice: priced.notice };
-  const paid = await charge(command, msg.userLogin, priced.cost);
-  if ('notice' in paid) return { notice: paid.notice };
+  const payer = await checkPayer(command, msg.userLogin, priced.cost);
+  if ('notice' in payer) return { notice: payer.notice };
 
-  cooldowns.claim(command, msg.userLogin);
   const use: AdvancedCommandUse = {
     command,
     eventId: randomUUID(),
@@ -338,10 +334,14 @@ async function claimChatUse(
     userName: msg.userName,
     args: extractArgs(msg.message),
     pointsSpent: priced.cost,
-    balance: paid.balance,
+    balance: payer.balance,
     triggeredAt: now,
   };
-  await recordUse(use, streamStartedAt);
+  if (!await recordUse(use, streamStartedAt)) {
+    const current = await getLoyaltyPointsBalance(command.streamerId, msg.userLogin);
+    return { notice: `@${msg.userLogin} ${command.name} ${shortfallText(priced.cost, current)}.` };
+  }
+  cooldowns.claim(command, msg.userLogin);
   return { use };
 }
 
