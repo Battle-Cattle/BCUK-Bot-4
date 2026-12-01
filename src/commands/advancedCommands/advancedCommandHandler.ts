@@ -297,6 +297,31 @@ type ChatNotice = string | (() => Promise<string>);
 type ChatUseDecision = { use: AdvancedCommandUse } | { notice: ChatNotice | null };
 
 /**
+ * Runs every check that comes before a chat use is recorded, in order: the gates (role, live-only,
+ * cooldowns), the caps and price, then whether the viewer can be charged. Charges nothing.
+ * @param command - The command.
+ * @param msg - The chat message.
+ * @param window - The stream (or offline window) to count caps and price in.
+ * @returns The price and the viewer's balance for `{balance}` if the use may go ahead, or the refusal notice.
+ */
+async function screenChatUse(
+  command: DbAdvancedCommand,
+  msg: AdvancedCommandChatMessage,
+  window: AdvancedCommandUsageWindow,
+): Promise<{ cost: number; balance: number | null } | { notice: ChatNotice | null }> {
+  const gate = checkChatGates(command, msg);
+  if (gate !== null) {
+    if (!gate) return { notice: null };
+    return { notice: 'notice' in gate ? gate.notice : () => cooldownNotice(command, gate.cooldowns, window, msg) };
+  }
+  const priced = await capsAndCost(command, msg, window);
+  if ('notice' in priced) return { notice: priced.notice };
+  const payer = await checkPayer(command, msg.userLogin, priced.cost);
+  if ('notice' in payer) return { notice: payer.notice };
+  return { cost: priced.cost, balance: payer.balance };
+}
+
+/**
  * Decides one chat use, run inside {@link chatUseQueue} for the command so it sees every earlier
  * use: checks the gates (role, live-only, cooldowns), the caps and the price, records the use and charges the viewer
  * in one transaction, then starts the cooldowns. Sends nothing, so a slow chat send never holds the
@@ -314,15 +339,8 @@ async function claimChatUse(
   now: Date,
 ): Promise<ChatUseDecision> {
   const { window, streamStartedAt } = usageWindow(msg.channel, now);
-  const gate = checkChatGates(command, msg);
-  if (gate !== null) {
-    if (!gate) return { notice: null };
-    return { notice: 'notice' in gate ? gate.notice : () => cooldownNotice(command, gate.cooldowns, window, msg) };
-  }
-  const priced = await capsAndCost(command, msg, window);
-  if ('notice' in priced) return { notice: priced.notice };
-  const payer = await checkPayer(command, msg.userLogin, priced.cost);
-  if ('notice' in payer) return { notice: payer.notice };
+  const screened = await screenChatUse(command, msg, window);
+  if ('notice' in screened) return screened;
 
   const use: AdvancedCommandUse = {
     command,
@@ -333,13 +351,13 @@ async function claimChatUse(
     userLogin: msg.userLogin,
     userName: msg.userName,
     args: extractArgs(msg.message),
-    pointsSpent: priced.cost,
-    balance: payer.balance,
+    pointsSpent: screened.cost,
+    balance: screened.balance,
     triggeredAt: now,
   };
   if (!await recordUse(use, streamStartedAt)) {
     const current = await getLoyaltyPointsBalance(command.streamerId, msg.userLogin);
-    return { notice: `@${msg.userLogin} ${command.name} ${shortfallText(priced.cost, current)}.` };
+    return { notice: `@${msg.userLogin} ${command.name} ${shortfallText(screened.cost, current)}.` };
   }
   cooldowns.claim(command, msg.userLogin);
   return { use };
