@@ -9,14 +9,18 @@ vi.mock('../shared/logger', () => ({ createLogger: mockLogger }));
 // exactly, driven by the connection `removeCustomCommand` acquires from the mocked `getPool()`.
 vi.mock('./pool', () => ({
   getPool: vi.fn(),
-  runInTransaction: async (conn: { beginTransaction: () => Promise<void>; commit: () => Promise<void>; rollback: () => Promise<void> }, work: () => Promise<unknown>) => {
+  runInTransaction: async (conn: { beginTransaction: () => Promise<void>; commit: () => Promise<void>; rollback: () => Promise<void>; destroy: () => void }, work: () => Promise<unknown>) => {
     try {
       await conn.beginTransaction();
       const result = await work();
       await conn.commit();
       return result;
     } catch (err) {
-      await conn.rollback().catch(() => {});
+      try {
+        await conn.rollback();
+      } catch {
+        conn.destroy();
+      }
       throw err;
     }
   },
@@ -496,6 +500,7 @@ describe('removeCustomCommand', () => {
     vi.mocked(getPool).mockReturnValue(pool as any);
     await expect(removeCustomCommand(99)).rejects.toThrow('Command not found: 99');
     expect(conn.rollback).toHaveBeenCalled();
+    expect(conn.destroy).toHaveBeenCalledOnce();
   });
 
   it('releases connection even when an error is thrown', async () => {

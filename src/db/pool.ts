@@ -1,5 +1,8 @@
 import mysql, { type PoolConnection } from 'mysql2/promise';
 import { DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME } from '../shared/config';
+import { createLogger } from '../shared/logger';
+
+const log = createLogger('DB');
 
 let pool: mysql.Pool | undefined;
 let sessionPool: mysql.Pool | undefined;
@@ -93,10 +96,26 @@ export async function closePool(): Promise<void> {
 }
 
 /**
+ * Rolls back `conn`'s open transaction. If the rollback itself fails, the connection may still be
+ * inside that transaction holding its locks, so the failure is logged and the connection destroyed
+ * rather than left to go back to the pool; a later `conn.release()` is a no-op on a destroyed
+ * pool connection, so callers' `finally` blocks stay safe. Never rejects.
+ * @param conn Pool connection whose transaction should be rolled back.
+ */
+async function rollbackOrDestroy(conn: PoolConnection): Promise<void> {
+  try {
+    await conn.rollback();
+  } catch (rollbackError) {
+    log.error('ROLLBACK failed; destroying the connection so an open transaction cannot leak back into the pool:', rollbackError);
+    conn.destroy();
+  }
+}
+
+/**
  * Runs `work` inside a transaction on an already-acquired `conn`: begins the transaction,
  * invokes `work`, and commits once it resolves. If `work` throws, the transaction is rolled
- * back — rollback failures are swallowed so the original error still propagates — and the
- * error is rethrown. Does not acquire or release `conn`; the caller owns its lifecycle, which
+ * back and the error is rethrown. A failed rollback is logged and the connection destroyed (see
+ * {@link rollbackOrDestroy}); the original error still propagates. Does not acquire or release `conn`; the caller owns its lifecycle, which
  * is what lets a caller like `removeCustomCommand` (in `customCommands.ts`) hold the same
  * connection across a named-lock acquire/release that must wrap the transaction.
  * @param conn Pool connection to run the transaction on.
@@ -110,7 +129,7 @@ export async function runInTransaction<T>(conn: PoolConnection, work: () => Prom
     await conn.commit();
     return result;
   } catch (err) {
-    await conn.rollback().catch(() => {});
+    await rollbackOrDestroy(conn);
     throw err;
   }
 }
@@ -119,9 +138,9 @@ export async function runInTransaction<T>(conn: PoolConnection, work: () => Prom
  * Runs `work` inside a database transaction: acquires a connection, begins the
  * transaction, invokes `work(conn)`, and commits once it resolves. If `work`
  * throws (including a caller-defined sentinel error used to signal an early
- * "not found" exit), the transaction is rolled back — rollback failures are
- * swallowed (mirroring every hand-written transaction this replaces) so the
- * original error still propagates — and the error is rethrown. The connection
+ * "not found" exit), the transaction is rolled back and the error is rethrown. A
+ * failed rollback is logged and destroys the connection (see {@link runInTransaction}),
+ * and the original error still propagates. The connection
  * is always released in a `finally`, regardless of outcome.
  * @param work Callback that receives the transaction's connection and performs the work.
  * @returns The value returned by `work`, once the transaction has committed.
