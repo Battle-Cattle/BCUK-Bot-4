@@ -119,7 +119,7 @@ export async function prepareRedemptionConfirmation(
  *   resumed after a crash, where the first attempt may already have cancelled it.
  * @returns Null on success, or why Twitch refused for good (no usable broadcaster token, the
  *   reward wasn't created by this app, or the redemption is no longer unfulfilled).
- * @throws On a transient failure (network, 5xx), so the caller can release the claim and retry.
+ * @throws On a transient failure (network, 5xx), so the caller can retry (releasing a fresh claim first).
  */
 async function setTwitchRedemptionStatus(
   ack: PendingRedemptionAck,
@@ -164,8 +164,9 @@ async function revertPricing(ack: PendingRedemptionAck): Promise<void> {
  * `refunding` until Twitch answers, so a crash in between leaves it for the startup sweep. The
  * pricing revert happens even when Twitch refuses the refund for good (recorded as
  * `refund_failed`), since the redemption didn't happen either way, and only after the final
- * status is written, so a recovery can't revert it twice. A transient Twitch failure puts the
- * redemption back to pending and rethrows, so the caller can retry.
+ * status is written, so a recovery can't revert it twice. A transient Twitch failure puts a
+ * fresh claim back to pending, and leaves a resumed one `refunding`, then rethrows so the caller can
+ * retry (a resumed row's retry runs in recovery mode).
  * @param redemptionId - Twitch's redemption id.
  * @param reason - Why it's being refunded.
  * @param options - The channel for the chat notice, the companion app's error text, and
@@ -189,7 +190,9 @@ export async function refundRedemption(
     // row's 404 may be a streamer who fulfilled it by hand, which is not a refund.
     refusal = await setTwitchRedemptionStatus(ack, 'CANCELED', ack.resumed === true);
   } catch (err) {
-    await releaseRedemptionAck(redemptionId);
+    // A resumed claim stays `refunding` (the retry is a recovering one, so it can reclaim it and
+    // still knows an earlier attempt may have cancelled it); a fresh claim goes back to `pending`.
+    if (!ack.resumed) await releaseRedemptionAck(redemptionId);
     throw err;
   }
   // If this write fails the row stays `refunding` and the error propagates; the in-process retry

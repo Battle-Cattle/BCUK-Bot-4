@@ -192,6 +192,15 @@ describe('refundRedemption', () => {
     expect(revertRedemptionPricing).not.toHaveBeenCalled();
   });
 
+  it('leaves a resumed claim refunding, not pending, on a transient Twitch failure, so its retry still knows it may already be cancelled', async () => {
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
+    await expect(refundRedemption('red1', 'restart', { recovering: true })).rejects.toThrow('503');
+    expect(releaseRedemptionAck).not.toHaveBeenCalled();
+    expect(finishRedemptionRefund).not.toHaveBeenCalled();
+    expect(revertRedemptionPricing).not.toHaveBeenCalled();
+  });
+
   it('survives a failed pricing revert and a failed chat notice', async () => {
     vi.mocked(revertRedemptionPricing).mockRejectedValueOnce(new Error('db down'));
     send.mockRejectedValueOnce(new Error('offline'));
@@ -370,6 +379,22 @@ describe('sweepPendingRedemptionAcks', () => {
 
     expect(claimRedemptionAck).toHaveBeenCalledTimes(2);
     expect(claimRedemptionAck).toHaveBeenLastCalledWith('red1', expect.objectContaining({ refundReason: 'restart', recovering: true }));
+  });
+
+  it('retries a resumed startup refund that failed transiently in recovery mode, then counts the 404 as refunded', async () => {
+    vi.useFakeTimers();
+    vi.mocked(listPendingRedemptionAcks).mockResolvedValueOnce(['red1']);
+    vi.mocked(claimRedemptionAck).mockResolvedValue({ ...CLAIMED, resumed: true });
+    vi.mocked(updateRedemptionStatus)
+      .mockRejectedValueOnce(new Error('503'))
+      .mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+
+    expect(await sweepPendingRedemptionAcks()).toBe(0);
+    expect(releaseRedemptionAck).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+
+    expect(claimRedemptionAck).toHaveBeenLastCalledWith('red1', expect.objectContaining({ recovering: true }));
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refunded', null);
   });
 
   it('keeps recovery mode through repeated retries of a startup refund', async () => {
