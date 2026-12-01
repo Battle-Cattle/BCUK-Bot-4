@@ -64,6 +64,13 @@ running="$(cat "$STATE/running" 2>/dev/null)"
 for bad in $UNHEALTHY_BUILDS; do [ "$running" = "$bad" ] && exit 7; done
 exit 0
 `,
+  // The real sleep, after noting its duration in $STATE/sleeps (see `sleeps()`), so a test can assert
+  // what deploy.sh asked to sleep instead of timing a whole run. exec keeps the stub's PID the real
+  // sleep's, which the build-child stubs below rely on (they record `$!` and later signal it).
+  sleep: `#!/usr/bin/env bash
+printf '%s\\n' "$1" >> "$STATE/sleeps"
+exec /bin/sleep "$@"
+`,
   ss: `#!/usr/bin/env bash
 echo 'LISTEN 0 511 127.0.0.1:3000 0.0.0.0:* users:(("node",pid='"\${SS_PID:-4242}"',fd=20))'
 `,
@@ -364,6 +371,17 @@ export function removeTemplate(): void {
  */
 export function deploy(extraEnv: NodeJS.ProcessEnv = {}): SpawnSyncReturns<string> {
   return spawnSync('bash', ['deploy.sh'], { cwd: sandbox.work, env: { ...sandbox.env, ...extraEnv }, encoding: 'utf8' });
+}
+
+/**
+ * The duration, in seconds, of every `sleep` the deploy ran, in order (the stub notes each one).
+ * Asserting on these tests what deploy.sh asked to wait, which unlike the wall-clock time of a whole
+ * run doesn't depend on how loaded the machine is.
+ * @returns The sleep durations, empty if the deploy never slept.
+ */
+export function sleeps(): number[] {
+  const file = path.join(sandbox.state, 'sleeps');
+  return fs.existsSync(file) ? read(file).split('\n').filter(Boolean).map(Number) : [];
 }
 
 /**
