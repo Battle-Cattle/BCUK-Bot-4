@@ -57,6 +57,17 @@ describe('redemption_companion_ack refunds (real MySQL)', () => {
     expect(await stored(id)).toEqual({ status: 'refunding', refundReason: 'no_ack', errorMessage: 'bulb offline', resolved: false });
   });
 
+  it('rolls the claim back, leaving the row pending, when the claim fails after locking it', async () => {
+    const id = await newPendingRedemption();
+
+    // A refund reason longer than refund_reason's VARCHAR(64) makes the UPDATE fail in strict mode,
+    // after the SELECT ... FOR UPDATE has already locked the row.
+    await expect(claimRedemptionAck(id, { status: 'refunding', refundReason: 'r'.repeat(100) as never })).rejects.toThrow();
+
+    expect(await stored(id)).toEqual({ status: 'pending', refundReason: null, errorMessage: null, resolved: false });
+    expect(await claimRedemptionAck(id, { status: 'refunding', refundReason: 'no_ack' })).toMatchObject({ redemptionId: id });
+  });
+
   it('lets only the recovering claim take a row left refunding, keeping its reason, and lists it for the sweep', async () => {
     const id = await newPendingRedemption();
     await claimRedemptionAck(id, { status: 'refunding', refundReason: 'companion_error', errorMessage: 'bulb offline' });

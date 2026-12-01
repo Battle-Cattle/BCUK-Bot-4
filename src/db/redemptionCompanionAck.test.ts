@@ -169,6 +169,17 @@ describe('redemption_companion_ack', () => {
     expect(pool._conn.release).toHaveBeenCalledOnce();
   });
 
+  it('rolls the claim back and rethrows when reading the row fails', async () => {
+    const pool = makeMockPool();
+    pool._conn.execute.mockRejectedValueOnce(new Error('pool queue timeout'));
+    vi.mocked(getPool).mockReturnValue(pool as any);
+
+    await expect(claimRedemptionAck('r1', { status: 'refunding', refundReason: 'no_ack' })).rejects.toThrow('pool queue timeout');
+
+    expect(pool._conn.rollback).toHaveBeenCalledOnce();
+    expect(pool._conn.commit).not.toHaveBeenCalled();
+  });
+
   it('releases a refunding claim back to pending', async () => {
     const pool = makeMockPool({ executeResult: [{ affectedRows: 1 }, []] });
     vi.mocked(getPool).mockReturnValue(pool as any);
