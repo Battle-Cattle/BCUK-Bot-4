@@ -145,6 +145,7 @@ describe('withTransaction', () => {
       commit: vi.fn().mockResolvedValue(undefined),
       rollback: vi.fn().mockResolvedValue(undefined),
       release: vi.fn(),
+      destroy: vi.fn(),
     };
   }
 
@@ -206,6 +207,7 @@ describe('runInTransaction', () => {
       commit: vi.fn().mockResolvedValue(undefined),
       rollback: vi.fn().mockResolvedValue(undefined),
       release: vi.fn(),
+      destroy: vi.fn(),
     };
   }
 
@@ -234,12 +236,22 @@ describe('runInTransaction', () => {
     expect(conn.release).not.toHaveBeenCalled();
   });
 
-  it('swallows a rollback failure and still rethrows the original error', async () => {
+  it('destroys the connection on a rollback failure and still rethrows the original error', async () => {
     const conn = makeConn();
     conn.rollback.mockRejectedValue(new Error('rollback failed'));
     const original = new Error('original failure');
 
     await expect(runInTransaction(conn as any, async () => { throw original; })).rejects.toBe(original);
+
+    expect(conn.destroy).toHaveBeenCalledOnce();
+  });
+
+  it('does not destroy the connection when the rollback succeeds', async () => {
+    const conn = makeConn();
+
+    await expect(runInTransaction(conn as any, async () => { throw new Error('x'); })).rejects.toThrow('x');
+
+    expect(conn.destroy).not.toHaveBeenCalled();
   });
 });
 
