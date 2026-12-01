@@ -129,7 +129,7 @@ export type {
 } from './db/redemptionCompanionAck';
 export {
   listCompanionConfirmationRewardIds, isCompanionConfirmationRequired, setCompanionConfirmationRequired,
-  recordPendingRedemptionAck, claimRedemptionAck, releaseRedemptionAck, updateRedemptionAckStatus,
+  recordPendingRedemptionAck, claimRedemptionAck, releaseRedemptionAck, finishRedemptionRefund,
   getRedemptionAckStreamerId, listPendingRedemptionAcks, pruneResolvedRedemptionAcks,
 } from './db/redemptionCompanionAck';
 

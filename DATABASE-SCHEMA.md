@@ -243,7 +243,7 @@ Channel-point rewards that wait for the streamer's companion app to confirm it r
 
 ## `redemption_companion_ack`
 
-One row per redemption of a `reward_companion_confirmation` reward, written by `handleRedemption` as a required effect after the dynamic-pricing increment. It's the ledger that makes the fulfil-or-refund decision happen exactly once. The companion app acknowledges over `POST /api/companion/rewards/ack`: success marks the row `fulfilled` and asks Twitch to mark the redemption `FULFILLED` (a failed call is retried, up to 3 attempts 30s apart; if every attempt fails the row stays `fulfilled`, the viewer is never refunded, and the redemption is left in the streamer's request queue for manual recovery). A failure, no companion app connected, or no acknowledgement within 3 minutes (`REDEMPTION_ACK_TIMEOUT_MS`) asks Twitch to mark it `CANCELED`, refunding the viewer, and takes its increment back off the reward's dynamic price; a transient Twitch error puts the row back to `pending` for a retry, and a permanent refusal (see `status`) leaves it `refund_failed`: the viewer isn't refunded, though the price increment is still taken back off.
+One row per redemption of a `reward_companion_confirmation` reward, written by `handleRedemption` as a required effect after the dynamic-pricing increment. It's the ledger that makes the fulfil-or-refund decision happen exactly once. The companion app acknowledges over `POST /api/companion/rewards/ack`: success marks the row `fulfilled` and asks Twitch to mark the redemption `FULFILLED` (a failed call is retried, up to 3 attempts 30s apart; if every attempt fails the row stays `fulfilled`, the viewer is never refunded, and the redemption is left in the streamer's request queue for manual recovery). A failure, no companion app connected, or no acknowledgement within 3 minutes (`REDEMPTION_ACK_TIMEOUT_MS`) claims the row as `refunding`, asks Twitch to mark the redemption `CANCELED`, refunding the viewer, then moves it to `refunded` and takes its increment back off the reward's dynamic price; a transient Twitch error puts the row back to `pending` for a retry, and a permanent refusal (see `status`) leaves it `refund_failed`: the viewer isn't refunded, though the price increment is still taken back off.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -252,18 +252,18 @@ One row per redemption of a `reward_companion_confirmation` reward, written by `
 | `twitch_reward_id` | `VARCHAR(255)` | Twitch reward UUID |
 | `reward_title` | `VARCHAR(255)` | The reward's title when redeemed, for logs and the refund chat notice |
 | `user_login` | `VARCHAR(64)` | The viewer's Twitch login |
-| `status` | `ENUM('pending','fulfilled','refunded','refund_failed')` | `pending` while waiting for the companion app. `refund_failed` when Twitch refused the refund for good (no usable token, the reward wasn't created by this app, or the redemption is no longer unfulfilled) |
+| `status` | `ENUM('pending','fulfilled','refunded','refund_failed','refunding')` | `pending` while waiting for the companion app. `refunding` from the moment a refund is claimed until Twitch has answered (a crash in between leaves the row here for the startup sweep). `refund_failed` when Twitch refused the refund for good (no usable token, the reward wasn't created by this app, or the redemption is no longer unfulfilled) |
 | `refund_reason` | `VARCHAR(64)` nullable | `no_companion`, `companion_error`, `no_ack` or `restart` |
 | `error_message` | `VARCHAR(255)` nullable | Error text the companion app reported, or why Twitch refused the refund |
 | `redeemed_at_ms` | `BIGINT` | Epoch ms the redemption was handled — a refund removes only the share of its pricing increment that hasn't decayed since |
 | `created_at` | `TIMESTAMP` | Defaults to `CURRENT_TIMESTAMP` |
-| `resolved_at` | `TIMESTAMP` nullable | When the status left `pending`. The prune key (`idx_redemption_companion_ack_resolved`) |
+| `resolved_at` | `TIMESTAMP` nullable | When the row reached a final status (`fulfilled`, `refunded` or `refund_failed`); empty while `pending` or `refunding`. The prune key (`idx_redemption_companion_ack_resolved`) |
 
 Expected constraints and behavior:
 
-- A `pending` row is resolved with a conditional `UPDATE … WHERE status = 'pending'`, so a late acknowledgement and a timeout can't both act. A transient Twitch failure puts the row back to `pending` for a retry.
-- Rows still `pending` at startup are refunded (`restart`); the acknowledgement timers live in memory.
-- Resolved rows are pruned by age (`REDEMPTION_LEDGER_RETENTION_MS`, 6 hours) from the reconciliation tick; `pending` rows are never pruned.
+- A `pending` row is claimed in one transaction (`SELECT … FOR UPDATE`, then the `UPDATE`), so a late acknowledgement and a timeout can't both act and a failed read-back rolls the claim back. A transient Twitch failure puts the row back to `pending` for a retry.
+- Rows still `pending` at startup are refunded (`restart`); the acknowledgement timers live in memory. A row left `refunding` (a crash between the claim and Twitch's answer) is claimed again by the same sweep, keeping its refund reason; there a Twitch "not found / no longer unfulfilled" answer counts as already refunded, since the first attempt may have reached Twitch.
+- Resolved rows are pruned by age (`REDEMPTION_LEDGER_RETENTION_MS`, 6 hours) from the reconciliation tick; `pending` and `refunding` rows are never pruned.
 
 ## `reward_pricing`
 

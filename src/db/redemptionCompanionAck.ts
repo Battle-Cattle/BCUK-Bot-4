@@ -1,11 +1,15 @@
 // Companion confirmation for channel-point rewards: `reward_companion_confirmation` says which
 // rewards wait for the streamer's companion app to confirm, and `redemption_companion_ack` is the
-// per-redemption ledger. A pending row is resolved exactly once, by a conditional update, so a
-// late acknowledgement and a timeout can't both act on the same redemption.
+// per-redemption ledger. A pending row is claimed exactly once, under a row lock, so a late
+// acknowledgement and a timeout can't both act on the same redemption.
 import mysql from 'mysql2/promise';
-import { getPool } from './pool';
+import { getPool, withTransactionOrNotFound } from './pool';
 
-export type RedemptionAckStatus = 'pending' | 'fulfilled' | 'refunded' | 'refund_failed';
+/**
+ * `refunding` is a refund claimed but not yet finished on Twitch: the row stays in it while the
+ * cancel call is in flight, so a crash there leaves a row the startup sweep still picks up.
+ */
+export type RedemptionAckStatus = 'pending' | 'fulfilled' | 'refunding' | 'refunded' | 'refund_failed';
 export type RedemptionRefundReason = 'no_companion' | 'companion_error' | 'no_ack' | 'restart';
 
 /** A redemption waiting for its companion confirmation, as recorded by {@link recordPendingRedemptionAck}. */
@@ -96,44 +100,60 @@ export async function recordPendingRedemptionAck(ack: PendingRedemptionAck): Pro
 }
 
 /**
- * Moves a pending redemption to `fulfilled`, `refunded` or `refund_failed`. The update only
- * matches a `pending` row, so only one caller ever wins a redemption; the rest get null.
+ * Claims a redemption for one resolver, moving it to `fulfilled` or `refunding` in one
+ * transaction: the row is locked and read, then updated, so a failure reading it back rolls the
+ * claim back and leaves the row as it was. Only a `pending` row matches, so only one caller ever
+ * wins a redemption; the rest get null. A refund claim leaves `resolved_at` empty until
+ * {@link finishRedemptionRefund} (the prune only deletes resolved rows, never a `refunding` one).
+ * With `recovering` (the startup sweep only), a row already `refunding` also matches: a crash left
+ * it mid-refund, so it is claimed again keeping the reason and error text it already has.
  * @param redemptionId - Twitch's redemption id.
- * @param outcome - The new status, plus the refund reason and the companion app's error text.
- * @returns The redemption, or null if it wasn't pending (already resolved, or unknown).
+ * @param outcome - The new status, plus (for `refunding`) the refund reason and the companion app's error text.
+ * @returns The redemption, or null if it wasn't claimable (already resolved, or unknown).
  */
 export async function claimRedemptionAck(
   redemptionId: string,
-  outcome: { status: Exclude<RedemptionAckStatus, 'pending'>; refundReason?: RedemptionRefundReason; errorMessage?: string | null },
+  outcome: {
+    status: 'fulfilled' | 'refunding';
+    refundReason?: RedemptionRefundReason;
+    errorMessage?: string | null;
+    recovering?: boolean;
+  },
 ): Promise<PendingRedemptionAck | null> {
-  const [result] = await getPool().execute<mysql.ResultSetHeader>(
-    `UPDATE redemption_companion_ack
-     SET status = ?, refund_reason = ?, error_message = ?, resolved_at = CURRENT_TIMESTAMP
-     WHERE redemption_id = ? AND status = 'pending'`,
-    [outcome.status, outcome.refundReason ?? null, outcome.errorMessage?.slice(0, MAX_ERROR_MESSAGE_LENGTH) ?? null, redemptionId],
-  );
-  if (result.affectedRows === 0) return null;
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT redemption_id, streamer_id, twitch_reward_id, reward_title, user_login, redeemed_at_ms
-     FROM redemption_companion_ack WHERE redemption_id = ?`,
-    [redemptionId],
-  );
-  const row = rows[0];
-  if (!row) return null;
-  return {
-    redemptionId: row.redemption_id,
-    streamerId: row.streamer_id,
-    twitchRewardId: row.twitch_reward_id,
-    rewardTitle: row.reward_title,
-    userLogin: row.user_login,
-    // BIGINT epoch ms — safe to coerce, won't exceed MAX_SAFE_INTEGER until year 275760.
-    redeemedAtMs: Number(row.redeemed_at_ms),
-  };
+  const claimable = outcome.recovering ? ['pending', 'refunding'] : ['pending'];
+  return withTransactionOrNotFound(async (conn, notFound) => {
+    const [rows] = await conn.execute<mysql.RowDataPacket[]>(
+      `SELECT redemption_id, streamer_id, twitch_reward_id, reward_title, user_login, redeemed_at_ms
+       FROM redemption_companion_ack
+       WHERE redemption_id = ? AND status IN (${claimable.map(() => '?').join(', ')}) FOR UPDATE`,
+      [redemptionId, ...claimable],
+    );
+    const row = rows[0];
+    if (!row) return notFound();
+    // COALESCE keeps the reason and error text a recovered `refunding` row already has; a
+    // `pending` row has none, so a normal claim just sets them.
+    await conn.execute(
+      `UPDATE redemption_companion_ack
+       SET status = ?, refund_reason = COALESCE(refund_reason, ?), error_message = COALESCE(error_message, ?),
+           resolved_at = ${outcome.status === 'fulfilled' ? 'CURRENT_TIMESTAMP' : 'NULL'}
+       WHERE redemption_id = ?`,
+      [outcome.status, outcome.refundReason ?? null, outcome.errorMessage?.slice(0, MAX_ERROR_MESSAGE_LENGTH) ?? null, redemptionId],
+    );
+    return {
+      redemptionId: row.redemption_id,
+      streamerId: row.streamer_id,
+      twitchRewardId: row.twitch_reward_id,
+      rewardTitle: row.reward_title,
+      userLogin: row.user_login,
+      // BIGINT epoch ms — safe to coerce, won't exceed MAX_SAFE_INTEGER until year 275760.
+      redeemedAtMs: Number(row.redeemed_at_ms),
+    };
+  });
 }
 
 /**
- * Puts a claimed redemption back to `pending`, after the Twitch call that was meant to resolve it
- * failed transiently, so a retry can claim it again.
+ * Puts a claimed refund back to `pending`, after the Twitch call that was meant to finish it
+ * failed transiently, so a retry can claim it again. Only touches a `refunding` row.
  * @param redemptionId - Twitch's redemption id.
  * @returns Resolves once written.
  */
@@ -141,23 +161,37 @@ export async function releaseRedemptionAck(redemptionId: string): Promise<void> 
   await getPool().execute(
     `UPDATE redemption_companion_ack
      SET status = 'pending', refund_reason = NULL, error_message = NULL, resolved_at = NULL
-     WHERE redemption_id = ?`,
+     WHERE redemption_id = ? AND status = 'refunding'`,
     [redemptionId],
   );
 }
 
 /**
- * Updates a resolved redemption's status, e.g. `refunded` → `refund_failed` once Twitch has
- * refused the refund for good.
+ * Finishes a claimed refund once Twitch has answered: `refunded` when it cancelled the redemption,
+ * `refund_failed` when it refused for good (the reason goes in `error_message`; a successful
+ * refund leaves the companion app's error text alone). Only touches a `refunding` row.
  * @param redemptionId - Twitch's redemption id.
- * @param status - The new status.
- * @param errorMessage - Why, if known.
+ * @param status - The final status.
+ * @param refusal - Why Twitch refused, for `refund_failed`.
  * @returns Resolves once written.
  */
-export async function updateRedemptionAckStatus(redemptionId: string, status: RedemptionAckStatus, errorMessage: string | null): Promise<void> {
+export async function finishRedemptionRefund(
+  redemptionId: string,
+  status: 'refunded' | 'refund_failed',
+  refusal: string | null,
+): Promise<void> {
+  if (status === 'refund_failed') {
+    await getPool().execute(
+      `UPDATE redemption_companion_ack SET status = ?, error_message = ?, resolved_at = CURRENT_TIMESTAMP
+       WHERE redemption_id = ? AND status = 'refunding'`,
+      [status, refusal?.slice(0, MAX_ERROR_MESSAGE_LENGTH) ?? null, redemptionId],
+    );
+    return;
+  }
   await getPool().execute(
-    'UPDATE redemption_companion_ack SET status = ?, error_message = ? WHERE redemption_id = ?',
-    [status, errorMessage?.slice(0, MAX_ERROR_MESSAGE_LENGTH) ?? null, redemptionId],
+    `UPDATE redemption_companion_ack SET status = ?, resolved_at = CURRENT_TIMESTAMP
+     WHERE redemption_id = ? AND status = 'refunding'`,
+    [status, redemptionId],
   );
 }
 
@@ -176,25 +210,27 @@ export async function getRedemptionAckStreamerId(redemptionId: string): Promise<
 }
 
 /**
- * Lists every redemption still waiting for confirmation. Called once at startup: the timers live
- * in memory, so anything pending then has lost its timer.
- * @returns The pending redemption ids.
+ * Lists every redemption still waiting for confirmation, or left mid-refund (`refunding`). Called
+ * once at startup: the timers live in memory, so anything pending then has lost its timer, and a
+ * `refunding` row is a refund that never finished.
+ * @returns The unresolved redemption ids.
  */
 export async function listPendingRedemptionAcks(): Promise<string[]> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    "SELECT redemption_id FROM redemption_companion_ack WHERE status = 'pending' ORDER BY created_at",
+    "SELECT redemption_id FROM redemption_companion_ack WHERE status IN ('pending', 'refunding') ORDER BY created_at",
   );
   return rows.map((r) => r.redemption_id as string);
 }
 
 /**
- * Deletes resolved rows older than `retentionMs`. Pending rows are kept whatever their age.
+ * Deletes resolved rows older than `retentionMs`. Pending and `refunding` rows are kept whatever
+ * their age.
  * @param retentionMs - Age (ms) since resolution beyond which rows are deleted.
  * @returns How many rows were deleted.
  */
 export async function pruneResolvedRedemptionAcks(retentionMs: number): Promise<number> {
   const [result] = await getPool().execute<mysql.ResultSetHeader>(
-    "DELETE FROM redemption_companion_ack WHERE status <> 'pending' AND resolved_at < (NOW() - INTERVAL ? SECOND)",
+    "DELETE FROM redemption_companion_ack WHERE status NOT IN ('pending', 'refunding') AND resolved_at < (NOW() - INTERVAL ? SECOND)",
     [Math.ceil(retentionMs / 1000)],
   );
   return result.affectedRows;
