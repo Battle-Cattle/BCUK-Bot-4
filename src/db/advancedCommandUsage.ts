@@ -1,9 +1,9 @@
 // `advanced_command_usage`: one row per advanced command use. It's the streamer's usage log, the
 // count behind per-stream caps and escalating prices, and the refund ledger for companion-app
 // acknowledgements (a pending row is resolved exactly once, by a conditional update).
-import mysql from 'mysql2/promise';
-import { getPool, withTransactionOrNotFound } from './pool';
-import { adjustBalanceOnConn } from './loyaltyPoints';
+import mysql, { type PoolConnection } from 'mysql2/promise';
+import { getPool, withTransaction, withTransactionOrNotFound } from './pool';
+import { adjustBalanceOnConn, spendBalanceOnConn } from './loyaltyPoints';
 
 export type AdvancedCommandUsageSource = 'chat' | 'streamdeck';
 export type AdvancedCommandUsageStatus = 'pending' | 'succeeded' | 'refunded' | 'no_ack_needed';
@@ -50,12 +50,14 @@ export type AdvancedCommandUsageWindow = { streamStartedAt: Date } | { offlineSi
 const MAX_ERROR_MESSAGE_LENGTH = 255;
 
 /**
- * Records a command use.
+ * Inserts a usage row through `db`: the pool for a standalone write, or a connection inside the
+ * caller's transaction.
+ * @param db - The pool or transaction connection to insert through.
  * @param usage - The use to record.
  * @returns Resolves once the row is inserted.
  */
-export async function recordAdvancedCommandUsage(usage: NewAdvancedCommandUsage): Promise<void> {
-  await getPool().execute(
+async function insertUsage(db: mysql.Pool | PoolConnection, usage: NewAdvancedCommandUsage): Promise<void> {
+  await db.execute(
     `INSERT INTO advanced_command_usage
        (event_id, command_id, streamer_id, command_name, source, twitch_username, points_spent, stream_started_at, status)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -64,6 +66,35 @@ export async function recordAdvancedCommandUsage(usage: NewAdvancedCommandUsage)
       usage.twitchUsername, usage.pointsSpent, usage.streamStartedAt, usage.status,
     ],
   );
+}
+
+/**
+ * Records a command use.
+ * @param usage - The use to record.
+ * @returns Resolves once the row is inserted.
+ */
+export async function recordAdvancedCommandUsage(usage: NewAdvancedCommandUsage): Promise<void> {
+  await insertUsage(getPool(), usage);
+}
+
+/**
+ * Charges a viewer for a paid use and records it in one transaction, so a failed insert (or a
+ * crash between the two) can't leave the points spent with no usage row to refund. Spends
+ * `usage.pointsSpent` from `usage.twitchUsername`; if the balance is too low nothing is written.
+ * @param usage - The paid use: `twitchUsername` is the viewer and `pointsSpent` is above zero.
+ * @returns The viewer's balance after paying, or null if it was too low (and no row was recorded).
+ */
+export async function spendAndRecordAdvancedCommandUsage(usage: NewAdvancedCommandUsage): Promise<number | null> {
+  if (usage.twitchUsername === null || usage.pointsSpent <= 0) {
+    throw new Error('spendAndRecordAdvancedCommandUsage needs a viewer and a positive cost');
+  }
+  const viewer = usage.twitchUsername;
+  return withTransaction(async (conn) => {
+    const balance = await spendBalanceOnConn(conn, usage.streamerId, viewer, usage.pointsSpent);
+    if (balance === null) return null;
+    await insertUsage(conn, usage);
+    return balance;
+  });
 }
 
 /**

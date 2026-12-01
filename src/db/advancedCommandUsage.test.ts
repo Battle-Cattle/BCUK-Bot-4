@@ -5,6 +5,20 @@ vi.mock('./pool', () => {
   const signal = new Error('not found');
   return {
     getPool,
+    withTransaction: async (work: (conn: unknown) => Promise<unknown>) => {
+      const conn = await getPool().getConnection();
+      try {
+        await conn.beginTransaction();
+        const result = await work(conn);
+        await conn.commit();
+        return result;
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      } finally {
+        conn.release();
+      }
+    },
     withTransactionOrNotFound: async (work: (conn: unknown, nf: () => never) => Promise<unknown>) => {
       const conn = await getPool().getConnection();
       try {
@@ -22,13 +36,13 @@ vi.mock('./pool', () => {
   };
 });
 vi.mock('mysql2/promise', () => ({ default: {} }));
-vi.mock('./loyaltyPoints', () => ({ adjustBalanceOnConn: vi.fn() }));
+vi.mock('./loyaltyPoints', () => ({ adjustBalanceOnConn: vi.fn(), spendBalanceOnConn: vi.fn() }));
 
 import { makeMockPool, type MockPool } from '../test-utils/mockMysqlPool';
 import { getPool } from './pool';
-import { adjustBalanceOnConn } from './loyaltyPoints';
+import { adjustBalanceOnConn, spendBalanceOnConn } from './loyaltyPoints';
 import {
-  recordAdvancedCommandUsage, countAdvancedCommandUses, resolveAdvancedCommandUsage,
+  recordAdvancedCommandUsage, spendAndRecordAdvancedCommandUsage, countAdvancedCommandUses, resolveAdvancedCommandUsage,
   getAdvancedCommandUsageStreamerId, listPendingAdvancedCommandUsage, listRecentAdvancedCommandUsage,
 } from './advancedCommandUsage';
 
@@ -48,6 +62,48 @@ describe('recordAdvancedCommandUsage', () => {
       twitchUsername: 'viewer', pointsSpent: 100, streamStartedAt: start, status: 'pending',
     });
     expect(pool.execute.mock.calls[0]![1]).toEqual(['e1', 7, 3, 'Hydrate', 'chat', 'viewer', 100, start, 'pending']);
+  });
+});
+
+describe('spendAndRecordAdvancedCommandUsage', () => {
+  const usage = {
+    eventId: 'e1', commandId: 7, streamerId: 3, commandName: 'Hydrate', source: 'chat' as const,
+    twitchUsername: 'viewer', pointsSpent: 100, streamStartedAt: null, status: 'pending' as const,
+  };
+
+  it('spends the points and inserts the row on one connection, in one committed transaction', async () => {
+    vi.mocked(spendBalanceOnConn).mockResolvedValue(400);
+
+    expect(await spendAndRecordAdvancedCommandUsage(usage)).toBe(400);
+
+    expect(spendBalanceOnConn).toHaveBeenCalledWith(pool._conn, 3, 'viewer', 100);
+    expect(pool._conn.execute.mock.calls[0]![1]).toEqual(['e1', 7, 3, 'Hydrate', 'chat', 'viewer', 100, null, 'pending']);
+    expect(pool._conn.commit).toHaveBeenCalledOnce();
+    expect(pool._conn.rollback).not.toHaveBeenCalled();
+  });
+
+  it('inserts nothing and returns null when the balance is too low', async () => {
+    vi.mocked(spendBalanceOnConn).mockResolvedValue(null);
+
+    expect(await spendAndRecordAdvancedCommandUsage(usage)).toBeNull();
+
+    expect(pool._conn.execute).not.toHaveBeenCalled();
+  });
+
+  it('rolls the spend back and rethrows when the insert fails', async () => {
+    vi.mocked(spendBalanceOnConn).mockResolvedValue(400);
+    pool._conn.execute.mockRejectedValueOnce(new Error('insert failed'));
+
+    await expect(spendAndRecordAdvancedCommandUsage(usage)).rejects.toThrow('insert failed');
+
+    expect(pool._conn.rollback).toHaveBeenCalledOnce();
+    expect(pool._conn.commit).not.toHaveBeenCalled();
+  });
+
+  it('refuses a use with no viewer or no cost', async () => {
+    await expect(spendAndRecordAdvancedCommandUsage({ ...usage, twitchUsername: null })).rejects.toThrow('positive cost');
+    await expect(spendAndRecordAdvancedCommandUsage({ ...usage, pointsSpent: 0 })).rejects.toThrow('positive cost');
+    expect(spendBalanceOnConn).not.toHaveBeenCalled();
   });
 });
 
