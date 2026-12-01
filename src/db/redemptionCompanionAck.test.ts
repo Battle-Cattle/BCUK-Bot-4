@@ -122,6 +122,7 @@ describe('redemption_companion_ack', () => {
     expect(selectSql).toContain('FOR UPDATE');
     expect(selectParams).toEqual(['r1', 'pending']);
     const [updateSql, updateParams] = pool._conn.execute.mock.calls[1]!;
+    expect(updateSql).toContain('refund_reason = COALESCE(refund_reason, ?)');
     expect(updateSql).toContain('resolved_at = NULL');
     expect(updateParams).toEqual(['refunding', 'no_ack', 'x'.repeat(255), 'r1']);
     expect(pool._conn.commit).toHaveBeenCalledOnce();
@@ -134,7 +135,26 @@ describe('redemption_companion_ack', () => {
 
     await claimRedemptionAck('r1', { status: 'fulfilled' });
 
-    expect(pool._conn.execute.mock.calls[1]![0]).toContain('resolved_at = CURRENT_TIMESTAMP');
+    const [updateSql, updateParams] = pool._conn.execute.mock.calls[1]!;
+    expect(updateSql).toContain('resolved_at = CURRENT_TIMESTAMP');
+    // A fulfilment clears any refund reason and error text an earlier released refund left behind.
+    expect(updateSql).toContain('refund_reason = NULL');
+    expect(updateSql).toContain('error_message = NULL');
+    expect(updateParams).toEqual(['fulfilled', 'r1']);
+  });
+
+  it('marks the claimed redemption resumed only when the row was already refunding', async () => {
+    const pool = makeMockPool();
+    pool._conn.execute
+      .mockResolvedValueOnce([[{ ...ROW, status: 'refunding' }], []]).mockResolvedValueOnce([{ affectedRows: 1 }, []])
+      .mockResolvedValueOnce([[{ ...ROW, status: 'pending' }], []]).mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+
+    const recovered = await claimRedemptionAck('r1', { status: 'refunding', refundReason: 'restart', recovering: true });
+    const fresh = await claimRedemptionAck('r1', { status: 'refunding', refundReason: 'restart', recovering: true });
+
+    expect(recovered?.resumed).toBe(true);
+    expect(fresh).not.toHaveProperty('resumed');
   });
 
   it('lets a recovering claim match a row left refunding, keeping its stored reason', async () => {
@@ -180,14 +200,18 @@ describe('redemption_companion_ack', () => {
     expect(pool._conn.commit).not.toHaveBeenCalled();
   });
 
-  it('releases a refunding claim back to pending', async () => {
+  it('releases a refunding claim back to pending, keeping its reason and error text', async () => {
     const pool = makeMockPool({ executeResult: [{ affectedRows: 1 }, []] });
     vi.mocked(getPool).mockReturnValue(pool as any);
 
     await releaseRedemptionAck('r1');
 
-    expect(pool.execute.mock.calls[0]![0]).toContain("SET status = 'pending'");
-    expect(pool.execute.mock.calls[0]![0]).toContain("status = 'refunding'");
+    const sql = pool.execute.mock.calls[0]![0] as string;
+    expect(sql).toContain("SET status = 'pending'");
+    expect(sql).toContain("status = 'refunding'");
+    // The refund reason and error text stay, so a retry still records the original cause.
+    expect(sql).not.toContain('refund_reason');
+    expect(sql).not.toContain('error_message');
     expect(pool.execute.mock.calls[0]![1]).toEqual(['r1']);
   });
 

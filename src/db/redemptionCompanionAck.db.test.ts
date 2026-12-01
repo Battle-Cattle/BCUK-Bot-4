@@ -96,13 +96,34 @@ describe('redemption_companion_ack refunds (real MySQL)', () => {
     expect((await stored(pending)).status).toBe('pending');
   });
 
-  it('releases a refunding claim back to pending, clearing its reason', async () => {
+  it('releases a refunding claim back to pending, keeping its reason, so a retry records the original cause', async () => {
     const id = await newPendingRedemption();
-    await claimRedemptionAck(id, { status: 'refunding', refundReason: 'no_ack', errorMessage: 'x' });
+    await claimRedemptionAck(id, { status: 'refunding', refundReason: 'companion_error', errorMessage: 'bulb offline' });
 
     await releaseRedemptionAck(id);
 
-    expect(await stored(id)).toEqual({ status: 'pending', refundReason: null, errorMessage: null, resolved: false });
+    expect(await stored(id)).toEqual({ status: 'pending', refundReason: 'companion_error', errorMessage: 'bulb offline', resolved: false });
+    expect(await claimRedemptionAck(id, { status: 'refunding', refundReason: 'no_ack' })).toMatchObject({ redemptionId: id });
+    expect(await stored(id)).toMatchObject({ refundReason: 'companion_error', errorMessage: 'bulb offline' });
+  });
+
+  it('clears a released refund\'s reason when a late acknowledgement fulfils the redemption instead', async () => {
+    const id = await newPendingRedemption();
+    await claimRedemptionAck(id, { status: 'refunding', refundReason: 'no_ack' });
+    await releaseRedemptionAck(id);
+
+    expect(await claimRedemptionAck(id, { status: 'fulfilled' })).toMatchObject({ redemptionId: id });
+
+    expect(await stored(id)).toEqual({ status: 'fulfilled', refundReason: null, errorMessage: null, resolved: true });
+  });
+
+  it('marks a claim of a row left refunding as resumed, and a claim of a pending row as not', async () => {
+    const pending = await newPendingRedemption();
+    const stranded = await newPendingRedemption();
+    await claimRedemptionAck(stranded, { status: 'refunding', refundReason: 'no_ack' });
+
+    expect(await claimRedemptionAck(pending, { status: 'refunding', refundReason: 'restart', recovering: true })).not.toHaveProperty('resumed');
+    expect(await claimRedemptionAck(stranded, { status: 'refunding', refundReason: 'restart', recovering: true })).toHaveProperty('resumed', true);
   });
 
   it('never prunes a row left refunding, however old', async () => {

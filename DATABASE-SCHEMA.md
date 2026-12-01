@@ -262,7 +262,7 @@ One row per redemption of a `reward_companion_confirmation` reward, written by `
 Expected constraints and behavior:
 
 - A `pending` row is claimed in one transaction (`SELECT … FOR UPDATE`, then the `UPDATE`), so a late acknowledgement and a timeout can't both act and a failed read-back rolls the claim back. A transient Twitch failure puts the row back to `pending` for a retry.
-- Rows still `pending` at startup are refunded (`restart`); the acknowledgement timers live in memory. A row left `refunding` (a crash between the claim and Twitch's answer) is claimed again by the same sweep, keeping its refund reason; there a Twitch "not found / no longer unfulfilled" answer counts as already refunded, since the first attempt may have reached Twitch.
+- Rows still `pending` at startup are refunded (`restart`); the acknowledgement timers live in memory. A row left `refunding` (a crash between the claim and Twitch's answer) is claimed again by the same sweep, keeping its refund reason; for such a row a Twitch "not found / no longer unfulfilled" answer counts as already refunded, since the first attempt may have reached Twitch; a row that was still `pending` gets `refund_failed` on that answer instead. A transient Twitch error puts the row back to `pending` keeping its refund reason and error text.
 - Resolved rows are pruned by age (`REDEMPTION_LEDGER_RETENTION_MS`, 6 hours) from the reconciliation tick; `pending` and `refunding` rows are never pruned.
 
 ## `reward_pricing`
