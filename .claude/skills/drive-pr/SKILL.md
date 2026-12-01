@@ -12,7 +12,7 @@ Subscribe to its activity (`subscribe_pr_activity`) and end the turn. Never poll
 
 ## On each event
 1. **Don't read raw logs or review comments in the main session.** Run the `pr-triage` subagent with the PR number and the event, and work from its list. Open a specific log or comment yourself only when its one-line summary isn't enough to fix the problem.
-2. **If CodeRabbit is mid-review or rate-limited, push nothing.** Fix locally and wait for the next event.
+2. **If a CodeRabbit review is in progress, push nothing.** Fix locally and wait for the next event. A rate limit alone doesn't hold pushes.
 3. **Fix**, with each finding where the Qlty rules below put it (same PR, or a named follow-up):
    - CI failure: reproduce the failing check locally first, then fix.
    - Lint/JSDoc findings in several files: `lint-docs-fixer`.
@@ -49,4 +49,4 @@ CodeRabbit reviews each push to a non-draft PR (marking a draft ready triggers o
 
 **Threads are closed by their reviewer.** Answer a review thread with what changed and the fixing commit, then leave it open: CodeRabbit marks it addressed or replies that it isn't, and a person resolves their own. Never resolve a thread yourself, even when the fix looks complete; the workflow guard blocks `resolve_review_thread`. If the reviewer disputes the fix, answer on the thread and fix again.
 
-**Don't thrash:** never push while a review is in progress (it fails with "head commit changed", or the push's own review hits the rate limit instead of the one already running), and never re-trigger while rate-limited or in progress. Committing locally during a review is fine; the push is what disrupts it. Hold the push until the review has landed, fold in its findings, then push once. If a stop hook demands that unpushed commits be pushed while a review is still running, don't push: end the turn saying the push is held for the review. A rate-limit reply only reports the remaining cooldown.
+**Don't thrash:** never push while a review is in progress (it fails with "head commit changed", or the push's own review hits the rate limit instead of the one already running), and never re-trigger while rate-limited or in progress. Committing locally during a review is fine; the push is what disrupts it. Hold the push until the review has landed, fold in its findings, then push once. If a stop hook demands that unpushed commits be pushed while a review is still running, don't push: end the turn saying the push is held for the review. A rate-limit reply only reports the remaining cooldown: it holds the re-request (above), not pushes.
