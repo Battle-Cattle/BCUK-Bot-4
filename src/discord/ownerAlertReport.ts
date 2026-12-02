@@ -170,11 +170,14 @@ export function collectStillDownUndelivered(states: Map<string, OutageState>): S
 export function settleInFlightOutage(componentId: string, outage: InFlightOutage, delivered: boolean, getStillDown: () => StillDownEpisode[]): void {
   if (outage.endedAt === null) return;
   if (delivered) {
-    // A newer outage may have begun while this send was in flight; an unqualified "recovered" would be wrong then.
-    const recovered = outage.isStillDown()
-      ? `✅ ${componentId} had recovered from an outage ${discordTime(outage.from)} to ${discordTime(outage.endedAt)}, but is down again`
-      : `✅ ${componentId} recovered`;
-    void sendOwnerAlert(recovered);
+    // Chosen at send time, after the readiness wait: a newer outage may have begun by then, and an
+    // unqualified "recovered" would be wrong.
+    const endedAt = outage.endedAt;
+    void sendOwnerAlert(() =>
+      outage.isStillDown()
+        ? `✅ ${componentId} had recovered from an outage ${discordTime(outage.from)} to ${discordTime(endedAt)}, but is down again`
+        : `✅ ${componentId} recovered`,
+    );
     return;
   }
   recordMissedEpisode({ componentId, error: outage.error, from: outage.from, to: outage.endedAt });

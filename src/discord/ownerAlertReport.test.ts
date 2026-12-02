@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const sendOwnerAlert = vi.hoisted(() => vi.fn<(message: string, isStillRelevant?: () => boolean) => Promise<boolean>>());
+const sendOwnerAlert = vi.hoisted(() => vi.fn<(message: string | (() => string), isStillRelevant?: () => boolean) => Promise<boolean>>());
 vi.mock('./ownerAlerts', () => ({ sendOwnerAlert }));
 
 import { waitFor } from '../test-utils/waitFor';
@@ -24,7 +24,8 @@ import {
 function sentText(n: number): string {
   const call = sendOwnerAlert.mock.calls[n];
   expect(call, `report ${n} was sent`).toBeDefined();
-  return String(call?.[0]);
+  const message = call?.[0];
+  return typeof message === 'function' ? message() : String(message);
 }
 
 const T0 = 1_700_000_000_000;
@@ -209,12 +210,21 @@ describe('ownerAlertReport', () => {
 
     it('sends the normal recovered DM, and no report, when the send was delivered', () => {
       settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
-      expect(sendOwnerAlert).toHaveBeenCalledExactlyOnceWith('✅ db recovered');
+      expect(sendOwnerAlert).toHaveBeenCalledOnce();
+      expect(sentText(0)).toBe('✅ db recovered');
     });
 
     it('qualifies the recovered DM with the earlier outage interval when the component is down again', () => {
       settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => true }, true, () => []);
-      expect(sendOwnerAlert).toHaveBeenCalledExactlyOnceWith('✅ db had recovered from an outage <t:1700000000:f> to <t:1700000005:f>, but is down again');
+      expect(sendOwnerAlert).toHaveBeenCalledOnce();
+      expect(sentText(0)).toBe('✅ db had recovered from an outage <t:1700000000:f> to <t:1700000005:f>, but is down again');
+    });
+
+    it('chooses between the plain and the qualified recovered text when the DM is actually sent, not when it is queued', () => {
+      let down = false;
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => down }, true, () => []);
+      down = true; // a newer outage begins while the DM waits for Discord to be ready
+      expect(sentText(0)).toContain('but is down again');
     });
 
     it('records the outage and tries the report when the send failed', async () => {
