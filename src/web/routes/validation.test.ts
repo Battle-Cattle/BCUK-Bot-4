@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   parsePositiveIntId,
+  parseJsonIdField,
   parseIntField,
   parseDecimalField,
   MAX_INT_COLUMN_VALUE,
@@ -64,6 +65,20 @@ describe('parsePositiveIntId', () => {
 
   it('returns null for a multi-element array (repeated field)', () => {
     expect(parsePositiveIntId(['3', '9'])).toBeNull();
+  });
+});
+
+describe('parseJsonIdField', () => {
+  it.each([[7, 7], ['7', 7], [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER], ['007', 7]])('accepts %j as %i', (value, expected) => {
+    expect(parseJsonIdField(value)).toBe(expected);
+  });
+
+  it.each([
+    ['1e3'], ['0x10'], [' 7 '], ['7 '], ['+7'], ['-1'], ['0'], ['1.5'], [''], ['abc'],
+    [0], [-1], [1.5], [1e21], [Number.MAX_SAFE_INTEGER + 1], [NaN], [Infinity],
+    [undefined], [null], [true], [['7']], [{ id: 7 }], ['9007199254740993'],
+  ])('rejects %j', (value) => {
+    expect(parseJsonIdField(value)).toBeNull();
   });
 });
 

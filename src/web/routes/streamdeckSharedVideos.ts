@@ -6,6 +6,7 @@ import { SHARED_OVERLAY_LEAD_MS, SHARED_OVERLAY_TRIGGER_COOLDOWN_MS } from '../.
 import { Router, type Request } from 'express';
 import { getSharedVideo, listEnabledSharedVideos } from '../../db';
 import { requireApiKey } from '../middleware';
+import { parseJsonIdField } from './validation';
 import { pushSharedPlay, sharedConnections, sharedVideoUrl } from './sharedOverlaySource';
 import { getReadinessSnapshot } from './sharedOverlayReadiness';
 import { ensureKeyApprovedAnywhere } from './streamdeckGuildResolution';
@@ -17,14 +18,14 @@ const router = Router();
 let lastTriggerAt = 0;
 
 /**
- * Reads a positive integer `videoId` from the JSON body.
+ * Reads a positive integer `videoId` from the JSON body, given as a number or a plain decimal string
+ * (see {@link parseJsonIdField}: `"1e3"`, `"0x10"` and `" 7 "` are rejected).
  * @param req - The request.
  * @returns The id, or null if missing or invalid.
  */
 function parseVideoId(req: Request): number | null {
   const { videoId } = (req.body ?? {}) as { videoId?: unknown };
-  const id = typeof videoId === 'string' ? Number(videoId) : videoId;
-  return typeof id === 'number' && Number.isInteger(id) && id > 0 ? id : null;
+  return parseJsonIdField(videoId);
 }
 
 /**
