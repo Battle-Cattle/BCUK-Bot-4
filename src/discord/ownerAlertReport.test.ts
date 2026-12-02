@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const sendOwnerAlert = vi.hoisted(() => vi.fn<(message: string) => Promise<boolean>>());
 vi.mock('./ownerAlerts', () => ({ sendOwnerAlert }));
 
-import { recordMissedEpisode, sendCatchUpReport, discardMissedEpisodes, __resetOwnerAlertReportForTests } from './ownerAlertReport';
+import { recordMissedEpisode, sendCatchUpReport, discardMissedEpisodes, __resetOwnerAlertReportForTests, type StillDownEpisode } from './ownerAlertReport';
 
 /**
  * Returns the nth report text handed to the mocked `sendOwnerAlert`, failing with a clear assertion
@@ -19,6 +19,18 @@ function sentText(n: number): string {
 
 const T0 = 1_700_000_000_000;
 
+/**
+ * Builds still-down entries and a provider that behaves like the watcher's: an entry already
+ * marked notified drops out of later calls.
+ * @param ids - Component ids that are still down.
+ * @param error - Error text for each.
+ * @returns The provider, and each entry's `markNotified` mock.
+ */
+function stillDownProvider(ids: string[], error: string | null = null): { provider: () => StillDownEpisode[]; marks: ReturnType<typeof vi.fn>[] } {
+  const entries = ids.map((componentId) => ({ componentId, error, from: T0, markNotified: vi.fn() }));
+  return { provider: () => entries.filter((e) => e.markNotified.mock.calls.length === 0), marks: entries.map((e) => e.markNotified) };
+}
+
 describe('ownerAlertReport', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -27,14 +39,14 @@ describe('ownerAlertReport', () => {
   });
 
   it('sends nothing when there is nothing to report', async () => {
-    await sendCatchUpReport([]);
+    await sendCatchUpReport(() => []);
     expect(sendOwnerAlert).not.toHaveBeenCalled();
   });
 
   it('lists still-down components before recovered outages, with Discord timestamps and error detail', async () => {
     recordMissedEpisode({ componentId: 'db', error: 'boom', from: T0, to: T0 + 60_000 });
     recordMissedEpisode({ componentId: 'monitor', error: null, from: T0, to: T0 + 5_000 });
-    await sendCatchUpReport([{ componentId: 'twitchChat', error: 'dropped', from: T0, markNotified: vi.fn() }]);
+    await sendCatchUpReport(stillDownProvider(['twitchChat'], 'dropped').provider);
 
     const text = sentText(0);
     const lines = text.split('\n');
@@ -43,36 +55,39 @@ describe('ownerAlertReport', () => {
     expect(lines[3]).toBe('• monitor down from <t:1700000000:f> to <t:1700000005:f>');
   });
 
-  it('keeps the report within the Discord limit: cuts long errors, names how many lines it omitted, and marks only named components notified', async () => {
+  it('keeps every message within the Discord limit: cuts long errors, and sends what was cut in the next message', async () => {
     const longError = 'x'.repeat(500);
     for (let i = 0; i < 20; i++) recordMissedEpisode({ componentId: `component${i}`, error: longError, from: T0, to: T0 });
-    const marks = Array.from({ length: 3 }, () => vi.fn());
-    await sendCatchUpReport(marks.map((markNotified, i) => ({ componentId: `down${i}`, error: longError, from: T0, markNotified })));
+    const { provider, marks } = stillDownProvider(['down0', 'down1', 'down2'], longError);
+    await sendCatchUpReport(provider);
 
-    const text = sentText(0);
-    expect(text.length).toBeLessThanOrEqual(2000);
-    expect(text).toContain(`${'x'.repeat(100)}…`);
-    expect(text).not.toContain('x'.repeat(101));
-    expect(text).toMatch(/…and \d+ more not shown/);
-    // Still-down components come first, so all three are named and marked.
+    expect(sendOwnerAlert.mock.calls.length).toBeGreaterThan(1);
+    const texts = sendOwnerAlert.mock.calls.map((_, i) => sentText(i));
+    for (const text of texts) expect(text.length).toBeLessThanOrEqual(2000);
+    expect(texts[0]).toContain(`${'x'.repeat(100)}…`);
+    expect(texts[0]).not.toContain('x'.repeat(101));
+    expect(texts[0]).toMatch(/…and \d+ more to follow/);
+    // Still-down components come first, so all three are named in the first message and marked once.
     for (const mark of marks) expect(mark).toHaveBeenCalledOnce();
+    // Every recovered episode ends up named in exactly one message; none are lost.
+    const all = texts.join('\n');
+    for (let i = 0; i < 20; i++) expect(all.match(new RegExp(`• component${i} down`, 'g'))).toHaveLength(1);
   });
 
-  it('does not mark a still-down component notified when the report was cut before naming it', async () => {
-    const longError = 'x'.repeat(500);
-    const marks = Array.from({ length: 20 }, () => vi.fn());
-    await sendCatchUpReport(marks.map((markNotified, i) => ({ componentId: `down${i}`, error: longError, from: T0, markNotified })));
+  it('does not mark a still-down component notified until a message names it', async () => {
+    const { provider, marks } = stillDownProvider(Array.from({ length: 20 }, (_, i) => `down${i}`), 'x'.repeat(500));
+    sendOwnerAlert.mockResolvedValueOnce(true).mockResolvedValue(false);
+    await sendCatchUpReport(provider);
 
-    const text = sentText(0);
-    expect(text.length).toBeLessThanOrEqual(2000);
-    const named = (text.match(/• down\d+ still down/g) ?? []).length;
+    expect(sendOwnerAlert).toHaveBeenCalledTimes(2); // second send fails, and is not retried straight away
+    const named = (sentText(0).match(/• down\d+ still down/g) ?? []).length;
     expect(named).toBeLessThan(20);
     expect(marks.filter((m) => m.mock.calls.length > 0)).toHaveLength(named);
   });
 
   it('keeps only the newest 20 episodes', async () => {
     for (let i = 0; i < 25; i++) recordMissedEpisode({ componentId: `c${i}`, error: null, from: T0, to: T0 });
-    await sendCatchUpReport([]);
+    await sendCatchUpReport(() => []);
     const text = sentText(0);
     expect(text.match(/• c/g)).toHaveLength(20);
     expect(text).not.toContain('c4 ');
@@ -82,48 +97,72 @@ describe('ownerAlertReport', () => {
 
   it('clears the episodes and marks still-down components notified once delivered', async () => {
     recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
-    const markNotified = vi.fn();
-    await sendCatchUpReport([{ componentId: 'twitchChat', error: null, from: T0, markNotified }]);
-    expect(markNotified).toHaveBeenCalledOnce();
+    const { provider, marks } = stillDownProvider(['twitchChat']);
+    await sendCatchUpReport(provider);
+    expect(marks[0]).toHaveBeenCalledOnce();
 
     sendOwnerAlert.mockClear();
-    await sendCatchUpReport([]);
+    await sendCatchUpReport(() => []);
     expect(sendOwnerAlert).not.toHaveBeenCalled();
   });
 
   it('keeps everything and notifies nobody when the send is not delivered', async () => {
     sendOwnerAlert.mockResolvedValueOnce(false);
     recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
-    const markNotified = vi.fn();
-    await sendCatchUpReport([{ componentId: 'twitchChat', error: null, from: T0, markNotified }]);
-    expect(markNotified).not.toHaveBeenCalled();
+    const { provider, marks } = stillDownProvider(['twitchChat']);
+    await sendCatchUpReport(provider);
+    expect(marks[0]).not.toHaveBeenCalled();
+    expect(sendOwnerAlert).toHaveBeenCalledOnce(); // a failed send is not retried straight away
 
-    await sendCatchUpReport([]);
+    await sendCatchUpReport(() => []);
     expect(sendOwnerAlert).toHaveBeenCalledTimes(2);
     expect(sentText(1)).toContain('• db down');
   });
 
-  it('does not send a second report while one is in flight, and allows one after it settles', async () => {
+  it('sends an episode recorded while a report was in flight in a follow-up message, without a second run starting', async () => {
     let finish!: (delivered: boolean) => void;
     sendOwnerAlert.mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }));
     recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
-    const first = sendCatchUpReport([]);
-    await sendCatchUpReport([]);
+    const first = sendCatchUpReport(() => []);
+    await sendCatchUpReport(() => []); // ignored: a run is already in progress
     expect(sendOwnerAlert).toHaveBeenCalledOnce();
 
     recordMissedEpisode({ componentId: 'monitor', error: null, from: T0, to: T0 });
     finish(true);
     await first;
-    await sendCatchUpReport([]);
     expect(sendOwnerAlert).toHaveBeenCalledTimes(2);
+    expect(sentText(0)).toContain('• db down');
+    expect(sentText(0)).not.toContain('• monitor down');
     expect(sentText(1)).toContain('• monitor down');
     expect(sentText(1)).not.toContain('• db down');
+  });
+
+  it('picks up a still-down component that appeared while a report was in flight', async () => {
+    let finish!: (delivered: boolean) => void;
+    sendOwnerAlert.mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }));
+    recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
+    let appeared = false;
+    const late = stillDownProvider(['twitchChat']);
+    const first = sendCatchUpReport(() => (appeared ? late.provider() : []));
+    appeared = true;
+    finish(true);
+    await first;
+    expect(sendOwnerAlert).toHaveBeenCalledTimes(2);
+    expect(sentText(1)).toContain('• twitchChat still down');
+    expect(late.marks[0]).toHaveBeenCalledOnce();
+  });
+
+  it('stops after a bounded number of messages in one run', async () => {
+    // Each message names a still-down component but the provider never drops them: it would loop forever.
+    const stuck = stillDownProvider(['db']);
+    await sendCatchUpReport(() => stuck.provider().map((e) => ({ ...e, markNotified: vi.fn() })));
+    expect(sendOwnerAlert).toHaveBeenCalledTimes(5);
   });
 
   it('forgets everything on discard', async () => {
     recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
     discardMissedEpisodes();
-    await sendCatchUpReport([]);
+    await sendCatchUpReport(() => []);
     expect(sendOwnerAlert).not.toHaveBeenCalled();
   });
 });

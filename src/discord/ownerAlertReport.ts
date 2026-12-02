@@ -29,6 +29,9 @@ const MAX_MISSED_EPISODES = 20;
 /** Undelivered outages that have already recovered, in order, awaiting a catch-up report. */
 let missedEpisodes: MissedEpisode[] = [];
 
+/** Most catch-up messages one run sends back to back (each names at least one outage, so a run always ends). */
+const MAX_REPORTS_PER_RUN = 5;
+
 /** True while a catch-up report is being sent, so overlapping triggers don't send it twice. */
 let reportInFlight = false;
 
@@ -64,12 +67,16 @@ function formatEpisodeLine(e: MissedEpisode): string {
 
 /**
  * Builds the catch-up report text within {@link MAX_REPORT_LENGTH}: components still down first,
- * as they need attention, then recovered outages. Lines that don't fit are replaced by a count.
+ * as they need attention, then recovered outages. Lines that don't fit are replaced by a count,
+ * and the outages they would have named stay for the next report.
  * @param stillDown - Undelivered outages still in progress.
  * @param episodes - Undelivered outages that have recovered.
- * @returns The DM text, and how many of the `stillDown` entries it names.
+ * @returns The DM text, and how many of `stillDown` and then of `episodes` (in order) it names.
  */
-function formatCatchUpReport(stillDown: MissedEpisode[], episodes: MissedEpisode[]): { text: string; stillDownNamed: number } {
+function formatCatchUpReport(
+  stillDown: MissedEpisode[],
+  episodes: MissedEpisode[],
+): { text: string; stillDownNamed: number; episodesNamed: number } {
   const all = [...stillDown, ...episodes];
   const lines: string[] = [];
   let length = REPORT_HEADING.length;
@@ -80,8 +87,9 @@ function formatCatchUpReport(stillDown: MissedEpisode[], episodes: MissedEpisode
     length += 1 + line.length;
   }
   const omitted = all.length - lines.length;
-  if (omitted > 0) lines.push(`• …and ${omitted} more not shown`);
-  return { text: [REPORT_HEADING, ...lines].join('\n'), stillDownNamed: Math.min(stillDown.length, all.length - omitted) };
+  if (omitted > 0) lines.push(`• …and ${omitted} more to follow`);
+  const stillDownNamed = Math.min(stillDown.length, all.length - omitted);
+  return { text: [REPORT_HEADING, ...lines].join('\n'), stillDownNamed, episodesNamed: all.length - omitted - stillDownNamed };
 }
 
 /**
@@ -98,28 +106,44 @@ export function recordMissedEpisode(episode: { componentId: string; error: strin
 }
 
 /**
- * Sends one catch-up DM covering the held outages plus `stillDown` (cut to fit Discord's length
- * limit), then forgets the held ones and tells each `stillDown` entry the text names that it was reported. Does nothing if there's nothing to report or
- * a report is already being sent. A failed send keeps everything for the next attempt.
- * @param stillDown - Components still failing whose "down" DM was never delivered.
- * @returns Resolves once the attempt has settled; never rejects.
+ * Sends one catch-up DM covering the held outages plus the still-down components, cut to fit
+ * Discord's length limit. Forgets the held outages the text names and tells each still-down entry
+ * it names that it was reported. If anything is left (outages cut from the text, or ones recorded
+ * while the send was in flight) it asks again and sends another, up to {@link MAX_REPORTS_PER_RUN}
+ * in a row. Does nothing if a run is already in progress — that run re-checks before it ends.
+ * A failed send keeps everything for the next trigger and is not retried straight away.
+ * @param getStillDown - Returns the components currently failing whose "down" DM was never
+ *   delivered, minus any already reported; called afresh before each message.
+ * @returns Resolves once the run has settled; never rejects.
  */
-export async function sendCatchUpReport(stillDown: StillDownEpisode[]): Promise<void> {
-  if (reportInFlight || (missedEpisodes.length === 0 && stillDown.length === 0)) return;
+export async function sendCatchUpReport(getStillDown: () => StillDownEpisode[]): Promise<void> {
+  if (reportInFlight) return;
   reportInFlight = true;
-  // A copy, not an alias: episodes recorded while the send is in flight must survive it.
-  const episodes = [...missedEpisodes];
   try {
-    const stillDownEpisodes = stillDown.map((s) => ({ componentId: s.componentId, error: s.error, from: s.from, to: null }));
-    const { text, stillDownNamed } = formatCatchUpReport(stillDownEpisodes, episodes);
-    const delivered = await sendOwnerAlert(text);
-    if (!delivered) return;
-    missedEpisodes = missedEpisodes.filter((e) => !episodes.includes(e));
-    // Only components the delivered text names count as notified; any cut from it are reported next time.
-    for (const s of stillDown.slice(0, stillDownNamed)) s.markNotified();
+    for (let sent = 0; sent < MAX_REPORTS_PER_RUN; sent++) {
+      if (!(await sendOneReport(getStillDown()))) return;
+    }
   } finally {
     reportInFlight = false;
   }
+}
+
+/**
+ * Sends one catch-up message for the held outages plus `stillDown`, and records what it named.
+ * @param stillDown - Components still failing whose "down" DM was never delivered.
+ * @returns True if a message was delivered, false if there was nothing to report or the send failed.
+ */
+async function sendOneReport(stillDown: StillDownEpisode[]): Promise<boolean> {
+  if (missedEpisodes.length === 0 && stillDown.length === 0) return false;
+  // A copy, not an alias: episodes recorded while the send is in flight must survive it.
+  const episodes = [...missedEpisodes];
+  const stillDownEpisodes = stillDown.map((s) => ({ componentId: s.componentId, error: s.error, from: s.from, to: null }));
+  const { text, stillDownNamed, episodesNamed } = formatCatchUpReport(stillDownEpisodes, episodes);
+  if (!(await sendOwnerAlert(text))) return false;
+  const reported = episodes.slice(0, episodesNamed);
+  missedEpisodes = missedEpisodes.filter((e) => !reported.includes(e));
+  for (const s of stillDown.slice(0, stillDownNamed)) s.markNotified();
+  return true;
 }
 
 /**

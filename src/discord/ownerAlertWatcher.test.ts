@@ -640,7 +640,7 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps an episode recorded while a report is in flight, and reports it next time', async () => {
+  it('reports an episode recorded while a report is in flight in a follow-up message, with no further trigger', async () => {
     healthStore.recordDbPing(false, 'boom');
     await advanceGrace();
     healthStore.recordDbPing(true);
@@ -661,14 +661,9 @@ describe('ownerAlertWatcher catch-up report', () => {
 
     openGate();
     await flush();
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(2);
     expect(sentText(send, 0)).toContain('db down from');
     expect(sentText(send, 0)).not.toContain('twitchChat');
-
-    healthStore.recordDiscordConnected(false);
-    healthStore.recordDiscordConnected(true);
-    await flush();
-    expect(send).toHaveBeenCalledTimes(2);
     expect(sentText(send, 1)).toContain('twitchChat down from');
   });
 
@@ -695,7 +690,7 @@ describe('ownerAlertWatcher catch-up report', () => {
     stopOwnerAlertWatcher();
     neverReady = false;
     // Asked directly, bypassing the watcher's own shutdown guard: nothing may be left to report.
-    await sendCatchUpReport([]);
+    await sendCatchUpReport(() => []);
     expect(send).not.toHaveBeenCalled();
   });
 });

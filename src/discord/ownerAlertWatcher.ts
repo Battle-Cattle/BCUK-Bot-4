@@ -127,7 +127,7 @@ function collectStillDownUndelivered(): StillDownEpisode[] {
  */
 function triggerCatchUpReport(): void {
   if (shuttingDown) return;
-  void sendCatchUpReport(collectStillDownUndelivered());
+  void sendCatchUpReport(() => (shuttingDown ? [] : collectStillDownUndelivered()));
 }
 
 /**
