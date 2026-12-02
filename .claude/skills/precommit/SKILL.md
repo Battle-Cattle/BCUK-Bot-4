@@ -24,7 +24,7 @@ This is the procedure behind `CLAUDE.md`'s "ALWAYS: Before Committing". CI remai
    - **Skill self-tests:** `node --test .claude/skills/<name>/selftest.mjs` for each skill folder the branch changes that has one (they're outside Vitest's `src/**` include). One that loads Playwright is skipped, with a note, where the pre-installed Playwright isn't available.
    - **ESLint:** every `.ts`/`.js`/`.mjs`/`.mts` file the branch adds or changes, measured from the merge base so files that only changed on `main` aren't linted.
 
-   - **Diff coverage:** the test run measures coverage and prints the lines the branch adds under `src/` (not tests) that no test ran. That is the gap Qlty reports on the PR: add tests for them now. It is advice, not a failure: lines only `npm run test:db` reaches show as uncovered here.
+   - **Diff coverage:** the test run measures coverage and prints the lines the branch adds under `src/` (not tests) that no test ran. That is the gap Qlty reports on the PR: add tests for them now. When the shell-script tests run too (`npm run test:scripts:coverage`), their report is merged with the main one, so a line only they reach isn't listed; when they didn't run in this pass, the report says so, because such lines show up as uncovered then. It is advice, not a failure: lines only `npm run test:db` reaches show as uncovered here.
 
    Don't run these commands by hand instead: only the script records a pass. Not `npx tsc` (`CLAUDE.md` "TypeScript 6 + 7").
 

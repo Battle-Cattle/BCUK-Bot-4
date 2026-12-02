@@ -82,6 +82,24 @@ export function parseLcov(lcov, root) {
 }
 
 /**
+ * Combines the coverage of separate test runs (the main suite and the shell-script tests report to
+ * different lcov files), so a line counts as run when any of them ran it.
+ * @param reports what parseLcov returned for each report
+ * @returns each file's map of line number to its hit count summed over the reports; a line any
+ *   report tracks is tracked, and a file any report loads is present
+ */
+export function mergeCoverage(...reports) {
+  const merged = new Map();
+  for (const report of reports) {
+    for (const [file, hits] of report) {
+      const into = merged.get(file) ?? merged.set(file, new Map()).get(file);
+      for (const [line, count] of hits) into.set(line, (into.get(line) ?? 0) + count);
+    }
+  }
+  return merged;
+}
+
+/**
  * Finds the added lines that the coverage report tracks but no test ran. A line the report
  * doesn't track (a comment, a type, a blank) is not executable and isn't counted.
  * @param added what addedLines returned

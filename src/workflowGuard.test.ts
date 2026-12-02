@@ -87,6 +87,8 @@ function fakeScripts(typecheck: number, test: number, scripts = 0): void {
       typecheck: `node -e "process.exit(${typecheck})"`,
       test: `node -e "process.exit(${test})"`,
       'test:scripts': `node -e "process.exit(${scripts})"`,
+      // A trailing `--` so node takes the coverage flags precommit appends as arguments, not options.
+      'test:scripts:coverage': `node -e "process.exit(${scripts})" --`,
     },
   }));
 }
@@ -354,7 +356,10 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
   it('records nothing when files change while the checks run', () => {
     write('package.json', JSON.stringify({
       name: 'fixture',
-      scripts: { typecheck: 'node -e "0"', test: 'node -e "require(\'fs\').writeFileSync(\'during.txt\', \'x\')"', 'test:scripts': 'node -e "0"' },
+      scripts: {
+        typecheck: 'node -e "0"', test: 'node -e "require(\'fs\').writeFileSync(\'during.txt\', \'x\')"',
+        'test:scripts': 'node -e "0"', 'test:scripts:coverage': 'node -e "0" --',
+      },
     }));
     const result = runScript(PRECOMMIT);
     expect(result.status).toBe(1);
@@ -505,6 +510,73 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
     expect(result.stdout).toContain('src/feature.ts: 3');
   });
 
+  /**
+   * Commits a fixture whose `test:scripts:coverage` script writes an lcov report marking line 3 of
+   * src/feature.ts with `scriptHits` hits, in the folder it is told to use, then adds the four-line
+   * src/feature.ts the reports describe. Returns a PATH folder with a fake `npx` whose vitest writes
+   * a main-suite report marking that line unrun.
+   */
+  function setUpCoverageFixture(scriptHits: number): string {
+    write('package.json', JSON.stringify({
+      name: 'fixture',
+      scripts: {
+        typecheck: 'node -e "0"', test: 'node -e "0"', 'test:scripts': 'node -e "0"', 'test:scripts:coverage': 'sh fake-scripts-coverage.sh',
+      },
+    }));
+    write('fake-scripts-coverage.sh', [
+      'for a in "$@"; do case "$a" in --coverage.reportsDirectory=*) d="$(printf %s "$a" | cut -d= -f2-)";; esac; done',
+      `printf 'SF:${repo}/src/feature.ts\\nDA:3,${scriptHits}\\nend_of_record\\n' > "$d/lcov.info"`,
+    ].join('\n'));
+    commitAll('fixture scripts');
+    git('push', '-q', 'origin', 'HEAD:main');
+    write('src/feature.ts', 'export const a = 1;\nexport function f() {\n  return 1;\n}\n');
+    const bin = path.join(path.dirname(repo), 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, 'npx'), [
+      '#!/bin/sh',
+      'for a in "$@"; do case "$a" in --coverage.reportsDirectory=*) d="$(printf %s "$a" | cut -d= -f2-)";; esac; done',
+      `[ -n "$d" ] && printf 'SF:${repo}/src/feature.ts\\nDA:1,1\\nDA:3,0\\nend_of_record\\n' > "$d/lcov.info"`,
+      'exit 0',
+    ].join('\n'), { mode: 0o755 });
+    return bin;
+  }
+
+  /** Runs precommit.mjs with the given folder first on PATH. */
+  function runPrecommitWithPath(bin: string) {
+    return spawnSync('node', [PRECOMMIT], {
+      cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` },
+    });
+  }
+
+  it('does not list an added line that only the shell-script tests ran, once they ran too', () => {
+    const bin = setUpCoverageFixture(4);
+    write('deploy.sh', '# x\n'); // a change the shell-script tests exercise, so they run
+    const result = runPrecommitWithPath(bin);
+    expect(result.status).toBe(0);
+    // `test:scripts:coverage` already passes --coverage, which vitest rejects a second time.
+    expect(result.stdout).toMatch(/tests \(scripts\): npm run test:scripts:coverage -- --coverage\.reporter=lcov --coverage\.reportsDirectory=\S+\n/);
+    expect(result.stdout).not.toContain('src/feature.ts: 3');
+    expect(result.stdout).not.toContain('Added lines no test ran');
+  });
+
+  it('still lists a line neither the main suite nor the shell-script tests ran', () => {
+    const bin = setUpCoverageFixture(0);
+    write('deploy.sh', '# x\n');
+    const result = runPrecommitWithPath(bin);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('src/feature.ts: 3');
+    expect(result.stdout).not.toContain('did not run in this pass');
+  });
+
+  it('says the shell-script tests did not run when it lists lines they might have covered', () => {
+    const bin = setUpCoverageFixture(4); // would cover line 3, but the shell-script tests aren't triggered
+    const result = runPrecommitWithPath(bin);
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain('tests (scripts)');
+    expect(result.stdout).toContain('src/feature.ts: 3');
+    expect(result.stdout).toContain('the shell-script tests did not run in this pass');
+  });
+
   it('runs the full suite with --full even when nothing shared changed', () => {
     commitAll('fixture scripts');
     git('push', '-q', 'origin', 'HEAD:main');
@@ -515,7 +587,7 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
   it('writes the coverage report outside the working tree, and passes the flags through a vitest `test` script', () => {
     write('package.json', JSON.stringify({
       name: 'fixture',
-      scripts: { typecheck: 'node -e "0"', test: 'vitest run', 'test:scripts': 'node -e "0"' },
+      scripts: { typecheck: 'node -e "0"', test: 'vitest run', 'test:scripts': 'node -e "0"', 'test:scripts:coverage': 'node -e "0" --' },
     }));
     commitAll('vitest test script');
     git('push', '-q', 'origin', 'HEAD:main');

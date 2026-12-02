@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { addedLines, formatRanges, formatReport, isCoverable, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
+import { addedLines, formatRanges, formatReport, isCoverable, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
 
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -69,5 +69,28 @@ describe('uncoveredAdded', () => {
   it('formats ranges and the report', () => {
     assert.equal(formatRanges([1, 2, 3, 7, 9, 10]), '1-3, 7, 9-10');
     assert.deepEqual(formatReport(uncoveredAdded(added, covered)), ['  src/a.ts: 4, 12', '  src/b.ts: no test loads this file']);
+  });
+});
+
+describe('mergeCoverage', () => {
+  const main = parseLcov('SF:/r/src/a.ts\nDA:4,0\nDA:5,2\nend_of_record\n', '/r');
+  const scripts = parseLcov('SF:/r/src/a.ts\nDA:4,3\nend_of_record\nSF:/r/src/b.ts\nDA:1,0\nend_of_record\n', '/r');
+
+  it('sums the hits of a line the reports share, keeps lines and files only one tracks', () => {
+    const merged = mergeCoverage(main, scripts);
+    assert.deepEqual([...(merged.get('src/a.ts') ?? [])], [[4, 3], [5, 2]]);
+    assert.deepEqual([...(merged.get('src/b.ts') ?? [])], [[1, 0]]);
+  });
+
+  it('counts a line as run when only the other report ran it', () => {
+    const added = new Map([['src/a.ts', new Set([4, 5])], ['src/b.ts', new Set([1])]]);
+    assert.deepEqual([...uncoveredAdded(added, main)], [['src/a.ts', [4]], ['src/b.ts', null]]);
+    assert.deepEqual([...uncoveredAdded(added, mergeCoverage(main, scripts))], [['src/b.ts', [1]]]);
+  });
+
+  it('merges nothing into an empty map, and leaves its inputs alone', () => {
+    assert.equal(mergeCoverage().size, 0);
+    mergeCoverage(main, scripts);
+    assert.deepEqual([...(main.get('src/a.ts') ?? [])], [[4, 0], [5, 2]]);
   });
 });
