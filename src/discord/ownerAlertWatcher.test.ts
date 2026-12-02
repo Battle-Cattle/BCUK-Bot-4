@@ -740,6 +740,28 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(texts[1]).not.toContain('recovered');
   });
 
+  it('does not start a second down DM for a component whose first is still in flight, and settles the first normally', async () => {
+    let settle!: () => void;
+    const dbSend = new Promise<void>((resolve) => { settle = resolve; });
+    send.mockImplementation((_id, message) => (message.includes('db is') ? dbSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace(); // first down DM now inside runtime.send, held
+
+    await vi.advanceTimersByTimeAsync(31 * 60_000); // past the re-alert cooldown, send still held
+    healthStore.recordDbPing(false, 'still boom'); // health change that would normally start the "still down" DM
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    healthStore.recordDbPing(true); // recovery while the first send is still in flight
+    await flush();
+    settle();
+    await flush();
+    await flush();
+    const texts = send.mock.calls.map((_, i) => sentText(send, i));
+    expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
+  });
+
   it('sends no catch-up report after stop, even when an alert in flight is delivered afterwards', async () => {
     // Two components fail; twitchChat's down DM is rejected (so it stays an undelivered outage),
     // db's is held until the gate opens and then delivered, which would normally trigger a report.

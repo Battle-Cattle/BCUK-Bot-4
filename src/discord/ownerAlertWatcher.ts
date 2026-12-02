@@ -95,9 +95,13 @@ let shuttingDown = false;
  * @param state - The component's tracked alert state, mutated in place once delivery resolves.
  * @param stillDown - Whether this is a cooldown re-notification for an already-failing component,
  *   rather than the initial down transition.
- * @returns void — the alert send and any resulting state update happen asynchronously.
+ * @returns void — the alert send and any resulting state update happen asynchronously. Does nothing
+ *   if a "down" DM for this component is still in flight.
  */
 function dispatchDownAlert(componentId: string, error: string | null, state: ComponentAlertState, stillDown: boolean): void {
+  // A second send must not start while the first is in flight: it would replace the in-flight record
+  // the first one settles against. The next cooldown re-alert tries again.
+  if (state.inFlight) return;
   const generation = state.generation;
   const label = stillDown ? 'is still down' : 'is down';
   // Dropped if the component has moved past this failure episode while the send waited for
