@@ -584,6 +584,66 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(text).toContain('err21)');
   });
 
+  it('reports a second component still failing when Discord recovers, then gives it a recovered DM', async () => {
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDbPing(false, 'db gone');
+    await advanceGrace();
+    expect(send).not.toHaveBeenCalled();
+
+    neverReady = false;
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![1]).toContain('discord down from');
+    expect(send.mock.calls[0]![1]).toContain('db still down since');
+
+    send.mockClear();
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(OWNER_ID, '✅ db recovered');
+  });
+
+  it('keeps the episodes when the report send itself rejects, and re-sends them on the next trigger', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+
+    neverReady = false;
+    send.mockRejectedValueOnce(new Error('DMs closed'));
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]![1]).toContain('db down from');
+
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets held episodes on reset', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    __resetOwnerAlertWatcherForTests();
+    await primeOwnerAlertBaseline();
+    startOwnerAlertWatcher();
+    neverReady = false;
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('forgets held episodes on stop', async () => {
     healthStore.recordDbPing(false, 'boom');
     await advanceGrace();
