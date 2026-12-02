@@ -42,7 +42,35 @@ interface ComponentAlertState {
    * entirely for a quick reconnect.
    */
   pendingDownTimer: NodeJS.Timeout | null;
+  /**
+   * Whether the grace timer fired and a "down" DM was attempted for the current failure (whether or
+   * not it was delivered). A failure that recovers with this true but {@link downAlertSent} false
+   * is an outage the owner was never told about, and goes into the catch-up report.
+   */
+  downAlertAttempted: boolean;
+  /** Timestamp (ms) at which the current failure began, for the catch-up report's "from" time. */
+  failingSince: number;
+  /** The error message in the last "down" DM attempted for the current failure, for the catch-up report. */
+  lastError: string | null;
 }
+
+/** An outage whose "down" DM never reached the owner, kept until a catch-up report delivers it. */
+interface MissedEpisode {
+  componentId: string;
+  error: string | null;
+  from: number;
+  /** When the component recovered, or null for one still failing when the report was built. */
+  to: number | null;
+}
+
+/** Most undelivered episodes held for the catch-up report; the oldest are dropped past this. */
+const MAX_MISSED_EPISODES = 20;
+
+/** Undelivered outages that have already recovered, in order, awaiting a catch-up report. */
+let missedEpisodes: MissedEpisode[] = [];
+
+/** True while a catch-up report is being sent, so overlapping triggers don't send it twice. */
+let reportInFlight = false;
 
 const componentStates = new Map<string, ComponentAlertState>();
 
@@ -82,7 +110,87 @@ function dispatchDownAlert(componentId: string, error: string | null, state: Com
     if (delivered && state.generation === generation) {
       state.downAlertSent = true;
     }
+    if (delivered) void sendCatchUpReport();
   });
+}
+
+/**
+ * Formats a timestamp as a Discord timestamp markup, which renders in the reader's local time.
+ * @param ms - Epoch milliseconds.
+ * @returns The `<t:…:f>` markup for that moment.
+ */
+function discordTime(ms: number): string {
+  return `<t:${Math.floor(ms / 1000)}:f>`;
+}
+
+/**
+ * Builds the catch-up report text for the recovered `episodes` and the `stillDown` failures.
+ * @param episodes - Undelivered outages that have recovered.
+ * @param stillDown - Undelivered outages still in progress (their `to` is null).
+ * @returns The DM text.
+ */
+function formatCatchUpReport(episodes: MissedEpisode[], stillDown: MissedEpisode[]): string {
+  const lines = [...episodes, ...stillDown].map((e) => {
+    const window = e.to === null ? `still down since ${discordTime(e.from)}` : `down from ${discordTime(e.from)} to ${discordTime(e.to)}`;
+    const detail = e.error ? ` (${e.error})` : '';
+    return `• ${e.componentId} ${window}${detail}`;
+  });
+  return `📋 Alerts I couldn't deliver at the time:\n${lines.join('\n')}`;
+}
+
+/**
+ * Collects components still failing whose "down" DM was attempted but never delivered, so the
+ * report can say they are still down.
+ * @returns A pending {@link MissedEpisode} plus the state it came from, per such component.
+ */
+function collectStillDownUndelivered(): { episode: MissedEpisode; state: ComponentAlertState; generation: number }[] {
+  const found: { episode: MissedEpisode; state: ComponentAlertState; generation: number }[] = [];
+  for (const [componentId, state] of componentStates) {
+    if (!state.failing || !state.downAlertAttempted || state.downAlertSent) continue;
+    const error = deriveComponentOks(getHealthSnapshot()).get(componentId)?.error ?? null;
+    found.push({ episode: { componentId, error, from: state.failingSince, to: null }, state, generation: state.generation });
+  }
+  return found;
+}
+
+/**
+ * Sends one catch-up DM covering every undelivered outage (recovered or still in progress), then
+ * forgets them. Triggered when an undelivered outage recovers, when Discord recovers, and after
+ * any alert is delivered; does nothing if there's nothing to report, or a report is already being
+ * sent. A failed send keeps the recovered episodes for the next trigger. Components reported as
+ * still down count as notified, so their eventual recovery gets a normal "recovered" DM.
+ * @returns Resolves once the attempt has settled; never rejects.
+ */
+async function sendCatchUpReport(): Promise<void> {
+  if (reportInFlight || shuttingDown) return;
+  const stillDown = collectStillDownUndelivered();
+  if (missedEpisodes.length === 0 && stillDown.length === 0) return;
+  reportInFlight = true;
+  const episodes = missedEpisodes;
+  try {
+    const delivered = await sendOwnerAlert(formatCatchUpReport(episodes, stillDown.map((s) => s.episode)));
+    if (!delivered) return;
+    missedEpisodes = missedEpisodes.filter((e) => !episodes.includes(e));
+    for (const { state, generation } of stillDown) {
+      if (state.generation === generation) state.downAlertSent = true;
+    }
+  } finally {
+    reportInFlight = false;
+  }
+}
+
+/**
+ * Remembers an outage the owner was never told about, capping the list at {@link MAX_MISSED_EPISODES}.
+ * @param componentId - The component's stable id.
+ * @param state - The component's alert state as the failure ended.
+ * @param now - Timestamp at which it recovered.
+ * @returns void.
+ */
+function recordMissedEpisode(componentId: string, state: ComponentAlertState, now: number): void {
+  missedEpisodes.push({ componentId, error: state.lastError, from: state.failingSince, to: now });
+  if (missedEpisodes.length > MAX_MISSED_EPISODES) {
+    missedEpisodes = missedEpisodes.slice(-MAX_MISSED_EPISODES);
+  }
 }
 
 /**
@@ -104,6 +212,9 @@ function handleFirstSeenComponent(componentId: string, ok: boolean, error: strin
     downAlertSent: false,
     generation: 0,
     pendingDownTimer: null,
+    downAlertAttempted: false,
+    failingSince: 0,
+    lastError: null,
   };
   componentStates.set(componentId, state);
   if (!ok) {
@@ -132,13 +243,20 @@ function handleRecovery(componentId: string, existing: ComponentAlertState, now:
     existing.pendingDownTimer = null;
   }
   const wasAlerted = existing.downAlertSent;
+  const wasMissed = existing.downAlertAttempted && !wasAlerted;
   existing.downAlertSent = false;
+  existing.downAlertAttempted = false;
   // Bump the generation so a still-in-flight down-DM delivery from this now-ended episode can't
   // resurrect downAlertSent (via dispatchDownAlert's delayed .then()) after this recovery.
   existing.generation += 1;
   if (wasAlerted) {
-    void sendOwnerAlert(`✅ ${componentId} recovered`);
+    void sendOwnerAlert(`✅ ${componentId} recovered`).then((delivered) => {
+      if (delivered) void sendCatchUpReport();
+    });
   }
+  if (wasMissed) recordMissedEpisode(componentId, existing, now);
+  // Discord coming back is the moment a report can finally get out; so is any missed outage ending.
+  if (wasMissed || componentId === 'discord') void sendCatchUpReport();
 }
 
 /**
@@ -158,6 +276,9 @@ function handleNewFailure(componentId: string, error: string | null, existing: C
   existing.failing = true;
   existing.lastAlertAt = now;
   existing.downAlertSent = false;
+  existing.downAlertAttempted = false;
+  existing.failingSince = now;
+  existing.lastError = error;
   existing.generation += 1;
   const generation = existing.generation;
   /**
@@ -173,6 +294,8 @@ function handleNewFailure(componentId: string, error: string | null, existing: C
     if (current?.generation !== generation) return;
     current.pendingDownTimer = null;
     const latestError = deriveComponentOks(getHealthSnapshot()).get(componentId)?.error ?? error;
+    current.downAlertAttempted = true;
+    current.lastError = latestError;
     dispatchDownAlert(componentId, latestError, current, false);
   };
   existing.pendingDownTimer = setTimeout(dispatchDelayedDownAlert, DOWN_ALERT_GRACE_MS);
@@ -198,6 +321,8 @@ function handleTrackedComponent(componentId: string, ok: boolean, error: string 
     handleNewFailure(componentId, error, existing, now);
   } else if (!ok && existing.failing && now - existing.lastAlertAt > REALERT_COOLDOWN_MS) {
     existing.lastAlertAt = now;
+    existing.downAlertAttempted = true;
+    existing.lastError = error;
     dispatchDownAlert(componentId, error, existing, true);
   }
 }
@@ -266,7 +391,7 @@ export async function primeOwnerAlertBaseline(): Promise<void> {
     // downAlertSent starts false even for a component seeded as already-failing (e.g. twitchChat,
     // before startTwitchBot() has run) — no "down" DM was actually sent for this baseline state,
     // so its later recovery must not fire a "recovered" DM either. See handleHealthChanged.
-    componentStates.set(componentId, { failing: !ok, lastAlertAt: now, downAlertSent: false, generation: 0, pendingDownTimer: null });
+    componentStates.set(componentId, { failing: !ok, lastAlertAt: now, downAlertSent: false, generation: 0, pendingDownTimer: null, downAlertAttempted: false, failingSince: now, lastError: null });
   }
 }
 
@@ -297,6 +422,7 @@ export function startOwnerAlertWatcher(): void {
  */
 export function stopOwnerAlertWatcher(): void {
   shuttingDown = true;
+  missedEpisodes = [];
   for (const state of componentStates.values()) {
     if (state.pendingDownTimer) {
       clearTimeout(state.pendingDownTimer);
@@ -311,6 +437,8 @@ export function __resetOwnerAlertWatcherForTests(): void {
     if (state.pendingDownTimer) clearTimeout(state.pendingDownTimer);
   }
   componentStates.clear();
+  missedEpisodes = [];
+  reportInFlight = false;
   watcherStarted = false;
   shuttingDown = false;
 }
