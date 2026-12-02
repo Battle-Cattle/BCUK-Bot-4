@@ -177,7 +177,10 @@ export function settleInFlightOutage(componentId: string, outage: InFlightOutage
       outage.isStillDown()
         ? `✅ ${componentId} had recovered from an outage ${discordTime(outage.from)} to ${discordTime(endedAt)}, but is down again`
         : `✅ ${componentId} recovered`,
-    );
+    ).then((sent) => {
+      // A delivered DM shows the channel works, so try any queued catch-up report; a failed one isn't retried straight away.
+      if (sent) void sendCatchUpReport(getStillDown);
+    });
     return;
   }
   recordMissedEpisode({ componentId, error: outage.error, from: outage.from, to: outage.endedAt });

@@ -28,6 +28,11 @@ function sentText(n: number): string {
   return typeof message === 'function' ? message() : String(message);
 }
 
+/** Lets pending promise continuations run, so a fire-and-forget follow-up has had its chance to start. */
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
 const T0 = 1_700_000_000_000;
 
 /**
@@ -225,6 +230,23 @@ describe('ownerAlertReport', () => {
       settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => down }, true, () => []);
       down = true; // a newer outage begins while the DM waits for Discord to be ready
       expect(sentText(0)).toContain('but is down again');
+    });
+
+    it('tries a queued catch-up report once the recovered DM is delivered, and not when it fails', async () => {
+      recordMissedEpisode({ componentId: 'monitor', error: null, from: T0, to: T0 });
+      sendOwnerAlert.mockResolvedValue(true);
+      settleInFlightOutage('db', { from: T0, error: null, endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
+      await waitFor(() => expect(sendOwnerAlert).toHaveBeenCalledTimes(2));
+      expect(sentText(0)).toBe('✅ db recovered');
+      expect(sentText(1)).toContain('• monitor down');
+
+      discardMissedEpisodes();
+      sendOwnerAlert.mockClear();
+      recordMissedEpisode({ componentId: 'monitor', error: null, from: T0, to: T0 });
+      sendOwnerAlert.mockResolvedValue(false);
+      settleInFlightOutage('db', { from: T0, error: null, endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
+      await flushMicrotasks();
+      expect(sendOwnerAlert).toHaveBeenCalledOnce(); // the recovered DM failed, so no report is tried
     });
 
     it('records the outage and tries the report when the send failed', async () => {
