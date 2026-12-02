@@ -5,6 +5,7 @@ import { createLogger } from '../../shared/logger';
 import { Router, type Request } from 'express';
 import { listAdvancedCommands, setAdvancedCommandEnabled } from '../../db';
 import { requireApiKey } from '../middleware';
+import { parseJsonIdField } from './validation';
 import { resolveStreamerOrRespond } from './streamdeckStreamerResolution';
 import { triggerAdvancedCommandFromStreamDeck } from '../../commands/advancedCommands/advancedCommandHandler';
 
@@ -12,14 +13,14 @@ const log = createLogger('Streamdeck');
 const router = Router();
 
 /**
- * Reads a positive integer `commandId` from the JSON body.
+ * Reads a positive integer `commandId` from the JSON body, given as a number or a plain decimal
+ * string (see {@link parseJsonIdField}: `"1e3"`, `"0x10"` and `" 7 "` are rejected).
  * @param req - The request.
  * @returns The id, or null if missing or invalid.
  */
 function parseCommandId(req: Request): number | null {
   const { commandId } = (req.body ?? {}) as { commandId?: unknown };
-  const id = typeof commandId === 'string' ? Number(commandId) : commandId;
-  return typeof id === 'number' && Number.isInteger(id) && id > 0 ? id : null;
+  return parseJsonIdField(commandId);
 }
 
 /**
