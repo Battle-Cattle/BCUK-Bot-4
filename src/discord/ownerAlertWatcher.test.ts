@@ -797,6 +797,52 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
   });
 
+  it('qualifies the recovered DM when a down DM from an earlier outage resolves after a newer outage began', async () => {
+    let settleFirst!: () => void;
+    const firstSend = new Promise<void>((resolve) => { settleFirst = resolve; });
+    let dbDownSends = 0;
+    send.mockImplementation((_id, message) => {
+      if (!message.includes('db is down')) return Promise.resolve();
+      dbDownSends += 1;
+      return dbDownSends === 1 ? firstSend : Promise.resolve();
+    });
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace(); // outage A's down DM is held inside runtime.send
+    healthStore.recordDbPing(true); // A recovers while it is held
+    await flush();
+    healthStore.recordDbPing(false, 'boom again'); // outage B begins and its own down DM goes out
+    await advanceGrace();
+    expect(dbDownSends).toBe(2);
+
+    settleFirst(); // A's send resolves now, while B is still active
+    await flush();
+    await flush();
+    const texts = send.mock.calls.map((_, i) => sentText(send, i));
+    expect(texts.filter((t) => t === '✅ db recovered')).toHaveLength(0);
+    expect(texts.some((t) => t.includes('had recovered from an outage') && t.includes('but is down again'))).toBe(true);
+  });
+
+  it('sends no catch-up report when stop lands while the report is waiting for Discord to be ready', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true); // missed outage recorded; its report cannot go out (never ready)
+    await flush();
+
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true); // triggers a report that now waits on the gate
+    await flush();
+
+    stopOwnerAlertWatcher();
+    openGate();
+    await flush();
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('sends no catch-up report after stop, even when an alert in flight is delivered afterwards', async () => {
     // Two components fail; twitchChat's down DM is rejected (so it stays an undelivered outage),
     // db's is held until the gate opens and then delivered, which would normally trigger a report.

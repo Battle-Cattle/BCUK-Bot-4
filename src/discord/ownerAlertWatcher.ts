@@ -109,7 +109,7 @@ function dispatchDownAlert(componentId: string, error: string | null, state: Com
   // Discord or the owner lookup — otherwise a recovery in that window (which sends no "recovered" DM, since no down
   // DM had been delivered yet) would leave the owner looking at a stale "down" DM.
   const stillCurrent = (): boolean => state.generation === generation;
-  const outage: InFlightOutage = { from: state.failingSince, error, endedAt: null };
+  const outage: InFlightOutage = { from: state.failingSince, error, endedAt: null, isStillDown: () => state.failing };
   state.inFlight = outage;
   void sendOwnerAlert(`🔴 ${componentId} ${label}: ${error ?? 'unknown error'}`, stillCurrent).then((delivered) => {
     if (stillCurrent()) {

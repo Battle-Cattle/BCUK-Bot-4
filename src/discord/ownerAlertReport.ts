@@ -31,6 +31,8 @@ export interface InFlightOutage {
   error: string | null;
   /** When the component recovered while the send was in flight, or null if it hasn't. */
   endedAt: number | null;
+  /** Whether the component is failing again by the time the send resolves (a newer outage has begun). */
+  isStillDown: () => boolean;
 }
 
 /** The part of a component's alert state the catch-up report reads and updates. */
@@ -56,6 +58,9 @@ const MAX_REPORTS_PER_RUN = 5;
 
 /** True while a catch-up report is being sent, so overlapping triggers don't send it twice. */
 let reportInFlight = false;
+
+/** Bumped when the held outages are discarded at shutdown; a report run that began under an older value sends nothing more. */
+let runEpoch = 0;
 
 /**
  * Formats a timestamp as a Discord timestamp markup, which renders in the reader's local time.
@@ -153,7 +158,7 @@ export function collectStillDownUndelivered(states: Map<string, OutageState>): S
 
 /**
  * Settles an outage whose component recovered while its "down" DM was being sent, now that the send
- * has resolved. A delivered DM gets its normal "recovered" DM; a failed one is an outage the owner
+ * has resolved. A delivered DM gets its normal "recovered" DM (qualified if the component is down again); a failed one is an outage the owner
  * was never told about, so it goes into the catch-up report, which is then tried. Does nothing
  * when the component didn't recover during the send.
  * @param componentId - The component's stable id.
@@ -165,7 +170,11 @@ export function collectStillDownUndelivered(states: Map<string, OutageState>): S
 export function settleInFlightOutage(componentId: string, outage: InFlightOutage, delivered: boolean, getStillDown: () => StillDownEpisode[]): void {
   if (outage.endedAt === null) return;
   if (delivered) {
-    void sendOwnerAlert(`✅ ${componentId} recovered`);
+    // A newer outage may have begun while this send was in flight; an unqualified "recovered" would be wrong then.
+    const recovered = outage.isStillDown()
+      ? `✅ ${componentId} had recovered from an outage ${discordTime(outage.from)} to ${discordTime(outage.endedAt)}, but is down again`
+      : `✅ ${componentId} recovered`;
+    void sendOwnerAlert(recovered);
     return;
   }
   recordMissedEpisode({ componentId, error: outage.error, from: outage.from, to: outage.endedAt });
@@ -186,9 +195,12 @@ export function settleInFlightOutage(componentId: string, outage: InFlightOutage
 export async function sendCatchUpReport(getStillDown: () => StillDownEpisode[]): Promise<void> {
   if (reportInFlight) return;
   reportInFlight = true;
+  const epoch = runEpoch;
+  // False once a shutdown has invalidated this run since it began.
+  const isCurrent = (): boolean => epoch === runEpoch;
   try {
-    for (let sent = 0; sent < MAX_REPORTS_PER_RUN; sent++) {
-      if (!(await sendOneReport(getStillDown()))) return;
+    for (let sent = 0; sent < MAX_REPORTS_PER_RUN && isCurrent(); sent++) {
+      if (!(await sendOneReport(getStillDown(), isCurrent))) return;
     }
   } finally {
     reportInFlight = false;
@@ -198,15 +210,16 @@ export async function sendCatchUpReport(getStillDown: () => StillDownEpisode[]):
 /**
  * Sends one catch-up message for the held outages plus `stillDown`, and records what it named.
  * @param stillDown - Components still failing whose "down" DM was never delivered.
+ * @param isCurrent - Whether the run this message belongs to is still valid; checked again just before sending.
  * @returns True if a message was delivered, false if there was nothing to report or the send failed.
  */
-async function sendOneReport(stillDown: StillDownEpisode[]): Promise<boolean> {
+async function sendOneReport(stillDown: StillDownEpisode[], isCurrent: () => boolean): Promise<boolean> {
   if (missedEpisodes.length === 0 && stillDown.length === 0) return false;
   // A copy, not an alias: episodes recorded while the send is in flight must survive it.
   const episodes = [...missedEpisodes];
   const stillDownEpisodes = stillDown.map((s) => ({ componentId: s.componentId, error: s.error, from: s.from, to: null }));
   const { text, stillDownNamed, episodesNamed } = formatCatchUpReport(stillDownEpisodes, episodes);
-  if (!(await sendOwnerAlert(text))) return false;
+  if (!(await sendOwnerAlert(text, isCurrent))) return false;
   const reported = episodes.slice(0, episodesNamed);
   missedEpisodes = missedEpisodes.filter((e) => !reported.includes(e));
   for (const s of stillDown.slice(0, stillDownNamed)) s.markNotified();
@@ -214,15 +227,18 @@ async function sendOneReport(stillDown: StillDownEpisode[]): Promise<boolean> {
 }
 
 /**
- * Forgets every held outage, for a deliberate shutdown.
+ * Forgets every held outage and invalidates any report run still waiting to send, for a deliberate
+ * shutdown.
  * @returns void.
  */
 export function discardMissedEpisodes(): void {
   missedEpisodes = [];
+  runEpoch += 1;
 }
 
 /** Test-only: forgets every held outage and any in-flight marker so each test starts clean. */
 export function __resetOwnerAlertReportForTests(): void {
   missedEpisodes = [];
   reportInFlight = false;
+  runEpoch += 1;
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const sendOwnerAlert = vi.hoisted(() => vi.fn<(message: string) => Promise<boolean>>());
+const sendOwnerAlert = vi.hoisted(() => vi.fn<(message: string, isStillRelevant?: () => boolean) => Promise<boolean>>());
 vi.mock('./ownerAlerts', () => ({ sendOwnerAlert }));
 
 import { waitFor } from '../test-utils/waitFor';
@@ -184,7 +184,7 @@ describe('ownerAlertReport', () => {
       ['recovered', { failing: false }],
       ['never attempted', { downAlertAttempted: false }],
       ['already delivered', { downAlertSent: true }],
-      ['still being sent', { inFlight: { from: T0, error: null, endedAt: null } }],
+      ['still being sent', { inFlight: { from: T0, error: null, endedAt: null, isStillDown: () => false } }],
     ])('leaves out a component that is %s', (_label, overrides) => {
       expect(collectStillDownUndelivered(new Map([['db', state(overrides)]]))).toEqual([]);
     });
@@ -202,21 +202,55 @@ describe('ownerAlertReport', () => {
 
   describe('settleInFlightOutage', () => {
     it('does nothing when the component did not recover during the send', async () => {
-      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: null }, false, () => []);
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: null, isStillDown: () => false }, false, () => []);
       await sendCatchUpReport(() => []);
       expect(sendOwnerAlert).not.toHaveBeenCalled();
     });
 
     it('sends the normal recovered DM, and no report, when the send was delivered', () => {
-      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000 }, true, () => []);
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
       expect(sendOwnerAlert).toHaveBeenCalledExactlyOnceWith('✅ db recovered');
+    });
+
+    it('qualifies the recovered DM with the earlier outage interval when the component is down again', () => {
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => true }, true, () => []);
+      expect(sendOwnerAlert).toHaveBeenCalledExactlyOnceWith('✅ db had recovered from an outage <t:1700000000:f> to <t:1700000005:f>, but is down again');
     });
 
     it('records the outage and tries the report when the send failed', async () => {
       sendOwnerAlert.mockResolvedValue(true);
-      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000 }, false, () => []);
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => false }, false, () => []);
       await waitFor(() => expect(sendOwnerAlert).toHaveBeenCalledOnce());
       expect(sentText(0)).toBe(`📋 Alerts I couldn't deliver at the time:\n• db down from <t:1700000000:f> to <t:1700000005:f> (boom)`);
+    });
+  });
+
+  describe('shutdown invalidation', () => {
+    it('passes a relevance check that turns false once the held outages are discarded', async () => {
+      let relevant: (() => boolean) | undefined;
+      let finish!: (delivered: boolean) => void;
+      sendOwnerAlert.mockImplementationOnce((_text, isStillRelevant) => {
+        relevant = isStillRelevant;
+        return new Promise<boolean>((resolve) => { finish = resolve; });
+      });
+      recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
+      const run = sendCatchUpReport(() => []);
+      expect(relevant?.()).toBe(true);
+
+      discardMissedEpisodes(); // shutdown begins while the report waits to send
+      expect(relevant?.()).toBe(false);
+      finish(false);
+      await run;
+    });
+
+    it('sends no follow-up message once the held outages were discarded mid-run', async () => {
+      const stuck = stillDownProvider(['db']);
+      sendOwnerAlert.mockImplementationOnce(async () => {
+        discardMissedEpisodes(); // shutdown lands while the first message is being delivered
+        return true;
+      });
+      await sendCatchUpReport(() => stuck.provider().map((e) => ({ ...e, markNotified: vi.fn() })));
+      expect(sendOwnerAlert).toHaveBeenCalledOnce();
     });
   });
 
