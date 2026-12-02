@@ -10,6 +10,7 @@ vi.mock('../db', () => ({
 import { findOwnerUser } from '../db';
 import * as healthStore from '../shared/healthStore';
 import { registerOwnerAlertRuntime, __resetOwnerAlertsForTests } from './ownerAlerts';
+import { sendCatchUpReport } from './ownerAlertReport';
 import {
   primeOwnerAlertBaseline,
   startOwnerAlertWatcher,
@@ -683,9 +684,8 @@ describe('ownerAlertWatcher catch-up report', () => {
     await flush();
     stopOwnerAlertWatcher();
     neverReady = false;
-    healthStore.recordDiscordConnected(false);
-    healthStore.recordDiscordConnected(true);
-    await flush();
+    // Asked directly, bypassing the watcher's own shutdown guard: nothing may be left to report.
+    await sendCatchUpReport([]);
     expect(send).not.toHaveBeenCalled();
   });
 });
