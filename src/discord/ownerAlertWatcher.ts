@@ -116,7 +116,8 @@ function dispatchDownAlert(componentId: string, error: string | null, state: Com
       state.inFlight = null;
       state.downAlertSent ||= delivered;
     }
-    settleInFlightOutage(componentId, outage, delivered, getStillDownUndelivered);
+    // After shutdown begins a failed send must not start a catch-up report; a delivered one still gets its recovered DM.
+    if (delivered || !shuttingDown) settleInFlightOutage(componentId, outage, delivered, getStillDownUndelivered);
     reportIfDelivered(delivered);
   });
 }

@@ -762,6 +762,41 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
   });
 
+  it('sends no catch-up report when a down DM that was in flight at recovery fails after shutdown has begun', async () => {
+    let settle!: () => void;
+    const dbSend = new Promise<void>((_resolve, reject) => { settle = () => reject(new Error('DMs closed')); });
+    send.mockImplementation((_id, message) => (message.includes('db is down') ? dbSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace(); // the down DM is inside runtime.send
+    healthStore.recordDbPing(true); // recovery lands while it is in flight
+    await flush();
+
+    stopOwnerAlertWatcher();
+    settle(); // the send fails after shutdown began
+    await flush();
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('still sends the recovered DM when a down DM that was in flight at recovery is delivered after shutdown has begun', async () => {
+    let settle!: () => void;
+    const dbSend = new Promise<void>((resolve) => { settle = resolve; });
+    send.mockImplementation((_id, message) => (message.includes('db is down') ? dbSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+
+    stopOwnerAlertWatcher();
+    settle();
+    await flush();
+    await flush();
+    const texts = send.mock.calls.map((_, i) => sentText(send, i));
+    expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
+  });
+
   it('sends no catch-up report after stop, even when an alert in flight is delivered afterwards', async () => {
     // Two components fail; twitchChat's down DM is rejected (so it stays an undelivered outage),
     // db's is held until the gate opens and then delivered, which would normally trigger a report.
