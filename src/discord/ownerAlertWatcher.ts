@@ -166,7 +166,8 @@ async function sendCatchUpReport(): Promise<void> {
   const stillDown = collectStillDownUndelivered();
   if (missedEpisodes.length === 0 && stillDown.length === 0) return;
   reportInFlight = true;
-  const episodes = missedEpisodes;
+  // A copy, not an alias: episodes recorded while the send is in flight must survive it.
+  const episodes = [...missedEpisodes];
   try {
     const delivered = await sendOwnerAlert(formatCatchUpReport(episodes, stillDown.map((s) => s.episode)));
     if (!delivered) return;
