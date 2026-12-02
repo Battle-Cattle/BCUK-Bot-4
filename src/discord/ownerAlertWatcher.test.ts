@@ -10,6 +10,7 @@ vi.mock('../db', () => ({
 import { findOwnerUser } from '../db';
 import * as healthStore from '../shared/healthStore';
 import { registerOwnerAlertRuntime, __resetOwnerAlertsForTests } from './ownerAlerts';
+import { sendCatchUpReport } from './ownerAlertReport';
 import {
   primeOwnerAlertBaseline,
   startOwnerAlertWatcher,
@@ -27,6 +28,16 @@ const OWNER_ROW = {
   access_level: 3,
   is_owner: true,
 };
+
+/**
+ * Returns the text of the nth message handed to the mocked `send`, failing with a clear assertion
+ * (rather than a TypeError) if that many messages were not sent.
+ */
+function sentText(send: { mock: { calls: unknown[][] } }, n: number): string {
+  const call = send.mock.calls[n];
+  expect(call, `message ${n} was sent`).toBeDefined();
+  return String(call?.[1]);
+}
 
 /**
  * Waits enough microtask ticks for the fire-and-forget `sendOwnerAlert` promise chain
@@ -211,8 +222,14 @@ describe('ownerAlertWatcher', () => {
     healthStore.recordDbPing(true);
     await flush();
 
-    // No down DM was ever actually delivered, so recovery must stay silent.
-    expect(send).not.toHaveBeenCalled();
+    // No down DM was ever actually delivered, so no false "recovered" DM — but the owner does get
+    // one catch-up report of the outage they were never told about.
+    expect(send).toHaveBeenCalledTimes(1);
+    const text = sentText(send, 0);
+    expect(text).toContain("couldn't deliver");
+    expect(text).not.toContain('recovered');
+    expect(text).toContain('db down from');
+    expect(text).toContain('boom');
   });
 
   it('does not send a false recovery DM when the down DM was skipped (no owner to notify)', async () => {
@@ -226,6 +243,7 @@ describe('ownerAlertWatcher', () => {
     healthStore.recordDbPing(true);
     await flush();
 
+    // Nothing can be sent without an owner, so neither a recovery nor a catch-up report goes out.
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -418,8 +436,10 @@ describe('ownerAlertWatcher', () => {
     markReady();
     await flush();
 
-    // Neither the stale "down" DM nor a "recovered" DM (no down DM was ever delivered).
-    expect(send).not.toHaveBeenCalled();
+    // Not the stale "down" DM, nor a "recovered" DM — just one catch-up report.
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sentText(send, 0)).toContain('db down from');
+    expect(sentText(send, 0)).not.toContain('🔴');
   });
 
   it('drops a "down" DM when the component recovers while the owner lookup is still pending', async () => {
@@ -433,7 +453,8 @@ describe('ownerAlertWatcher', () => {
     resolveOwner(OWNER_ROW);
     await flush();
 
-    expect(send).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sentText(send, 0)).toContain('db down from');
   });
 
   it('still delivers a waiting "down" DM once the runtime is ready if the component is still failing', async () => {
@@ -449,6 +470,408 @@ describe('ownerAlertWatcher', () => {
 
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith(OWNER_ID, expect.stringContaining('connection refused'));
+  });
+});
+
+describe('ownerAlertWatcher catch-up report', () => {
+  let send: ReturnType<typeof vi.fn<(discordId: string, message: string) => Promise<void>>>;
+  let markReady: () => void;
+  let ready: Promise<void>;
+  let neverReady: boolean;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+    __resetOwnerAlertsForTests();
+    __resetOwnerAlertWatcherForTests();
+    send = vi.fn().mockResolvedValue(undefined);
+    neverReady = false;
+    ready = new Promise<void>((resolve) => { markReady = resolve; });
+    // A runtime that rejects (as the real waitUntilReady does on timeout) until told otherwise.
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => (neverReady ? Promise.reject(new Error('timeout')) : ready) });
+    vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
+    markReady();
+    healthStore.recordDiscordConnected(true);
+    healthStore.recordTwitchChatConnected(true);
+    healthStore.recordDbPing(true);
+    await flush();
+    send.mockClear();
+    await primeOwnerAlertBaseline();
+    startOwnerAlertWatcher();
+    neverReady = true;
+  });
+
+  afterEach(() => {
+    __resetOwnerAlertWatcherForTests();
+    vi.useRealTimers();
+  });
+
+  it('reports an outage longer than the ready timeout, and a second component that failed during it', async () => {
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDbPing(false, 'db gone');
+    await advanceGrace();
+    expect(send).not.toHaveBeenCalled(); // both down DMs were dropped: the runtime never became ready
+
+    healthStore.recordDbPing(true);
+    await flush();
+    neverReady = false;
+    healthStore.recordDiscordConnected(true);
+    await flush();
+
+    expect(send).toHaveBeenCalledTimes(1);
+    const text = sentText(send, 0);
+    expect(text).toContain('discord down from');
+    expect(text).toContain('db down from');
+    expect(text).toContain('db gone');
+  });
+
+  it('sends nothing when the outage recovers inside the grace period', async () => {
+    healthStore.recordDiscordConnected(false);
+    await vi.advanceTimersByTimeAsync(DOWN_ALERT_GRACE_MS - 1);
+    healthStore.recordDiscordConnected(true);
+    neverReady = false;
+    await advanceGrace();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps the report for the next trigger when it cannot be delivered, and sends it once only', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(send).not.toHaveBeenCalled(); // still not ready
+
+    neverReady = false;
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1); // list was cleared by the delivered report
+  });
+
+  it('does not repeat a delivered outage in the report, and still sends its normal recovered DM', async () => {
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(send.mock.calls.map((c) => c[1])).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
+  });
+
+  it('reports a component still down after a failed send, and gives it a recovered DM later', async () => {
+    send.mockRejectedValueOnce(new Error('DMs closed'));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    // A later delivered alert triggers the report, which lists the still-failing db.
+    healthStore.recordDiscordConnected(false);
+    await advanceGrace();
+    expect(send.mock.calls.some((c) => c[1].includes('db still down since'))).toBe(true);
+
+    send.mockClear();
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(send).toHaveBeenCalledWith(OWNER_ID, '✅ db recovered');
+  });
+
+  it('caps the held episodes and drops the oldest', async () => {
+    for (let i = 0; i < 22; i++) {
+      healthStore.recordDbPing(false, `err${i}`);
+      await advanceGrace();
+      healthStore.recordDbPing(true);
+      await flush();
+    }
+    neverReady = false;
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    const text = sentText(send, 0);
+    expect(text.match(/db down from/g)).toHaveLength(20);
+    expect(text).not.toContain('err0)');
+    expect(text).toContain('err21)');
+  });
+
+  it('reports a second component still failing when Discord recovers, then gives it a recovered DM', async () => {
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDbPing(false, 'db gone');
+    await advanceGrace();
+    expect(send).not.toHaveBeenCalled();
+
+    neverReady = false;
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sentText(send, 0)).toContain('discord down from');
+    expect(sentText(send, 0)).toContain('db still down since');
+
+    send.mockClear();
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(OWNER_ID, '✅ db recovered');
+  });
+
+  it('keeps the episodes when the report send itself rejects, and re-sends them on the next trigger', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+
+    neverReady = false;
+    send.mockRejectedValueOnce(new Error('DMs closed'));
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(sentText(send, 1)).toContain('db down from');
+
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports an episode recorded while a report is in flight in a follow-up message, with no further trigger', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+
+    // Now the runtime becomes reachable but holds every send until the gate opens.
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true); // report #1 (db only) now waits on the gate
+    await flush();
+
+    healthStore.recordTwitchChatConnected(false);
+    await advanceGrace();
+    healthStore.recordTwitchChatConnected(true); // recorded while report #1 is in flight
+    await flush();
+
+    openGate();
+    await flush();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(sentText(send, 0)).toContain('db down from');
+    expect(sentText(send, 0)).not.toContain('twitchChat');
+    expect(sentText(send, 1)).toContain('twitchChat down from');
+  });
+
+  it('forgets held episodes on reset', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    __resetOwnerAlertWatcherForTests();
+    await primeOwnerAlertBaseline();
+    startOwnerAlertWatcher();
+    neverReady = false;
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("leaves a component whose own down DM is still being sent out of the catch-up report, but names it again if that send fails", async () => {
+    // twitchChat's down DM stays in flight while db's is delivered; db's delivery triggers a report.
+    let settle!: (outcome: 'resolve' | 'reject') => void;
+    const twitchSend = new Promise<void>((resolve, reject) => { settle = (o) => (o === 'resolve' ? resolve() : reject(new Error('DMs closed'))); });
+    send.mockImplementation((_id, message) => (message.includes('twitchChat') ? twitchSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordTwitchChatConnected(false);
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+
+    // db's DM went out; the report it triggered must not name twitchChat, whose own DM is pending.
+    expect(send.mock.calls.map((_, i) => sentText(send, i)).filter((t) => t.includes("couldn't deliver"))).toHaveLength(0);
+
+    // That send fails, so twitchChat becomes an undelivered outage again; the next delivered alert reports it.
+    settle('reject');
+    await flush();
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send.mock.calls.map((_, i) => sentText(send, i)).some((t) => t.includes('twitchChat still down'))).toBe(true);
+  });
+
+  /**
+   * Fails db, lets its down DM reach `runtime.send`, recovers db while that send is in flight, then
+   * settles the send.
+   * @param outcome - Whether the held send is then delivered or rejected.
+   * @returns The text of every message sent, in order.
+   */
+  async function recoverDuringSend(outcome: 'delivered' | 'failed'): Promise<string[]> {
+    let settle!: () => void;
+    const dbSend = new Promise<void>((resolve, reject) => { settle = outcome === 'delivered' ? resolve : () => reject(new Error('DMs closed')); });
+    send.mockImplementation((_id, message) => (message.includes('db is down') ? dbSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace(); // the down DM is now inside runtime.send
+    healthStore.recordDbPing(true); // recovery lands while that send is in flight
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    settle();
+    await flush();
+    await flush();
+    return send.mock.calls.map((_, i) => sentText(send, i));
+  }
+
+  it('sends the normal recovered DM, and no catch-up report, when the component recovers while its down DM is being sent and the send is delivered', async () => {
+    const texts = await recoverDuringSend('delivered');
+    expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
+  });
+
+  it('records the outage as missed and reports it when the component recovers while its down DM is being sent and the send fails', async () => {
+    const texts = await recoverDuringSend('failed');
+    expect(texts).toHaveLength(2);
+    expect(texts[1]).toContain('db down from');
+    expect(texts[1]).toContain('boom');
+    expect(texts[1]).not.toContain('recovered');
+  });
+
+  it('does not start a second down DM for a component whose first is still in flight, and settles the first normally', async () => {
+    let settle!: () => void;
+    const dbSend = new Promise<void>((resolve) => { settle = resolve; });
+    send.mockImplementation((_id, message) => (message.includes('db is') ? dbSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace(); // first down DM now inside runtime.send, held
+
+    await vi.advanceTimersByTimeAsync(31 * 60_000); // past the re-alert cooldown, send still held
+    healthStore.recordDbPing(false, 'still boom'); // health change that would normally start the "still down" DM
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    healthStore.recordDbPing(true); // recovery while the first send is still in flight
+    await flush();
+    settle();
+    await flush();
+    await flush();
+    const texts = send.mock.calls.map((_, i) => sentText(send, i));
+    expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
+  });
+
+  it('sends no catch-up report when a down DM that was in flight at recovery fails after shutdown has begun', async () => {
+    let settle!: () => void;
+    const dbSend = new Promise<void>((_resolve, reject) => { settle = () => reject(new Error('DMs closed')); });
+    send.mockImplementation((_id, message) => (message.includes('db is down') ? dbSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace(); // the down DM is inside runtime.send
+    healthStore.recordDbPing(true); // recovery lands while it is in flight
+    await flush();
+
+    stopOwnerAlertWatcher();
+    settle(); // the send fails after shutdown began
+    await flush();
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('still sends the recovered DM when a down DM that was in flight at recovery is delivered after shutdown has begun', async () => {
+    let settle!: () => void;
+    const dbSend = new Promise<void>((resolve) => { settle = resolve; });
+    send.mockImplementation((_id, message) => (message.includes('db is down') ? dbSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+
+    stopOwnerAlertWatcher();
+    settle();
+    await flush();
+    await flush();
+    const texts = send.mock.calls.map((_, i) => sentText(send, i));
+    expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
+  });
+
+  it('qualifies the recovered DM when a down DM from an earlier outage resolves after a newer outage began', async () => {
+    let settleFirst!: () => void;
+    const firstSend = new Promise<void>((resolve) => { settleFirst = resolve; });
+    let dbDownSends = 0;
+    send.mockImplementation((_id, message) => {
+      if (!message.includes('db is down')) return Promise.resolve();
+      dbDownSends += 1;
+      return dbDownSends === 1 ? firstSend : Promise.resolve();
+    });
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace(); // outage A's down DM is held inside runtime.send
+    healthStore.recordDbPing(true); // A recovers while it is held
+    await flush();
+    healthStore.recordDbPing(false, 'boom again'); // outage B begins and its own down DM goes out
+    await advanceGrace();
+    expect(dbDownSends).toBe(2);
+
+    settleFirst(); // A's send resolves now, while B is still active
+    await flush();
+    await flush();
+    const texts = send.mock.calls.map((_, i) => sentText(send, i));
+    expect(texts.filter((t) => t === '✅ db recovered')).toHaveLength(0);
+    expect(texts.some((t) => t.includes('had recovered from an outage') && t.includes('but is down again'))).toBe(true);
+  });
+
+  it('sends no catch-up report when stop lands while the report is waiting for Discord to be ready', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true); // missed outage recorded; its report cannot go out (never ready)
+    await flush();
+
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true); // triggers a report that now waits on the gate
+    await flush();
+
+    stopOwnerAlertWatcher();
+    openGate();
+    await flush();
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sends no catch-up report after stop, even when an alert in flight is delivered afterwards', async () => {
+    // Two components fail; twitchChat's down DM is rejected (so it stays an undelivered outage),
+    // db's is held until the gate opens and then delivered, which would normally trigger a report.
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    send.mockImplementation((_id, message) => (message.includes('twitchChat') ? Promise.reject(new Error('DMs closed')) : Promise.resolve()));
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    healthStore.recordTwitchChatConnected(false);
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+
+    stopOwnerAlertWatcher();
+    openGate();
+    await flush();
+
+    const texts = send.mock.calls.map((_, i) => sentText(send, i));
+    expect(texts.some((t) => t.includes("couldn't deliver"))).toBe(false);
+  });
+
+  it('forgets held episodes on stop', async () => {
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    stopOwnerAlertWatcher();
+    neverReady = false;
+    // Asked directly, bypassing the watcher's own shutdown guard: nothing may be left to report.
+    await sendCatchUpReport(() => []);
+    expect(send).not.toHaveBeenCalled();
   });
 });
 

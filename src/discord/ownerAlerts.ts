@@ -103,23 +103,26 @@ async function resolveAlertRecipient(runtime: OwnerAlertRuntime, message: string
  * Sends a DM alert to the bot owner via the registered runtime, first waiting for the runtime to
  * be ready (see {@link resolveAlertRecipient}). Never throws — a failed DM is logged and
  * swallowed so it can never crash the process (see {@link registerOwnerAlertRuntime}).
- * @param message - The alert text to send.
+ * @param message - The alert text to send, or a function returning it, which is called after the
+ *   readiness wait and owner lookup so the text can reflect the state at send time.
  * @param isStillRelevant - Optional check run immediately before sending (after every wait); if
  *   it returns false the alert is dropped as stale (e.g. a "down" alert for a component that
  *   recovered while this send was waiting on Discord or the owner lookup).
  * @returns Whether the DM was actually delivered — false if no runtime is registered, it never
  *   became ready, the alert went stale, the owner ID couldn't be resolved, or the send failed.
  */
-export async function sendOwnerAlert(message: string, isStillRelevant?: () => boolean): Promise<boolean> {
+export async function sendOwnerAlert(message: string | (() => string), isStillRelevant?: () => boolean): Promise<boolean> {
   const runtime = runtimeRegistry.get();
+  const label = typeof message === 'string' ? message : '(deferred alert text)';
   if (!runtime) {
-    log.warn('No owner-alert runtime registered — skipping alert:', message);
+    log.warn('No owner-alert runtime registered — skipping alert:', label);
     return false;
   }
-  const discordId = await resolveAlertRecipient(runtime, message, isStillRelevant);
+  const discordId = await resolveAlertRecipient(runtime, label, isStillRelevant);
   if (!discordId) return false;
   try {
-    await runtime.send(discordId, message);
+    // A function is evaluated only now, after every wait, so the text reflects the state at send time.
+    await runtime.send(discordId, typeof message === 'string' ? message : message());
     return true;
   } catch (err) {
     log.error('Failed to send owner alert DM:', err);

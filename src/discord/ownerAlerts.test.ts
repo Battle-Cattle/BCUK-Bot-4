@@ -58,6 +58,28 @@ describe('sendOwnerAlert', () => {
     expect(send).toHaveBeenCalledExactlyOnceWith(OWNER_ID, 'hello');
   });
 
+  it('evaluates a deferred message only after the readiness wait, so the text reflects the state at send time', async () => {
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    let state = 'before';
+    const result = sendOwnerAlert(() => `state: ${state}`);
+    state = 'after'; // changes while the alert waits for the runtime
+    openGate();
+
+    await expect(result).resolves.toBe(true);
+    expect(send).toHaveBeenCalledExactlyOnceWith(OWNER_ID, 'state: after');
+  });
+
+  it('never evaluates a deferred message when the alert is skipped', async () => {
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => Promise.reject(new Error('timeout')) });
+    const text = vi.fn(() => 'unused');
+
+    await expect(sendOwnerAlert(text)).resolves.toBe(false);
+    expect(text).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('falls back to the last cached owner ID when the owner lookup rejects', async () => {
     await sendOwnerAlert('first');
     vi.mocked(findOwnerUser).mockRejectedValue(new Error('db down'));
