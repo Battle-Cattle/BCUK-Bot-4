@@ -33,6 +33,18 @@ export interface InFlightOutage {
   endedAt: number | null;
 }
 
+/** The part of a component's alert state the catch-up report reads and updates. */
+export interface OutageState {
+  failing: boolean;
+  downAlertAttempted: boolean;
+  downAlertSent: boolean;
+  generation: number;
+  failingSince: number;
+  lastError: string | null;
+  /** The "down" DM still being sent for the current failure, or null. */
+  inFlight: InFlightOutage | null;
+}
+
 /** Most undelivered episodes held for the catch-up report; the oldest are dropped past this. */
 const MAX_MISSED_EPISODES = 20;
 
@@ -113,6 +125,30 @@ export function recordMissedEpisode(episode: { componentId: string; error: strin
   if (missedEpisodes.length > MAX_MISSED_EPISODES) {
     missedEpisodes = missedEpisodes.slice(-MAX_MISSED_EPISODES);
   }
+}
+
+/**
+ * Lists the components still failing whose "down" DM was attempted but never delivered and isn't
+ * still being sent, so the catch-up report can say they are still down. Read-only.
+ * @param states - Each tracked component's alert state, by component id.
+ * @returns One entry per such component; its `markNotified` records that a report named it, unless
+ *   the component has since left that failure episode.
+ */
+export function collectStillDownUndelivered(states: Map<string, OutageState>): StillDownEpisode[] {
+  const found: StillDownEpisode[] = [];
+  for (const [componentId, state] of states) {
+    if (!state.failing || !state.downAlertAttempted || state.downAlertSent || state.inFlight) continue;
+    const generation = state.generation;
+    found.push({
+      componentId,
+      error: state.lastError,
+      from: state.failingSince,
+      markNotified: () => {
+        if (state.generation === generation) state.downAlertSent = true;
+      },
+    });
+  }
+  return found;
 }
 
 /**

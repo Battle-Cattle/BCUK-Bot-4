@@ -8,6 +8,8 @@ import {
   recordMissedEpisode,
   sendCatchUpReport,
   settleInFlightOutage,
+  collectStillDownUndelivered,
+  type OutageState,
   discardMissedEpisodes,
   __resetOwnerAlertReportForTests,
   type StillDownEpisode,
@@ -165,6 +167,37 @@ describe('ownerAlertReport', () => {
     const stuck = stillDownProvider(['db']);
     await sendCatchUpReport(() => stuck.provider().map((e) => ({ ...e, markNotified: vi.fn() })));
     expect(sendOwnerAlert).toHaveBeenCalledTimes(5);
+  });
+
+  describe('collectStillDownUndelivered', () => {
+    /** Builds an alert state that qualifies as a still-down undelivered outage, with `overrides` applied. */
+    function state(overrides: Partial<OutageState> = {}): OutageState {
+      return { failing: true, downAlertAttempted: true, downAlertSent: false, generation: 1, failingSince: T0, lastError: 'boom', inFlight: null, ...overrides };
+    }
+
+    it('lists a failing component whose down DM was attempted but not delivered', () => {
+      const found = collectStillDownUndelivered(new Map([['db', state()]]));
+      expect(found).toEqual([{ componentId: 'db', error: 'boom', from: T0, markNotified: expect.any(Function) }]);
+    });
+
+    it.each([
+      ['recovered', { failing: false }],
+      ['never attempted', { downAlertAttempted: false }],
+      ['already delivered', { downAlertSent: true }],
+      ['still being sent', { inFlight: { from: T0, error: null, endedAt: null } }],
+    ])('leaves out a component that is %s', (_label, overrides) => {
+      expect(collectStillDownUndelivered(new Map([['db', state(overrides)]]))).toEqual([]);
+    });
+
+    it('marks the component notified only while it is still in the same failure episode', () => {
+      const current = state();
+      const moved = state();
+      const found = collectStillDownUndelivered(new Map([['db', current], ['monitor', moved]]));
+      moved.generation += 1; // monitor recovered and failed again before the report went out
+      for (const entry of found) entry.markNotified();
+      expect(current.downAlertSent).toBe(true);
+      expect(moved.downAlertSent).toBe(false);
+    });
   });
 
   describe('settleInFlightOutage', () => {

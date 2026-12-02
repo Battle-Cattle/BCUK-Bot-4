@@ -6,6 +6,7 @@ import { getHealthSnapshot, onHealthChanged } from '../shared/healthStore';
 import { deriveComponentOks } from './ownerAlertHealth';
 import { sendOwnerAlert, resolveOwnerDiscordId } from './ownerAlerts';
 import {
+  collectStillDownUndelivered,
   recordMissedEpisode,
   sendCatchUpReport,
   settleInFlightOutage,
@@ -115,33 +116,17 @@ function dispatchDownAlert(componentId: string, error: string | null, state: Com
       state.inFlight = null;
       state.downAlertSent ||= delivered;
     }
-    settleInFlightOutage(componentId, outage, delivered, collectStillDownUndelivered);
+    settleInFlightOutage(componentId, outage, delivered, getStillDownUndelivered);
     reportIfDelivered(delivered);
   });
 }
 
 /**
- * Collects components still failing whose "down" DM was attempted but never delivered, so the
- * catch-up report can say they are still down. Read-only.
- * @returns One entry per such component; its `markNotified` records that a report named it,
- *   unless the component has since left that failure episode.
+ * Lists the components still failing whose "down" DM never reached the owner, for the catch-up report.
+ * @returns The still-down components (see {@link collectStillDownUndelivered} in `ownerAlertReport.ts`).
  */
-function collectStillDownUndelivered(): StillDownEpisode[] {
-  const oks = deriveComponentOks(getHealthSnapshot());
-  const found: StillDownEpisode[] = [];
-  for (const [componentId, state] of componentStates) {
-    if (!state.failing || !state.downAlertAttempted || state.downAlertSent || state.inFlight !== null) continue;
-    const generation = state.generation;
-    found.push({
-      componentId,
-      error: oks.get(componentId)?.error ?? null,
-      from: state.failingSince,
-      markNotified: () => {
-        if (state.generation === generation) state.downAlertSent = true;
-      },
-    });
-  }
-  return found;
+function getStillDownUndelivered(): StillDownEpisode[] {
+  return collectStillDownUndelivered(componentStates);
 }
 
 /**
@@ -150,7 +135,7 @@ function collectStillDownUndelivered(): StillDownEpisode[] {
  * @returns void — the send happens asynchronously.
  */
 function triggerCatchUpReport(): void {
-  void sendCatchUpReport(collectStillDownUndelivered);
+  void sendCatchUpReport(getStillDownUndelivered);
 }
 
 /**
