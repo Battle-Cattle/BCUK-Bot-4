@@ -41,19 +41,47 @@ function discordTime(ms: number): string {
   return `<t:${Math.floor(ms / 1000)}:f>`;
 }
 
+/** Longest error text kept per report line; the rest is cut with an ellipsis. */
+const MAX_ERROR_LENGTH = 100;
+
+/** Longest report text, under Discord's 2000-character DM limit with room for the omitted-lines note. */
+const MAX_REPORT_LENGTH = 1800;
+
+/** Heading line of every catch-up report. */
+const REPORT_HEADING = "📋 Alerts I couldn't deliver at the time:";
+
 /**
- * Builds the catch-up report text.
- * @param episodes - Undelivered outages that have recovered.
- * @param stillDown - Undelivered outages still in progress.
- * @returns The DM text.
+ * Formats one report line for an outage.
+ * @param e - The outage to describe.
+ * @returns The bullet line, with the error cut to {@link MAX_ERROR_LENGTH} characters.
  */
-function formatCatchUpReport(episodes: MissedEpisode[], stillDown: MissedEpisode[]): string {
-  const lines = [...episodes, ...stillDown].map((e) => {
-    const window = e.to === null ? `still down since ${discordTime(e.from)}` : `down from ${discordTime(e.from)} to ${discordTime(e.to)}`;
-    const detail = e.error ? ` (${e.error})` : '';
-    return `• ${e.componentId} ${window}${detail}`;
-  });
-  return `📋 Alerts I couldn't deliver at the time:\n${lines.join('\n')}`;
+function formatEpisodeLine(e: MissedEpisode): string {
+  const window = e.to === null ? `still down since ${discordTime(e.from)}` : `down from ${discordTime(e.from)} to ${discordTime(e.to)}`;
+  const error = e.error && e.error.length > MAX_ERROR_LENGTH ? `${e.error.slice(0, MAX_ERROR_LENGTH)}…` : e.error;
+  const detail = error ? ` (${error})` : '';
+  return `• ${e.componentId} ${window}${detail}`;
+}
+
+/**
+ * Builds the catch-up report text within {@link MAX_REPORT_LENGTH}: components still down first,
+ * as they need attention, then recovered outages. Lines that don't fit are replaced by a count.
+ * @param stillDown - Undelivered outages still in progress.
+ * @param episodes - Undelivered outages that have recovered.
+ * @returns The DM text, and how many of the `stillDown` entries it names.
+ */
+function formatCatchUpReport(stillDown: MissedEpisode[], episodes: MissedEpisode[]): { text: string; stillDownNamed: number } {
+  const all = [...stillDown, ...episodes];
+  const lines: string[] = [];
+  let length = REPORT_HEADING.length;
+  for (const e of all) {
+    const line = formatEpisodeLine(e);
+    if (length + 1 + line.length > MAX_REPORT_LENGTH) break;
+    lines.push(line);
+    length += 1 + line.length;
+  }
+  const omitted = all.length - lines.length;
+  if (omitted > 0) lines.push(`• …and ${omitted} more not shown`);
+  return { text: [REPORT_HEADING, ...lines].join('\n'), stillDownNamed: Math.min(stillDown.length, all.length - omitted) };
 }
 
 /**
@@ -70,8 +98,8 @@ export function recordMissedEpisode(episode: { componentId: string; error: strin
 }
 
 /**
- * Sends one catch-up DM covering every held outage plus `stillDown`, then forgets the held ones
- * and tells each `stillDown` entry it was reported. Does nothing if there's nothing to report or
+ * Sends one catch-up DM covering the held outages plus `stillDown` (cut to fit Discord's length
+ * limit), then forgets the held ones and tells each `stillDown` entry the text names that it was reported. Does nothing if there's nothing to report or
  * a report is already being sent. A failed send keeps everything for the next attempt.
  * @param stillDown - Components still failing whose "down" DM was never delivered.
  * @returns Resolves once the attempt has settled; never rejects.
@@ -83,10 +111,12 @@ export async function sendCatchUpReport(stillDown: StillDownEpisode[]): Promise<
   const episodes = [...missedEpisodes];
   try {
     const stillDownEpisodes = stillDown.map((s) => ({ componentId: s.componentId, error: s.error, from: s.from, to: null }));
-    const delivered = await sendOwnerAlert(formatCatchUpReport(episodes, stillDownEpisodes));
+    const { text, stillDownNamed } = formatCatchUpReport(stillDownEpisodes, episodes);
+    const delivered = await sendOwnerAlert(text);
     if (!delivered) return;
     missedEpisodes = missedEpisodes.filter((e) => !episodes.includes(e));
-    for (const s of stillDown) s.markNotified();
+    // Only components the delivered text names count as notified; any cut from it are reported next time.
+    for (const s of stillDown.slice(0, stillDownNamed)) s.markNotified();
   } finally {
     reportInFlight = false;
   }

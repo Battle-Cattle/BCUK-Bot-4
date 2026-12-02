@@ -30,6 +30,16 @@ const OWNER_ROW = {
 };
 
 /**
+ * Returns the text of the nth message handed to the mocked `send`, failing with a clear assertion
+ * (rather than a TypeError) if that many messages were not sent.
+ */
+function sentText(send: { mock: { calls: unknown[][] } }, n: number): string {
+  const call = send.mock.calls[n];
+  expect(call, `message ${n} was sent`).toBeDefined();
+  return String(call?.[1]);
+}
+
+/**
  * Waits enough microtask ticks for the fire-and-forget `sendOwnerAlert` promise chain
  * (resolveOwnerDiscordId's own await chain, then `runtime.send`) to fully settle before
  * assertions run.
@@ -215,7 +225,7 @@ describe('ownerAlertWatcher', () => {
     // No down DM was ever actually delivered, so no false "recovered" DM — but the owner does get
     // one catch-up report of the outage they were never told about.
     expect(send).toHaveBeenCalledTimes(1);
-    const text = send.mock.calls[0]![1];
+    const text = sentText(send, 0);
     expect(text).toContain("couldn't deliver");
     expect(text).not.toContain('recovered');
     expect(text).toContain('db down from');
@@ -428,8 +438,8 @@ describe('ownerAlertWatcher', () => {
 
     // Not the stale "down" DM, nor a "recovered" DM — just one catch-up report.
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![1]).toContain('db down from');
-    expect(send.mock.calls[0]![1]).not.toContain('🔴');
+    expect(sentText(send, 0)).toContain('db down from');
+    expect(sentText(send, 0)).not.toContain('🔴');
   });
 
   it('drops a "down" DM when the component recovers while the owner lookup is still pending', async () => {
@@ -444,7 +454,7 @@ describe('ownerAlertWatcher', () => {
     await flush();
 
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![1]).toContain('db down from');
+    expect(sentText(send, 0)).toContain('db down from');
   });
 
   it('still delivers a waiting "down" DM once the runtime is ready if the component is still failing', async () => {
@@ -509,7 +519,7 @@ describe('ownerAlertWatcher catch-up report', () => {
     await flush();
 
     expect(send).toHaveBeenCalledTimes(1);
-    const text = send.mock.calls[0]![1];
+    const text = sentText(send, 0);
     expect(text).toContain('discord down from');
     expect(text).toContain('db down from');
     expect(text).toContain('db gone');
@@ -579,7 +589,7 @@ describe('ownerAlertWatcher catch-up report', () => {
     healthStore.recordDiscordConnected(false);
     healthStore.recordDiscordConnected(true);
     await flush();
-    const text = send.mock.calls[0]![1];
+    const text = sentText(send, 0);
     expect(text.match(/db down from/g)).toHaveLength(20);
     expect(text).not.toContain('err0)');
     expect(text).toContain('err21)');
@@ -595,8 +605,8 @@ describe('ownerAlertWatcher catch-up report', () => {
     healthStore.recordDiscordConnected(true);
     await flush();
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![1]).toContain('discord down from');
-    expect(send.mock.calls[0]![1]).toContain('db still down since');
+    expect(sentText(send, 0)).toContain('discord down from');
+    expect(sentText(send, 0)).toContain('db still down since');
 
     send.mockClear();
     healthStore.recordDbPing(true);
@@ -622,7 +632,7 @@ describe('ownerAlertWatcher catch-up report', () => {
     healthStore.recordDiscordConnected(true);
     await flush();
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]![1]).toContain('db down from');
+    expect(sentText(send, 1)).toContain('db down from');
 
     healthStore.recordDiscordConnected(false);
     healthStore.recordDiscordConnected(true);
@@ -652,14 +662,14 @@ describe('ownerAlertWatcher catch-up report', () => {
     openGate();
     await flush();
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![1]).toContain('db down from');
-    expect(send.mock.calls[0]![1]).not.toContain('twitchChat');
+    expect(sentText(send, 0)).toContain('db down from');
+    expect(sentText(send, 0)).not.toContain('twitchChat');
 
     healthStore.recordDiscordConnected(false);
     healthStore.recordDiscordConnected(true);
     await flush();
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]![1]).toContain('twitchChat down from');
+    expect(sentText(send, 1)).toContain('twitchChat down from');
   });
 
   it('forgets held episodes on reset', async () => {
