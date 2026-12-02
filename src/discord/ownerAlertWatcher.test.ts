@@ -682,6 +682,25 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('sends no catch-up report after stop, even when an alert in flight is delivered afterwards', async () => {
+    // Two components fail; twitchChat's down DM is rejected (so it stays an undelivered outage),
+    // db's is held until the gate opens and then delivered, which would normally trigger a report.
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    send.mockImplementation((_id, message) => (message.includes('twitchChat') ? Promise.reject(new Error('DMs closed')) : Promise.resolve()));
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    healthStore.recordTwitchChatConnected(false);
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+
+    stopOwnerAlertWatcher();
+    openGate();
+    await flush();
+
+    const texts = send.mock.calls.map((_, i) => sentText(send, i));
+    expect(texts.some((t) => t.includes("couldn't deliver"))).toBe(false);
+  });
+
   it('forgets held episodes on stop', async () => {
     healthStore.recordDbPing(false, 'boom');
     await advanceGrace();

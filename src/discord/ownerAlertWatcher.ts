@@ -122,12 +122,12 @@ function collectStillDownUndelivered(): StillDownEpisode[] {
 }
 
 /**
- * Tries to send the catch-up report for undelivered outages, unless this process is shutting down.
+ * Tries to send the catch-up report for undelivered outages. After a deliberate shutdown there is
+ * nothing left to report (see {@link stopOwnerAlertWatcher}), so this sends nothing.
  * @returns void — the send happens asynchronously.
  */
 function triggerCatchUpReport(): void {
-  if (shuttingDown) return;
-  void sendCatchUpReport(() => (shuttingDown ? [] : collectStillDownUndelivered()));
+  void sendCatchUpReport(collectStillDownUndelivered);
 }
 
 /**
@@ -363,13 +363,17 @@ export function startOwnerAlertWatcher(): void {
  * before it does. There's no matching "resume" — a process that's shutting down never un-shuts-down;
  * the next process boots with its own fresh module state instead.
  * Also cancels any grace-period timer already pending for a component that failed moments before
- * shutdown began, for the same reason — that alert is about to become moot.
+ * shutdown began, for the same reason — that alert is about to become moot. Likewise it drops the
+ * held catch-up report outages and stops any still-failing component counting as an undelivered
+ * outage, so no catch-up report is sent once shutdown has begun.
  * @returns void.
  */
 export function stopOwnerAlertWatcher(): void {
   shuttingDown = true;
   discardMissedEpisodes();
   for (const state of componentStates.values()) {
+    // Nothing still failing counts as undelivered any more, so no catch-up report can name it.
+    state.downAlertAttempted = false;
     if (state.pendingDownTimer) {
       clearTimeout(state.pendingDownTimer);
       state.pendingDownTimer = null;
