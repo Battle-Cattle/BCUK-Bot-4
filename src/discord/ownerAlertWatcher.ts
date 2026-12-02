@@ -49,6 +49,12 @@ interface ComponentAlertState {
    * is an outage the owner was never told about, and goes into the catch-up report.
    */
   downAlertAttempted: boolean;
+  /**
+   * Whether a "down" DM for the current failure is still being sent (waiting for Discord, the owner
+   * lookup, or the send itself). Such a component is left out of the catch-up report, since its own
+   * DM may still arrive; it becomes eligible again if that send fails.
+   */
+  downSendPending: boolean;
   /** Timestamp (ms) at which the current failure began, for the catch-up report's "from" time. */
   failingSince: number;
   /** The error message in the last "down" DM attempted for the current failure, for the catch-up report. */
@@ -89,9 +95,11 @@ function dispatchDownAlert(componentId: string, error: string | null, state: Com
   // Discord or the owner lookup — otherwise a recovery in that window (which sends no "recovered" DM, since no down
   // DM had been delivered yet) would leave the owner looking at a stale "down" DM.
   const stillCurrent = (): boolean => state.generation === generation;
+  state.downSendPending = true;
   void sendOwnerAlert(`🔴 ${componentId} ${label}: ${error ?? 'unknown error'}`, stillCurrent).then((delivered) => {
-    if (delivered && state.generation === generation) {
-      state.downAlertSent = true;
+    if (stillCurrent()) {
+      state.downSendPending = false;
+      state.downAlertSent ||= delivered;
     }
     reportIfDelivered(delivered);
   });
@@ -107,7 +115,7 @@ function collectStillDownUndelivered(): StillDownEpisode[] {
   const oks = deriveComponentOks(getHealthSnapshot());
   const found: StillDownEpisode[] = [];
   for (const [componentId, state] of componentStates) {
-    if (!state.failing || !state.downAlertAttempted || state.downAlertSent) continue;
+    if (!state.failing || !state.downAlertAttempted || state.downAlertSent || state.downSendPending) continue;
     const generation = state.generation;
     found.push({
       componentId,
@@ -159,6 +167,7 @@ function handleFirstSeenComponent(componentId: string, ok: boolean, error: strin
     generation: 0,
     pendingDownTimer: null,
     downAlertAttempted: false,
+    downSendPending: false,
     failingSince: 0,
     lastError: null,
   };
@@ -192,6 +201,7 @@ function handleRecovery(componentId: string, existing: ComponentAlertState, now:
   const wasMissed = existing.downAlertAttempted && !wasAlerted;
   existing.downAlertSent = false;
   existing.downAlertAttempted = false;
+  existing.downSendPending = false;
   // Bump the generation so a still-in-flight down-DM delivery from this now-ended episode can't
   // resurrect downAlertSent (via dispatchDownAlert's delayed .then()) after this recovery.
   existing.generation += 1;
@@ -223,6 +233,7 @@ function handleNewFailure(componentId: string, error: string | null, existing: C
   existing.lastAlertAt = now;
   existing.downAlertSent = false;
   existing.downAlertAttempted = false;
+  existing.downSendPending = false;
   existing.failingSince = now;
   existing.lastError = error;
   existing.generation += 1;
@@ -337,7 +348,7 @@ export async function primeOwnerAlertBaseline(): Promise<void> {
     // downAlertSent starts false even for a component seeded as already-failing (e.g. twitchChat,
     // before startTwitchBot() has run) — no "down" DM was actually sent for this baseline state,
     // so its later recovery must not fire a "recovered" DM either. See handleHealthChanged.
-    componentStates.set(componentId, { failing: !ok, lastAlertAt: now, downAlertSent: false, generation: 0, pendingDownTimer: null, downAlertAttempted: false, failingSince: now, lastError: null });
+    componentStates.set(componentId, { failing: !ok, lastAlertAt: now, downAlertSent: false, generation: 0, pendingDownTimer: null, downAlertAttempted: false, downSendPending: false, failingSince: now, lastError: null });
   }
 }
 

@@ -682,6 +682,28 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("leaves a component whose own down DM is still being sent out of the catch-up report, but names it again if that send fails", async () => {
+    // twitchChat's down DM stays in flight while db's is delivered; db's delivery triggers a report.
+    let settle!: (outcome: 'resolve' | 'reject') => void;
+    const twitchSend = new Promise<void>((resolve, reject) => { settle = (o) => (o === 'resolve' ? resolve() : reject(new Error('DMs closed'))); });
+    send.mockImplementation((_id, message) => (message.includes('twitchChat') ? twitchSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordTwitchChatConnected(false);
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace();
+
+    // db's DM went out; the report it triggered must not name twitchChat, whose own DM is pending.
+    expect(send.mock.calls.map((_, i) => sentText(send, i)).filter((t) => t.includes("couldn't deliver"))).toHaveLength(0);
+
+    // That send fails, so twitchChat becomes an undelivered outage again; the next delivered alert reports it.
+    settle('reject');
+    await flush();
+    healthStore.recordDiscordConnected(false);
+    healthStore.recordDiscordConnected(true);
+    await flush();
+    expect(send.mock.calls.map((_, i) => sentText(send, i)).some((t) => t.includes('twitchChat still down'))).toBe(true);
+  });
+
   it('sends no catch-up report after stop, even when an alert in flight is delivered afterwards', async () => {
     // Two components fail; twitchChat's down DM is rejected (so it stays an undelivered outage),
     // db's is held until the gate opens and then delivered, which would normally trigger a report.
