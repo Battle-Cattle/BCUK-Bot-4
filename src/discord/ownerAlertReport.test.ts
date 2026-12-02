@@ -3,7 +3,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const sendOwnerAlert = vi.hoisted(() => vi.fn<(message: string) => Promise<boolean>>());
 vi.mock('./ownerAlerts', () => ({ sendOwnerAlert }));
 
-import { recordMissedEpisode, sendCatchUpReport, discardMissedEpisodes, __resetOwnerAlertReportForTests, type StillDownEpisode } from './ownerAlertReport';
+import { waitFor } from '../test-utils/waitFor';
+import {
+  recordMissedEpisode,
+  sendCatchUpReport,
+  settleInFlightOutage,
+  discardMissedEpisodes,
+  __resetOwnerAlertReportForTests,
+  type StillDownEpisode,
+} from './ownerAlertReport';
 
 /**
  * Returns the nth report text handed to the mocked `sendOwnerAlert`, failing with a clear assertion
@@ -157,6 +165,26 @@ describe('ownerAlertReport', () => {
     const stuck = stillDownProvider(['db']);
     await sendCatchUpReport(() => stuck.provider().map((e) => ({ ...e, markNotified: vi.fn() })));
     expect(sendOwnerAlert).toHaveBeenCalledTimes(5);
+  });
+
+  describe('settleInFlightOutage', () => {
+    it('does nothing when the component did not recover during the send', async () => {
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: null }, false, () => []);
+      await sendCatchUpReport(() => []);
+      expect(sendOwnerAlert).not.toHaveBeenCalled();
+    });
+
+    it('sends the normal recovered DM, and no report, when the send was delivered', () => {
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000 }, true, () => []);
+      expect(sendOwnerAlert).toHaveBeenCalledExactlyOnceWith('✅ db recovered');
+    });
+
+    it('records the outage and tries the report when the send failed', async () => {
+      sendOwnerAlert.mockResolvedValue(true);
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000 }, false, () => []);
+      await waitFor(() => expect(sendOwnerAlert).toHaveBeenCalledOnce());
+      expect(sentText(0)).toBe(`📋 Alerts I couldn't deliver at the time:\n• db down from <t:1700000000:f> to <t:1700000005:f> (boom)`);
+    });
   });
 
   it('forgets everything on discard', async () => {

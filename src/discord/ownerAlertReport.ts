@@ -23,6 +23,16 @@ export interface StillDownEpisode {
   markNotified: () => void;
 }
 
+/** A "down" DM that is still being sent, kept so a recovery during the send can be settled afterwards. */
+export interface InFlightOutage {
+  /** Timestamp (ms) at which the failure began. */
+  from: number;
+  /** The error text the "down" DM carries, if any. */
+  error: string | null;
+  /** When the component recovered while the send was in flight, or null if it hasn't. */
+  endedAt: number | null;
+}
+
 /** Most undelivered episodes held for the catch-up report; the oldest are dropped past this. */
 const MAX_MISSED_EPISODES = 20;
 
@@ -103,6 +113,27 @@ export function recordMissedEpisode(episode: { componentId: string; error: strin
   if (missedEpisodes.length > MAX_MISSED_EPISODES) {
     missedEpisodes = missedEpisodes.slice(-MAX_MISSED_EPISODES);
   }
+}
+
+/**
+ * Settles an outage whose component recovered while its "down" DM was being sent, now that the send
+ * has resolved. A delivered DM gets its normal "recovered" DM; a failed one is an outage the owner
+ * was never told about, so it goes into the catch-up report, which is then tried. Does nothing
+ * when the component didn't recover during the send.
+ * @param componentId - The component's stable id.
+ * @param outage - The in-flight record the send was dispatched with.
+ * @param delivered - Whether the "down" DM was delivered.
+ * @param getStillDown - Provider for the catch-up report, as for {@link sendCatchUpReport}.
+ * @returns void — any follow-up DM is sent asynchronously.
+ */
+export function settleInFlightOutage(componentId: string, outage: InFlightOutage, delivered: boolean, getStillDown: () => StillDownEpisode[]): void {
+  if (outage.endedAt === null) return;
+  if (delivered) {
+    void sendOwnerAlert(`✅ ${componentId} recovered`);
+    return;
+  }
+  recordMissedEpisode({ componentId, error: outage.error, from: outage.from, to: outage.endedAt });
+  void sendCatchUpReport(getStillDown);
 }
 
 /**

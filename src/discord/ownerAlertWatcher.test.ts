@@ -704,6 +704,42 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(send.mock.calls.map((_, i) => sentText(send, i)).some((t) => t.includes('twitchChat still down'))).toBe(true);
   });
 
+  /**
+   * Fails db, lets its down DM reach `runtime.send`, recovers db while that send is in flight, then
+   * settles the send.
+   * @param outcome - Whether the held send is then delivered or rejected.
+   * @returns The text of every message sent, in order.
+   */
+  async function recoverDuringSend(outcome: 'delivered' | 'failed'): Promise<string[]> {
+    let settle!: () => void;
+    const dbSend = new Promise<void>((resolve, reject) => { settle = outcome === 'delivered' ? resolve : () => reject(new Error('DMs closed')); });
+    send.mockImplementation((_id, message) => (message.includes('db is down') ? dbSend : Promise.resolve()));
+    neverReady = false;
+    healthStore.recordDbPing(false, 'boom');
+    await advanceGrace(); // the down DM is now inside runtime.send
+    healthStore.recordDbPing(true); // recovery lands while that send is in flight
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    settle();
+    await flush();
+    await flush();
+    return send.mock.calls.map((_, i) => sentText(send, i));
+  }
+
+  it('sends the normal recovered DM, and no catch-up report, when the component recovers while its down DM is being sent and the send is delivered', async () => {
+    const texts = await recoverDuringSend('delivered');
+    expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
+  });
+
+  it('records the outage as missed and reports it when the component recovers while its down DM is being sent and the send fails', async () => {
+    const texts = await recoverDuringSend('failed');
+    expect(texts).toHaveLength(2);
+    expect(texts[1]).toContain('db down from');
+    expect(texts[1]).toContain('boom');
+    expect(texts[1]).not.toContain('recovered');
+  });
+
   it('sends no catch-up report after stop, even when an alert in flight is delivered afterwards', async () => {
     // Two components fail; twitchChat's down DM is rejected (so it stays an undelivered outage),
     // db's is held until the gate opens and then delivered, which would normally trigger a report.
