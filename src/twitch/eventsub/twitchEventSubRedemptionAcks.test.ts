@@ -215,6 +215,39 @@ describe('refundRedemption', () => {
     expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
   });
 
+  it('does not turn a retry\'s 404 into refunded when the token lookup and the claim release both failed before any cancel was sent', async () => {
+    vi.mocked(getValidToken).mockRejectedValueOnce(new Error('token lookup failed'));
+    vi.mocked(releaseRedemptionAck).mockRejectedValueOnce(new Error('db blip'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('token lookup failed');
+    // The row is still `refunding`, so the recovering retry reclaims it as resumed.
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'no_ack', { recovering: true })).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
+  });
+
+  it('keeps the cancel marker of an in-flight refund when a call that cannot claim the row returns', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('timeout'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('timeout');
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce(null);
+    expect(await refundRedemption('red1', 'no_ack')).toBe(false);
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'no_ack')).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenLastCalledWith('red1', 'refunded', null);
+  });
+
+  it('retries a failed final write with the outcome Twitch already gave, without asking Twitch again', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    vi.mocked(finishRedemptionRefund).mockRejectedValueOnce(new Error('db down'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('db down');
+    expect(updateRedemptionStatus).toHaveBeenCalledTimes(1);
+
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
+    expect(await refundRedemption('red1', 'no_ack', { recovering: true })).toBe(true);
+    expect(updateRedemptionStatus).toHaveBeenCalledTimes(1);
+    expect(finishRedemptionRefund).toHaveBeenLastCalledWith('red1', 'refund_failed', 'not unfulfilled');
+  });
+
   it('leaves a resumed claim refunding, not pending, on a transient Twitch failure, so its retry still knows it may already be cancelled', async () => {
     vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
     vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
