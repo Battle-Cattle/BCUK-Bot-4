@@ -192,6 +192,20 @@ describe('refundRedemption', () => {
     expect(revertRedemptionPricing).not.toHaveBeenCalled();
   });
 
+  it('still throws the Twitch error when releasing the claim fails too', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
+    vi.mocked(releaseRedemptionAck).mockRejectedValueOnce(new Error('db blip'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('503');
+  });
+
+  it('counts a 404 on the retry as refunded when an earlier cancel threw and its claim was released', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('timeout'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('timeout');
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'no_ack')).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refunded', null);
+  });
+
   it('leaves a resumed claim refunding, not pending, on a transient Twitch failure, so its retry still knows it may already be cancelled', async () => {
     vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
     vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
@@ -227,6 +241,18 @@ describe('trackRedemptionAck', () => {
     expect(claimRedemptionAck).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ refundReason: 'no_ack', recovering: false }));
+  });
+
+  it('retries a failed live refund as a recovering one, so it can reclaim a row left refunding', async () => {
+    vi.useFakeTimers();
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
+    vi.mocked(releaseRedemptionAck).mockRejectedValueOnce(new Error('db blip'));
+    trackRedemptionAck('red1', 'streamer');
+
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+    expect(claimRedemptionAck).toHaveBeenLastCalledWith('red1', expect.objectContaining({ recovering: true }));
   });
 
   it('retries a refund that failed after another timeout', async () => {

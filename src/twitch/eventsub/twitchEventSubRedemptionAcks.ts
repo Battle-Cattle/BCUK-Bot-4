@@ -159,6 +159,13 @@ async function revertPricing(ack: PendingRedemptionAck): Promise<void> {
 }
 
 /**
+ * Redemptions whose CANCELED call threw transiently in this process: Twitch may have applied it
+ * although the response was lost, so a retry's "no longer unfulfilled" answer means refunded.
+ * Cleared once the refund resolves.
+ */
+const mayHaveBeenCancelled = new Set<string>();
+
+/**
  * Cancels a pending redemption on Twitch, refunding the viewer, takes its increment back off the
  * reward's dynamic price, and tells the viewer in chat when a channel is known. The row is held as
  * `refunding` until Twitch answers, so a crash in between leaves it for the startup sweep. The
@@ -182,22 +189,34 @@ export async function refundRedemption(
   const ack = await claimRedemptionAck(redemptionId, {
     status: 'refunding', refundReason: reason, errorMessage: options.errorMessage, recovering: options.recovering,
   });
-  if (!ack) return false;
+  if (!ack) {
+    mayHaveBeenCancelled.delete(redemptionId);
+    return false;
+  }
 
   let refusal: string | null;
   try {
-    // Only a row an earlier attempt had already claimed can have been cancelled by it; a pending
+    // Only a claim an earlier attempt had already made can have been cancelled by it; a pending
     // row's 404 may be a streamer who fulfilled it by hand, which is not a refund.
-    refusal = await setTwitchRedemptionStatus(ack, 'CANCELED', ack.resumed === true);
+    refusal = await setTwitchRedemptionStatus(ack, 'CANCELED', ack.resumed === true || mayHaveBeenCancelled.has(redemptionId));
   } catch (err) {
-    // A resumed claim stays `refunding` (the retry is a recovering one, so it can reclaim it and
-    // still knows an earlier attempt may have cancelled it); a fresh claim goes back to `pending`.
-    if (!ack.resumed) await releaseRedemptionAck(redemptionId);
+    mayHaveBeenCancelled.add(redemptionId);
+    // A resumed claim stays `refunding` (the retry is a recovering one, so it can reclaim it); a
+    // fresh claim goes back to `pending`. If that release fails too, the row stays `refunding`
+    // (retries are recovering, so they reclaim it) and the Twitch error must still propagate.
+    if (!ack.resumed) {
+      try {
+        await releaseRedemptionAck(redemptionId);
+      } catch (releaseErr) {
+        log.error(`Failed to release the refund claim on redemption ${redemptionId}; the retry will reclaim it:`, releaseErr);
+      }
+    }
     throw err;
   }
   // If this write fails the row stays `refunding` and the error propagates; the in-process retry
   // can't claim it again, so the next startup's sweep finishes it.
   await finishRedemptionRefund(redemptionId, refusal ? 'refund_failed' : 'refunded', refusal);
+  mayHaveBeenCancelled.delete(redemptionId);
   await revertPricing(ack);
 
   if (refusal) {
@@ -263,8 +282,9 @@ async function fulfilRedemption(redemptionId: string): Promise<boolean> {
  * @param armedAt - Set while the redemption awaits the companion app's acknowledgement: when its
  *   timer was first armed (epoch ms), so progress pings can extend it but never past
  *   ACK_MAX_HOLD_MS. Omitted for a refund retry, which pings can't extend.
- * @param recovering - Set only for a retry of startup recovery work, so the retry can also claim a
- *   row left `refunding`; live timers claim `pending` rows only.
+ * @param recovering - Whether the refund may also claim a row left `refunding`. Set for startup
+ *   recovery and for every retry after a failure (which may have left the row `refunding`); a
+ *   first live timer claims `pending` rows only.
  */
 function scheduleRefund(
   redemptionId: string, reason: RedemptionRefundReason, channel: string | undefined, armedAt?: number, recovering = false,
@@ -276,7 +296,9 @@ function scheduleRefund(
     pendingAcks.delete(redemptionId);
     refundRedemption(redemptionId, reason, { channel, recovering }).catch((err: unknown) => {
       log.error(`Failed to refund redemption ${redemptionId} (${reason}); retrying:`, err);
-      scheduleRefund(redemptionId, reason, channel, undefined, recovering);
+      // Always a recovering retry: this process made the claim that just failed, and it may have
+      // left the row `refunding` (a failed release or final write), which only a recovering claim matches.
+      scheduleRefund(redemptionId, reason, channel, undefined, true);
     });
   }, delay);
   timer.unref();
@@ -302,7 +324,7 @@ async function resolveTracked(
   try {
     return await resolve(pending?.channel);
   } catch (err) {
-    if (pending) scheduleRefund(redemptionId, retryReason, pending.channel);
+    if (pending) scheduleRefund(redemptionId, retryReason, pending.channel, undefined, true);
     throw err;
   }
 }
