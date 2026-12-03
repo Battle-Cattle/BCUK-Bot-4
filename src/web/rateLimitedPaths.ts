@@ -25,6 +25,15 @@ let counts: Map<string, number> | undefined;
 /** The pending flush timer, if one is scheduled. */
 let flushTimer: NodeJS.Timeout | undefined;
 
+/** Where the counts are read from and written to; only tests point it elsewhere. */
+let filePath = RATE_LIMITED_PATHS_FILE;
+
+/** Whether the last write failed, so a write that keeps failing logs one error and then warnings, not an error a minute. */
+let lastWriteFailed = false;
+
+/** Tail of the queued flushes, so each write finishes before the next starts and the newest snapshot lands last. */
+let flushChain: Promise<void> = Promise.resolve();
+
 /**
  * Loads the counts already in the file (none when it doesn't exist yet).
  * @returns Hits per path.
@@ -32,7 +41,7 @@ let flushTimer: NodeJS.Timeout | undefined;
 function loadCounts(): Map<string, number> {
   const loaded = new Map<string, number>();
   try {
-    for (const line of fs.readFileSync(RATE_LIMITED_PATHS_FILE, 'utf8').split('\n')) {
+    for (const line of fs.readFileSync(filePath, 'utf8').split('\n')) {
       const [hits, ...rest] = line.split('\t');
       const entry = rest.join('\t');
       if (entry && loaded.size < MAX_RECORDED_PATHS) loaded.set(entry, Number(hits) || 1);
@@ -55,29 +64,57 @@ function normalisePath(requestPath: string): string {
 }
 
 /**
- * Rewrites the file with the current counts, most-hit first. Written to a temporary file and
- * renamed so a crash never leaves a half-written list. Failures are logged, never thrown.
- * @returns Resolves once the file is written (or the attempt failed).
+ * Arms the flush timer unless one is already pending.
  */
-export async function flushRateLimitedPaths(): Promise<void> {
-  if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = undefined;
+function scheduleFlush(): void {
+  flushTimer ??= setTimeout(() => void flushRateLimitedPaths(), FLUSH_DELAY_MS).unref();
+}
+
+/**
+ * Writes the current counts, most-hit first, to a temporary file and renames it into place so a
+ * crash never leaves a half-written list. A failure is logged and the next attempt scheduled, so
+ * the counts still reach disk once the filesystem recovers, even if no more requests are blocked.
+ * @returns Resolves once the attempt has finished; never rejects.
+ */
+async function writeCounts(): Promise<void> {
   if (!counts) return;
   const lines = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([p, hits]) => `${hits}\t${p}\n`);
-  const tmp = `${RATE_LIMITED_PATHS_FILE}.tmp`;
+  const tmp = `${filePath}.tmp`;
   try {
     await fs.promises.writeFile(tmp, lines.join(''));
-    await fs.promises.rename(tmp, RATE_LIMITED_PATHS_FILE);
+    await fs.promises.rename(tmp, filePath);
+    lastWriteFailed = false;
   } catch (err) {
-    log.error('Failed to write the rate-limited paths file', err);
+    // Only the first failure in a row is an error (they fill the health dashboard's error buffer);
+    // the minute-by-minute retries after it are warnings.
+    if (lastWriteFailed) log.warn('Failed to write the rate-limited paths file', err);
+    else log.error('Failed to write the rate-limited paths file', err);
+    lastWriteFailed = true;
+    scheduleFlush();
   }
+}
+
+/**
+ * Writes the counts to the file now (also at shutdown, so the open batching window isn't lost).
+ * Flushes are queued one after another, so an earlier, slower write can never replace a newer one.
+ * Failures are logged, never thrown.
+ * @returns Resolves once this flush has finished (or failed).
+ */
+export function flushRateLimitedPaths(): Promise<void> {
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = undefined;
+  // The catch keeps one unexpected rejection from skipping every later flush.
+  flushChain = flushChain.then(writeCounts).catch((err: unknown) => {
+    log.error('Unexpected failure flushing the rate-limited paths', err);
+  });
+  return flushChain;
 }
 
 /**
  * Counts a rate-limited request against its path. The counts are written to
  * `logs/rate-limited-paths.txt` (at most once a minute) so the paths scanners probe
  * (`/env.js`, `/.git/config`, ...) and how often can be used to adjust fail2ban rules.
- * @param requestPath - The blocked request's `req.path` (no query string).
+ * @param requestPath - The blocked request's full path, mount point included, without the query string.
  */
 export function recordRateLimitedPath(requestPath: string): void {
   const entry = normalisePath(requestPath);
@@ -86,14 +123,18 @@ export function recordRateLimitedPath(requestPath: string): void {
   const hits = counts.get(entry);
   if (hits === undefined && counts.size >= MAX_RECORDED_PATHS) return;
   counts.set(entry, (hits ?? 0) + 1);
-  flushTimer ??= setTimeout(() => void flushRateLimitedPaths(), FLUSH_DELAY_MS).unref();
+  scheduleFlush();
 }
 
 /**
- * Forgets the in-memory counts and cancels any pending flush; for tests.
+ * Forgets the in-memory counts, cancels any pending flush and points the recorder at another file; for tests.
+ * @param file - File to read and write from now on; the default log file when omitted.
  */
-export function resetRateLimitedPathsForTest(): void {
+export function resetRateLimitedPathsForTest(file: string = RATE_LIMITED_PATHS_FILE): void {
   if (flushTimer) clearTimeout(flushTimer);
   flushTimer = undefined;
   counts = undefined;
+  lastWriteFailed = false;
+  flushChain = Promise.resolve();
+  filePath = file;
 }

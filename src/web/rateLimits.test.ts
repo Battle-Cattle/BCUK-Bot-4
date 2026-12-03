@@ -353,6 +353,19 @@ describe('limitReachedHandler', () => {
     expect(mockRecordPath).toHaveBeenCalledWith('/thing');
   });
 
+  it('records the full path of a request to a mounted router, mount point included', async () => {
+    mockRecordPath.mockClear();
+    const app = express();
+    const router = express.Router();
+    router.use(rateLimit({ windowMs: 60_000, limit: 1, keyGenerator: () => 'mounted', handler: limitReachedHandler('unit-mounted') }));
+    router.get('/sfx', (_req, res) => { res.send('ok'); });
+    app.use('/api/streamdeck', router);
+    const agent = supertest(app);
+    await agent.get('/api/streamdeck/sfx?x=1');
+    await agent.get('/api/streamdeck/sfx?x=1');
+    expect(mockRecordPath).toHaveBeenCalledWith('/api/streamdeck/sfx');
+  });
+
   it('logs each limiter and key once per window, not on every blocked request', async () => {
     const agent = limitedApp('unit-b');
     for (const key of ['one', 'one', 'one', 'two', 'two']) await agent.get('/thing').set('x-key', key);

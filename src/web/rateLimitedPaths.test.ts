@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { waitFor } from '../test-utils/waitFor';
 
@@ -14,24 +15,27 @@ import {
   resetRateLimitedPathsForTest,
 } from './rateLimitedPaths';
 
-const file = path.resolve(RATE_LIMITED_PATHS_FILE);
+let dir: string;
+let file: string;
 
 describe('recordRateLimitedPath', () => {
   beforeEach(() => {
+    // The recorder is pointed at a temporary file, so running the suite never touches the real counts.
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rate-limited-paths-'));
+    file = path.join(dir, 'rate-limited-paths.txt');
     mockLog.error.mockClear();
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.rmSync(file, { force: true });
-    resetRateLimitedPathsForTest();
+    mockLog.warn.mockClear();
+    resetRateLimitedPathsForTest(file);
   });
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    resetRateLimitedPathsForTest();
-    fs.rmSync(file, { force: true });
+    resetRateLimitedPathsForTest(file);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('writes into the logs directory', () => {
-    expect(file).toBe(path.resolve('logs', 'rate-limited-paths.txt'));
+  it('defaults to the logs directory', () => {
+    expect(RATE_LIMITED_PATHS_FILE).toBe(path.join('logs', 'rate-limited-paths.txt'));
   });
 
   it('counts hits per path and lists the most-hit first', async () => {
@@ -82,7 +86,7 @@ describe('recordRateLimitedPath', () => {
     const rename = vi.spyOn(fs.promises, 'rename');
     recordRateLimitedPath('/x');
     await flushRateLimitedPaths();
-    expect(rename).toHaveBeenCalledWith(`${RATE_LIMITED_PATHS_FILE}.tmp`, RATE_LIMITED_PATHS_FILE);
+    expect(rename).toHaveBeenCalledWith(`${file}.tmp`, file);
     expect(fs.existsSync(`${file}.tmp`)).toBe(false);
   });
 
@@ -103,6 +107,72 @@ describe('recordRateLimitedPath', () => {
     vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('busy'));
     await expect(flushRateLimitedPaths()).resolves.toBeUndefined();
     expect(mockLog.error).toHaveBeenCalledWith('Failed to write the rate-limited paths file', expect.any(Error));
-    fs.rmSync(`${file}.tmp`, { force: true });
+  });
+
+  it('retries a minute after a failed write, even when no more requests are blocked', async () => {
+    recordRateLimitedPath('/retry');
+    vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(new Error('disk full'));
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    await flushRateLimitedPaths();
+    expect(fs.existsSync(file)).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    await waitFor(() => expect(fs.existsSync(file)).toBe(true));
+    expect(fs.readFileSync(file, 'utf8')).toBe('1\t/retry\n');
+  });
+
+  it('logs only the first of several failed writes in a row as an error, and starts over after a success', async () => {
+    recordRateLimitedPath('/boom');
+    const write = vi.spyOn(fs.promises, 'writeFile');
+    write.mockRejectedValueOnce(new Error('one')).mockRejectedValueOnce(new Error('two'));
+    await flushRateLimitedPaths();
+    await flushRateLimitedPaths();
+    expect(mockLog.error).toHaveBeenCalledTimes(1);
+    expect(mockLog.warn).toHaveBeenCalledTimes(1);
+    // Called as methods of the logger, not detached from it (winston's level methods rely on `this`).
+    expect(mockLog.error.mock.contexts[0]).toBe(mockLog);
+    expect(mockLog.warn.mock.contexts[0]).toBe(mockLog);
+    await flushRateLimitedPaths();
+    write.mockRejectedValueOnce(new Error('three'));
+    await flushRateLimitedPaths();
+    expect(mockLog.error).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps flushing after an unexpected rejection from a write attempt', async () => {
+    recordRateLimitedPath('/x');
+    // Building the file's lines iterates the counts map; make that throw once, outside writeCounts's try/catch.
+    vi.spyOn(Map.prototype, Symbol.iterator).mockImplementationOnce(() => { throw new Error('unexpected'); });
+    await expect(flushRateLimitedPaths()).resolves.toBeUndefined();
+    expect(mockLog.error).toHaveBeenCalledWith('Unexpected failure flushing the rate-limited paths', expect.any(Error));
+    vi.restoreAllMocks();
+    await flushRateLimitedPaths();
+    expect(fs.readFileSync(file, 'utf8')).toBe('1\t/x\n');
+  });
+
+  it('stops retrying once a write succeeds', async () => {
+    recordRateLimitedPath('/ok');
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    await flushRateLimitedPaths();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('never lets an earlier, slower write replace a newer snapshot', async () => {
+    const realWrite = fs.promises.writeFile.bind(fs.promises);
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const writeSpy = vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (target, data) => {
+      await firstGate;
+      await realWrite(target, data);
+    });
+    recordRateLimitedPath('/a');
+    const first = flushRateLimitedPaths();
+    recordRateLimitedPath('/a');
+    const second = flushRateLimitedPaths();
+    // The second flush must not start writing while the first is still in flight.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(fs.readFileSync(file, 'utf8')).toBe('2\t/a\n');
   });
 });

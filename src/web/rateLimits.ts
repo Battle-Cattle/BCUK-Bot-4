@@ -54,7 +54,7 @@ async function sendLimitResponse(req: Request, res: Response, options: Options):
  */
 export function limitReachedHandler(name: string): RateLimitExceededEventHandler {
   return (req, res, _next, options) => {
-    recordRateLimitedPath(req.path);
+    recordRateLimitedPath(`${req.baseUrl}${req.path}`);
     logLimitReached(name, req, options.windowMs);
     sendLimitResponse(req, res, options).catch((err: unknown) => {
       log.error(`Failed to send the ${name} rate-limit response`, err);
