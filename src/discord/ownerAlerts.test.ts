@@ -43,7 +43,7 @@ describe('sendOwnerAlert with no runtime registered', () => {
 });
 
 describe('sendOwnerAlert', () => {
-  let send: ReturnType<typeof vi.fn<(discordId: string, message: string) => Promise<void>>>;
+  let send: ReturnType<typeof vi.fn<(discordId: string, message: string | (() => string)) => Promise<void>>>;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -68,7 +68,15 @@ describe('sendOwnerAlert', () => {
     openGate();
 
     await expect(result).resolves.toBe(true);
-    expect(send).toHaveBeenCalledExactlyOnceWith(OWNER_ID, 'state: after');
+    expect(send).toHaveBeenCalledExactlyOnceWith(OWNER_ID, expect.any(Function));
+    expect((send.mock.calls[0]![1] as () => string)()).toBe('state: after');
+  });
+
+  it('hands a deferred message to the runtime unevaluated, so the runtime can build it after its own last wait', async () => {
+    const message = vi.fn(() => 'text');
+    await sendOwnerAlert(message);
+    expect(message).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledExactlyOnceWith(OWNER_ID, message);
   });
 
   it('never evaluates a deferred message when the alert is skipped', async () => {
@@ -116,7 +124,7 @@ describe('sendOwnerAlert', () => {
 });
 
 describe('announceShutdown / announceStartup', () => {
-  let send: ReturnType<typeof vi.fn<(discordId: string, message: string) => Promise<void>>>;
+  let send: ReturnType<typeof vi.fn<(discordId: string, message: string | (() => string)) => Promise<void>>>;
 
   beforeEach(() => {
     __resetOwnerAlertsForTests();

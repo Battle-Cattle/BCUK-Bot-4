@@ -12,10 +12,12 @@ interface OwnerAlertRuntime {
   /**
    * Sends `message` to the bot owner as a Discord DM.
    * @param discordId - The owner's Discord user id to DM.
-   * @param message - The alert text to send.
+   * @param message - The alert text to send, or a function returning it. A function must be called as late
+   *   as possible, after any waiting the runtime does itself (e.g. fetching the Discord user), so the text
+   *   reflects the state at the moment of sending.
    * @returns Resolves once the DM has been sent; rejects if delivery fails.
    */
-  send: (discordId: string, message: string) => Promise<void>;
+  send: (discordId: string, message: string | (() => string)) => Promise<void>;
   /**
    * Waits until {@link send} can deliver — alerts can be raised during startup (e.g. Twitch
    * reporting a missing bot token) before Discord has finished connecting. Omitted means "always
@@ -103,8 +105,9 @@ async function resolveAlertRecipient(runtime: OwnerAlertRuntime, message: string
  * Sends a DM alert to the bot owner via the registered runtime, first waiting for the runtime to
  * be ready (see {@link resolveAlertRecipient}). Never throws — a failed DM is logged and
  * swallowed so it can never crash the process (see {@link registerOwnerAlertRuntime}).
- * @param message - The alert text to send, or a function returning it, which is called after the
- *   readiness wait and owner lookup so the text can reflect the state at send time.
+ * @param message - The alert text to send, or a function returning it, which the runtime calls after the
+ *   readiness wait, the owner lookup and its own last wait before sending, so the text can reflect the
+ *   state at send time.
  * @param isStillRelevant - Optional check run immediately before sending (after every wait); if
  *   it returns false the alert is dropped as stale (e.g. a "down" alert for a component that
  *   recovered while this send was waiting on Discord or the owner lookup).
@@ -121,8 +124,8 @@ export async function sendOwnerAlert(message: string | (() => string), isStillRe
   const discordId = await resolveAlertRecipient(runtime, label, isStillRelevant);
   if (!discordId) return false;
   try {
-    // A function is evaluated only now, after every wait, so the text reflects the state at send time.
-    await runtime.send(discordId, typeof message === 'string' ? message : message());
+    // A function goes to the runtime unevaluated: the runtime calls it after its own last wait, just before sending.
+    await runtime.send(discordId, message);
     return true;
   } catch (err) {
     log.error('Failed to send owner alert DM:', err);

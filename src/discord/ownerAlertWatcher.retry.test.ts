@@ -9,6 +9,7 @@ vi.mock('../db', () => ({
 
 import { findOwnerUser } from '../db';
 import * as healthStore from '../shared/healthStore';
+import { resolvingSend } from '../test-utils/ownerAlertRuntime';
 import { registerOwnerAlertRuntime, __resetOwnerAlertsForTests } from './ownerAlerts';
 import {
   primeOwnerAlertBaseline,
@@ -52,7 +53,7 @@ describe('ownerAlertWatcher down-DM retry', () => {
     __resetOwnerAlertsForTests();
     __resetOwnerAlertWatcherForTests();
     send = vi.fn().mockResolvedValue(undefined);
-    registerOwnerAlertRuntime({ send });
+    registerOwnerAlertRuntime({ send: resolvingSend(send) });
     vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
     healthStore.recordDiscordConnected(true);
     healthStore.recordTwitchChatConnected(true);
