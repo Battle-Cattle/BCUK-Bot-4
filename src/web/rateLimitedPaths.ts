@@ -28,6 +28,9 @@ let flushTimer: NodeJS.Timeout | undefined;
 /** Where the counts are read from and written to; only tests point it elsewhere. */
 let filePath = RATE_LIMITED_PATHS_FILE;
 
+/** Whether counts changed (or a write failed) since the last successful write started, i.e. whether a timer-driven flush has anything to write. */
+let dirty = false;
+
 /** Whether the last write failed, so a write that keeps failing logs one error and then warnings, not an error a minute. */
 let lastWriteFailed = false;
 
@@ -67,7 +70,11 @@ function normalisePath(requestPath: string): string {
  * Arms the flush timer unless one is already pending.
  */
 function scheduleFlush(): void {
-  flushTimer ??= setTimeout(() => void flushRateLimitedPaths(), FLUSH_DELAY_MS).unref();
+  flushTimer ??= setTimeout(() => {
+    // A retry armed by a failed write goes stale when a later queued flush succeeded: skip it then.
+    if (dirty) void flushRateLimitedPaths();
+    else flushTimer = undefined;
+  }, FLUSH_DELAY_MS).unref();
 }
 
 /**
@@ -78,6 +85,8 @@ function scheduleFlush(): void {
  */
 async function writeCounts(): Promise<void> {
   if (!counts) return;
+  // Cleared before the snapshot, so a hit that lands during the write marks the counts dirty again.
+  dirty = false;
   const lines = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([p, hits]) => `${hits}\t${p}\n`);
   const tmp = `${filePath}.tmp`;
   try {
@@ -90,6 +99,7 @@ async function writeCounts(): Promise<void> {
     if (lastWriteFailed) log.warn('Failed to write the rate-limited paths file', err);
     else log.error('Failed to write the rate-limited paths file', err);
     lastWriteFailed = true;
+    dirty = true;
     scheduleFlush();
   }
 }
@@ -123,6 +133,7 @@ export function recordRateLimitedPath(requestPath: string): void {
   const hits = counts.get(entry);
   if (hits === undefined && counts.size >= MAX_RECORDED_PATHS) return;
   counts.set(entry, (hits ?? 0) + 1);
+  dirty = true;
   scheduleFlush();
 }
 
@@ -135,6 +146,7 @@ export function resetRateLimitedPathsForTest(file: string = RATE_LIMITED_PATHS_F
   flushTimer = undefined;
   counts = undefined;
   lastWriteFailed = false;
+  dirty = false;
   flushChain = Promise.resolve();
   filePath = file;
 }

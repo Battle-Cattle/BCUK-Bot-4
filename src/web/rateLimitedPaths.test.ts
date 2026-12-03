@@ -156,6 +156,48 @@ describe('recordRateLimitedPath', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  /** Makes the next write wait on a gate, then fail or pass through to the real write. @returns the gate's release function and the spy */
+  function gateNextWrite(fail: boolean) {
+    const realWrite = fs.promises.writeFile.bind(fs.promises);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (target, data) => {
+      await gate;
+      if (fail) throw new Error('disk full');
+      await realWrite(target, data);
+    });
+    return { release, spy };
+  }
+
+  it('skips a stale retry when a later queued flush has already written the counts', async () => {
+    recordRateLimitedPath('/a');
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const { release, spy } = gateNextWrite(true);
+    const first = flushRateLimitedPaths();
+    const second = flushRateLimitedPaths();
+    release();
+    await Promise.all([first, second]);
+    // The first write failed and armed a retry; the queued second one succeeded.
+    expect(spy).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(fs.readFileSync(file, 'utf8')).toBe('1\t/a\n');
+  });
+
+  it('still flushes a hit that arrives while a write is in flight', async () => {
+    recordRateLimitedPath('/a');
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const { release, spy } = gateNextWrite(false);
+    const flush = flushRateLimitedPaths();
+    recordRateLimitedPath('/a');
+    release();
+    await flush;
+    expect(spy).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.useRealTimers();
+    await waitFor(() => expect(fs.readFileSync(file, 'utf8')).toBe('2\t/a\n'));
+  });
+
   it('never lets an earlier, slower write replace a newer snapshot', async () => {
     const realWrite = fs.promises.writeFile.bind(fs.promises);
     let releaseFirst!: () => void;
