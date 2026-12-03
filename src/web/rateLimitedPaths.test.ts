@@ -189,13 +189,17 @@ describe('recordRateLimitedPath', () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     const { release, spy } = gateNextWrite(false);
     const flush = flushRateLimitedPaths();
+    // Let the write start (and take its snapshot, holding one hit) before the second hit arrives.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(spy).toHaveBeenCalledTimes(1);
     recordRateLimitedPath('/a');
     release();
     await flush;
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(fs.readFileSync(file, 'utf8')).toBe('1\t/a\n');
     await vi.advanceTimersByTimeAsync(60_000);
     vi.useRealTimers();
     await waitFor(() => expect(fs.readFileSync(file, 'utf8')).toBe('2\t/a\n'));
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 
   it('never lets an earlier, slower write replace a newer snapshot', async () => {
