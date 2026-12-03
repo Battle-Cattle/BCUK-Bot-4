@@ -177,17 +177,20 @@ async function revertPricing(ack: PendingRedemptionAck): Promise<void> {
 
 /** What this process knows about a refund it has started, kept until the refund's final status is written. */
 interface RefundAttempt {
-  /** A CANCELED request went out: Twitch may have applied it although the response was lost. */
+  /**
+   * A CANCELED request may have been applied without its response being seen: this process sent
+   * one, or the row was left `refunding` by a crash whose process may have. Only then does Twitch's
+   * "no longer unfulfilled" answer mean refunded.
+   */
   cancelSent: boolean;
   /** Twitch's final answer (null: cancelled; text: refused for good), kept so a failed final write is retried without asking Twitch again. */
   outcome?: { refusal: string | null };
 }
 
 /**
- * In-process refund attempts by redemption id. A refund whose claim this process made is judged by
- * what it did (a "no longer unfulfilled" answer means refunded only after a request was sent); a
- * `refunding` row this process knows nothing about was left by a crash, where the first attempt
- * may have cancelled it.
+ * In-process refund attempts by redemption id. A refund this process has already attempted is judged
+ * by that record; the first attempt on a row starts from what the claim says (a row found
+ * `refunding` was left by a crash, whose process may have cancelled it).
  */
 const refundAttempts = new Map<string, RefundAttempt>();
 
@@ -196,21 +199,15 @@ const refundAttempts = new Map<string, RefundAttempt>();
  * whose final write failed, or a fresh CANCELED request.
  * @param ack - The claimed redemption.
  * @returns Null if Twitch cancelled it (or already had), else why it refused for good.
- * @throws On a transient Twitch failure; the attempt is remembered, so a retry knows whether a request went out.
+ * @throws On a transient Twitch failure; the attempt is remembered, so a retry knows whether a cancel may have gone out.
  */
 async function requestRefundOutcome(ack: PendingRedemptionAck): Promise<string | null> {
-  const known = refundAttempts.get(ack.redemptionId);
-  if (known?.outcome) return known.outcome.refusal;
-  const attempt: RefundAttempt = known ?? { cancelSent: false };
+  const attempt: RefundAttempt = refundAttempts.get(ack.redemptionId) ?? { cancelSent: ack.resumed === true };
   refundAttempts.set(ack.redemptionId, attempt);
-  const refusal = await setTwitchRedemptionStatus(
-    ack, 'CANCELED',
-    // A row this process attempted counts as cancelled only if its request went out; one it knows
-    // nothing about but finds `refunding` was left by a crash. A fresh pending row's 404 may be a
-    // streamer who fulfilled it by hand, which is not a refund.
-    known ? known.cancelSent : ack.resumed === true,
-    () => { attempt.cancelSent = true; },
-  );
+  if (attempt.outcome) return attempt.outcome.refusal;
+  // A fresh pending row's 404 may be a streamer who fulfilled it by hand, which is not a refund; a
+  // failed streamer or token lookup before any request leaves cancelSent as it was.
+  const refusal = await setTwitchRedemptionStatus(ack, 'CANCELED', attempt.cancelSent, () => { attempt.cancelSent = true; });
   attempt.outcome = { refusal };
   return refusal;
 }

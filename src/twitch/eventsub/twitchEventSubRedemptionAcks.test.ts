@@ -226,6 +226,15 @@ describe('refundRedemption', () => {
     expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
   });
 
+  it('keeps a crashed run\'s cancel uncertainty when a lookup fails before this process sends anything', async () => {
+    vi.mocked(claimRedemptionAck).mockResolvedValue({ ...CLAIMED, resumed: true });
+    vi.mocked(getValidToken).mockRejectedValueOnce(new Error('token lookup failed'));
+    await expect(refundRedemption('red1', 'restart', { recovering: true })).rejects.toThrow('token lookup failed');
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'restart', { recovering: true })).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenLastCalledWith('red1', 'refunded', null);
+  });
+
   it('keeps the cancel marker of an in-flight refund when a call that cannot claim the row returns', async () => {
     vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('timeout'));
     await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('timeout');
