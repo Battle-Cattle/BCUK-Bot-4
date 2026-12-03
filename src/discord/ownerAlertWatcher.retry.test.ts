@@ -142,6 +142,8 @@ describe('ownerAlertWatcher down-DM retry', () => {
     await advance(DOWN_ALERT_GRACE_MS);
     await advance(5_000);
     healthStore.recordDbPing(true); // recovered while the retry is pending
+    await flush();
+    expect(vi.getTimerCount()).toBe(0); // the retry timer was cancelled, not just made a no-op
     await advance(600_000);
 
     expect(downSends()).toBe(1);
@@ -232,6 +234,7 @@ describe('ownerAlertWatcher down-DM retry', () => {
     healthStore.recordDbPing(false, 'boom');
     await advance(DOWN_ALERT_GRACE_MS);
     stopOwnerAlertWatcher();
+    expect(vi.getTimerCount()).toBe(0);
     send.mockClear();
 
     await advance(600_000);
@@ -271,6 +274,7 @@ describe('ownerAlertWatcher down-DM retry', () => {
     healthStore.recordDbPing(false, 'boom');
     await advance(DOWN_ALERT_GRACE_MS);
     __resetOwnerAlertWatcherForTests();
+    expect(vi.getTimerCount()).toBe(0);
     send.mockClear();
 
     await advance(600_000);
