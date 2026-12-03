@@ -206,6 +206,15 @@ describe('refundRedemption', () => {
     expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refunded', null);
   });
 
+  it('does not treat a retry\'s 404 as refunded when the earlier failure came before any cancel was sent', async () => {
+    vi.mocked(getValidToken).mockRejectedValueOnce(new Error('token lookup failed'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('token lookup failed');
+    expect(updateRedemptionStatus).not.toHaveBeenCalled();
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'no_ack')).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
+  });
+
   it('leaves a resumed claim refunding, not pending, on a transient Twitch failure, so its retry still knows it may already be cancelled', async () => {
     vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
     vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));

@@ -112,11 +112,27 @@ export async function prepareRedemptionConfirmation(
 }
 
 /**
+ * Looks up the broadcaster's Twitch id and a valid token for a redemption's streamer.
+ * @param ack - The claimed redemption.
+ * @returns The broadcaster's Twitch user id and token, or null when there's no usable token.
+ * @throws If the streamer or token lookup fails.
+ */
+async function getBroadcasterAuth(ack: PendingRedemptionAck): Promise<{ broadcasterId: string; token: string } | null> {
+  const streamer = await getStreamerById(ack.streamerId);
+  const token = streamer ? await getValidToken(streamer) : null;
+  if (!streamer?.twitch_user_id || !token) return null;
+  return { broadcasterId: streamer.twitch_user_id, token };
+}
+
+/**
  * Sets a claimed redemption's status on Twitch.
  * @param ack - The claimed redemption.
  * @param status - `FULFILLED` or `CANCELED`.
  * @param notFoundMeansDone - Count Twitch's "no longer unfulfilled" answer as success, for a refund
  *   resumed after a crash, where the first attempt may already have cancelled it.
+ * @param onRequestSent - Called just before the status request goes to Twitch, after the streamer
+ *   and token lookups, so the caller can tell a request whose outcome is unknown from a lookup
+ *   that failed before anything was sent.
  * @returns Null on success, or why Twitch refused for good (no usable broadcaster token, the
  *   reward wasn't created by this app, or the redemption is no longer unfulfilled).
  * @throws On a transient failure (network, 5xx), so the caller can retry (releasing a fresh claim first).
@@ -125,12 +141,13 @@ async function setTwitchRedemptionStatus(
   ack: PendingRedemptionAck,
   status: 'FULFILLED' | 'CANCELED',
   notFoundMeansDone = false,
+  onRequestSent?: () => void,
 ): Promise<string | null> {
-  const streamer = await getStreamerById(ack.streamerId);
-  const token = streamer ? await getValidToken(streamer) : null;
-  if (!streamer?.twitch_user_id || !token) return 'No valid broadcaster token';
+  const auth = await getBroadcasterAuth(ack);
+  if (!auth) return 'No valid broadcaster token';
   try {
-    await updateRedemptionStatus(streamer.twitch_user_id, ack.twitchRewardId, ack.redemptionId, status, token);
+    onRequestSent?.();
+    await updateRedemptionStatus(auth.broadcasterId, ack.twitchRewardId, ack.redemptionId, status, auth.token);
     return null;
   } catch (err) {
     if (notFoundMeansDone && err instanceof TwitchRedemptionNotFoundError) {
@@ -198,9 +215,13 @@ export async function refundRedemption(
   try {
     // Only a claim an earlier attempt had already made can have been cancelled by it; a pending
     // row's 404 may be a streamer who fulfilled it by hand, which is not a refund.
-    refusal = await setTwitchRedemptionStatus(ack, 'CANCELED', ack.resumed === true || mayHaveBeenCancelled.has(redemptionId));
+    refusal = await setTwitchRedemptionStatus(
+      ack, 'CANCELED', ack.resumed === true || mayHaveBeenCancelled.has(redemptionId),
+      // Only a request that was actually sent can have been applied with its response lost; a
+      // failed streamer or token lookup before it leaves nothing that may have been cancelled.
+      () => { mayHaveBeenCancelled.add(redemptionId); },
+    );
   } catch (err) {
-    mayHaveBeenCancelled.add(redemptionId);
     // A resumed claim stays `refunding` (the retry is a recovering one, so it can reclaim it); a
     // fresh claim goes back to `pending`. If that release fails too, the row stays `refunding`
     // (retries are recovering, so they reclaim it) and the Twitch error must still propagate.
