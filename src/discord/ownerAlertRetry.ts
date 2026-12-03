@@ -56,8 +56,8 @@ export function isDownRetryDue(state: RetryableState, generation: number): boole
 /**
  * Applies the result of a "down" DM send to the component's state and, if it failed while a retry is
  * still wanted, schedules the next retry. The state is only touched if the send's episode is still the
- * current one, so a result that arrives after a recovery cannot revive `downAlertSent`. A delivered DM
- * cancels any pending retry; the attempt counter is reset only at episode boundaries (see
+ * current one, so a result that arrives after a recovery cannot revive `downAlertSent` or cancel a newer
+ * episode's retry. A delivered DM in the current episode cancels its pending retry; the attempt counter is reset only at episode boundaries (see
  * {@link clearAlertTimers}), so a chain of retries cannot restart itself.
  * @param state - The component's alert state, mutated in place.
  * @param delivered - Whether the DM was delivered.
@@ -76,12 +76,10 @@ export function settleDownSend(
   if (isCurrent()) {
     state.inFlight = null;
     state.downAlertSent ||= delivered;
+    // Only this episode's own retry: a send from an earlier episode must not cancel a newer one's.
+    if (delivered) state.retry.cancel();
   }
-  if (delivered) {
-    state.retry.cancel();
-    return;
-  }
-  if (!shouldRetry()) return;
+  if (delivered || !shouldRetry()) return;
   const delay = state.retry.schedule(() => {
     if (shouldRetry()) run();
   });

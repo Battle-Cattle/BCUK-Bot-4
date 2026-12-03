@@ -55,6 +55,13 @@ describe('ownerAlertRetry', () => {
       expect(state.retry.pending).toBe(false);
     });
 
+    it("does not cancel a newer episode's pending retry when a send from an earlier episode is delivered", () => {
+      const state = makeState();
+      state.retry.schedule(vi.fn()); // the newer episode's retry
+      settleDownSend(state, true, () => false, () => false, vi.fn());
+      expect(state.retry.pending).toBe(true);
+    });
+
     it('keeps an already-delivered down DM marked sent when a later send fails', () => {
       const state = makeState({ downAlertSent: true });
       settleDownSend(state, false, () => true, () => false, vi.fn());
