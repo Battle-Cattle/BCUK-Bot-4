@@ -35,6 +35,7 @@ function runPageScript(html: string, origin: string): Map<string, { textContent:
     },
     confirmSubmit: vi.fn(),
     registerCopyToClipboardHandler: vi.fn(),
+    registerBfcacheRefresh: vi.fn(),
   };
   vm.runInNewContext(fs.readFileSync(scriptPath, 'utf8'), context);
   return elements;
