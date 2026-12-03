@@ -213,6 +213,7 @@ describe('ownerAlertReport', () => {
       open();
       await run;
 
+      expect(builtTexts.size).toBe(1); // the mock really built (and so sent) the message
       expect(sentText(0)).toContain('• twitchChat still down');
       expect(late.marks[0]).toHaveBeenCalledOnce();
     });
@@ -221,15 +222,14 @@ describe('ownerAlertReport', () => {
       const gone = stillDownProvider(['twitchChat']);
       let recovered = false;
       const open = gateNextSend();
-      const run = sendCatchUpReport(() => {
-        if (!recovered) return gone.provider();
-        recordMissedEpisode({ componentId: 'twitchChat', error: null, from: T0, to: T0 + 1_000 });
-        return [];
-      });
+      const run = sendCatchUpReport(() => (recovered ? [] : gone.provider()));
       recovered = true;
+      // The component recovered while the report waited: the watcher records the outage and drops the still-down entry.
+      recordMissedEpisode({ componentId: 'twitchChat', error: null, from: T0, to: T0 + 1_000 });
       open();
       await run;
 
+      expect(builtTexts.size).toBe(1); // the mock really built (and so sent) the message
       expect(sentText(0)).not.toContain('still down');
       expect(sentText(0)).toContain('• twitchChat down from');
       expect(gone.marks[0]).not.toHaveBeenCalled();
