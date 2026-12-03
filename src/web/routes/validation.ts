@@ -219,3 +219,20 @@ export function toStringArray(value: string | string[] | undefined): string[] {
   if (Array.isArray(value)) return value;
   return value ? [value] : [];
 }
+
+/** Default alert display time in ms, used when the duration field is blank or not a number. */
+const DEFAULT_ALERT_DURATION_MS = 6000;
+
+/**
+ * Parses an alert duration form field given in seconds, clamped to 1-60s in 0.01s steps. A blank
+ * or non-numeric value means the default, not 1s: `Number('')` is 0, which the clamp would
+ * otherwise raise to a 1s alert.
+ * @param value - Raw form value (seconds), of any type.
+ * @returns The duration in milliseconds.
+ */
+export function parseAlertDurationMs(value: unknown): number {
+  if (typeof value !== 'string' || value.trim() === '') return DEFAULT_ALERT_DURATION_MS;
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds)) return DEFAULT_ALERT_DURATION_MS;
+  return Math.round(Math.min(60, Math.max(1, seconds)) * 1000);
+}
