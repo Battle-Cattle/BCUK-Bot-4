@@ -562,8 +562,9 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(send.mock.calls.map((c) => c[1])).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
   });
 
-  it('reports a component still down after a failed send, and gives it a recovered DM later', async () => {
-    send.mockRejectedValueOnce(new Error('DMs closed'));
+  it('reports a component still down after its down DM kept failing, and gives it a recovered DM later', async () => {
+    // db's down DM fails every time (including the retries); other alerts are delivered.
+    send.mockImplementation((_id, message) => (message.includes('db is down') ? Promise.reject(new Error('DMs closed')) : Promise.resolve()));
     neverReady = false;
     healthStore.recordDbPing(false, 'boom');
     await advanceGrace();

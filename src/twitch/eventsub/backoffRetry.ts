@@ -1,7 +1,8 @@
 /**
  * A single pending retry with capped exponential backoff and a maximum number of consecutive
  * attempts. Owns the timer and the attempt counter so a caller only decides when to schedule,
- * cancel or reset. Used by `StreamerConnection` for transient-failure subscribe retries.
+ * cancel or reset. Used by `StreamerConnection` for transient-failure subscribe retries and by the
+ * owner-alert watcher (`src/discord/ownerAlertRetry.ts`) for retrying a failed "down" DM.
  */
 export class BackoffRetry {
   private timer: ReturnType<typeof setTimeout> | null = null;
