@@ -1,4 +1,4 @@
-/* global confirmSubmit, registerCopyToClipboardHandler */
+/* global confirmSubmit, registerCopyToClipboardHandler, registerBfcacheRefresh */
 /**
  * Returns the confirmation message for revoking the current user's Streamdeck API key.
  * @returns {string} The text shown in the revoke-key confirm() prompt.
@@ -26,3 +26,6 @@ registerCopyToClipboardHandler('copy-key-btn', 'new-key', 'Copy');
 // The plugin talks to the same address the panel is served from.
 const serverUrlCell = document.getElementById('sd-server-url-cell');
 if (serverUrlCell) serverUrlCell.textContent = window.location.origin;
+
+// A back/forward-cache restore would otherwise show the status (or a one-time key) from when the user left.
+registerBfcacheRefresh();

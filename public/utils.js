@@ -42,6 +42,19 @@ function registerCopyToClipboardHandler(buttonId, sourceId, idleLabel) {
   });
 }
 
+/**
+ * Makes a page that is restored from the browser's back/forward cache fetch itself afresh, so a
+ * status page doesn't keep showing what was true when the user left it (e.g. a token revoked on
+ * another device since). Navigates to the page's own path with a replace, which is a GET: a
+ * `location.reload()` of a page that was the result of a POST would resubmit that form.
+ * @returns {void}
+ */
+function registerBfcacheRefresh() {
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) window.location.replace(window.location.pathname);
+  });
+}
+
 /** Milliseconds between polls of a form's processing-progress endpoint while the server works. */
 var UPLOAD_PROGRESS_POLL_MS = 2000;
 

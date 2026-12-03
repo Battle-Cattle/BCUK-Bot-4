@@ -1,4 +1,4 @@
-/* global confirmSubmit, registerCopyToClipboardHandler */
+/* global confirmSubmit, registerCopyToClipboardHandler, registerBfcacheRefresh */
 /**
  * Returns the confirmation message for revoking the current user's companion app token.
  * @returns {string} The text shown in the revoke-token confirm() prompt.
@@ -13,3 +13,6 @@ document.addEventListener('submit', function (event) {
 });
 
 registerCopyToClipboardHandler('copy-token-btn', 'new-token', 'Copy');
+
+// A back/forward-cache restore would otherwise show the status (or a one-time key) from when the user left.
+registerBfcacheRefresh();
