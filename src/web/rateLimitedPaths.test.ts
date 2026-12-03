@@ -3,9 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import { waitFor } from '../test-utils/waitFor';
 
-vi.mock('../shared/logger', () => ({
-  createLogger: () => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() }),
-}));
+const mockLog = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), warn: vi.fn(), debug: vi.fn() }));
+vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 
 import {
   flushRateLimitedPaths,
@@ -19,6 +18,7 @@ const file = path.resolve(RATE_LIMITED_PATHS_FILE);
 
 describe('recordRateLimitedPath', () => {
   beforeEach(() => {
+    mockLog.error.mockClear();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.rmSync(file, { force: true });
     resetRateLimitedPathsForTest();
@@ -78,10 +78,31 @@ describe('recordRateLimitedPath', () => {
     expect(text.startsWith('2\t/p0\n')).toBe(true);
   });
 
-  it('survives a write failure and does nothing when there is nothing to flush', async () => {
+  it('writes through a temporary file that is renamed into place', async () => {
+    const rename = vi.spyOn(fs.promises, 'rename');
+    recordRateLimitedPath('/x');
+    await flushRateLimitedPaths();
+    expect(rename).toHaveBeenCalledWith(`${RATE_LIMITED_PATHS_FILE}.tmp`, RATE_LIMITED_PATHS_FILE);
+    expect(fs.existsSync(`${file}.tmp`)).toBe(false);
+  });
+
+  it('does nothing when there is nothing to flush', async () => {
     await expect(flushRateLimitedPaths()).resolves.toBeUndefined();
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it('logs a write failure instead of throwing', async () => {
     recordRateLimitedPath('/boom');
     vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(new Error('disk full'));
     await expect(flushRateLimitedPaths()).resolves.toBeUndefined();
+    expect(mockLog.error).toHaveBeenCalledWith('Failed to write the rate-limited paths file', expect.any(Error));
+  });
+
+  it('logs a rename failure instead of throwing', async () => {
+    recordRateLimitedPath('/boom');
+    vi.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('busy'));
+    await expect(flushRateLimitedPaths()).resolves.toBeUndefined();
+    expect(mockLog.error).toHaveBeenCalledWith('Failed to write the rate-limited paths file', expect.any(Error));
+    fs.rmSync(`${file}.tmp`, { force: true });
   });
 });
