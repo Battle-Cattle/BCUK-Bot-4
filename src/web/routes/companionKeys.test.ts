@@ -55,7 +55,7 @@ function getRouteHandler(routePath: string): (req: any, res: any, next: any) => 
 /** Builds a minimal req/res pair for calling a companionKeys handler directly (see `getRouteHandler`). */
 function makeDirectCallReqRes() {
   const req = { session: { user: SESSION_USER }, csrfToken: () => 'test-token' } as any;
-  const res: any = { render: vi.fn(), redirect: vi.fn() };
+  const res: any = { render: vi.fn(), redirect: vi.fn(), set: vi.fn() };
   return { req, res };
 }
 
@@ -80,6 +80,7 @@ describe('GET /companion-key', () => {
     expect(body.locals.tokenStatus).toMatchObject({ hasToken: true });
     expect(body.locals.newToken).toBeNull();
     expect(getTokenStatus).toHaveBeenCalledWith(SESSION_USER.discordId);
+    expect(res.headers['cache-control']).toBe('no-store');
   });
 
   it('returns 500 on DB error', async () => {
@@ -107,6 +108,7 @@ describe('POST /companion-key/request', () => {
     expect(res.status).toBe(200);
     expect((res.body as any).locals.newToken).toBe('plain-token-value');
     expect(issueToken).toHaveBeenCalledWith(SESSION_USER.discordId);
+    expect(res.headers['cache-control']).toBe('no-store');
   });
 
   it('redirects to ?error=request_failed on error', async () => {

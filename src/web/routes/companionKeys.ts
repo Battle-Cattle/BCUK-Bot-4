@@ -71,6 +71,7 @@ function getOrIssueToken(discordId: string): Promise<string> {
 router.get('/companion-key', csrfProtection, async (req, res) => {
   try {
     const tokenStatus = await getTokenStatus(getSessionUser(req).discordId);
+    res.set('Cache-Control', 'no-store');
     renderView(res, 'companion-keys', {
       user: req.session.user,
       csrfToken: req.csrfToken(),
@@ -113,6 +114,8 @@ router.post('/companion-key/request', csrfProtection, async (req, res) => {
     tokenStatus = { hasToken: true, createdAt: new Date() };
   }
 
+  // The page carries the plaintext token: keep it out of the browser's bfcache and any proxy cache.
+  res.set('Cache-Control', 'no-store');
   renderView(res, 'companion-keys', {
     user: req.session.user,
     csrfToken: req.csrfToken(),
