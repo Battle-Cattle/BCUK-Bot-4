@@ -15,9 +15,29 @@ import {
   type StillDownEpisode,
 } from './ownerAlertReport';
 
+type SendImpl = (message: string | (() => string), isStillRelevant?: () => boolean) => Promise<boolean>;
+
+/** The text each message function produced when a faithful mock called it, keyed by that function. */
+const builtTexts = new Map<() => string, string>();
+
+/**
+ * Builds a stand-in for the real `sendOwnerAlert`: it runs the relevance check, then calls the message
+ * function once (as the real one does just before sending) and reports `outcome`.
+ * @param outcome - Whether the send counts as delivered, once the text has been built.
+ * @returns The mock implementation.
+ */
+function evaluating(outcome: () => boolean | Promise<boolean> = () => true): SendImpl {
+  return async (message, isStillRelevant) => {
+    if (isStillRelevant && !isStillRelevant()) return false;
+    if (typeof message === 'function') builtTexts.set(message, message());
+    return outcome();
+  };
+}
+
 /**
  * Returns the nth report text handed to the mocked `sendOwnerAlert`, failing with a clear assertion
- * (rather than a TypeError) if that many reports were not sent.
+ * (rather than a TypeError) if that many reports were not sent. A message function the mock never
+ * called is evaluated now.
  * @param n - Zero-based index of the call.
  * @returns The report text.
  */
@@ -25,7 +45,8 @@ function sentText(n: number): string {
   const call = sendOwnerAlert.mock.calls[n];
   expect(call, `report ${n} was sent`).toBeDefined();
   const message = call?.[0];
-  return typeof message === 'function' ? message() : String(message);
+  if (typeof message !== 'function') return String(message);
+  return builtTexts.get(message) ?? message();
 }
 
 /** Lets pending promise continuations run, so a fire-and-forget follow-up has had its chance to start. */
@@ -51,7 +72,9 @@ describe('ownerAlertReport', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     __resetOwnerAlertReportForTests();
-    sendOwnerAlert.mockResolvedValue(true);
+    builtTexts.clear();
+    sendOwnerAlert.mockReset();
+    sendOwnerAlert.mockImplementation(evaluating());
   });
 
   it('sends nothing when there is nothing to report', async () => {
@@ -92,7 +115,7 @@ describe('ownerAlertReport', () => {
 
   it('does not mark a still-down component notified until a message names it', async () => {
     const { provider, marks } = stillDownProvider(Array.from({ length: 20 }, (_, i) => `down${i}`), 'x'.repeat(500));
-    sendOwnerAlert.mockResolvedValueOnce(true).mockResolvedValue(false);
+    sendOwnerAlert.mockImplementationOnce(evaluating()).mockImplementation(evaluating(() => false));
     await sendCatchUpReport(provider);
 
     expect(sendOwnerAlert).toHaveBeenCalledTimes(2); // second send fails, and is not retried straight away
@@ -123,7 +146,7 @@ describe('ownerAlertReport', () => {
   });
 
   it('keeps everything and notifies nobody when the send is not delivered', async () => {
-    sendOwnerAlert.mockResolvedValueOnce(false);
+    sendOwnerAlert.mockImplementationOnce(evaluating(() => false));
     recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
     const { provider, marks } = stillDownProvider(['twitchChat']);
     await sendCatchUpReport(provider);
@@ -137,7 +160,7 @@ describe('ownerAlertReport', () => {
 
   it('sends an episode recorded while a report was in flight in a follow-up message, without a second run starting', async () => {
     let finish!: (delivered: boolean) => void;
-    sendOwnerAlert.mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }));
+    sendOwnerAlert.mockImplementationOnce(evaluating(() => new Promise<boolean>((resolve) => { finish = resolve; })));
     recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
     const first = sendCatchUpReport(() => []);
     await sendCatchUpReport(() => []); // ignored: a run is already in progress
@@ -155,7 +178,7 @@ describe('ownerAlertReport', () => {
 
   it('picks up a still-down component that appeared while a report was in flight', async () => {
     let finish!: (delivered: boolean) => void;
-    sendOwnerAlert.mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }));
+    sendOwnerAlert.mockImplementationOnce(evaluating(() => new Promise<boolean>((resolve) => { finish = resolve; })));
     recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
     let appeared = false;
     const late = stillDownProvider(['twitchChat']);
@@ -166,6 +189,75 @@ describe('ownerAlertReport', () => {
     expect(sendOwnerAlert).toHaveBeenCalledTimes(2);
     expect(sentText(1)).toContain('• twitchChat still down');
     expect(late.marks[0]).toHaveBeenCalledOnce();
+  });
+
+  describe('state that changes while the report waits to send', () => {
+    /** Makes the next send wait on a gate, then behave like the real one; returns the gate's opener. */
+    function gateNextSend(): () => void {
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => { open = resolve; });
+      sendOwnerAlert.mockImplementationOnce(async (message, isStillRelevant) => {
+        await gate;
+        return evaluating()(message, isStillRelevant);
+      });
+      return open;
+    }
+
+    it('names a component that began failing during the wait, and marks it notified', async () => {
+      recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
+      const late = stillDownProvider(['twitchChat']);
+      let appeared = false;
+      const open = gateNextSend();
+      const run = sendCatchUpReport(() => (appeared ? late.provider() : []));
+      appeared = true;
+      open();
+      await run;
+
+      expect(builtTexts.size).toBe(1); // the mock really built (and so sent) the message
+      expect(sentText(0)).toContain('• twitchChat still down');
+      expect(late.marks[0]).toHaveBeenCalledOnce();
+    });
+
+    it('leaves out a component that recovered during the wait, and does not mark it', async () => {
+      const gone = stillDownProvider(['twitchChat']);
+      let recovered = false;
+      const open = gateNextSend();
+      const run = sendCatchUpReport(() => (recovered ? [] : gone.provider()));
+      recovered = true;
+      // The component recovered while the report waited: the watcher records the outage and drops the still-down entry.
+      recordMissedEpisode({ componentId: 'twitchChat', error: null, from: T0, to: T0 + 1_000 });
+      open();
+      await run;
+
+      expect(builtTexts.size).toBe(1); // the mock really built (and so sent) the message
+      expect(sentText(0)).not.toContain('still down');
+      expect(sentText(0)).toContain('• twitchChat down from');
+      expect(gone.marks[0]).not.toHaveBeenCalled();
+    });
+
+    it('drops the send as stale, and records nothing, when nothing is left to report after the wait', async () => {
+      const entry = stillDownProvider(['twitchChat']);
+      let stillThere = true;
+      const open = gateNextSend();
+      const run = sendCatchUpReport(() => (stillThere ? entry.provider() : []));
+      stillThere = false; // e.g. already named by another report while this one waited
+      open();
+      await run;
+
+      expect(sendOwnerAlert).toHaveBeenCalledOnce();
+      expect(builtTexts.size).toBe(0);
+      expect(entry.marks[0]).not.toHaveBeenCalled();
+    });
+  });
+
+  it('records nothing when the send reports delivery without ever building the text', async () => {
+    sendOwnerAlert.mockImplementationOnce(async () => true); // a runtime that ignored the message function
+    recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
+    await sendCatchUpReport(() => []);
+    expect(sendOwnerAlert).toHaveBeenCalledOnce();
+
+    await sendCatchUpReport(() => []); // the outage is still held, so the next report names it
+    expect(sentText(1)).toContain('• db down');
   });
 
   it('stops after a bounded number of messages in one run', async () => {
@@ -226,6 +318,7 @@ describe('ownerAlertReport', () => {
     });
 
     it('chooses between the plain and the qualified recovered text when the DM is actually sent, not when it is queued', () => {
+      sendOwnerAlert.mockImplementationOnce(() => new Promise<boolean>(() => {})); // never builds the text itself
       let down = false;
       settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => down }, true, () => []);
       down = true; // a newer outage begins while the DM waits for Discord to be ready
@@ -234,7 +327,6 @@ describe('ownerAlertReport', () => {
 
     it('tries a queued catch-up report once the recovered DM is delivered, and not when it fails', async () => {
       recordMissedEpisode({ componentId: 'monitor', error: null, from: T0, to: T0 });
-      sendOwnerAlert.mockResolvedValue(true);
       settleInFlightOutage('db', { from: T0, error: null, endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
       await waitFor(() => expect(sendOwnerAlert).toHaveBeenCalledTimes(2));
       expect(sentText(0)).toBe('✅ db recovered');
@@ -243,14 +335,13 @@ describe('ownerAlertReport', () => {
       discardMissedEpisodes();
       sendOwnerAlert.mockClear();
       recordMissedEpisode({ componentId: 'monitor', error: null, from: T0, to: T0 });
-      sendOwnerAlert.mockResolvedValue(false);
+      sendOwnerAlert.mockImplementation(evaluating(() => false));
       settleInFlightOutage('db', { from: T0, error: null, endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
       await flushMicrotasks();
       expect(sendOwnerAlert).toHaveBeenCalledOnce(); // the recovered DM failed, so no report is tried
     });
 
     it('records the outage and tries the report when the send failed', async () => {
-      sendOwnerAlert.mockResolvedValue(true);
       settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => false }, false, () => []);
       await waitFor(() => expect(sendOwnerAlert).toHaveBeenCalledOnce());
       expect(sentText(0)).toBe(`📋 Alerts I couldn't deliver at the time:\n• db down from <t:1700000000:f> to <t:1700000005:f> (boom)`);
@@ -277,7 +368,8 @@ describe('ownerAlertReport', () => {
 
     it('sends no follow-up message once the held outages were discarded mid-run', async () => {
       const stuck = stillDownProvider(['db']);
-      sendOwnerAlert.mockImplementationOnce(async () => {
+      sendOwnerAlert.mockImplementationOnce(async (message) => {
+        if (typeof message === 'function') message();
         discardMissedEpisodes(); // shutdown lands while the first message is being delivered
         return true;
       });

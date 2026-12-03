@@ -328,6 +328,24 @@ async function sweepPendingCompanionAcks(): Promise<void> {
 }
 
 /**
+ * Sends a DM to the bot owner for the owner-alert runtime. A deferred message is evaluated only after the
+ * Discord user fetch, so its text reflects the state at the moment of sending.
+ * @param discordId - Discord user id of the owner to DM.
+ * @param message - The alert text, or a function returning it; the function returns null when the alert is
+ *   no longer relevant (e.g. shutdown began during the fetch), and then nothing is sent.
+ * @returns True once the DM was sent, false if the message function dropped it.
+ */
+async function sendOwnerDm(discordId: string, message: string | (() => string | null)): Promise<boolean> {
+  const client = getDiscordClient();
+  if (!client) throw new Error('Discord client is not ready');
+  const user = await client.users.fetch(discordId);
+  const text = typeof message === 'string' ? message : message();
+  if (text === null) return false;
+  await user.send(text);
+  return true;
+}
+
+/**
  * Boots the bot: restores a debug logging window saved before the restart (and starts pruning old
  * debug log files), so the window also captures the rest of startup; verifies DB connectivity, wires every Twitch/EventSub runtime callback,
  * loads the guild registry, then starts the Discord bot, Twitch bot, web panel, and
@@ -397,12 +415,7 @@ async function main(): Promise<void> {
     // Alerts can fire before Discord finishes connecting (e.g. startTwitchBot() reporting a
     // missing bot token), so wait for clientReady rather than dropping them.
     waitUntilReady: () => waitForDiscordReady(DISCORD_READY_FOR_OWNER_DM_TIMEOUT_MS),
-    send: async (discordId, message) => {
-      const client = getDiscordClient();
-      if (!client) throw new Error('Discord client is not ready');
-      const user = await client.users.fetch(discordId);
-      await user.send(message);
-    },
+    send: sendOwnerDm,
   });
   await primeOwnerAlertBaseline();
   startOwnerAlertWatcher();

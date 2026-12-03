@@ -12,10 +12,14 @@ interface OwnerAlertRuntime {
   /**
    * Sends `message` to the bot owner as a Discord DM.
    * @param discordId - The owner's Discord user id to DM.
-   * @param message - The alert text to send.
-   * @returns Resolves once the DM has been sent; rejects if delivery fails.
+   * @param message - The alert text to send, or a function returning it. The runtime must call a function
+   *   exactly once, as late as possible, after any waiting it does itself (e.g. fetching the Discord user), so
+   *   the text reflects the state at the moment of sending. A function returns null to drop the alert as no
+   *   longer relevant, and then nothing is sent.
+   * @returns Resolves true once the DM has been sent, or false if the message function returned null;
+   *   rejects if delivery fails.
    */
-  send: (discordId: string, message: string) => Promise<void>;
+  send: (discordId: string, message: string | (() => string | null)) => Promise<boolean>;
   /**
    * Waits until {@link send} can deliver — alerts can be raised during startup (e.g. Twitch
    * reporting a missing bot token) before Discord has finished connecting. Omitted means "always
@@ -100,13 +104,29 @@ async function resolveAlertRecipient(runtime: OwnerAlertRuntime, message: string
 }
 
 /**
+ * Prepares the message for the runtime. With a relevance check the message becomes a function that runs the
+ * check at the moment the runtime builds the text, and returns null (drop) if it no longer holds.
+ * @param message - The alert text, or a function returning it.
+ * @param isStillRelevant - Optional staleness check.
+ * @returns What to hand the runtime: `message` itself if there is no check and it is already a string or function.
+ */
+function deferMessage(message: string | (() => string), isStillRelevant?: () => boolean): string | (() => string | null) {
+  if (!isStillRelevant) return message;
+  return () => {
+    if (!isStillRelevant()) return null;
+    return typeof message === 'string' ? message : message();
+  };
+}
+
+/**
  * Sends a DM alert to the bot owner via the registered runtime, first waiting for the runtime to
  * be ready (see {@link resolveAlertRecipient}). Never throws — a failed DM is logged and
  * swallowed so it can never crash the process (see {@link registerOwnerAlertRuntime}).
- * @param message - The alert text to send, or a function returning it, which is called after the
- *   readiness wait and owner lookup so the text can reflect the state at send time.
- * @param isStillRelevant - Optional check run immediately before sending (after every wait); if
- *   it returns false the alert is dropped as stale (e.g. a "down" alert for a component that
+ * @param message - The alert text to send, or a function returning it, which the runtime calls after the
+ *   readiness wait, the owner lookup and its own last wait before sending, so the text can reflect the
+ *   state at send time.
+ * @param isStillRelevant - Optional check run immediately before sending (after every wait, including the
+ *   runtime's own, at the moment it builds the text); if it returns false the alert is dropped as stale (e.g. a "down" alert for a component that
  *   recovered while this send was waiting on Discord or the owner lookup).
  * @returns Whether the DM was actually delivered — false if no runtime is registered, it never
  *   became ready, the alert went stale, the owner ID couldn't be resolved, or the send failed.
@@ -121,9 +141,11 @@ export async function sendOwnerAlert(message: string | (() => string), isStillRe
   const discordId = await resolveAlertRecipient(runtime, label, isStillRelevant);
   if (!discordId) return false;
   try {
-    // A function is evaluated only now, after every wait, so the text reflects the state at send time.
-    await runtime.send(discordId, typeof message === 'string' ? message : message());
-    return true;
+    // The runtime calls a function after its own last wait, just before sending. The relevance check is wrapped
+    // into it, so it runs at that same moment and not only before the runtime's wait.
+    const sent = await runtime.send(discordId, deferMessage(message, isStillRelevant));
+    if (!sent) log.info('Owner alert no longer relevant — skipping:', label);
+    return sent;
   } catch (err) {
     log.error('Failed to send owner alert DM:', err);
     return false;

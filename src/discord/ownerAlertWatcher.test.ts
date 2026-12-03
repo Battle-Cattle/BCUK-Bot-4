@@ -9,6 +9,7 @@ vi.mock('../db', () => ({
 
 import { findOwnerUser } from '../db';
 import * as healthStore from '../shared/healthStore';
+import { resolvingSend } from '../test-utils/ownerAlertRuntime';
 import { registerOwnerAlertRuntime, __resetOwnerAlertsForTests } from './ownerAlerts';
 import { sendCatchUpReport } from './ownerAlertReport';
 import {
@@ -64,7 +65,7 @@ describe('ownerAlertWatcher', () => {
     __resetOwnerAlertsForTests();
     __resetOwnerAlertWatcherForTests();
     send = vi.fn().mockResolvedValue(undefined);
-    registerOwnerAlertRuntime({ send });
+    registerOwnerAlertRuntime({ send: resolvingSend(send) });
     vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
     // Baseline every other tracked component healthy first, so each test below can isolate
     // a single component's ok→fail/fail→ok transition without discordConnected/
@@ -426,7 +427,7 @@ describe('ownerAlertWatcher', () => {
   it('drops a "down" DM that was waiting on the runtime when the component recovered meanwhile', async () => {
     let markReady!: () => void;
     const ready = new Promise<void>((resolve) => { markReady = resolve; });
-    registerOwnerAlertRuntime({ send, waitUntilReady: () => ready });
+    registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => ready });
 
     healthStore.recordDbPing(false, 'connection refused');
     await advanceGrace();
@@ -460,7 +461,7 @@ describe('ownerAlertWatcher', () => {
   it('still delivers a waiting "down" DM once the runtime is ready if the component is still failing', async () => {
     let markReady!: () => void;
     const ready = new Promise<void>((resolve) => { markReady = resolve; });
-    registerOwnerAlertRuntime({ send, waitUntilReady: () => ready });
+    registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => ready });
 
     healthStore.recordDbPing(false, 'connection refused');
     await advanceGrace();
@@ -488,7 +489,7 @@ describe('ownerAlertWatcher catch-up report', () => {
     neverReady = false;
     ready = new Promise<void>((resolve) => { markReady = resolve; });
     // A runtime that rejects (as the real waitUntilReady does on timeout) until told otherwise.
-    registerOwnerAlertRuntime({ send, waitUntilReady: () => (neverReady ? Promise.reject(new Error('timeout')) : ready) });
+    registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => (neverReady ? Promise.reject(new Error('timeout')) : ready) });
     vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
     markReady();
     healthStore.recordDiscordConnected(true);
@@ -639,33 +640,6 @@ describe('ownerAlertWatcher catch-up report', () => {
     healthStore.recordDiscordConnected(true);
     await flush();
     expect(send).toHaveBeenCalledTimes(2);
-  });
-
-  it('reports an episode recorded while a report is in flight in a follow-up message, with no further trigger', async () => {
-    healthStore.recordDbPing(false, 'boom');
-    await advanceGrace();
-    healthStore.recordDbPing(true);
-    await flush();
-
-    // Now the runtime becomes reachable but holds every send until the gate opens.
-    let openGate!: () => void;
-    const gate = new Promise<void>((resolve) => { openGate = resolve; });
-    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
-    healthStore.recordDiscordConnected(false);
-    healthStore.recordDiscordConnected(true); // report #1 (db only) now waits on the gate
-    await flush();
-
-    healthStore.recordTwitchChatConnected(false);
-    await advanceGrace();
-    healthStore.recordTwitchChatConnected(true); // recorded while report #1 is in flight
-    await flush();
-
-    openGate();
-    await flush();
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(sentText(send, 0)).toContain('db down from');
-    expect(sentText(send, 0)).not.toContain('twitchChat');
-    expect(sentText(send, 1)).toContain('twitchChat down from');
   });
 
   it('forgets held episodes on reset', async () => {
@@ -832,7 +806,7 @@ describe('ownerAlertWatcher catch-up report', () => {
 
     let openGate!: () => void;
     const gate = new Promise<void>((resolve) => { openGate = resolve; });
-    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => gate });
     healthStore.recordDiscordConnected(false);
     healthStore.recordDiscordConnected(true); // triggers a report that now waits on the gate
     await flush();
@@ -850,7 +824,7 @@ describe('ownerAlertWatcher catch-up report', () => {
     let openGate!: () => void;
     const gate = new Promise<void>((resolve) => { openGate = resolve; });
     send.mockImplementation((_id, message) => (message.includes('twitchChat') ? Promise.reject(new Error('DMs closed')) : Promise.resolve()));
-    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => gate });
     healthStore.recordTwitchChatConnected(false);
     healthStore.recordDbPing(false, 'boom');
     await advanceGrace();
@@ -894,7 +868,7 @@ describe('primeOwnerAlertBaseline', () => {
     __resetOwnerAlertsForTests();
     __resetOwnerAlertWatcherForTests();
     send = vi.fn().mockResolvedValue(undefined);
-    registerOwnerAlertRuntime({ send });
+    registerOwnerAlertRuntime({ send: resolvingSend(send) });
     vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
   });
 

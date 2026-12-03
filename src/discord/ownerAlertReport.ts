@@ -195,7 +195,7 @@ export function settleInFlightOutage(componentId: string, outage: InFlightOutage
  * in a row. Does nothing if a run is already in progress — that run re-checks before it ends.
  * A failed send keeps everything for the next trigger and is not retried straight away.
  * @param getStillDown - Returns the components currently failing whose "down" DM was never
- *   delivered, minus any already reported; called afresh before each message.
+ *   delivered, minus any already reported; called afresh when each message is built, after its waits.
  * @returns Resolves once the run has settled; never rejects.
  */
 export async function sendCatchUpReport(getStillDown: () => StillDownEpisode[]): Promise<void> {
@@ -206,29 +206,61 @@ export async function sendCatchUpReport(getStillDown: () => StillDownEpisode[]):
   const isCurrent = (): boolean => epoch === runEpoch;
   try {
     for (let sent = 0; sent < MAX_REPORTS_PER_RUN && isCurrent(); sent++) {
-      if (!(await sendOneReport(getStillDown(), isCurrent))) return;
+      if (!(await sendOneReport(getStillDown, isCurrent))) return;
     }
   } finally {
     reportInFlight = false;
   }
 }
 
+/** What one catch-up message names, taken in a single moment so its text and the bookkeeping after delivery agree. */
+interface ReportSnapshot {
+  text: string;
+  /** The held outages the text names. */
+  reported: MissedEpisode[];
+  /** The still-down components the text names. */
+  notify: StillDownEpisode[];
+}
+
 /**
- * Sends one catch-up message for the held outages plus `stillDown`, and records what it named.
- * @param stillDown - Components still failing whose "down" DM was never delivered.
- * @param isCurrent - Whether the run this message belongs to is still valid; checked again just before sending.
- * @returns True if a message was delivered, false if there was nothing to report or the send failed.
+ * Takes a snapshot of the held outages and the components still down, and formats the report for it.
+ * @param getStillDown - Returns the components currently failing whose "down" DM was never delivered.
+ * @returns The report text and what it names.
  */
-async function sendOneReport(stillDown: StillDownEpisode[], isCurrent: () => boolean): Promise<boolean> {
-  if (missedEpisodes.length === 0 && stillDown.length === 0) return false;
+function takeReportSnapshot(getStillDown: () => StillDownEpisode[]): ReportSnapshot {
+  const stillDown = getStillDown();
   // A copy, not an alias: episodes recorded while the send is in flight must survive it.
   const episodes = [...missedEpisodes];
   const stillDownEpisodes = stillDown.map((s) => ({ componentId: s.componentId, error: s.error, from: s.from, to: null }));
   const { text, stillDownNamed, episodesNamed } = formatCatchUpReport(stillDownEpisodes, episodes);
-  if (!(await sendOwnerAlert(text, isCurrent))) return false;
-  const reported = episodes.slice(0, episodesNamed);
-  missedEpisodes = missedEpisodes.filter((e) => !reported.includes(e));
-  for (const s of stillDown.slice(0, stillDownNamed)) s.markNotified();
+  return { text, reported: episodes.slice(0, episodesNamed), notify: stillDown.slice(0, stillDownNamed) };
+}
+
+/**
+ * Sends one catch-up message for the held outages plus the components still down, and records what it
+ * named. The report is built only after the send's readiness wait, owner lookup and the runtime's own last
+ * wait, so a component that recovered or began failing during them is described as it is at send time.
+ * @param getStillDown - Returns the components currently failing whose "down" DM was never delivered.
+ * @param isCurrent - Whether the run this message belongs to is still valid; checked again just before sending.
+ * @returns True if a message was delivered, false if there was nothing to report or the send failed.
+ */
+async function sendOneReport(getStillDown: () => StillDownEpisode[], isCurrent: () => boolean): Promise<boolean> {
+  // Cheap first check, so nothing waits on Discord when there is nothing to say; checked again after the waits.
+  const somethingToReport = (): boolean => missedEpisodes.length > 0 || getStillDown().length > 0;
+  if (!somethingToReport()) return false;
+  // Set by the message function, so the bookkeeping below uses the same snapshot as the text that was sent.
+  const taken: { snapshot: ReportSnapshot | null } = { snapshot: null };
+  const delivered = await sendOwnerAlert(
+    () => {
+      taken.snapshot = takeReportSnapshot(getStillDown);
+      return taken.snapshot.text;
+    },
+    () => isCurrent() && somethingToReport(),
+  );
+  const { snapshot } = taken;
+  if (!delivered || !snapshot) return false;
+  missedEpisodes = missedEpisodes.filter((e) => !snapshot.reported.includes(e));
+  for (const s of snapshot.notify) s.markNotified();
   return true;
 }
 

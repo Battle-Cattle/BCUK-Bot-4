@@ -605,6 +605,39 @@ describe('owner-alert runtime', () => {
     expect(fetch).toHaveBeenCalledWith('123');
     expect(userSend).toHaveBeenCalledWith('hi');
   });
+
+  it('send evaluates a deferred message only after the user fetch, so the text reflects the state at the moment of sending', async () => {
+    const { registerOwnerAlertRuntime } = await import('./discord/ownerAlerts.js');
+    const { getDiscordClient } = await import('./discord/discordClientStore.js');
+    let state = 'before';
+    const userSend = vi.fn().mockResolvedValue(undefined);
+    const fetch = vi.fn().mockImplementation(async () => {
+      state = 'after'; // changes while the fetch is in flight
+      return { send: userSend };
+    });
+    vi.mocked(getDiscordClient).mockReturnValue({ users: { fetch } } as any);
+
+    await runMain();
+
+    const send = vi.mocked(registerOwnerAlertRuntime).mock.calls[0]![0].send;
+    await send('123', () => `state: ${state}`);
+
+    expect(userSend).toHaveBeenCalledExactlyOnceWith('state: after');
+  });
+
+  it('send sends nothing and resolves false when a deferred message returns null', async () => {
+    const { registerOwnerAlertRuntime } = await import('./discord/ownerAlerts.js');
+    const { getDiscordClient } = await import('./discord/discordClientStore.js');
+    const userSend = vi.fn().mockResolvedValue(undefined);
+    const fetch = vi.fn().mockResolvedValue({ send: userSend });
+    vi.mocked(getDiscordClient).mockReturnValue({ users: { fetch } } as any);
+
+    await runMain();
+
+    const send = vi.mocked(registerOwnerAlertRuntime).mock.calls[0]![0].send;
+    await expect(send('123', () => null)).resolves.toBe(false);
+    expect(userSend).not.toHaveBeenCalled();
+  });
 });
 
 describe('shutdown', () => {
