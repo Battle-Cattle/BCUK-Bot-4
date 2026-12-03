@@ -112,11 +112,27 @@ export async function prepareRedemptionConfirmation(
 }
 
 /**
+ * Looks up the broadcaster's Twitch id and a valid token for a redemption's streamer.
+ * @param ack - The claimed redemption.
+ * @returns The broadcaster's Twitch user id and token, or null when there's no usable token.
+ * @throws If the streamer or token lookup fails.
+ */
+async function getBroadcasterAuth(ack: PendingRedemptionAck): Promise<{ broadcasterId: string; token: string } | null> {
+  const streamer = await getStreamerById(ack.streamerId);
+  const token = streamer ? await getValidToken(streamer) : null;
+  if (!streamer?.twitch_user_id || !token) return null;
+  return { broadcasterId: streamer.twitch_user_id, token };
+}
+
+/**
  * Sets a claimed redemption's status on Twitch.
  * @param ack - The claimed redemption.
  * @param status - `FULFILLED` or `CANCELED`.
  * @param notFoundMeansDone - Count Twitch's "no longer unfulfilled" answer as success, for a refund
  *   resumed after a crash, where the first attempt may already have cancelled it.
+ * @param onRequestSent - Called just before the status request goes to Twitch, after the streamer
+ *   and token lookups, so the caller can tell a request whose outcome is unknown from a lookup
+ *   that failed before anything was sent.
  * @returns Null on success, or why Twitch refused for good (no usable broadcaster token, the
  *   reward wasn't created by this app, or the redemption is no longer unfulfilled).
  * @throws On a transient failure (network, 5xx), so the caller can retry (releasing a fresh claim first).
@@ -125,12 +141,13 @@ async function setTwitchRedemptionStatus(
   ack: PendingRedemptionAck,
   status: 'FULFILLED' | 'CANCELED',
   notFoundMeansDone = false,
+  onRequestSent?: () => void,
 ): Promise<string | null> {
-  const streamer = await getStreamerById(ack.streamerId);
-  const token = streamer ? await getValidToken(streamer) : null;
-  if (!streamer?.twitch_user_id || !token) return 'No valid broadcaster token';
+  const auth = await getBroadcasterAuth(ack);
+  if (!auth) return 'No valid broadcaster token';
   try {
-    await updateRedemptionStatus(streamer.twitch_user_id, ack.twitchRewardId, ack.redemptionId, status, token);
+    onRequestSent?.();
+    await updateRedemptionStatus(auth.broadcasterId, ack.twitchRewardId, ack.redemptionId, status, auth.token);
     return null;
   } catch (err) {
     if (notFoundMeansDone && err instanceof TwitchRedemptionNotFoundError) {
@@ -158,6 +175,43 @@ async function revertPricing(ack: PendingRedemptionAck): Promise<void> {
   }
 }
 
+/** What this process knows about a refund it has started, kept until the refund's final status is written. */
+interface RefundAttempt {
+  /**
+   * A CANCELED request may have been applied without its response being seen: this process sent
+   * one, or the row was left `refunding` by a crash whose process may have. Only then does Twitch's
+   * "no longer unfulfilled" answer mean refunded.
+   */
+  cancelSent: boolean;
+  /** Twitch's final answer (null: cancelled; text: refused for good), kept so a failed final write is retried without asking Twitch again. */
+  outcome?: { refusal: string | null };
+}
+
+/**
+ * In-process refund attempts by redemption id. A refund this process has already attempted is judged
+ * by that record; the first attempt on a row starts from what the claim says (a row found
+ * `refunding` was left by a crash, whose process may have cancelled it).
+ */
+const refundAttempts = new Map<string, RefundAttempt>();
+
+/**
+ * Gets a claimed redemption's refund outcome from Twitch: the one kept from an earlier attempt
+ * whose final write failed, or a fresh CANCELED request.
+ * @param ack - The claimed redemption.
+ * @returns Null if Twitch cancelled it (or already had), else why it refused for good.
+ * @throws On a transient Twitch failure; the attempt is remembered, so a retry knows whether a cancel may have gone out.
+ */
+async function requestRefundOutcome(ack: PendingRedemptionAck): Promise<string | null> {
+  const attempt: RefundAttempt = refundAttempts.get(ack.redemptionId) ?? { cancelSent: ack.resumed === true };
+  refundAttempts.set(ack.redemptionId, attempt);
+  if (attempt.outcome) return attempt.outcome.refusal;
+  // A fresh pending row's 404 may be a streamer who fulfilled it by hand, which is not a refund; a
+  // failed streamer or token lookup before any request leaves cancelSent as it was.
+  const refusal = await setTwitchRedemptionStatus(ack, 'CANCELED', attempt.cancelSent, () => { attempt.cancelSent = true; });
+  attempt.outcome = { refusal };
+  return refusal;
+}
+
 /**
  * Cancels a pending redemption on Twitch, refunding the viewer, takes its increment back off the
  * reward's dynamic price, and tells the viewer in chat when a channel is known. The row is held as
@@ -182,22 +236,29 @@ export async function refundRedemption(
   const ack = await claimRedemptionAck(redemptionId, {
     status: 'refunding', refundReason: reason, errorMessage: options.errorMessage, recovering: options.recovering,
   });
+  // A call that can't claim the row leaves refundAttempts alone: another attempt may own it.
   if (!ack) return false;
 
   let refusal: string | null;
   try {
-    // Only a row an earlier attempt had already claimed can have been cancelled by it; a pending
-    // row's 404 may be a streamer who fulfilled it by hand, which is not a refund.
-    refusal = await setTwitchRedemptionStatus(ack, 'CANCELED', ack.resumed === true);
+    refusal = await requestRefundOutcome(ack);
   } catch (err) {
-    // A resumed claim stays `refunding` (the retry is a recovering one, so it can reclaim it and
-    // still knows an earlier attempt may have cancelled it); a fresh claim goes back to `pending`.
-    if (!ack.resumed) await releaseRedemptionAck(redemptionId);
+    // A resumed claim stays `refunding` (the retry is a recovering one, so it can reclaim it); a
+    // fresh claim goes back to `pending`. If that release fails too, the row stays `refunding`
+    // (retries are recovering, so they reclaim it) and the Twitch error must still propagate.
+    if (!ack.resumed) {
+      try {
+        await releaseRedemptionAck(redemptionId);
+      } catch (releaseErr) {
+        log.error(`Failed to release the refund claim on redemption ${redemptionId}; the retry will reclaim it:`, releaseErr);
+      }
+    }
     throw err;
   }
-  // If this write fails the row stays `refunding` and the error propagates; the in-process retry
-  // can't claim it again, so the next startup's sweep finishes it.
+  // If this write fails the row stays `refunding` and the error propagates; the retry is a
+  // recovering one, reclaims the row and writes the same outcome without asking Twitch again.
   await finishRedemptionRefund(redemptionId, refusal ? 'refund_failed' : 'refunded', refusal);
+  refundAttempts.delete(redemptionId);
   await revertPricing(ack);
 
   if (refusal) {
@@ -249,6 +310,7 @@ async function markFulfilledOnTwitch(ack: PendingRedemptionAck, attempt = 1): Pr
 async function fulfilRedemption(redemptionId: string): Promise<boolean> {
   const ack = await claimRedemptionAck(redemptionId, { status: 'fulfilled' });
   if (!ack) return false;
+  refundAttempts.delete(redemptionId); // a refund attempt that lost the race to this resolution is over
   await markFulfilledOnTwitch(ack);
   return true;
 }
@@ -263,8 +325,9 @@ async function fulfilRedemption(redemptionId: string): Promise<boolean> {
  * @param armedAt - Set while the redemption awaits the companion app's acknowledgement: when its
  *   timer was first armed (epoch ms), so progress pings can extend it but never past
  *   ACK_MAX_HOLD_MS. Omitted for a refund retry, which pings can't extend.
- * @param recovering - Set only for a retry of startup recovery work, so the retry can also claim a
- *   row left `refunding`; live timers claim `pending` rows only.
+ * @param recovering - Whether the refund may also claim a row left `refunding`. Set for startup
+ *   recovery and for every retry after a failure (which may have left the row `refunding`); a
+ *   first live timer claims `pending` rows only.
  */
 function scheduleRefund(
   redemptionId: string, reason: RedemptionRefundReason, channel: string | undefined, armedAt?: number, recovering = false,
@@ -276,7 +339,9 @@ function scheduleRefund(
     pendingAcks.delete(redemptionId);
     refundRedemption(redemptionId, reason, { channel, recovering }).catch((err: unknown) => {
       log.error(`Failed to refund redemption ${redemptionId} (${reason}); retrying:`, err);
-      scheduleRefund(redemptionId, reason, channel, undefined, recovering);
+      // Always a recovering retry: this process made the claim that just failed, and it may have
+      // left the row `refunding` (a failed release or final write), which only a recovering claim matches.
+      scheduleRefund(redemptionId, reason, channel, undefined, true);
     });
   }, delay);
   timer.unref();
@@ -302,7 +367,7 @@ async function resolveTracked(
   try {
     return await resolve(pending?.channel);
   } catch (err) {
-    if (pending) scheduleRefund(redemptionId, retryReason, pending.channel);
+    if (pending) scheduleRefund(redemptionId, retryReason, pending.channel, undefined, true);
     throw err;
   }
 }
@@ -386,8 +451,9 @@ export async function sweepPendingRedemptionAcks(): Promise<number> {
   return resolved;
 }
 
-/** Cancels every pending acknowledgement timer (shutdown and tests); the redemptions stay pending in the DB. */
+/** Cancels every pending acknowledgement timer and forgets in-process refund attempts (shutdown and tests); the redemptions stay pending in the DB. */
 export function clearRedemptionAcks(): void {
   for (const { timer } of pendingAcks.values()) clearTimeout(timer);
   pendingAcks.clear();
+  refundAttempts.clear();
 }
