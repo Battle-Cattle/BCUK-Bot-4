@@ -15,6 +15,7 @@ import {
   announceStartup,
   __resetOwnerAlertsForTests,
 } from './ownerAlerts';
+import { settleInFlightOutage, __resetOwnerAlertReportForTests } from './ownerAlertReport';
 
 const OWNER_ID = '111222333444555666';
 const OWNER_ROW = {
@@ -189,5 +190,41 @@ describe('announceShutdown / announceStartup', () => {
 
     await expect(announceStartup()).resolves.toBeUndefined();
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('recovery DM text across the runtime\'s own wait', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetOwnerAlertsForTests();
+    __resetOwnerAlertReportForTests();
+    vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
+  });
+
+  it('qualifies the recovered DM when a newer outage begins while the runtime fetches the user', async () => {
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    let entered = false;
+    const sent: string[] = [];
+    // A runtime that waits (like users.fetch) before it builds the text, as src/index.ts does.
+    registerOwnerAlertRuntime({
+      send: async (_id, message) => {
+        entered = true;
+        await gate;
+        const text = typeof message === 'function' ? message() : message;
+        if (text === null) return false;
+        sent.push(text);
+        return true;
+      },
+    });
+    let down = false;
+    settleInFlightOutage('db', { from: 1_700_000_000_000, error: 'boom', endedAt: 1_700_000_005_000, isStillDown: () => down }, true, () => []);
+    await vi.waitFor(() => expect(entered).toBe(true));
+
+    down = true; // a newer outage begins while the runtime is still fetching the user
+    openGate();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+
+    expect(sent[0]).toContain('but is down again');
   });
 });
