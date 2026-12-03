@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import { createLogger } from '../shared/logger';
 import { isOverlayTraffic } from './overlayTraffic';
 import { parseBearerToken } from './bearerToken';
+import { recordRateLimitedPath } from './rateLimitedPaths';
 
 const log = createLogger('RateLimit');
 
@@ -46,12 +47,14 @@ async function sendLimitResponse(req: Request, res: Response, options: Options):
 
 /**
  * Builds the handler every limiter uses when a client goes over its limit: logs it as an error
- * (see {@link logLimitReached}), then answers with the limiter's usual 429.
+ * (see {@link logLimitReached}) and records the path in the unique-paths file for fail2ban tuning
+ * (see `recordRateLimitedPath`), then answers with the limiter's usual 429.
  * @param name - The limiter's name for the log line, e.g. "pre-session".
  * @returns An express-rate-limit `handler`.
  */
 export function limitReachedHandler(name: string): RateLimitExceededEventHandler {
   return (req, res, _next, options) => {
+    recordRateLimitedPath(req.path);
     logLimitReached(name, req, options.windowMs);
     sendLimitResponse(req, res, options).catch((err: unknown) => {
       log.error(`Failed to send the ${name} rate-limit response`, err);
