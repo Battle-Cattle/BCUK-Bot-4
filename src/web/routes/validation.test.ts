@@ -14,6 +14,7 @@ import {
   filterQueryParam,
   parseRewardIdParam,
   toStringArray,
+  parseAlertDurationMs,
 } from './validation';
 
 describe('parseCheckboxField', () => {
@@ -388,5 +389,17 @@ describe('toStringArray', () => {
 
   it('preserves an empty array input', () => {
     expect(toStringArray([])).toEqual([]);
+  });
+});
+
+describe('parseAlertDurationMs', () => {
+  it('converts seconds to ms, clamped to 1-60s', () => {
+    expect(parseAlertDurationMs('4.5')).toBe(4500);
+    expect(parseAlertDurationMs('999')).toBe(60000);
+    expect(parseAlertDurationMs('0')).toBe(1000);
+  });
+
+  it('uses the 6s default for a blank, whitespace, missing or non-numeric value, not 1s', () => {
+    for (const v of ['', '   ', undefined, null, 'abc', ['5']]) expect(parseAlertDurationMs(v)).toBe(6000);
   });
 });

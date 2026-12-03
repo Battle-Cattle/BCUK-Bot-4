@@ -15,7 +15,7 @@ import {
   type TextAnimation,
   ALERT_TEXT_ANIMATIONS,
 } from '../../db';
-import { parseCheckboxField, parseIntField } from './validation';
+import { parseCheckboxField, parseIntField, parseAlertDurationMs } from './validation';
 
 /** A submitted form body: Express's urlencoded parser yields strings, or arrays for repeated fields. */
 export type FormBody = Record<string, string | string[] | undefined>;
@@ -114,14 +114,11 @@ function parseVideos(body: FormBody, allowedVideoIds: number[]): AdvancedCommand
  */
 function parseAlert(body: FormBody): AdvancedCommandEffectsInput['alert'] {
   if (!parseCheckboxField(body.alert_enabled)) return null;
-  // Number('') is 0, which the clamp below would turn into a 1s alert; blank means the default.
-  const rawSeconds = text(body, 'alert_duration_seconds');
-  const seconds = rawSeconds === '' ? Number.NaN : Number(rawSeconds);
   const animation = text(body, 'alert_text_animation') as TextAnimation;
   return {
     messageTemplate: text(body, 'alert_message'),
-    // Same 1–60s clamp (in 0.01s steps) the event alerts settings page applies.
-    durationMs: Number.isFinite(seconds) ? Math.round(Math.min(60, Math.max(1, seconds)) * 1000) : 6000,
+    // Same blank-means-default and 1–60s clamp the event alerts settings page applies.
+    durationMs: parseAlertDurationMs(text(body, 'alert_duration_seconds')),
     textAnimation: ALERT_TEXT_ANIMATIONS.includes(animation) ? animation : 'none',
   };
 }

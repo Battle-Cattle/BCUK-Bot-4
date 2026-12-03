@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
 import { saveAlertConfig, getAlertConfig, ALERT_TEXT_ANIMATIONS } from '../../db';
-import { parseCheckboxField } from './validation';
+import { parseCheckboxField, parseAlertDurationMs } from './validation';
 import { requireStreamer } from './viewHelpers';
 import { logAndRedirectError } from './errorHandling';
 import { pushAlertEvent } from './alertsOverlaySource';
@@ -42,10 +42,7 @@ router.post('/settings/:eventType', requireAuth, csrfProtection, async (req, res
     const messageTemplate = (typeof req.body?.message_template === 'string' ? req.body.message_template : '').trim().slice(0, 500);
     if (messageTemplate.length === 0) return res.redirect('/alerts/settings?error=invalid_message');
 
-    const secondsRaw = Number(req.body?.duration_seconds);
-    const durationMs = Number.isFinite(secondsRaw)
-      ? Math.round(Math.min(60, Math.max(1, secondsRaw)) * 1000)
-      : 6000;
+    const durationMs = parseAlertDurationMs(req.body?.duration_seconds);
 
     await saveAlertConfig(streamer.id, eventType, {
       enabled: parseCheckboxField(req.body?.enabled),
