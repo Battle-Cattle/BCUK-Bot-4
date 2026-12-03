@@ -251,6 +251,21 @@ describe('ownerAlertWatcher down-DM retry', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('cancels a pending retry when the component is removed from health', async () => {
+    send.mockImplementation((_id, message) => (message.includes('eventsub:retrystreamer is down') ? Promise.reject(new Error('DMs closed')) : Promise.resolve()));
+    healthStore.recordEventSubConnected('retrystreamer', false, 'socket closed');
+    await advance(DOWN_ALERT_GRACE_MS);
+    expect(send).toHaveBeenCalledOnce(); // the failed first attempt; a retry is now pending
+    expect(vi.getTimerCount()).toBe(1);
+
+    healthStore.removeEventSubHealth('retrystreamer');
+    await flush();
+    expect(vi.getTimerCount()).toBe(0); // the retry timer was cancelled, not just made a no-op
+
+    await advance(600_000);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('cancels a pending retry when the watcher is reset', async () => {
     failDownDms();
     healthStore.recordDbPing(false, 'boom');
