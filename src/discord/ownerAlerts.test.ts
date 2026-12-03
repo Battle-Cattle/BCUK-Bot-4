@@ -43,12 +43,12 @@ describe('sendOwnerAlert with no runtime registered', () => {
 });
 
 describe('sendOwnerAlert', () => {
-  let send: ReturnType<typeof vi.fn<(discordId: string, message: string | (() => string)) => Promise<void>>>;
+  let send: ReturnType<typeof vi.fn<(discordId: string, message: string | (() => string | null)) => Promise<boolean>>>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     __resetOwnerAlertsForTests();
-    send = vi.fn().mockResolvedValue(undefined);
+    send = vi.fn().mockResolvedValue(true);
     registerOwnerAlertRuntime({ send });
     vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
   });
@@ -77,6 +77,41 @@ describe('sendOwnerAlert', () => {
     await sendOwnerAlert(message);
     expect(message).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledExactlyOnceWith(OWNER_ID, message);
+  });
+
+  it('re-checks relevance when the runtime builds the text, so a change during the runtime\'s own wait drops the alert', async () => {
+    let relevant = true;
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    const text = vi.fn(() => 'report');
+    // A runtime that waits (like users.fetch) between the relevance check before it and building the text.
+    send.mockImplementation(async (_id, message) => {
+      await gate;
+      const built = typeof message === 'function' ? message() : message;
+      return built !== null;
+    });
+    const result = sendOwnerAlert(text, () => relevant);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce()); // past the early check, inside the runtime's wait
+    relevant = false;
+    openGate();
+
+    await expect(result).resolves.toBe(false);
+    expect(text).not.toHaveBeenCalled();
+  });
+
+  it('applies the relevance check to a plain-text message at the same late moment', async () => {
+    let relevant = true;
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    send.mockImplementation(async (_id, message) => {
+      await gate;
+      return (typeof message === 'function' ? message() : message) !== null;
+    });
+    const result = sendOwnerAlert('down', () => relevant);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    relevant = false;
+    openGate();
+    await expect(result).resolves.toBe(false);
   });
 
   it('never evaluates a deferred message when the alert is skipped', async () => {
@@ -124,11 +159,11 @@ describe('sendOwnerAlert', () => {
 });
 
 describe('announceShutdown / announceStartup', () => {
-  let send: ReturnType<typeof vi.fn<(discordId: string, message: string | (() => string)) => Promise<void>>>;
+  let send: ReturnType<typeof vi.fn<(discordId: string, message: string | (() => string | null)) => Promise<boolean>>>;
 
   beforeEach(() => {
     __resetOwnerAlertsForTests();
-    send = vi.fn().mockResolvedValue(undefined);
+    send = vi.fn().mockResolvedValue(true);
     registerOwnerAlertRuntime({ send });
     vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
   });

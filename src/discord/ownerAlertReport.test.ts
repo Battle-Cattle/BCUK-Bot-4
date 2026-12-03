@@ -250,6 +250,16 @@ describe('ownerAlertReport', () => {
     });
   });
 
+  it('records nothing when the send reports delivery without ever building the text', async () => {
+    sendOwnerAlert.mockImplementationOnce(async () => true); // a runtime that ignored the message function
+    recordMissedEpisode({ componentId: 'db', error: null, from: T0, to: T0 });
+    await sendCatchUpReport(() => []);
+    expect(sendOwnerAlert).toHaveBeenCalledOnce();
+
+    await sendCatchUpReport(() => []); // the outage is still held, so the next report names it
+    expect(sentText(1)).toContain('• db down');
+  });
+
   it('stops after a bounded number of messages in one run', async () => {
     // Each message names a still-down component but the provider never drops them: it would loop forever.
     const stuck = stillDownProvider(['db']);

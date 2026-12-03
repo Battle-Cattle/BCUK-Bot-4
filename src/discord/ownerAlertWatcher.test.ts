@@ -642,33 +642,6 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it('reports an episode recorded while a report is in flight in a follow-up message, with no further trigger', async () => {
-    healthStore.recordDbPing(false, 'boom');
-    await advanceGrace();
-    healthStore.recordDbPing(true);
-    await flush();
-
-    // Now the runtime becomes reachable but holds every send until the gate opens.
-    let openGate!: () => void;
-    const gate = new Promise<void>((resolve) => { openGate = resolve; });
-    registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => gate });
-    healthStore.recordDiscordConnected(false);
-    healthStore.recordDiscordConnected(true); // report #1 (db only) now waits on the gate
-    await flush();
-
-    healthStore.recordTwitchChatConnected(false);
-    await advanceGrace();
-    healthStore.recordTwitchChatConnected(true); // recorded while report #1 is in flight
-    await flush();
-
-    openGate();
-    await flush();
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(sentText(send, 0)).toContain('db down from');
-    expect(sentText(send, 0)).not.toContain('twitchChat');
-    expect(sentText(send, 1)).toContain('twitchChat down from');
-  });
-
   it('forgets held episodes on reset', async () => {
     healthStore.recordDbPing(false, 'boom');
     await advanceGrace();

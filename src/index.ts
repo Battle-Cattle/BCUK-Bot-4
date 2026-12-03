@@ -402,7 +402,11 @@ async function main(): Promise<void> {
       if (!client) throw new Error('Discord client is not ready');
       const user = await client.users.fetch(discordId);
       // A deferred message is evaluated only now, after the fetch, so its text reflects the state at the moment of sending.
-      await user.send(typeof message === 'string' ? message : message());
+      // Null means it is no longer relevant (e.g. shutdown began during the fetch): send nothing.
+      const text = typeof message === 'string' ? message : message();
+      if (text === null) return false;
+      await user.send(text);
+      return true;
     },
   });
   await primeOwnerAlertBaseline();

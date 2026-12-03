@@ -624,6 +624,20 @@ describe('owner-alert runtime', () => {
 
     expect(userSend).toHaveBeenCalledExactlyOnceWith('state: after');
   });
+
+  it('send sends nothing and resolves false when a deferred message returns null', async () => {
+    const { registerOwnerAlertRuntime } = await import('./discord/ownerAlerts.js');
+    const { getDiscordClient } = await import('./discord/discordClientStore.js');
+    const userSend = vi.fn().mockResolvedValue(undefined);
+    const fetch = vi.fn().mockResolvedValue({ send: userSend });
+    vi.mocked(getDiscordClient).mockReturnValue({ users: { fetch } } as any);
+
+    await runMain();
+
+    const send = vi.mocked(registerOwnerAlertRuntime).mock.calls[0]![0].send;
+    await expect(send('123', () => null)).resolves.toBe(false);
+    expect(userSend).not.toHaveBeenCalled();
+  });
 });
 
 describe('shutdown', () => {
