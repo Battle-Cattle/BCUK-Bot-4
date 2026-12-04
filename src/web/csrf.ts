@@ -79,6 +79,34 @@ function getSubmittedCsrfToken(req: Parameters<RequestHandler>[0]): string | nul
 }
 
 /**
+ * Tells whether the request's submitted CSRF token (see {@link getSubmittedCsrfToken}) matches the
+ * given session token, in constant time.
+ * @param req - Express request.
+ * @param sessionToken - The session's CSRF token.
+ * @returns True only when a token was submitted and it equals `sessionToken`.
+ */
+function submittedTokenMatches(req: Parameters<RequestHandler>[0], sessionToken: string): boolean {
+  const submittedToken = getSubmittedCsrfToken(req);
+  if (!submittedToken) return false;
+  const submittedBuffer = csrfTokenBuffer(submittedToken);
+  const sessionBuffer = csrfTokenBuffer(sessionToken);
+  return !!submittedBuffer && !!sessionBuffer && crypto.timingSafeEqual(submittedBuffer, sessionBuffer);
+}
+
+/**
+ * Checks a non-safe request's CSRF token without creating a session token or raising an error, for
+ * code that runs before `csrfProtection` and must know whether that check will pass (the session
+ * lifetime renewal, which a forged request must not trigger). Reads only what the body parsers have
+ * already filled in, so a multipart form's `_csrf` field, parsed later, doesn't count here.
+ * @param req - Express request with its session loaded.
+ * @returns True when the session has a CSRF token and the request submitted a matching one.
+ */
+export function hasValidCsrfToken(req: Parameters<RequestHandler>[0]): boolean {
+  const sessionToken = req.session.csrfToken;
+  return typeof sessionToken === 'string' && sessionToken.length > 0 && submittedTokenMatches(req, sessionToken);
+}
+
+/**
  * Express middleware that enforces CSRF protection on all non-safe HTTP methods.
  * Safe methods (GET, HEAD, OPTIONS) pass through unconditionally.
  *
@@ -106,18 +134,5 @@ export const csrfProtection: RequestHandler = (req, _res, next) => {
     return;
   }
 
-  const submittedToken = getSubmittedCsrfToken(req);
-  if (!submittedToken) {
-    next(createCsrfError());
-    return;
-  }
-
-  const submittedBuffer = csrfTokenBuffer(submittedToken);
-  const sessionBuffer = csrfTokenBuffer(sessionToken);
-  if (!submittedBuffer || !sessionBuffer || !crypto.timingSafeEqual(submittedBuffer, sessionBuffer)) {
-    next(createCsrfError());
-    return;
-  }
-
-  next();
+  next(submittedTokenMatches(req, sessionToken) ? undefined : createCsrfError());
 };

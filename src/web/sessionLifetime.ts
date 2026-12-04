@@ -1,11 +1,13 @@
 // How long a web panel session lasts (#981, #1224): 24 hours since the last page load or user action
 // (a non-GET request), and never more than 7 days since login. Background reads (the dashboard's
 // refreshes, live connections) don't renew it, so a tab left open still logs out a day after it was
-// last used.
+// last used. A resumed tab or PWA sends no page load, so the panel's script posts to
+// `/api/session/renew` when it becomes visible again (#1249).
 import type { NextFunction, Request, Response } from 'express';
 import type { SessionData } from 'express-session';
 import { promisify } from 'util';
 import { markSessionStoreError } from './rateLimits';
+import { hasValidCsrfToken } from './csrf';
 
 /** Idle timeout: a session ends this long after its last renewing request (the cookie's `maxAge`). */
 export const SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
@@ -33,13 +35,15 @@ export function isPageLoad(req: Request): boolean {
 
 /**
  * Tells whether a request is a user action: a state-changing request (anything but GET, HEAD or
- * OPTIONS), such as the panel's `fetch()` POSTs for toggles and SFX controls. Polling and event
- * streams are GETs, so they never count.
- * @param req - Express request.
- * @returns True for a non-safe-method request.
+ * OPTIONS) that carries the session's CSRF token, such as the panel's `fetch()` POSTs for toggles
+ * and SFX controls. Polling and event streams are GETs, so they never count, and neither does a
+ * non-GET request with a missing or wrong token (#1250): `csrfProtection` rejects it later, and a
+ * forged cross-site request must not extend the session.
+ * @param req - Express request with its session loaded.
+ * @returns True for a non-safe-method request with a valid CSRF token.
  */
 export function isUserAction(req: Request): boolean {
-  return !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  return !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && hasValidCsrfToken(req);
 }
 
 /**

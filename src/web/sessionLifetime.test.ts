@@ -13,10 +13,11 @@ const NOW = Date.UTC(2026, 10, 13, 12);
 const USER = { discordId: '1', discordName: 'a', discordAvatar: null, isOwner: false, accessLevel: 0, currentGuildId: null, guilds: [] };
 
 /** A request stub with the given fetch-metadata headers and session data. */
-function makeReq(headers: Record<string, string>, sessionData: Record<string, unknown>, regenerate = vi.fn((cb: (e?: unknown) => void) => cb()), method = 'GET') {
-  return { method, get: (name: string) => headers[name.toLowerCase()], session: { ...sessionData, regenerate } } as any;
+function makeReq(headers: Record<string, string>, sessionData: Record<string, unknown>, regenerate = vi.fn((cb: (e?: unknown) => void) => cb()), method = 'GET', csrfHeader?: string) {
+  return { method, headers: csrfHeader ? { 'x-csrf-token': csrfHeader } : {}, body: {}, get: (name: string) => headers[name.toLowerCase()], session: { ...sessionData, regenerate } } as any;
 }
 
+const TOKEN = 'a'.repeat(64);
 const NAVIGATE = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
 const FETCH = { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' };
 
@@ -44,7 +45,13 @@ describe('isPageLoad', () => {
 
 describe('isUserAction', () => {
   it.each([['GET', false], ['HEAD', false], ['OPTIONS', false], ['POST', true], ['PUT', true], ['DELETE', true]])('%s → %s', (method, expected) => {
-    expect(isUserAction(makeReq({}, {}, undefined, method))).toBe(expected);
+    expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, method, TOKEN))).toBe(expected);
+  });
+
+  it('does not count a POST with a missing or wrong CSRF token', () => {
+    expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, 'POST'))).toBe(false);
+    expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, 'POST', 'f'.repeat(64)))).toBe(false);
+    expect(isUserAction(makeReq({}, {}, undefined, 'POST', TOKEN))).toBe(false);
   });
 });
 
@@ -104,9 +111,17 @@ describe('enforceSessionLifetime', () => {
   });
 
   it('renews a session on a non-GET fetch() action', async () => {
-    const req = makeReq(FETCH, { user: USER, loginAt: NOW - 3_600_000, lastSeenAt: NOW - 3_600_000 }, undefined, 'POST');
+    const req = makeReq(FETCH, { user: USER, csrfToken: TOKEN, loginAt: NOW - 3_600_000, lastSeenAt: NOW - 3_600_000 }, undefined, 'POST', TOKEN);
     await enforceSessionLifetime(req, {} as any, vi.fn());
     expect(req.session.lastSeenAt).toBe(NOW);
+  });
+
+  it('does not renew on a non-GET request with a bad or missing CSRF token (#1250)', async () => {
+    for (const header of [undefined, 'f'.repeat(64)]) {
+      const req = makeReq(FETCH, { user: USER, csrfToken: TOKEN, loginAt: NOW - 3_600_000, lastSeenAt: NOW - 3_600_000 }, undefined, 'POST', header);
+      await enforceSessionLifetime(req, {} as any, vi.fn());
+      expect(req.session.lastSeenAt).toBe(NOW - 3_600_000);
+    }
   });
 
   it('gives a session from before the change its login time on its first page load', async () => {
@@ -157,7 +172,7 @@ describe('with express-session', () => {
       startSessionLifetime(req.session, Date.now());
       res.send(ensureSessionCsrfToken(req));
     });
-    app.post('/action', (req, res) => {
+    app.post(['/action', '/api/session/renew'], (req, res) => {
       res.status(req.session.user ? 200 : 401).send('done');
     });
     app.get(['/page', '/api'], (req, res) => {
@@ -180,8 +195,8 @@ describe('with express-session', () => {
       if (setCookie) cookie = setCookie.split(';')[0]!;
       return res;
     };
-    const post = async (path: string, headers: Record<string, string> = {}) => {
-      const res = await supertest(app).post(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie, 'X-CSRF-Token': csrf });
+    const post = async (path: string, headers: Record<string, string> = {}, token = csrf) => {
+      const res = await supertest(app).post(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie, 'X-CSRF-Token': token });
       const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? [])[0];
       if (setCookie) cookie = setCookie.split(';')[0]!;
       return res;
@@ -222,6 +237,26 @@ describe('with express-session', () => {
     expect(cookieExpiry(action)).toBe(Math.floor((NOW + 23 * 3_600_000 + SESSION_IDLE_MS) / 1000) * 1000);
     vi.setSystemTime(NOW + 40 * 3_600_000);
     expect((await agent.get('/api', FETCH)).status).toBe(200);
+  });
+
+  it('renews on a resumed tab\'s POST 23h in, so the session is valid the next day', async () => {
+    const { app } = buildApp();
+    const agent = makeClient(app);
+    await agent.get('/login');
+    vi.setSystemTime(NOW + 23 * 3_600_000);
+    expect((await agent.post('/api/session/renew', FETCH)).status).toBe(200);
+    vi.setSystemTime(NOW + 40 * 3_600_000);
+    expect((await agent.get('/api', FETCH)).status).toBe(200);
+  });
+
+  it('does not renew on a POST with a bad CSRF token, so the session still ends 24h after the last renewal', async () => {
+    const { app } = buildApp();
+    const agent = makeClient(app);
+    await agent.get('/login');
+    vi.setSystemTime(NOW + 23 * 3_600_000);
+    expect((await agent.post('/action', FETCH, 'f'.repeat(64))).status).not.toBe(200);
+    vi.setSystemTime(NOW + SESSION_IDLE_MS + 1000);
+    expect((await agent.get('/api', FETCH)).status).toBe(401);
   });
 
   it('still ends a session that only polls, 24h after its last renewing request', async () => {
