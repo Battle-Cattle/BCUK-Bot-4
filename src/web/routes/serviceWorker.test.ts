@@ -126,32 +126,71 @@ describe('STATIC_ASSETS precache list', () => {
     return [...block![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
   }
 
+  const ORIGIN = 'http://local.invalid';
+
+  /** Decodes the HTML character references an attribute value can carry, so `&amp;` becomes `&` as the browser sees it. */
+  function decodeAttribute(value: string): string {
+    return value
+      .replace(/&quot;/g, '"')
+      .replace(/&#0*39;|&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  }
+
+  /** Maps a same-origin URL path to the file it names under public/, undoing percent-encoding. */
+  function publicFileFor(pathname: string): string {
+    return path.join(publicDir, decodeURIComponent(pathname));
+  }
+
+  /** Collects the raw attribute values (double-, single- or un-quoted) of `attr` on every `<tag>` in the HTML. */
+  function attributeValues(html: string, tag: string, attr: string): string[] {
+    const pattern = new RegExp(`<${tag}\\b[^>]*?\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'gis');
+    return [...html.matchAll(pattern)].map((m) => decodeAttribute(m[1] ?? m[2] ?? m[3] ?? ''));
+  }
+
+  /** Collects the targets of CSS `url(...)` and string `@import` references. */
+  function cssReferences(css: string): string[] {
+    return [
+      ...[...css.matchAll(/url\(\s*(["']?)([^'")]+)\1\s*\)/gi)].map((m) => m[2]!),
+      ...[...css.matchAll(/@import\s+(["'])([^"']+)\1/gi)].map((m) => m[2]!)
+    ];
+  }
+
   /**
-   * Lists the unique same-origin URLs (path plus query string, since the worker's cache.match ignores nothing) an HTML page loads through script src, link href, img src or CSS url().
-   * Attributes may be single- or double-quoted, and relative references resolve against /offline.html.
+   * Lists the unique same-origin URLs (path plus query string, since the worker's cache.match ignores nothing)
+   * an HTML page loads through script src, link href, img src or CSS url(), and what its linked local stylesheets
+   * load in turn (fonts, images, imports). Attributes may be double-, single- or un-quoted and HTML-escaped;
+   * relative references resolve against /offline.html, or against their stylesheet.
    */
   function subresourcesOf(html: string): string[] {
-    const base = 'http://local.invalid/offline.html';
-    const refs = [
-      ...html.matchAll(/<script\b[^>]*?\bsrc\s*=\s*(["'])(.*?)\1/gis),
-      ...html.matchAll(/<link\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1/gis),
-      ...html.matchAll(/<img\b[^>]*?\bsrc\s*=\s*(["'])(.*?)\1/gis),
-      ...html.matchAll(/url\(\s*(["']?)([^'")]+)\1\s*\)/gi)
-    ].map((m) => m[2]!);
-    const paths = new Set<string>();
-    for (const ref of refs) {
+    const found = new Set<string>();
+    const visit = (ref: string, base: string): void => {
       const resolved = new URL(ref, base);
-      if (resolved.origin === new URL(base).origin) {
-        paths.add(resolved.pathname + resolved.search);
+      const key = resolved.pathname + resolved.search;
+      if (resolved.origin !== ORIGIN || found.has(key)) {
+        return;
       }
-    }
-    return [...paths];
+      found.add(key);
+      const file = publicFileFor(resolved.pathname);
+      if (resolved.pathname.endsWith('.css') && fs.existsSync(file)) {
+        cssReferences(fs.readFileSync(file, 'utf8')).forEach((inner) => visit(inner, resolved.href));
+      }
+    };
+    const page = `${ORIGIN}/offline.html`;
+    [
+      ...attributeValues(html, 'script', 'src'),
+      ...attributeValues(html, 'link', 'href'),
+      ...attributeValues(html, 'img', 'src'),
+      ...cssReferences(html)
+    ].forEach((ref) => visit(ref, page));
+    return [...found];
   }
 
   it('only lists files that exist under public/ (cache.addAll rejects the whole install on any 404)', () => {
     const assets = readPrecacheList();
     expect(assets.length).toBeGreaterThan(0);
-    const missing = assets.filter((asset) => !fs.existsSync(path.join(publicDir, new URL(asset, 'http://local.invalid').pathname)));
+    const missing = assets.filter((asset) => !fs.existsSync(publicFileFor(new URL(asset, ORIGIN).pathname)));
     expect(missing).toEqual([]);
   });
 
@@ -174,6 +213,27 @@ describe('STATIC_ASSETS precache list', () => {
   it('subresourcesOf keeps query strings, so /extra.js?v=2 is distinct from the bare /extra.js', () => {
     const html = '<script src="/extra.js?v=2"></script><script src="/extra.js"></script>';
     expect(subresourcesOf(html).sort()).toEqual(['/extra.js', '/extra.js?v=2']);
+  });
+
+  it('subresourcesOf finds un-quoted attributes and decodes HTML entities in them', () => {
+    const html = '<script src=/extra.js></script><script src="/a.js?v=2&amp;lang=en"></script>';
+    expect(subresourcesOf(html).sort()).toEqual(['/a.js?v=2&lang=en', '/extra.js']);
+  });
+
+  it('publicFileFor decodes percent-encoded paths, so /my%20file.js maps to public/my file.js', () => {
+    expect(publicFileFor('/my%20file.js')).toBe(path.join(publicDir, 'my file.js'));
+  });
+
+  it('subresourcesOf follows a linked local stylesheet to the files it loads', () => {
+    const real = vi.spyOn(fs, 'existsSync').mockImplementation((file) => String(file).endsWith('t.css'));
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementation(((file: unknown) =>
+      String(file).endsWith('t.css') ? "@font-face{src:url('fonts/f.woff2')} @import 'u.css';" : '') as never);
+    try {
+      expect(subresourcesOf('<link rel="stylesheet" href="/css/t.css">').sort()).toEqual(['/css/fonts/f.woff2', '/css/t.css', '/css/u.css']);
+    } finally {
+      real.mockRestore();
+      read.mockRestore();
+    }
   });
 
   it('states the intended offline experience in the worker', () => {
