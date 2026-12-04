@@ -118,14 +118,139 @@ describe('GET /service-worker.js', () => {
 describe('STATIC_ASSETS precache list', () => {
   const publicDir = path.join(__dirname, '../../../public');
 
-  it('only lists files that exist under public/ (cache.addAll rejects the whole install on any 404)', () => {
+  /** Reads the precache list out of the real worker source. */
+  function readPrecacheList(): string[] {
     const source = fs.readFileSync(path.join(publicDir, 'service-worker.js'), 'utf8');
     const block = /const STATIC_ASSETS = \[([\s\S]*?)\];/.exec(source);
     expect(block).not.toBeNull();
-    const assets = [...block![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+    return [...block![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+  }
+
+  const ORIGIN = 'http://local.invalid';
+
+  /** Decodes the HTML character references an attribute value can carry, so `&amp;`, `&#38;` and `&#x26;` all become `&` as the browser sees them. */
+  function decodeAttribute(value: string): string {
+    const named: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
+    return value.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(quot|apos|lt|gt|amp));/g, (whole, dec?: string, hex?: string, name?: string) => {
+      if (name) {
+        return named[name]!;
+      }
+      const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex!, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    });
+  }
+
+  /** Maps a same-origin URL path to the file it names under public/, undoing percent-encoding. */
+  function publicFileFor(pathname: string): string {
+    return path.join(publicDir, decodeURIComponent(pathname));
+  }
+
+  /** Collects the raw attribute values (double-, single- or un-quoted) of `attr` on every `<tag>` in the HTML. */
+  function attributeValues(html: string, tag: string, attr: string): string[] {
+    const pattern = new RegExp(`<${tag}\\b[^>]*?(?<![\\w-])${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'gis');
+    return [...html.matchAll(pattern)].map((m) => decodeAttribute(m[1] ?? m[2] ?? m[3] ?? ''));
+  }
+
+  /** Collects the targets of CSS `url(...)` and string `@import` references. */
+  function cssReferences(css: string): string[] {
+    return [
+      ...[...css.matchAll(/url\(\s*(["']?)([^'")]+)\1\s*\)/gi)].map((m) => m[2]!),
+      ...[...css.matchAll(/@import\s+(["'])([^"']+)\1/gi)].map((m) => m[2]!)
+    ];
+  }
+
+  /**
+   * Lists the unique same-origin URLs (path plus query string, since the worker's cache.match ignores nothing)
+   * an HTML page loads through script src, link href, img src or CSS url(), and what its linked local stylesheets
+   * load in turn (fonts, images, imports). Attributes may be double-, single- or un-quoted and HTML-escaped;
+   * relative references resolve against /offline.html, or against their stylesheet.
+   */
+  function subresourcesOf(html: string): string[] {
+    const found = new Set<string>();
+    const visit = (ref: string, base: string): void => {
+      const resolved = new URL(ref, base);
+      const key = resolved.pathname + resolved.search;
+      if (resolved.origin !== ORIGIN || found.has(key)) {
+        return;
+      }
+      found.add(key);
+      const file = publicFileFor(resolved.pathname);
+      if (resolved.pathname.endsWith('.css') && fs.existsSync(file)) {
+        cssReferences(fs.readFileSync(file, 'utf8')).forEach((inner) => visit(inner, resolved.href));
+      }
+    };
+    const page = `${ORIGIN}/offline.html`;
+    [
+      ...attributeValues(html, 'script', 'src'),
+      ...attributeValues(html, 'link', 'href'),
+      ...attributeValues(html, 'img', 'src'),
+      ...cssReferences(html)
+    ].forEach((ref) => visit(ref, page));
+    return [...found];
+  }
+
+  it('only lists files that exist under public/ (cache.addAll rejects the whole install on any 404)', () => {
+    const assets = readPrecacheList();
     expect(assets.length).toBeGreaterThan(0);
-    const missing = assets.filter((asset) => !fs.existsSync(path.join(publicDir, asset)));
+    const missing = assets.filter((asset) => !fs.existsSync(publicFileFor(new URL(asset, ORIGIN).pathname)));
     expect(missing).toEqual([]);
+  });
+
+  it('is exactly the offline page plus every sub-resource it loads, so it cannot drift from the offline experience', () => {
+    const offline = fs.readFileSync(path.join(publicDir, 'offline.html'), 'utf8');
+    const expected = ['/offline.html', ...subresourcesOf(offline)].sort();
+    expect([...readPrecacheList()].sort()).toEqual(expected);
+  });
+
+  it('subresourcesOf spots scripts, stylesheets, images and CSS urls (guards the drift check itself)', () => {
+    const html = '<link rel="stylesheet" href="/a.css"><script src="/b.js"></script><img src="/c.png"><style>x{background:url(/d.svg)}</style><a href="/">x</a>';
+    expect(subresourcesOf(html).sort()).toEqual(['/a.css', '/b.js', '/c.png', '/d.svg']);
+  });
+
+  it('subresourcesOf handles single quotes, relative references and repeated references, and ignores other origins', () => {
+    const html = "<script src='/extra.js'></script><script src=\"local.js\"></script><img src=\"/same.png\"><img src=\"/same.png\"><script src=\"https://cdn.example.com/x.js\"></script><img src=\"data:image/png;base64,AAAA\">";
+    expect(subresourcesOf(html).sort()).toEqual(['/extra.js', '/local.js', '/same.png']);
+  });
+
+  it('subresourcesOf keeps query strings, so /extra.js?v=2 is distinct from the bare /extra.js', () => {
+    const html = '<script src="/extra.js?v=2"></script><script src="/extra.js"></script>';
+    expect(subresourcesOf(html).sort()).toEqual(['/extra.js', '/extra.js?v=2']);
+  });
+
+  it('subresourcesOf finds un-quoted attributes and decodes HTML entities in them', () => {
+    const html = '<script src=/extra.js></script><script src="/a.js?v=2&amp;lang=en"></script>';
+    expect(subresourcesOf(html).sort()).toEqual(['/a.js?v=2&lang=en', '/extra.js']);
+  });
+
+  it('subresourcesOf decodes numeric character references, decimal and hex, in a single pass', () => {
+    const html = '<script src="/a.js?v=2&#38;lang=en"></script><script src="/b.js?x=1&#x26;y=2"></script><script src="/c.js?q=&amp;amp;"></script>';
+    expect(subresourcesOf(html).sort()).toEqual(['/a.js?v=2&lang=en', '/b.js?x=1&y=2', '/c.js?q=&amp;']);
+  });
+
+  it('subresourcesOf matches the src attribute itself, not data-src or similar', () => {
+    const html = '<script data-src="/unused.js" src="/actual.js"></script><link data-href="/no.css" href="/yes.css">';
+    expect(subresourcesOf(html).sort()).toEqual(['/actual.js', '/yes.css']);
+  });
+
+  it('publicFileFor decodes percent-encoded paths, so /my%20file.js maps to public/my file.js', () => {
+    expect(publicFileFor('/my%20file.js')).toBe(path.join(publicDir, 'my file.js'));
+  });
+
+  it('subresourcesOf follows a linked local stylesheet to the files it loads', () => {
+    const real = vi.spyOn(fs, 'existsSync').mockImplementation((file) => String(file).endsWith('t.css'));
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementation(((file: unknown) =>
+      String(file).endsWith('t.css') ? "@font-face{src:url('fonts/f.woff2')} @import 'u.css';" : '') as never);
+    try {
+      expect(subresourcesOf('<link rel="stylesheet" href="/css/t.css">').sort()).toEqual(['/css/fonts/f.woff2', '/css/t.css', '/css/u.css']);
+    } finally {
+      real.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  it('states the intended offline experience in the worker', () => {
+    const source = fs.readFileSync(path.join(publicDir, 'service-worker.js'), 'utf8');
+    expect(source).toMatch(/Intended offline experience: the offline page ONLY/);
   });
 });
 
