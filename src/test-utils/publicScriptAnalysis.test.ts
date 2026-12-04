@@ -33,6 +33,15 @@ describe('countReferences', () => {
     expect(countReferences('function f() {} for (let f = 0; f < 3; f++) {}', 'f')).toBe(0);
   });
 
+  it('counts uses inside rest bindings, classes and labelled loops', () => {
+    expect(countReferences('const k = 1; const [a, ...[b = k]] = x;', 'k')).toBe(1);
+    expect(countReferences('const k = 1; function g(...[c = k]) {}', 'k')).toBe(1);
+    expect(countReferences('class Base {} class C extends Base { m() { return Base; } }', 'Base')).toBe(2);
+    expect(countReferences('const k = 1; const C = class { [k]() {} };', 'k')).toBe(1);
+    expect(countReferences('const k = 1; outer: for (;;) { k; break outer; }', 'k')).toBe(1);
+    expect(countReferences('const outer = 1; outer: for (;;) { continue outer; }', 'outer')).toBe(0);
+  });
+
   it('counts default values, computed keys and shorthand properties', () => {
     expect(countReferences('const k = 1; function g(a = k) {}', 'k')).toBe(1);
     expect(countReferences('const k = 1; const o = { [k]: 1 };', 'k')).toBe(1);
