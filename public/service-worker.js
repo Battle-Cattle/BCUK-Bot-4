@@ -13,31 +13,14 @@ const STATIC_EXTENSIONS = ['.css', '.js', '.json', '.png', '.svg', '.woff2'];
 // recent-activity feed), so a script fetch('/') must not be cached past logout either.
 const BYPASS_PATH_PREFIXES = ['/api', '/auth', '/admin', '/dashboard', '/channel-points', '/'];
 
-const STATIC_ASSETS = [
-  '/offline.html',
-  '/style.css',
-  '/dashboard-utils.js',
-  '/dashboard-status.js',
-  '/dashboard-voice.js',
-  '/dashboard-events.js',
-  '/app.js',
-  '/sfx.js',
-  '/navbar.js',
-  '/admin.js',
-  '/commands.js',
-  '/counters.js',
-  '/streams-utils.js',
-  '/streams-discord.js',
-  '/streams-live-detail.js',
-  '/streams-live-table.js',
-  '/streams-live-poll.js',
-  '/pwa-register.js',
-  '/manifest.json',
-  '/icons/BCUK-192.svg',
-  '/icons/BCUK-512.svg',
-  '/icons/BCUK-192.png',
-  '/icons/BCUK-512.png'
-];
+// Intended offline experience: the offline page ONLY. Navigations are network-first and fall
+// back to this page; it is self-contained (inline <style>, no <script>, <link> or <img>), so it
+// is the only thing install must have. Everything else (dashboard scripts, style.css, icons)
+// is cached at runtime by stale-while-revalidate after first use, so it is deliberately NOT
+// precached: cache.addAll is all-or-nothing, so each extra entry is an install-failure risk and
+// a download on every cache-version bump. If offline.html ever references a sub-resource, add it
+// here; serviceWorker.test.ts fails until the list equals offline.html plus what it references.
+const STATIC_ASSETS = ['/offline.html'];
 
 /** Precaches the static assets on install. */
 self.addEventListener('install', (event) => {

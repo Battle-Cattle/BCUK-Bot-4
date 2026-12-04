@@ -118,14 +118,46 @@ describe('GET /service-worker.js', () => {
 describe('STATIC_ASSETS precache list', () => {
   const publicDir = path.join(__dirname, '../../../public');
 
-  it('only lists files that exist under public/ (cache.addAll rejects the whole install on any 404)', () => {
+  /** Reads the precache list out of the real worker source. */
+  function readPrecacheList(): string[] {
     const source = fs.readFileSync(path.join(publicDir, 'service-worker.js'), 'utf8');
     const block = /const STATIC_ASSETS = \[([\s\S]*?)\];/.exec(source);
     expect(block).not.toBeNull();
-    const assets = [...block![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+    return [...block![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+  }
+
+  /** Lists the same-origin sub-resources (scripts, stylesheets, images, CSS urls) an HTML page loads. */
+  function subresourcesOf(html: string): string[] {
+    const refs = [
+      ...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g),
+      ...html.matchAll(/<link\b[^>]*\bhref="([^"]+)"/g),
+      ...html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g),
+      ...html.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)
+    ].map((m) => m[1]!);
+    return refs.filter((ref) => ref.startsWith('/'));
+  }
+
+  it('only lists files that exist under public/ (cache.addAll rejects the whole install on any 404)', () => {
+    const assets = readPrecacheList();
     expect(assets.length).toBeGreaterThan(0);
     const missing = assets.filter((asset) => !fs.existsSync(path.join(publicDir, asset)));
     expect(missing).toEqual([]);
+  });
+
+  it('is exactly the offline page plus every sub-resource it loads, so it cannot drift from the offline experience', () => {
+    const offline = fs.readFileSync(path.join(publicDir, 'offline.html'), 'utf8');
+    const expected = ['/offline.html', ...subresourcesOf(offline)].sort();
+    expect([...readPrecacheList()].sort()).toEqual(expected);
+  });
+
+  it('subresourcesOf spots scripts, stylesheets, images and CSS urls (guards the drift check itself)', () => {
+    const html = '<link rel="stylesheet" href="/a.css"><script src="/b.js"></script><img src="/c.png"><style>x{background:url(/d.svg)}</style><a href="/">x</a>';
+    expect(subresourcesOf(html).sort()).toEqual(['/a.css', '/b.js', '/c.png', '/d.svg']);
+  });
+
+  it('states the intended offline experience in the worker', () => {
+    const source = fs.readFileSync(path.join(publicDir, 'service-worker.js'), 'utf8');
+    expect(source).toMatch(/Intended offline experience: the offline page ONLY/);
   });
 });
 
