@@ -96,7 +96,8 @@ describe('findUnreferencedAssets', () => {
 
   it('does not treat a source map or other extension after the name as a reference', () => {
     expect(findUnreferencedAssets(['foo.js'], ['/foo.js.map'], new Set())).toEqual(['foo.js']);
-    expect(findUnreferencedAssets(['foo.js'], ['/foo.js?v=3', 'see /foo.js.'], new Set())).toEqual([]);
+    expect(findUnreferencedAssets(['foo.js'], ['/foo.js?v=3'], new Set())).toEqual([]);
+    expect(findUnreferencedAssets(['foo.js'], ['see /foo.js.'], new Set())).toEqual([]);
   });
 
   it('does not treat a longer file name as a reference', () => {
