@@ -48,6 +48,12 @@ describe('isUserAction', () => {
     expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, method, TOKEN))).toBe(expected);
   });
 
+  it('does not count a POST whose token is only in a not-yet-parsed multipart body', () => {
+    const req = makeReq({ 'content-type': 'multipart/form-data' }, { csrfToken: TOKEN }, undefined, 'POST');
+    req.body = undefined;
+    expect(isUserAction(req)).toBe(false);
+  });
+
   it('does not count a POST with a missing or wrong CSRF token', () => {
     expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, 'POST'))).toBe(false);
     expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, 'POST', 'f'.repeat(64)))).toBe(false);
