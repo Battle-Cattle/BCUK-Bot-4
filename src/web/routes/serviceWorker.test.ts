@@ -128,14 +128,16 @@ describe('STATIC_ASSETS precache list', () => {
 
   const ORIGIN = 'http://local.invalid';
 
-  /** Decodes the HTML character references an attribute value can carry, so `&amp;` becomes `&` as the browser sees it. */
+  /** Decodes the HTML character references an attribute value can carry, so `&amp;`, `&#38;` and `&#x26;` all become `&` as the browser sees them. */
   function decodeAttribute(value: string): string {
-    return value
-      .replace(/&quot;/g, '"')
-      .replace(/&#0*39;|&apos;/g, "'")
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&amp;/g, '&');
+    const named: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
+    return value.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(quot|apos|lt|gt|amp));/g, (whole, dec?: string, hex?: string, name?: string) => {
+      if (name) {
+        return named[name]!;
+      }
+      const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex!, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    });
   }
 
   /** Maps a same-origin URL path to the file it names under public/, undoing percent-encoding. */
@@ -218,6 +220,11 @@ describe('STATIC_ASSETS precache list', () => {
   it('subresourcesOf finds un-quoted attributes and decodes HTML entities in them', () => {
     const html = '<script src=/extra.js></script><script src="/a.js?v=2&amp;lang=en"></script>';
     expect(subresourcesOf(html).sort()).toEqual(['/a.js?v=2&lang=en', '/extra.js']);
+  });
+
+  it('subresourcesOf decodes numeric character references, decimal and hex, in a single pass', () => {
+    const html = '<script src="/a.js?v=2&#38;lang=en"></script><script src="/b.js?x=1&#x26;y=2"></script><script src="/c.js?q=&amp;amp;"></script>';
+    expect(subresourcesOf(html).sort()).toEqual(['/a.js?v=2&lang=en', '/b.js?x=1&y=2', '/c.js?q=&amp;']);
   });
 
   it('subresourcesOf matches the src attribute itself, not data-src or similar', () => {
