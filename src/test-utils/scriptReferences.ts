@@ -1,54 +1,21 @@
 import { type AstNode, children, declaredNames, isNode, parse, patternNames, varNames } from './scriptAst';
+import { bindingRefs as visitBindings, type RefState, type Scopes } from './scriptBindings';
 
 /**
  * Scope-aware reference counting for a classic browser script: how many times a global name is
  * really referenced. Pure functions over source text, used by `publicScriptAnalysis.ts`.
  */
 
-/** The name being counted and the number of unshadowed references found so far. */
-interface RefState {
-  name: string;
-  count: number;
-}
-
-type Scopes = ReadonlyArray<ReadonlySet<string>>;
 type Handler = (node: AstNode, st: RefState, scopes: Scopes) => void;
 
 /**
- * Counts the references that sit inside one property of an object pattern: computed keys and
- * default values.
- * @param prop - A Property or RestElement of an ObjectPattern
- * @param st - Counting state
- * @param scopes - Enclosing scopes that shadow the name
- */
-function bindingProperty(prop: AstNode, st: RefState, scopes: Scopes): void {
-  if (prop.type !== 'RestElement' && prop.computed) visit(prop.key as AstNode, st, scopes);
-  bindingRefs(prop.type === 'RestElement' ? prop.argument : prop.value, st, scopes);
-}
-
-const BINDING_HANDLERS: Record<string, Handler> = {
-  AssignmentPattern: (n, st, scopes) => {
-    bindingRefs(n.left, st, scopes);
-    visit(n.right as AstNode, st, scopes);
-  },
-  ObjectPattern: (n, st, scopes) => {
-    for (const p of n.properties as AstNode[]) bindingProperty(p, st, scopes);
-  },
-  ArrayPattern: (n, st, scopes) => {
-    for (const e of n.elements as unknown[]) bindingRefs(e, st, scopes);
-  },
-  RestElement: (n, st, scopes) => bindingRefs(n.argument, st, scopes),
-};
-
-/**
- * Counts, inside a binding pattern, the references that are not themselves bindings:
- * default values and computed keys.
+ * Counts, inside a binding pattern, the references that are not themselves bindings.
  * @param pattern - A binding pattern
  * @param st - Counting state
  * @param scopes - Enclosing scopes that shadow the name
  */
 function bindingRefs(pattern: unknown, st: RefState, scopes: Scopes): void {
-  if (isNode(pattern)) BINDING_HANDLERS[pattern.type]?.(pattern, st, scopes);
+  visitBindings(pattern, st, scopes, visit);
 }
 
 /**
@@ -58,14 +25,16 @@ function bindingRefs(pattern: unknown, st: RefState, scopes: Scopes): void {
  * @param scopes - Enclosing scopes that shadow the name
  */
 function visitFunction(fn: AstNode, st: RefState, scopes: Scopes): void {
-  const names = new Set<string>((fn.params as AstNode[]).flatMap((p) => patternNames(p)));
-  if (fn.type === 'FunctionExpression' && isNode(fn.id)) names.add(fn.id.name as string);
+  const paramNames = new Set<string>((fn.params as AstNode[]).flatMap((p) => patternNames(p)));
+  if (fn.type === 'FunctionExpression' && isNode(fn.id)) paramNames.add(fn.id.name as string);
+  // Parameter defaults see the parameters but not the body's own declarations.
+  const paramScope = [...scopes, paramNames];
+  for (const p of fn.params as AstNode[]) bindingRefs(p, st, paramScope);
   const body = fn.body as AstNode;
   const statements = body.type === 'BlockStatement' ? (body.body as AstNode[]) : [];
   const hoisted = body.type === 'BlockStatement' ? varNames(body) : [];
-  for (const n of [...hoisted, ...statements.flatMap((stmt) => declaredNames(stmt, false))]) names.add(n);
-  const inner = [...scopes, names];
-  for (const p of fn.params as AstNode[]) bindingRefs(p, st, inner);
+  const bodyNames = new Set([...paramNames, ...hoisted, ...statements.flatMap((stmt) => declaredNames(stmt, false))]);
+  const inner = [...scopes, bodyNames];
   for (const stmt of body.type === 'BlockStatement' ? statements : [body]) visit(stmt, st, inner);
 }
 
@@ -147,8 +116,24 @@ function visitKeyed(node: AstNode, st: RefState, scopes: Scopes): void {
  * @param scopes - Enclosing scopes that shadow the name
  */
 function visitClass(node: AstNode, st: RefState, scopes: Scopes): void {
-  if (isNode(node.superClass)) visit(node.superClass, st, scopes);
-  visit(node.body as AstNode, st, scopes);
+  // A named class expression binds its own name inside the class only.
+  const inner = node.type === 'ClassExpression' && isNode(node.id) ? [...scopes, new Set([node.id.name as string])] : scopes;
+  if (isNode(node.superClass)) visit(node.superClass, st, inner);
+  visit(node.body as AstNode, st, inner);
+}
+
+/**
+ * Visits a switch: the discriminant sees the enclosing scope, while the cases share one scope
+ * for their let/const/class/function declarations.
+ * @param node - A SwitchStatement
+ * @param st - Counting state
+ * @param scopes - Enclosing scopes that shadow the name
+ */
+function visitSwitch(node: AstNode, st: RefState, scopes: Scopes): void {
+  visit(node.discriminant as AstNode, st, scopes);
+  const cases = node.cases as AstNode[];
+  const inner = [...scopes, new Set(cases.flatMap((c) => (c.consequent as AstNode[]).flatMap((s) => declaredNames(s, false))))];
+  for (const c of cases) for (const child of children(c)) visit(child, st, inner);
 }
 
 /** Handler for nodes whose identifiers are never references (break/continue labels). */
@@ -162,6 +147,7 @@ const NODE_HANDLERS: Record<string, Handler> = {
   ArrowFunctionExpression: visitFunction,
   BlockStatement: visitBlock,
   CatchClause: visitCatch,
+  SwitchStatement: visitSwitch,
   ForStatement: visitFor,
   ForInStatement: visitFor,
   ForOfStatement: visitFor,

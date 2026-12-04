@@ -4,6 +4,7 @@ import {
   findUnreferencedAssets,
   findUnusedTopLevelNames,
   scriptSrcs,
+  stripEjsComments,
   scriptsLoadedBy,
 } from './publicScriptAnalysis';
 import { topLevelNames } from './scriptAst';
@@ -39,6 +40,20 @@ describe('countReferences', () => {
     expect(countReferences('const k = 1; const C = class { [k]() {} };', 'k')).toBe(1);
     expect(countReferences('const k = 1; outer: for (;;) { k; break outer; }', 'k')).toBe(1);
     expect(countReferences('const outer = 1; outer: for (;;) { continue outer; }', 'outer')).toBe(0);
+  });
+
+  it('lets a parameter default read the global even when the body declares the same name', () => {
+    expect(countReferences('const k = 1; function g(a = k) { const k = 2; return a + k; }', 'k')).toBe(1);
+  });
+
+  it('treats a named class expression as bound inside the class, an anonymous one as transparent', () => {
+    expect(countReferences('function f() {} const X = class f { m() { return f; } };', 'f')).toBe(0);
+    expect(countReferences('function f() {} const X = class { m() { return f; } };', 'f')).toBe(1);
+  });
+
+  it('scopes let/const declared in a switch case to the whole switch', () => {
+    expect(countReferences('const k = 1; switch (0) { case 0: const k = 2; run(k); }', 'k')).toBe(0);
+    expect(countReferences('const k = 1; switch (k) { case 0: run(); }', 'k')).toBe(1);
   });
 
   it('counts default values, computed keys and shorthand properties', () => {
@@ -79,6 +94,11 @@ describe('findUnreferencedAssets', () => {
     expect(findUnreferencedAssets(['foo.js'], texts, new Set(['foo.js']))).toEqual([]);
   });
 
+  it('does not treat a source map or other extension after the name as a reference', () => {
+    expect(findUnreferencedAssets(['foo.js'], ['/foo.js.map'], new Set())).toEqual(['foo.js']);
+    expect(findUnreferencedAssets(['foo.js'], ['/foo.js?v=3', 'see /foo.js.'], new Set())).toEqual([]);
+  });
+
   it('does not treat a longer file name as a reference', () => {
     expect(findUnreferencedAssets(['foo.js'], ['/myfoo.js and /foo.json'], new Set())).toEqual(['foo.js']);
   });
@@ -90,11 +110,30 @@ describe('scriptSrcs and scriptsLoadedBy', () => {
     expect(scriptSrcs(ejs)).toEqual(['a.js', 'b.js', 'c.js']);
   });
 
+  it('ignores a script tag or include inside an EJS comment', () => {
+    expect(stripEjsComments('a<%# <script src="/x.js"></script> %>b')).toBe('ab');
+    expect(scriptSrcs('<%# <script src="/old.js"></script> %><script src="/new.js"></script>')).toEqual(['new.js']);
+    const views = new Map([
+      ['page', `<%# <%- include('partials/gone') %> %><script src="/own.js"></script>`],
+      ['partials/gone', '<script src="/gone.js"></script>'],
+    ]);
+    expect(scriptsLoadedBy(views, 'page')).toEqual(['own.js']);
+  });
+
+  it('resolves an include relative to the including partial, as EJS does', () => {
+    const views = new Map([
+      ['page', `<%- include('partials/page-end') %>`],
+      ['partials/page-end', `<%- include('pwa-register') %>`],
+      ['partials/pwa-register', '<script src="/pwa-register.js" defer></script><script src="/session-renew.js" defer></script>'],
+    ]);
+    expect(scriptsLoadedBy(views, 'page')).toEqual(['pwa-register.js', 'session-renew.js']);
+  });
+
   it('follows includes so a script loaded only through a partial is found', () => {
     const views = new Map([
       ['page', `<%- include('partials/page-end') %><script src="/own.js"></script>`],
-      ['partials/page-end', `<script src="/shared.js"></script><%- include('partials/inner') %>`],
-      ['partials/inner', `<script src="/deep.js"></script><%- include('partials/page-end') %>`],
+      ['partials/page-end', `<script src="/shared.js"></script><%- include('inner') %>`],
+      ['partials/inner', `<script src="/deep.js"></script><%- include('page-end') %>`],
     ]);
     expect(scriptsLoadedBy(views, 'page').sort()).toEqual(['deep.js', 'own.js', 'shared.js']);
   });

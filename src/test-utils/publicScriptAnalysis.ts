@@ -1,3 +1,4 @@
+import path from 'path';
 import { countReferences } from './scriptReferences';
 import { topLevelNames } from './scriptAst';
 
@@ -45,23 +46,35 @@ export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>): s
 export function findUnreferencedAssets(assets: readonly string[], referenceTexts: readonly string[], allowlist: ReadonlySet<string>): string[] {
   return assets.filter((file) => {
     if (allowlist.has(file)) return false;
-    const re = new RegExp(`(?<![\\w.-])/?${escapeRe(file)}(?![\\w-])`);
+    const re = new RegExp(`(?<![\\w.-])/?${escapeRe(file)}(?![\\w-]|\\.\\w)`);
     return !referenceTexts.some((t) => re.test(t));
   });
 }
 
 /**
+ * Removes EJS comments (`<%# … %>`), which EJS drops when it renders, so markup inside one is not
+ * mistaken for a script tag or an include.
+ * @param ejs - View or partial source
+ * @returns The source without its EJS comments
+ */
+export function stripEjsComments(ejs: string): string {
+  return ejs.replace(/<%#[\s\S]*?%>/g, '');
+}
+
+/**
  * Lists the `public/*.js` files a view text loads. A query string or an EJS expression after the
- * `.js` (`/x.js?v=<%= v %>`) does not hide the script.
+ * `.js` (`/x.js?v=<%= v %>`) does not hide the script, and a commented-out tag does not count.
  * @param ejs - View or partial source
  * @returns Script file names, in order
  */
 export function scriptSrcs(ejs: string): string[] {
-  return [...ejs.matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']\/([\w.-]+\.js)(?=[?#"'\s]|<%)/g)].map((m) => m[1]!);
+  return [...stripEjsComments(ejs).matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']\/([\w.-]+\.js)(?=[?#"'\s]|<%)/g)].map((m) => m[1]!);
 }
 
 /**
- * Collects the scripts a view loads, following its `include('...')` partials.
+ * Collects the scripts a view loads, following its `include('...')` partials. EJS resolves an
+ * include relative to the including template, so `include('footer')` inside `partials/page-end`
+ * means `partials/footer`.
  * @param views - View and partial source keyed by name relative to `views/`, without extension
  * @param name - The view to start from
  * @param seen - Partials already visited, to stop include cycles
@@ -72,7 +85,9 @@ export function scriptsLoadedBy(views: ReadonlyMap<string, string>, name: string
   if (text === undefined || seen.has(name)) return [];
   seen.add(name);
   const out = scriptSrcs(text);
-  for (const m of text.matchAll(/include\(\s*'([^']+)'/g)) out.push(...scriptsLoadedBy(views, m[1]!, seen));
+  for (const m of stripEjsComments(text).matchAll(/include\(\s*'([^']+)'/g)) {
+    out.push(...scriptsLoadedBy(views, path.posix.normalize(path.posix.join(path.posix.dirname(name), m[1]!)), seen));
+  }
   return out;
 }
 

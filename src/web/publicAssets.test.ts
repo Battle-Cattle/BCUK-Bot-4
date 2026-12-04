@@ -6,6 +6,7 @@ import {
   findUnreferencedAssets,
   findUnusedTopLevelNames,
   scriptsLoadedBy,
+  stripEjsComments,
 } from '../test-utils/publicScriptAnalysis';
 
 /**
@@ -73,7 +74,7 @@ describe('public/ assets are referenced', () => {
   it('every public/*.js and *.css is loaded by a view, partial, source file or script', () => {
     const missing = assets.filter((file) => {
       const others = [...scriptSource].filter(([f]) => f !== file).map(([, s]) => s);
-      const texts = [...[...viewSources.values()].map((v) => v.replace(/<%#[\s\S]*?%>/g, '')), ...sourceText, ...others];
+      const texts = [...[...viewSources.values()].map(stripEjsComments), ...sourceText, ...others];
       return findUnreferencedAssets([file], texts, new Set(Object.keys(UNREFERENCED_ALLOWLIST))).length > 0;
     });
     expect(missing, 'public/ files nothing references').toEqual([]);
