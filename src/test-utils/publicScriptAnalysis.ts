@@ -18,16 +18,30 @@ function escapeRe(s: string): string {
 }
 
 /**
- * Collects the identifier names a TypeScript source uses as code: not comments, string or
- * template literals. A test that reaches a script's function through a `vm` context
- * (`context.name`) uses it as an identifier; the word inside a comment or string does not count.
+ * Whether an identifier only names something being declared or keyed (a variable, parameter,
+ * function, object key, class member), rather than referring to an existing binding or property.
+ * Destructuring from a context (`const { name } = ctx`) does refer to the property.
+ * @param node - An identifier node
+ * @returns True when the identifier is a declaration name or an object key
+ */
+function isDeclarationName(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  if (ts.isBindingElement(parent)) return parent.propertyName === undefined ? !ts.isObjectBindingPattern(parent.parent) : parent.name === node;
+  return !ts.isPropertyAccessExpression(parent) && (parent as { name?: ts.Node }).name === node;
+}
+
+/**
+ * Collects the identifier names a TypeScript source uses as references: not comments, string
+ * or template literals, and not declaration names or object keys. A test that reaches a
+ * script's function through a `vm` context (`context.name`, `const { name } = context`)
+ * references it; `const config = { name: true }` does not.
  * @param source - TypeScript source text, such as a test file
  * @returns The distinct identifier names
  */
 export function identifierNames(source: string): Set<string> {
   const names = new Set<string>();
   const walk = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) names.add(node.text);
+    if (ts.isIdentifier(node) && !isDeclarationName(node)) names.add(node.text);
     ts.forEachChild(node, walk);
   };
   walk(ts.createSourceFile('test.ts', source, ts.ScriptTarget.Latest, true));

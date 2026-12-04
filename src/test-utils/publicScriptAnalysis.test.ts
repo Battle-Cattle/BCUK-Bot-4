@@ -68,6 +68,18 @@ describe('findUnusedTopLevelNames', () => {
     expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}' }), identifierNames('ctx.f();'))).toEqual([]);
   });
 
+  it('does not count a test declaration or object key that merely shares the name', () => {
+    const text = 'const publicConfig = { f: true }; function f2(f: number) { const f3 = 1; } class K { f = 1; m() {} }';
+    expect([...identifierNames(text)]).not.toContain('f');
+    expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}' }), identifierNames(text))).toHaveLength(1);
+  });
+
+  it('counts property access and destructuring from a context as references', () => {
+    expect(identifierNames('ctx.f(); const { g } = ctx; const { h: renamed } = ctx; run(i);')).toEqual(
+      new Set(['ctx', 'f', 'g', 'h', 'run', 'i']),
+    );
+  });
+
   it('does not count the name in a test comment, string or template literal', () => {
     const text = '// f is unused\nconst a = "f"; const b = `f`; /* f */';
     expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}' }), identifierNames(text))).toEqual([
