@@ -1,4 +1,3 @@
-import ts from 'typescript';
 import { countReferences } from './scriptReferences';
 import { topLevelNames } from './scriptAst';
 
@@ -18,51 +17,19 @@ function escapeRe(s: string): string {
 }
 
 /**
- * Whether an identifier only names something being declared or keyed (a variable, parameter,
- * function, object key, class member), rather than referring to an existing binding or property.
- * Destructuring from a context (`const { name } = ctx`) does refer to the property.
- * @param node - An identifier node
- * @returns True when the identifier is a declaration name or an object key
- */
-function isDeclarationName(node: ts.Identifier): boolean {
-  const parent = node.parent;
-  if (ts.isBindingElement(parent)) return parent.propertyName === undefined ? !ts.isObjectBindingPattern(parent.parent) : parent.name === node;
-  return !ts.isPropertyAccessExpression(parent) && (parent as { name?: ts.Node }).name === node;
-}
-
-/**
- * Collects the identifier names a TypeScript source uses as references: not comments, string
- * or template literals, and not declaration names or object keys. A test that reaches a
- * script's function through a `vm` context (`context.name`, `const { name } = context`)
- * references it; `const config = { name: true }` does not.
- * @param source - TypeScript source text, such as a test file
- * @returns The distinct identifier names
- */
-export function identifierNames(source: string): Set<string> {
-  const names = new Set<string>();
-  const walk = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && !isDeclarationName(node)) names.add(node.text);
-    ts.forEachChild(node, walk);
-  };
-  walk(ts.createSourceFile('test.ts', source, ts.ScriptTarget.Latest, true));
-  return names;
-}
-
-/**
- * Finds the top-level names in each script that nothing references: not the script itself,
- * any other script, or a test. Views can't use a script's functions (the CSP forbids inline
- * handlers and scripts), so a name mentioned in a view's text is not a use.
+ * Finds the top-level names in each script that no script references: not the declaring script
+ * itself and not any other. Views can't use a script's functions (the CSP forbids inline
+ * handlers and scripts), and a function only a test calls is dead in the browser, so neither
+ * counts as a use.
  * @param scripts - Script source text keyed by file name
- * @param testIdentifiers - Identifier names used as code across the tests
  * @returns Messages naming each file and its unused names
  */
-export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>, testIdentifiers: ReadonlySet<string>): string[] {
+export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>): string[] {
   const problems: string[] = [];
   for (const [file, source] of scripts) {
-    const unused = topLevelNames(source).filter((name) => {
-      if (countReferences(source, name) > 0 || testIdentifiers.has(name)) return false;
-      return ![...scripts].some(([other, otherSource]) => other !== file && countReferences(otherSource, name) > 0);
-    });
+    const unused = topLevelNames(source).filter(
+      (name) => countReferences(source, name) === 0 && ![...scripts].some(([other, otherSource]) => other !== file && countReferences(otherSource, name) > 0),
+    );
     if (unused.length > 0) problems.push(`public/${file} declares top-level names nothing uses: ${unused.join(', ')}`);
   }
   return problems;
