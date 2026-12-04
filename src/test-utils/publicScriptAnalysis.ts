@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import { countReferences } from './scriptReferences';
 import { topLevelNames } from './scriptAst';
 
@@ -17,19 +18,36 @@ function escapeRe(s: string): string {
 }
 
 /**
- * Finds the top-level names in each script that nothing references: not the script itself, any
- * other script, a view, or the extra text (tests).
+ * Collects the identifier names a TypeScript source uses as code: not comments, string or
+ * template literals. A test that reaches a script's function through a `vm` context
+ * (`context.name`) uses it as an identifier; the word inside a comment or string does not count.
+ * @param source - TypeScript source text, such as a test file
+ * @returns The distinct identifier names
+ */
+export function identifierNames(source: string): Set<string> {
+  const names = new Set<string>();
+  const walk = (node: ts.Node): void => {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    ts.forEachChild(node, walk);
+  };
+  walk(ts.createSourceFile('test.ts', source, ts.ScriptTarget.Latest, true));
+  return names;
+}
+
+/**
+ * Finds the top-level names in each script that nothing references: not the script itself,
+ * any other script, or a test. Views can't use a script's functions (the CSP forbids inline
+ * handlers and scripts), so a name mentioned in a view's text is not a use.
  * @param scripts - Script source text keyed by file name
- * @param looseText - Views and tests, searched as plain text for a use
+ * @param testIdentifiers - Identifier names used as code across the tests
  * @returns Messages naming each file and its unused names
  */
-export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>, looseText: string): string[] {
+export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>, testIdentifiers: ReadonlySet<string>): string[] {
   const problems: string[] = [];
   for (const [file, source] of scripts) {
     const unused = topLevelNames(source).filter((name) => {
-      if (countReferences(source, name) > 0) return false;
-      for (const [other, otherSource] of scripts) if (other !== file && countReferences(otherSource, name) > 0) return false;
-      return !new RegExp(`(?<![\\w$])${escapeRe(name)}(?![\\w$])`).test(looseText);
+      if (countReferences(source, name) > 0 || testIdentifiers.has(name)) return false;
+      return ![...scripts].some(([other, otherSource]) => other !== file && countReferences(otherSource, name) > 0);
     });
     if (unused.length > 0) problems.push(`public/${file} declares top-level names nothing uses: ${unused.join(', ')}`);
   }

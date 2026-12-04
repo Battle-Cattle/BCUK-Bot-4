@@ -5,6 +5,7 @@ import {
   findNameClashes,
   findUnreferencedAssets,
   findUnusedTopLevelNames,
+  identifierNames,
   scriptsLoadedBy,
 } from '../test-utils/publicScriptAnalysis';
 
@@ -74,7 +75,7 @@ describe('public/ assets are referenced', () => {
   it('every public/*.js and *.css is loaded by a view, partial, source file or script', () => {
     const missing = assets.filter((file) => {
       const others = [...scriptSource].filter(([f]) => f !== file).map(([, s]) => s);
-      const texts = [...viewSources.values(), ...sourceText, ...others];
+      const texts = [...[...viewSources.values()].map((v) => v.replace(/<%#[\s\S]*?%>/g, '')), ...sourceText, ...others];
       return findUnreferencedAssets([file], texts, new Set(Object.keys(UNREFERENCED_ALLOWLIST))).length > 0;
     });
     expect(missing, 'public/ files nothing references').toEqual([]);
@@ -82,8 +83,10 @@ describe('public/ assets are referenced', () => {
 });
 
 describe('browser scripts have no unused top-level names', () => {
-  it('every top-level function and constant is used by a script, view or test', () => {
-    expect(findUnusedTopLevelNames(scriptSource, [...viewSources.values(), ...testText].join('\n'))).toEqual([]);
+  it('every top-level function and constant is used by a script or test', () => {
+    // Only tests that load something from public/ can use a script's names, and parsing every test file is slow.
+    const testIdentifiers = new Set(testText.filter((t) => t.includes('public')).flatMap((t) => [...identifierNames(t)]));
+    expect(findUnusedTopLevelNames(scriptSource, testIdentifiers)).toEqual([]);
   });
 });
 

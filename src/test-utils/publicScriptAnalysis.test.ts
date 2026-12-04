@@ -3,6 +3,7 @@ import {
   findNameClashes,
   findUnreferencedAssets,
   findUnusedTopLevelNames,
+  identifierNames,
   scriptSrcs,
   scriptsLoadedBy,
 } from './publicScriptAnalysis';
@@ -43,23 +44,30 @@ describe('findUnusedTopLevelNames', () => {
   const scripts = (o: Record<string, string>): Map<string, string> => new Map(Object.entries(o));
 
   it('flags a function whose only other mention is a string literal', () => {
-    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function unusedHelper() { return "unusedHelper"; }' }), '');
+    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function unusedHelper() { return "unusedHelper"; }' }), new Set());
     expect(out).toEqual(['public/a.js declares top-level names nothing uses: unusedHelper']);
   });
 
   it('flags an unused destructured constant', () => {
-    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'const { shared } = window;' }), '');
+    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'const { shared } = window;' }), new Set());
     expect(out).toEqual(['public/a.js declares top-level names nothing uses: shared']);
   });
 
-  it('accepts a name used by its own file, another script, or a view/test text', () => {
-    expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {} f();' }), '')).toEqual([]);
-    expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}', 'b.js': 'f();' }), '')).toEqual([]);
-    expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}' }), 'ctx.f()')).toEqual([]);
+  it('accepts a name used by its own file, another script, or a test identifier', () => {
+    expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {} f();' }), new Set())).toEqual([]);
+    expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}', 'b.js': 'f();' }), new Set())).toEqual([]);
+    expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}' }), identifierNames('ctx.f();'))).toEqual([]);
+  });
+
+  it('does not count the name in a test comment, string or template literal', () => {
+    const text = '// f is unused\nconst a = "f"; const b = `f`; /* f */';
+    expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}' }), identifierNames(text))).toEqual([
+      'public/a.js declares top-level names nothing uses: f',
+    ]);
   });
 
   it('does not count another script that shadows the name', () => {
-    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}', 'b.js': 'function g(f) { f(); } g();' }), '');
+    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}', 'b.js': 'function g(f) { f(); } g();' }), new Set());
     expect(out).toEqual(['public/a.js declares top-level names nothing uses: f']);
   });
 });
