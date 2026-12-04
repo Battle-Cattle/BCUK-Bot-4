@@ -145,7 +145,7 @@ describe('STATIC_ASSETS precache list', () => {
 
   /** Collects the raw attribute values (double-, single- or un-quoted) of `attr` on every `<tag>` in the HTML. */
   function attributeValues(html: string, tag: string, attr: string): string[] {
-    const pattern = new RegExp(`<${tag}\\b[^>]*?\\b${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'gis');
+    const pattern = new RegExp(`<${tag}\\b[^>]*?(?<![\\w-])${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'gis');
     return [...html.matchAll(pattern)].map((m) => decodeAttribute(m[1] ?? m[2] ?? m[3] ?? ''));
   }
 
@@ -218,6 +218,11 @@ describe('STATIC_ASSETS precache list', () => {
   it('subresourcesOf finds un-quoted attributes and decodes HTML entities in them', () => {
     const html = '<script src=/extra.js></script><script src="/a.js?v=2&amp;lang=en"></script>';
     expect(subresourcesOf(html).sort()).toEqual(['/a.js?v=2&lang=en', '/extra.js']);
+  });
+
+  it('subresourcesOf matches the src attribute itself, not data-src or similar', () => {
+    const html = '<script data-src="/unused.js" src="/actual.js"></script><link data-href="/no.css" href="/yes.css">';
+    expect(subresourcesOf(html).sort()).toEqual(['/actual.js', '/yes.css']);
   });
 
   it('publicFileFor decodes percent-encoded paths, so /my%20file.js maps to public/my file.js', () => {
