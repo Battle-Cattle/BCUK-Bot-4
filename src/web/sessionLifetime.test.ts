@@ -3,9 +3,10 @@ import express from 'express';
 import session from 'express-session';
 import supertest from 'supertest';
 import {
-  enforceSessionLifetime, isPageLoad, isUserAction, isSessionPastLifetime, sessionEndsAt, startSessionLifetime,
-  SESSION_ABSOLUTE_MAX_MS, SESSION_IDLE_MS, SESSION_RENEW_INTERVAL_MS,
+  enforceSessionLifetime, isPageLoad, isSessionPastLifetime, sessionEndsAt, startSessionLifetime,
+  SESSION_ABSOLUTE_MAX_MS, SESSION_IDLE_MS,
 } from './sessionLifetime';
+import { SESSION_RENEW_INTERVAL_MS } from './sessionRenewal';
 import { isSessionStoreBusyError } from './rateLimits';
 import { csrfProtection, ensureSessionCsrfToken } from './csrf';
 
@@ -13,11 +14,10 @@ const NOW = Date.UTC(2026, 10, 13, 12);
 const USER = { discordId: '1', discordName: 'a', discordAvatar: null, isOwner: false, accessLevel: 0, currentGuildId: null, guilds: [] };
 
 /** A request stub with the given fetch-metadata headers and session data. */
-function makeReq(headers: Record<string, string>, sessionData: Record<string, unknown>, regenerate = vi.fn((cb: (e?: unknown) => void) => cb()), method = 'GET', csrfHeader?: string) {
-  return { method, headers: csrfHeader ? { 'x-csrf-token': csrfHeader } : {}, body: {}, get: (name: string) => headers[name.toLowerCase()], session: { ...sessionData, regenerate } } as any;
+function makeReq(headers: Record<string, string>, sessionData: Record<string, unknown>, regenerate = vi.fn((cb: (e?: unknown) => void) => cb()), method = 'GET') {
+  return { method, get: (name: string) => headers[name.toLowerCase()], session: { ...sessionData, regenerate } } as any;
 }
 
-const TOKEN = 'a'.repeat(64);
 const NAVIGATE = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
 const FETCH = { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' };
 
@@ -41,23 +41,9 @@ describe('isPageLoad', () => {
   ])('%s → %s', (_label, headers, expected) => {
     expect(isPageLoad(makeReq(headers, {}))).toBe(expected);
   });
-});
 
-describe('isUserAction', () => {
-  it.each([['GET', false], ['HEAD', false], ['OPTIONS', false], ['POST', true], ['PUT', true], ['DELETE', true]])('%s → %s', (method, expected) => {
-    expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, method, TOKEN))).toBe(expected);
-  });
-
-  it('does not count a POST whose token is only in a not-yet-parsed multipart body', () => {
-    const req = makeReq({ 'content-type': 'multipart/form-data' }, { csrfToken: TOKEN }, undefined, 'POST');
-    req.body = undefined;
-    expect(isUserAction(req)).toBe(false);
-  });
-
-  it('does not count a POST with a missing or wrong CSRF token', () => {
-    expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, 'POST'))).toBe(false);
-    expect(isUserAction(makeReq({}, { csrfToken: TOKEN }, undefined, 'POST', 'f'.repeat(64)))).toBe(false);
-    expect(isUserAction(makeReq({}, {}, undefined, 'POST', TOKEN))).toBe(false);
+  it('is false for a form POST that sends navigation headers (#1250)', () => {
+    expect(isPageLoad(makeReq(NAVIGATE, {}, undefined, 'POST'))).toBe(false);
   });
 });
 
@@ -116,15 +102,9 @@ describe('enforceSessionLifetime', () => {
     expect(next).toHaveBeenCalledWith();
   });
 
-  it('renews a session on a non-GET fetch() action', async () => {
-    const req = makeReq(FETCH, { user: USER, csrfToken: TOKEN, loginAt: NOW - 3_600_000, lastSeenAt: NOW - 3_600_000 }, undefined, 'POST', TOKEN);
-    await enforceSessionLifetime(req, {} as any, vi.fn());
-    expect(req.session.lastSeenAt).toBe(NOW);
-  });
-
-  it('does not renew on a non-GET request with a bad or missing CSRF token (#1250)', async () => {
-    for (const header of [undefined, 'f'.repeat(64)]) {
-      const req = makeReq(FETCH, { user: USER, csrfToken: TOKEN, loginAt: NOW - 3_600_000, lastSeenAt: NOW - 3_600_000 }, undefined, 'POST', header);
+  it('does not renew on a non-GET request itself: csrfProtection does, once the token is valid (#1250)', async () => {
+    for (const headers of [FETCH, NAVIGATE]) {
+      const req = makeReq(headers, { user: USER, loginAt: NOW - 3_600_000, lastSeenAt: NOW - 3_600_000 }, undefined, 'POST');
       await enforceSessionLifetime(req, {} as any, vi.fn());
       expect(req.session.lastSeenAt).toBe(NOW - 3_600_000);
     }
@@ -172,6 +152,12 @@ describe('with express-session', () => {
       cookie: { secure: true, httpOnly: true, sameSite: 'lax', maxAge: SESSION_IDLE_MS },
     }));
     app.use(enforceSessionLifetime);
+    // Stands in for a multipart parser that fills `req.body._csrf` after the session middleware ran.
+    app.use((req, _res, next) => {
+      const field = req.get('x-test-multipart-csrf');
+      if (field !== undefined) req.body = { _csrf: field };
+      next();
+    });
     app.use(csrfProtection);
     app.get('/login', (req, res) => {
       req.session.user = USER as any;
@@ -201,13 +187,14 @@ describe('with express-session', () => {
       if (setCookie) cookie = setCookie.split(';')[0]!;
       return res;
     };
-    const post = async (path: string, headers: Record<string, string> = {}, token = csrf) => {
-      const res = await supertest(app).post(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie, 'X-CSRF-Token': token });
+    const post = async (path: string, headers: Record<string, string> = {}, token: string | null = csrf) => {
+      const tokenHeader: Record<string, string> = token === null ? {} : { 'X-CSRF-Token': token };
+      const res = await supertest(app).post(path).set({ ...headers, 'X-Forwarded-Proto': 'https', Cookie: cookie, ...tokenHeader });
       const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? [])[0];
       if (setCookie) cookie = setCookie.split(';')[0]!;
       return res;
     };
-    return { get, post };
+    return { get, post, csrfToken: () => csrf };
   }
 
   /** The `Expires` date of a response's session cookie, or undefined if none was set. */
@@ -263,6 +250,30 @@ describe('with express-session', () => {
     expect((await agent.post('/action', FETCH, 'f'.repeat(64))).status).not.toBe(200);
     vi.setSystemTime(NOW + SESSION_IDLE_MS + 1000);
     expect((await agent.get('/api', FETCH)).status).toBe(401);
+  });
+
+  it('does not renew on a tokenless form POST that sends navigation headers, even though isPageLoad-style headers are present (#1250)', async () => {
+    const { app } = buildApp();
+    const agent = makeClient(app);
+    await agent.get('/login');
+    vi.setSystemTime(NOW + 23 * 3_600_000);
+    const forged = await agent.post('/action', NAVIGATE, null);
+    expect(forged.status).not.toBe(200);
+    expect(cookieExpiry(forged)).toBeUndefined();
+    vi.setSystemTime(NOW + SESSION_IDLE_MS + 1000);
+    expect((await agent.get('/api', FETCH)).status).toBe(401);
+  });
+
+  it('renews on a multipart form POST whose _csrf field is parsed after the session middleware', async () => {
+    const { app } = buildApp();
+    const agent = makeClient(app);
+    await agent.get('/login');
+    vi.setSystemTime(NOW + 23 * 3_600_000);
+    const upload = await agent.post('/action', { 'x-test-multipart-csrf': agent.csrfToken() }, null);
+    expect(upload.status).toBe(200);
+    expect(cookieExpiry(upload)).toBe(Math.floor((NOW + 23 * 3_600_000 + SESSION_IDLE_MS) / 1000) * 1000);
+    const wrong = await agent.post('/action', { 'x-test-multipart-csrf': 'f'.repeat(64) }, null);
+    expect(wrong.status).not.toBe(200);
   });
 
   it('still ends a session that only polls, 24h after its last renewing request', async () => {

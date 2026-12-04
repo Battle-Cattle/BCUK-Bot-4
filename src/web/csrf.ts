@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import type { RequestHandler } from 'express';
+import { renewSession } from './sessionRenewal';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -79,34 +80,6 @@ function getSubmittedCsrfToken(req: Parameters<RequestHandler>[0]): string | nul
 }
 
 /**
- * Tells whether the request's submitted CSRF token (see {@link getSubmittedCsrfToken}) matches the
- * given session token, in constant time.
- * @param req - Express request.
- * @param sessionToken - The session's CSRF token.
- * @returns True only when a token was submitted and it equals `sessionToken`.
- */
-function submittedTokenMatches(req: Parameters<RequestHandler>[0], sessionToken: string): boolean {
-  const submittedToken = getSubmittedCsrfToken(req);
-  if (!submittedToken) return false;
-  const submittedBuffer = csrfTokenBuffer(submittedToken);
-  const sessionBuffer = csrfTokenBuffer(sessionToken);
-  return !!submittedBuffer && !!sessionBuffer && crypto.timingSafeEqual(submittedBuffer, sessionBuffer);
-}
-
-/**
- * Checks a non-safe request's CSRF token without creating a session token or raising an error, for
- * code that runs before `csrfProtection` and must know whether that check will pass (the session
- * lifetime renewal, which a forged request must not trigger). Reads only what the body parsers have
- * already filled in, so a multipart form's `_csrf` field, parsed later, doesn't count here.
- * @param req - Express request with its session loaded.
- * @returns True when the session has a CSRF token and the request submitted a matching one.
- */
-export function hasValidCsrfToken(req: Parameters<RequestHandler>[0]): boolean {
-  const sessionToken = req.session.csrfToken;
-  return typeof sessionToken === 'string' && sessionToken.length > 0 && submittedTokenMatches(req, sessionToken);
-}
-
-/**
  * Express middleware that enforces CSRF protection on all non-safe HTTP methods.
  * Safe methods (GET, HEAD, OPTIONS) pass through unconditionally.
  *
@@ -121,6 +94,10 @@ export function hasValidCsrfToken(req: Parameters<RequestHandler>[0]): boolean {
  *
  * The submitted token must match the session's `csrfToken` via constant-time
  * comparison. Mismatches call `next` with an error bearing `code: 'EBADCSRFTOKEN'`.
+ *
+ * A non-safe request that passes renews a logged-in session (#1250): a user action counts only once
+ * its token is valid, so a forged request can't extend the session. This runs after
+ * `enforceSessionLifetime`, so an expired session has already been replaced and isn't renewed.
  * @param req - The incoming request; its session's token is created if missing and `req.csrfToken` is set.
  * @param _res - Unused response.
  * @param next - Called with no argument to continue, or with an `EBADCSRFTOKEN` error on a mismatch.
@@ -134,5 +111,19 @@ export const csrfProtection: RequestHandler = (req, _res, next) => {
     return;
   }
 
-  next(submittedTokenMatches(req, sessionToken) ? undefined : createCsrfError());
+  const submittedToken = getSubmittedCsrfToken(req);
+  if (!submittedToken) {
+    next(createCsrfError());
+    return;
+  }
+
+  const submittedBuffer = csrfTokenBuffer(submittedToken);
+  const sessionBuffer = csrfTokenBuffer(sessionToken);
+  if (!submittedBuffer || !sessionBuffer || !crypto.timingSafeEqual(submittedBuffer, sessionBuffer)) {
+    next(createCsrfError());
+    return;
+  }
+
+  if (req.session.user) renewSession(req.session, Date.now());
+  next();
 };
