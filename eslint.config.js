@@ -25,6 +25,8 @@ module.exports = tseslint.config(
     rules: {
       'no-unused-vars': ['error', { vars: 'local', args: 'after-used', argsIgnorePattern: '^_', caughtErrors: 'none' }],
       eqeqeq: ['error', 'always', { null: 'ignore' }],
+      'no-var': 'error',
+      'prefer-const': 'error',
       'no-implied-eval': 'error',
       'no-eval': 'error',
     },

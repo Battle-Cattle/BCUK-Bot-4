@@ -4,18 +4,18 @@ registerToggleEditHandler('btn-toggle-group-edit', 'data-group-id', 'group-edit-
 
 /** Expands/collapses a live stream's detail row when its ▶/▼ toggle is clicked. */
 document.addEventListener('click', function (event) {
-  var target = event.target;
+  const target = event.target;
   if (!(target instanceof Element)) return;
 
-  var liveToggleBtn = target.closest('.btn-toggle-live-details');
+  const liveToggleBtn = target.closest('.btn-toggle-live-details');
   if (!(liveToggleBtn instanceof HTMLElement)) return;
-  var liveKey = liveToggleBtn.dataset.liveKey;
+  const liveKey = liveToggleBtn.dataset.liveKey;
   if (!liveKey) return;
 
-  var expanded = !expandedLiveRows[liveKey];
+  const expanded = !expandedLiveRows[liveKey];
   expandedLiveRows[liveKey] = expanded;
 
-  var detailRow = findLiveDetailRow(liveKey);
+  const detailRow = findLiveDetailRow(liveKey);
   if (detailRow instanceof HTMLElement) {
     detailRow.style.display = expanded ? 'table-row' : 'none';
   }
@@ -36,7 +36,7 @@ function getDisconnectTwitchConfirmationMessage(t) {
  * What removing a streamer deletes along with them (#1008): every per-streamer table cascades from
  * the streamer row, so the prompt says so rather than looking like an announcement-list edit.
  */
-var STREAMER_REMOVAL_LOSES =
+const STREAMER_REMOVAL_LOSES =
   'This permanently deletes everything tied to them: their loyalty points settings and every viewer\'s balance, '
   + 'overlay videos and reward mappings, alerts, advanced commands, dynamic pricing, event log, and their Twitch '
   + 'connection (they would have to reconnect). To change their group, use Move instead.';
@@ -67,8 +67,8 @@ document.addEventListener('submit', function (event) {
   confirmSubmit(event, 'js-confirm-disconnect-twitch', getDisconnectTwitchConfirmationMessage);
 });
 
-var liveNowInflight = false;
-var liveNowPollTimer = null;
+let liveNowInflight = false;
+let liveNowPollTimer = null;
 
 /**
  * Tells whether a live-streams response means the session has expired: requireAuth redirects the
@@ -88,8 +88,8 @@ function isSessionExpiredResponse(r) {
 function refreshLiveNow() {
   if (liveNowInflight) return;
   liveNowInflight = true;
-  var controller = new AbortController();
-  var timeoutId = setTimeout(function() { controller.abort(); }, 10000);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(function() { controller.abort(); }, 10000);
   fetch('/admin/streams/live', { signal: controller.signal })
     .then(function(r) {
       if (isSessionExpiredResponse(r)) {
@@ -102,7 +102,7 @@ function refreshLiveNow() {
     })
     .then(function(data) {
       if (!data) return;
-      var streams = data.streams;
+      const streams = data.streams;
       if (!streams || !streams.length) {
         expandedLiveRows = Object.create(null);
         liveItemsByKey = Object.create(null);
@@ -110,7 +110,7 @@ function refreshLiveNow() {
       } else {
         renderLiveRows(streams);
       }
-      var el = document.getElementById('live-updated');
+      const el = document.getElementById('live-updated');
       if (el) el.textContent = 'Updated ' + new Date().toLocaleTimeString();
     })
     .catch(function() {

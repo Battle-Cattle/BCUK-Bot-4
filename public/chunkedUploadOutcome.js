@@ -4,7 +4,7 @@
 // any URL the upload passed through.
 
 /** An outcome code the page will put in its URL: lowercase letters, digits and underscores. */
-var OUTCOME_CODE_RE = /^[a-z0-9_]{1,64}$/;
+const OUTCOME_CODE_RE = /^[a-z0-9_]{1,64}$/;
 
 /**
  * An error outcome for the upload page.
@@ -23,7 +23,7 @@ function errorOutcome(code) {
  */
 function outcomeFromUrl(url) {
   try {
-    var params = new URL(url, window.location.href).searchParams;
+    const params = new URL(url, window.location.href).searchParams;
     if (params.has('success')) return { key: 'success', code: params.get('success') };
     if (params.has('error')) return errorOutcome(params.get('error'));
   } catch {
@@ -41,8 +41,8 @@ function outcomeFromUrl(url) {
  */
 function outcomePath(fallbackPath, outcome) {
   if (!outcome) return fallbackPath;
-  var key = outcome.key === 'success' ? 'success' : 'error';
-  var code = String(outcome.code);
+  const key = outcome.key === 'success' ? 'success' : 'error';
+  const code = String(outcome.code);
   if (!OUTCOME_CODE_RE.test(code)) return fallbackPath + '?error=upload_failed';
   return fallbackPath + '?' + key + '=' + code;
 }
@@ -53,7 +53,7 @@ function outcomePath(fallbackPath, outcome) {
  * @returns {URLSearchParams} The fields.
  */
 function nonFileFields(form) {
-  var fields = new URLSearchParams();
+  const fields = new URLSearchParams();
   new FormData(form).forEach(function (value, key) {
     if (typeof value === 'string') fields.append(key, value);
   });
@@ -70,12 +70,12 @@ function nonFileFields(form) {
  *   (null when it didn't redirect or carries none).
  */
 async function completeChunkedUpload(form, base, id, progress) {
-  var progressId = newUploadId();
+  const progressId = newUploadId();
   nameUploadProgress(progress, 'Processing progress');
   showUploadProgress(progress, null, form.dataset.processingLabel || 'Processing…');
-  var stopPolling = pollProcessingProgress(form, progressId, progress);
+  const stopPolling = pollProcessingProgress(form, progressId, progress);
   try {
-    var res = await fetch(base + '/' + id + '/complete', {
+    const res = await fetch(base + '/' + id + '/complete', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'X-CSRF-Token': (document.body && document.body.dataset.csrfToken) || '', 'X-Upload-Id': progressId },

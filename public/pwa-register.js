@@ -3,8 +3,8 @@
     return;
   }
 
-  var UPDATE_INTERVAL_MS = 30 * 60 * 1000;
-  var hasRefreshingController = false;
+  const UPDATE_INTERVAL_MS = 30 * 60 * 1000;
+  let hasRefreshingController = false;
 
   /**
    * Tells a waiting service worker to activate now instead of after every tab closes.

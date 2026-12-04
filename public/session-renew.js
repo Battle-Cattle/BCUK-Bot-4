@@ -3,17 +3,17 @@
 // again this posts to a small endpoint, which the server counts as a user action. A reload follows
 // a 401, so a session that already ended shows the login page instead of a dead panel.
 (function () {
-  var RENEW_URL = '/api/session/renew';
+  const RENEW_URL = '/api/session/renew';
   // Matches the server's 5-minute renewal throttle: asking more often renews nothing.
-  var MIN_INTERVAL_MS = 5 * 60 * 1000;
-  var lastRenewAt = Date.now();
+  const MIN_INTERVAL_MS = 5 * 60 * 1000;
+  let lastRenewAt = Date.now();
 
   /**
    * Posts the renewal request when the page is visible and the last one is old enough. Does
    * nothing on a page without a CSRF token (not signed in).
    */
   function renewIfVisible() {
-    var token = document.body && document.body.dataset.csrfToken;
+    const token = document.body && document.body.dataset.csrfToken;
     if (!token || document.hidden || Date.now() - lastRenewAt < MIN_INTERVAL_MS) return;
     lastRenewAt = Date.now();
     fetch(RENEW_URL, { method: 'POST', credentials: 'same-origin', headers: { 'X-CSRF-Token': token, Accept: 'application/json' } })
