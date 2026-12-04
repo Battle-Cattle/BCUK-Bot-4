@@ -14,13 +14,13 @@ document.addEventListener('submit', function (event) {
 function syncTwitchNameControls(form) {
   if (!(form instanceof HTMLFormElement)) return;
 
-  var twitchNameInput = form.querySelector('[data-twitch-name-input]');
-  var clearTwitchNameInput = form.querySelector('[data-clear-twitch-name-input]');
+  const twitchNameInput = form.querySelector('[data-twitch-name-input]');
+  const clearTwitchNameInput = form.querySelector('[data-clear-twitch-name-input]');
   if (!(twitchNameInput instanceof HTMLInputElement) || !(clearTwitchNameInput instanceof HTMLInputElement)) {
     return;
   }
 
-  var hasTwitchName = twitchNameInput.value.trim().length > 0;
+  const hasTwitchName = twitchNameInput.value.trim().length > 0;
   if (hasTwitchName) {
     clearTwitchNameInput.checked = false;
     clearTwitchNameInput.disabled = true;
@@ -42,8 +42,8 @@ function syncTwitchNameControls(form) {
 document.querySelectorAll('form[action="/admin/users/add"]').forEach(function (form) {
   if (!(form instanceof HTMLFormElement)) return;
 
-  var twitchNameInput = form.querySelector('[data-twitch-name-input]');
-  var clearTwitchNameInput = form.querySelector('[data-clear-twitch-name-input]');
+  const twitchNameInput = form.querySelector('[data-twitch-name-input]');
+  const clearTwitchNameInput = form.querySelector('[data-clear-twitch-name-input]');
   if (!(twitchNameInput instanceof HTMLInputElement) || !(clearTwitchNameInput instanceof HTMLInputElement)) {
     return;
   }
@@ -69,7 +69,7 @@ document.querySelectorAll('form[action="/admin/users/add"]').forEach(function (f
  * @returns {Promise<object>|null} The parsed state, or null when polling should stop.
  */
 function parseRefreshStatusResponse(refreshBanner, response) {
-  var contentType = response.headers.get('content-type') || '';
+  const contentType = response.headers.get('content-type') || '';
   if (response.status === 401 || response.status === 403) {
     window.location.reload();
     return null;
@@ -102,9 +102,9 @@ function applyRefreshState(state) {
  * @returns {void}
  */
 function scheduleRefreshStatusPolling(retryCount) {
-  var refreshBanner = document.querySelector('[data-refresh-running="true"]');
+  const refreshBanner = document.querySelector('[data-refresh-running="true"]');
   if (!refreshBanner) return;
-  var attempt = typeof retryCount === 'number' ? retryCount : 0;
+  const attempt = typeof retryCount === 'number' ? retryCount : 0;
 
   window.setTimeout(function () {
     window.fetch('/admin/users/refresh-status', {

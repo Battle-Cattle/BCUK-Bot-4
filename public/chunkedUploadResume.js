@@ -4,7 +4,7 @@
 // and a different file can cancel the unfinished upload instead of waiting for it to expire.
 
 /** Bytes hashed from each end of a file to tell it apart from another with the same name, size and date. */
-var FINGERPRINT_SAMPLE_BYTES = 64 * 1024;
+const FINGERPRINT_SAMPLE_BYTES = 64 * 1024;
 
 /**
  * The localStorage key remembering a page's upload in progress, so a reload can resume it.
@@ -40,12 +40,12 @@ function rememberChunkedUpload(base, record) {
  */
 async function fileFingerprint(file) {
   try {
-    var head = new Uint8Array(await file.slice(0, FINGERPRINT_SAMPLE_BYTES).arrayBuffer());
-    var tail = new Uint8Array(await file.slice(Math.max(0, file.size - FINGERPRINT_SAMPLE_BYTES)).arrayBuffer());
-    var joined = new Uint8Array(head.length + tail.length);
+    const head = new Uint8Array(await file.slice(0, FINGERPRINT_SAMPLE_BYTES).arrayBuffer());
+    const tail = new Uint8Array(await file.slice(Math.max(0, file.size - FINGERPRINT_SAMPLE_BYTES)).arrayBuffer());
+    const joined = new Uint8Array(head.length + tail.length);
     joined.set(head, 0);
     joined.set(tail, head.length);
-    var digest = new Uint8Array(await window.crypto.subtle.digest('SHA-256', joined));
+    const digest = new Uint8Array(await window.crypto.subtle.digest('SHA-256', joined));
     return Array.prototype.map.call(digest, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
   } catch {
     return null;
@@ -60,7 +60,7 @@ async function fileFingerprint(file) {
  * @returns {boolean} Whether they match.
  */
 function isSameFile(saved, file, fingerprint) {
-  var sameDetails = saved.name === file.name && saved.size === file.size && saved.lastModified === file.lastModified;
+  const sameDetails = saved.name === file.name && saved.size === file.size && saved.lastModified === file.lastModified;
   return sameDetails && fingerprint !== null && saved.fingerprint === fingerprint;
 }
 
@@ -75,7 +75,7 @@ function isSameFile(saved, file, fingerprint) {
  */
 function resumableUploadId(base, file, running) {
   try {
-    var saved = JSON.parse(window.localStorage.getItem(chunkedResumeKey(base)) || 'null');
+    const saved = JSON.parse(window.localStorage.getItem(chunkedResumeKey(base)) || 'null');
     return saved && saved.id === running.activeId && isSameFile(saved, file, running.fingerprint) ? running.activeId : null;
   } catch {
     return null;
@@ -90,7 +90,7 @@ function resumableUploadId(base, file, running) {
  */
 async function cancelChunkedUpload(base, id) {
   try {
-    var res = await chunkedFetch(base + '/' + id, { method: 'DELETE' });
+    const res = await chunkedFetch(base + '/' + id, { method: 'DELETE' });
     return res.ok || res.status === 404;
   } catch (err) {
     if (err instanceof ChunkedUploadStop) throw err;
@@ -108,8 +108,8 @@ async function cancelChunkedUpload(base, id) {
  *   (start again); or null to give up with `upload_busy`.
  */
 async function handleRunningUpload(base, file, running) {
-  var resumeId = resumableUploadId(base, file, running);
+  const resumeId = resumableUploadId(base, file, running);
   if (resumeId) return resumeId;
-  var replace = window.confirm('An earlier upload here has not finished. Cancel it and upload this file instead?');
+  const replace = window.confirm('An earlier upload here has not finished. Cancel it and upload this file instead?');
   return replace && (await cancelChunkedUpload(base, running.activeId)) ? '' : null;
 }

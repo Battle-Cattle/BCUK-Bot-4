@@ -25,15 +25,15 @@ window.BCUKPasskey = (function () {
    * @returns {Promise<{ ok: boolean, status: number, data: any }>} The response's ok flag and HTTP status, with `data` the parsed JSON body or null when it isn't JSON.
    */
   async function postJson(url, body, csrfToken) {
-    var headers = { 'Content-Type': 'application/json' };
+    const headers = { 'Content-Type': 'application/json' };
     if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-    var res = await fetch(url, {
+    const res = await fetch(url, {
       method: 'POST',
       credentials: 'same-origin',
       headers: headers,
       body: JSON.stringify(body),
     });
-    var data;
+    let data;
     try {
       data = await res.json();
     } catch (_err) {
@@ -43,7 +43,7 @@ window.BCUKPasskey = (function () {
   }
 
   // First match wins, so more specific platforms come before the ones they overlap with.
-  var DEVICE_LABELS = [
+  const DEVICE_LABELS = [
     [/iPhone/, 'iPhone'],
     [/iPad/, 'iPad'],
     [/Android/, 'Android device'],
@@ -58,8 +58,8 @@ window.BCUKPasskey = (function () {
    * @returns {string} A platform name such as "iPhone" or "Windows PC", or "Passkey" when none matches.
    */
   function guessDeviceLabel() {
-    var ua = navigator.userAgent || '';
-    var match = DEVICE_LABELS.find(function (entry) { return entry[0].test(ua); });
+    const ua = navigator.userAgent || '';
+    const match = DEVICE_LABELS.find(function (entry) { return entry[0].test(ua); });
     return match ? match[1] : 'Passkey';
   }
 

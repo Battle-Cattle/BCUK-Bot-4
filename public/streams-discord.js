@@ -6,12 +6,12 @@
  * @returns The `.discord-message-content` element.
  */
 function createMessageContent(content) {
-  var div = document.createElement('div');
+  const div = document.createElement('div');
   div.className = 'discord-message-content';
   if (content) {
     div.textContent = content;
   } else {
-    var muted = document.createElement('span');
+    const muted = document.createElement('span');
     muted.className = 'muted';
     muted.textContent = 'No message content';
     div.appendChild(muted);
@@ -26,10 +26,10 @@ function createMessageContent(content) {
  * @returns The `.discord-embed-title` element.
  */
 function createEmbedTitle(embed, safeEmbedUrl) {
-  var div = document.createElement('div');
+  const div = document.createElement('div');
   div.className = 'discord-embed-title';
   if (safeEmbedUrl) {
-    var a = document.createElement('a');
+    const a = document.createElement('a');
     a.href = safeEmbedUrl;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
@@ -47,17 +47,17 @@ function createEmbedTitle(embed, safeEmbedUrl) {
  * @returns The `.discord-embed-fields` element.
  */
 function createEmbedFields(fields) {
-  var div = document.createElement('div');
+  const div = document.createElement('div');
   div.className = 'discord-embed-fields';
-  var list = Array.isArray(fields) ? fields.filter(Boolean) : [];
+  const list = Array.isArray(fields) ? fields.filter(Boolean) : [];
   if (list.length) {
     list.forEach(function(field) {
-      var fieldDiv = document.createElement('div');
+      const fieldDiv = document.createElement('div');
       fieldDiv.className = 'discord-embed-field';
-      var nameDiv = document.createElement('div');
+      const nameDiv = document.createElement('div');
       nameDiv.className = 'discord-embed-field-name';
       nameDiv.textContent = formatValue(field.name);
-      var valueDiv = document.createElement('div');
+      const valueDiv = document.createElement('div');
       valueDiv.className = 'discord-embed-field-value';
       valueDiv.textContent = formatValue(field.value);
       fieldDiv.appendChild(nameDiv);
@@ -65,9 +65,9 @@ function createEmbedFields(fields) {
       div.appendChild(fieldDiv);
     });
   } else {
-    var noFields = document.createElement('div');
+    const noFields = document.createElement('div');
     noFields.className = 'discord-embed-field';
-    var muted = document.createElement('span');
+    const muted = document.createElement('span');
     muted.className = 'muted';
     muted.textContent = 'No embed fields';
     noFields.appendChild(muted);
@@ -82,17 +82,17 @@ function createEmbedFields(fields) {
  * @returns The `.discord-embed-image` element.
  */
 function createEmbedImage(safeImageUrl) {
-  var div = document.createElement('div');
+  const div = document.createElement('div');
   div.className = 'discord-embed-image';
   if (safeImageUrl) {
-    var img = document.createElement('img');
+    const img = document.createElement('img');
     img.src = safeImageUrl;
     img.alt = 'Stream thumbnail preview';
     img.loading = 'lazy';
     img.referrerPolicy = 'no-referrer';
     div.appendChild(img);
   } else {
-    var muted = document.createElement('span');
+    const muted = document.createElement('span');
     muted.className = 'muted';
     muted.textContent = 'Thumbnail unavailable';
     div.appendChild(muted);
@@ -108,21 +108,21 @@ function createEmbedImage(safeImageUrl) {
  * @returns The `.discord-embed-preview` element.
  */
 function createDiscordEmbed(embed, safeEmbedUrl, safeImageUrl) {
-  var preview = document.createElement('div');
+  const preview = document.createElement('div');
   preview.className = 'discord-embed-preview';
 
-  var accent = document.createElement('div');
+  const accent = document.createElement('div');
   accent.className = 'discord-embed-accent';
   preview.appendChild(accent);
 
-  var body = document.createElement('div');
+  const body = document.createElement('div');
   body.className = 'discord-embed-body';
   body.appendChild(createEmbedTitle(embed, safeEmbedUrl));
   body.appendChild(createEmbedFields(embed.fields));
   body.appendChild(createEmbedImage(safeImageUrl));
 
   if (safeImageUrl) {
-    var footer = document.createElement('div');
+    const footer = document.createElement('div');
     footer.className = 'discord-embed-footer';
     footer.textContent = 'Image: ';
     footer.appendChild(createLink(safeImageUrl, 'open thumbnail'));
@@ -140,20 +140,20 @@ function createDiscordEmbed(embed, safeEmbedUrl, safeImageUrl) {
  * @returns The `.live-message-preview` section.
  */
 function createMessagePreview(title, preview) {
-  var embed = preview && preview.embed ? preview.embed : null;
-  var content = preview ? formatValue(preview.content, '') : '';
-  var safeEmbedUrl = embed ? sanitizeUrl(embed.url) : null;
-  var safeImageUrl = embed ? sanitizeUrl(embed.imageUrl, { requireHttps: true }) : null;
+  const embed = preview && preview.embed ? preview.embed : null;
+  const content = preview ? formatValue(preview.content, '') : '';
+  const safeEmbedUrl = embed ? sanitizeUrl(embed.url) : null;
+  const safeImageUrl = embed ? sanitizeUrl(embed.imageUrl, { requireHttps: true }) : null;
 
-  var section = document.createElement('section');
+  const section = document.createElement('section');
   section.className = 'live-message-preview';
 
-  var h4 = document.createElement('h4');
+  const h4 = document.createElement('h4');
   h4.className = 'live-message-title';
   h4.textContent = title;
   section.appendChild(h4);
 
-  var msgBox = document.createElement('div');
+  const msgBox = document.createElement('div');
   msgBox.className = 'discord-message-box';
   msgBox.appendChild(createMessageContent(content));
   if (embed) {

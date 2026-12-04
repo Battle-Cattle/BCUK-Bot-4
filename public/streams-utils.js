@@ -13,7 +13,7 @@ function clearChildren(el) {
  * @returns The new `<td>` element.
  */
 function makeCell(text, className) {
-  var td = document.createElement('td');
+  const td = document.createElement('td');
   if (className) td.className = className;
   td.textContent = text;
   return td;
@@ -42,12 +42,12 @@ function formatValue(value, fallback) {
  * @returns The `.live-meta-item` element.
  */
 function createMetadataItem(label, value, extraClass) {
-  var item = document.createElement('div');
+  const item = document.createElement('div');
   item.className = 'live-meta-item';
-  var labelSpan = document.createElement('span');
+  const labelSpan = document.createElement('span');
   labelSpan.className = 'live-meta-label';
   labelSpan.textContent = label;
-  var valueSpan = document.createElement('span');
+  const valueSpan = document.createElement('span');
   valueSpan.className = 'live-meta-value' + (extraClass ? ' ' + extraClass : '');
   valueSpan.textContent = formatValue(value);
   item.appendChild(labelSpan);
@@ -62,7 +62,7 @@ function createMetadataItem(label, value, extraClass) {
  * @returns {string|null} The safe absolute URL, or null.
  */
 function sanitizeUrl(url, options) {
-  var raw = url ? String(url).trim() : '';
+  let raw = url ? String(url).trim() : '';
   if (!raw) return null;
 
   // Twitch/CDN URLs may occasionally arrive protocol-relative (//host/path).
@@ -70,16 +70,16 @@ function sanitizeUrl(url, options) {
     raw = 'https:' + raw;
   }
 
-  var parsed;
+  let parsed;
   try {
     parsed = new URL(raw);
   } catch (_err) {
     return null;
   }
 
-  var protocol = parsed.protocol.toLowerCase();
-  var requireHttps = !!(options && options.requireHttps);
-  var allowed = requireHttps
+  const protocol = parsed.protocol.toLowerCase();
+  const requireHttps = !!(options && options.requireHttps);
+  const allowed = requireHttps
     ? protocol === 'https:'
     : protocol === 'https:' || protocol === 'http:';
   return allowed ? parsed.href : null;
@@ -92,14 +92,14 @@ function sanitizeUrl(url, options) {
  * @returns The `<a>` element, or a muted `<span>` placeholder.
  */
 function createLink(url, label) {
-  var safeUrl = sanitizeUrl(url);
+  const safeUrl = sanitizeUrl(url);
   if (!safeUrl) {
-    var muted = document.createElement('span');
+    const muted = document.createElement('span');
     muted.className = 'muted';
     muted.textContent = '—';
     return muted;
   }
-  var a = document.createElement('a');
+  const a = document.createElement('a');
   a.href = safeUrl;
   a.target = '_blank';
   a.rel = 'noopener noreferrer';

@@ -1,13 +1,13 @@
 (function () {
-  var toggle = document.querySelector('.navbar-toggle');
+  const toggle = document.querySelector('.navbar-toggle');
   if (!toggle) return;
-  var nav = toggle.closest('.navbar');
-  var collapse = document.getElementById('navbar-collapse');
+  const nav = toggle.closest('.navbar');
+  const collapse = document.getElementById('navbar-collapse');
   /* The breakpoint lives in style.css as --nav-collapse-max, the widest viewport at which the nav collapses behind the
      toggle; reading it here keeps the script and the CSS in step. If the stylesheet declares none, `not all` never
      matches, so the nav stays in its full form. */
-  var collapseMax = window.getComputedStyle(document.documentElement).getPropertyValue('--nav-collapse-max').trim();
-  var mql = window.matchMedia(collapseMax ? '(max-width: ' + collapseMax + ')' : 'not all');
+  const collapseMax = window.getComputedStyle(document.documentElement).getPropertyValue('--nav-collapse-max').trim();
+  const mql = window.matchMedia(collapseMax ? '(max-width: ' + collapseMax + ')' : 'not all');
 
   /**
    * Unconditionally sync ARIA + open state to the current viewport.
@@ -24,7 +24,7 @@
   syncToViewport(mql.matches);
 
   toggle.addEventListener('click', function () {
-    var open = nav.classList.toggle('nav-open');
+    const open = nav.classList.toggle('nav-open');
     toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     collapse.setAttribute('aria-hidden', open ? 'false' : 'true');
     if (!open) closeAllGroups();
@@ -55,7 +55,7 @@
   });
 
   /* ── Nav group dropdowns ────────────────────────────────── */
-  var groups = Array.prototype.slice.call(document.querySelectorAll('.nav-group'));
+  const groups = Array.prototype.slice.call(document.querySelectorAll('.nav-group'));
 
   /**
    * Collapses every nav dropdown group except `except`.
@@ -65,19 +65,19 @@
     groups.forEach(function (g) {
       if (g !== except) {
         g.classList.remove('open');
-        var lbl = g.querySelector('.nav-group-label');
+        const lbl = g.querySelector('.nav-group-label');
         if (lbl) lbl.setAttribute('aria-expanded', 'false');
       }
     });
   }
 
   groups.forEach(function (group) {
-    var label = group.querySelector('.nav-group-label');
+    const label = group.querySelector('.nav-group-label');
     if (!label) return;
 
     label.addEventListener('click', function (e) {
       e.stopPropagation();
-      var opening = !group.classList.contains('open');
+      const opening = !group.classList.contains('open');
       closeAllGroups(opening ? group : null);
       group.classList.toggle('open', opening);
       label.setAttribute('aria-expanded', opening ? 'true' : 'false');

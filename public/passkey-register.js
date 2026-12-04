@@ -2,15 +2,15 @@
  * User Settings: "Add a passkey on this device" and passkey removal confirmation.
  */
 (function () {
-  var csrfToken = (document.body && document.body.dataset.csrfToken) || '';
-  var addRow = document.getElementById('passkey-add-row');
-  var addButton = document.getElementById('passkey-add');
-  var unsupported = document.getElementById('passkey-unsupported');
+  const csrfToken = (document.body && document.body.dataset.csrfToken) || '';
+  const addRow = document.getElementById('passkey-add-row');
+  const addButton = document.getElementById('passkey-add');
+  const unsupported = document.getElementById('passkey-unsupported');
 
   document.addEventListener('submit', function (event) {
-    var form = event.target;
+    const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.classList.contains('js-confirm-remove-passkey')) return;
-    var label = form.dataset.passkeyLabel || 'this passkey';
+    const label = form.dataset.passkeyLabel || 'this passkey';
     if (!window.confirm('Remove "' + label + '"? You will no longer be able to sign in with it, and you will be signed out on your other browsers and devices.')) event.preventDefault();
   });
 
@@ -55,9 +55,9 @@
    *   flow ended (redirected for re-authentication or an error banner shown).
    */
   async function requestDiscordCode() {
-    var codeRes = await window.BCUKPasskey.postJson('/auth/passkey/register/code', {}, csrfToken);
+    const codeRes = await window.BCUKPasskey.postJson('/auth/passkey/register/code', {}, csrfToken);
     if (needsReauth(codeRes)) return false;
-    var failed = !codeRes.ok && errorOf(codeRes) !== 'passkey_code_throttled';
+    const failed = !codeRes.ok && errorOf(codeRes) !== 'passkey_code_throttled';
     if (failed) finish('error', errorOf(codeRes) || 'passkey_register_failed');
     return !failed;
   }
@@ -82,11 +82,11 @@
    */
   async function confirmWithDiscordCode() {
     if (!(await requestDiscordCode())) return null;
-    var message = 'Enter the 6-digit confirmation code the bot just sent you in a Discord DM.';
+    let message = 'Enter the 6-digit confirmation code the bot just sent you in a Discord DM.';
     for (;;) {
-      var code = window.prompt(message, '');
+      const code = window.prompt(message, '');
       if (code === null) return null;
-      var optionsRes = await window.BCUKPasskey.postJson(
+      const optionsRes = await window.BCUKPasskey.postJson(
         '/auth/passkey/register/options',
         { code: code.replace(/\s+/g, '') },
         csrfToken
@@ -101,15 +101,15 @@
    * (fingerprint/face/PIN), then send the result back for verification.
    */
   async function registerPasskey() {
-    var label = window.prompt('Name this passkey', window.BCUKPasskey.guessDeviceLabel());
+    const label = window.prompt('Name this passkey', window.BCUKPasskey.guessDeviceLabel());
     if (label === null) return;
 
     addButton.disabled = true;
     try {
-      var optionsRes = await confirmWithDiscordCode();
+      const optionsRes = await confirmWithDiscordCode();
       if (!optionsRes) return;
 
-      var attestation;
+      let attestation;
       try {
         attestation = await window.SimpleWebAuthnBrowser.startRegistration({ optionsJSON: optionsRes.data });
       } catch (err) {
@@ -120,7 +120,7 @@
         return;
       }
 
-      var verifyRes = await window.BCUKPasskey.postJson(
+      const verifyRes = await window.BCUKPasskey.postJson(
         '/auth/passkey/register/verify',
         { response: attestation, label: label },
         csrfToken
