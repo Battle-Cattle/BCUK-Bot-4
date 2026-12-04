@@ -126,15 +126,26 @@ describe('STATIC_ASSETS precache list', () => {
     return [...block![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
   }
 
-  /** Lists the same-origin sub-resources (scripts, stylesheets, images, CSS urls) an HTML page loads. */
+  /**
+   * Lists the unique same-origin paths an HTML page loads through script src, link href, img src or CSS url().
+   * Attributes may be single- or double-quoted, and relative references resolve against /offline.html.
+   */
   function subresourcesOf(html: string): string[] {
+    const base = 'http://local.invalid/offline.html';
     const refs = [
-      ...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g),
-      ...html.matchAll(/<link\b[^>]*\bhref="([^"]+)"/g),
-      ...html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g),
-      ...html.matchAll(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g)
-    ].map((m) => m[1]!);
-    return refs.filter((ref) => ref.startsWith('/'));
+      ...html.matchAll(/<script\b[^>]*?\bsrc\s*=\s*(["'])(.*?)\1/gis),
+      ...html.matchAll(/<link\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1/gis),
+      ...html.matchAll(/<img\b[^>]*?\bsrc\s*=\s*(["'])(.*?)\1/gis),
+      ...html.matchAll(/url\(\s*(["']?)([^'")]+)\1\s*\)/gi)
+    ].map((m) => m[2]!);
+    const paths = new Set<string>();
+    for (const ref of refs) {
+      const resolved = new URL(ref, base);
+      if (resolved.origin === new URL(base).origin) {
+        paths.add(resolved.pathname);
+      }
+    }
+    return [...paths];
   }
 
   it('only lists files that exist under public/ (cache.addAll rejects the whole install on any 404)', () => {
@@ -153,6 +164,11 @@ describe('STATIC_ASSETS precache list', () => {
   it('subresourcesOf spots scripts, stylesheets, images and CSS urls (guards the drift check itself)', () => {
     const html = '<link rel="stylesheet" href="/a.css"><script src="/b.js"></script><img src="/c.png"><style>x{background:url(/d.svg)}</style><a href="/">x</a>';
     expect(subresourcesOf(html).sort()).toEqual(['/a.css', '/b.js', '/c.png', '/d.svg']);
+  });
+
+  it('subresourcesOf handles single quotes, relative references and repeated references, and ignores other origins', () => {
+    const html = "<script src='/extra.js'></script><script src=\"local.js\"></script><img src=\"/same.png\"><img src=\"/same.png\"><script src=\"https://cdn.example.com/x.js\"></script><img src=\"data:image/png;base64,AAAA\">";
+    expect(subresourcesOf(html).sort()).toEqual(['/extra.js', '/local.js', '/same.png']);
   });
 
   it('states the intended offline experience in the worker', () => {
