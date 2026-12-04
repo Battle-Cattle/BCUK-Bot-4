@@ -127,7 +127,7 @@ describe('STATIC_ASSETS precache list', () => {
   }
 
   /**
-   * Lists the unique same-origin paths an HTML page loads through script src, link href, img src or CSS url().
+   * Lists the unique same-origin URLs (path plus query string, since the worker's cache.match ignores nothing) an HTML page loads through script src, link href, img src or CSS url().
    * Attributes may be single- or double-quoted, and relative references resolve against /offline.html.
    */
   function subresourcesOf(html: string): string[] {
@@ -142,7 +142,7 @@ describe('STATIC_ASSETS precache list', () => {
     for (const ref of refs) {
       const resolved = new URL(ref, base);
       if (resolved.origin === new URL(base).origin) {
-        paths.add(resolved.pathname);
+        paths.add(resolved.pathname + resolved.search);
       }
     }
     return [...paths];
@@ -151,7 +151,7 @@ describe('STATIC_ASSETS precache list', () => {
   it('only lists files that exist under public/ (cache.addAll rejects the whole install on any 404)', () => {
     const assets = readPrecacheList();
     expect(assets.length).toBeGreaterThan(0);
-    const missing = assets.filter((asset) => !fs.existsSync(path.join(publicDir, asset)));
+    const missing = assets.filter((asset) => !fs.existsSync(path.join(publicDir, new URL(asset, 'http://local.invalid').pathname)));
     expect(missing).toEqual([]);
   });
 
@@ -169,6 +169,11 @@ describe('STATIC_ASSETS precache list', () => {
   it('subresourcesOf handles single quotes, relative references and repeated references, and ignores other origins', () => {
     const html = "<script src='/extra.js'></script><script src=\"local.js\"></script><img src=\"/same.png\"><img src=\"/same.png\"><script src=\"https://cdn.example.com/x.js\"></script><img src=\"data:image/png;base64,AAAA\">";
     expect(subresourcesOf(html).sort()).toEqual(['/extra.js', '/local.js', '/same.png']);
+  });
+
+  it('subresourcesOf keeps query strings, so /extra.js?v=2 is distinct from the bare /extra.js', () => {
+    const html = '<script src="/extra.js?v=2"></script><script src="/extra.js"></script>';
+    expect(subresourcesOf(html).sort()).toEqual(['/extra.js', '/extra.js?v=2']);
   });
 
   it('states the intended offline experience in the worker', () => {
