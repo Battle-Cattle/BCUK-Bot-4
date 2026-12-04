@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  countReferences,
   findNameClashes,
   findUnreferencedAssets,
   findUnusedTopLevelNames,
   scriptSrcs,
   scriptsLoadedBy,
-  topLevelNames,
 } from './publicScriptAnalysis';
+import { topLevelNames } from './scriptAst';
+import { countReferences } from './scriptReferences';
 
 describe('topLevelNames', () => {
   it('lists functions, classes and var/let/const, including destructured bindings', () => {
