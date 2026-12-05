@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import webpush from 'web-push';
 import { createLogger } from './logger';
 dotenv.config();
 
@@ -263,9 +264,20 @@ export const OPENAI_API_KEY = process.env.OPENAI_API_KEY ?? '';
 // Web Push (VAPID) for owner alerts (#1251). Push stays off unless all three settings are set and
 // valid; a half-set or malformed config logs one warning at startup and leaves it off.
 const vapid = parseVapidConfig(process.env);
+let vapidConfig = vapid.config;
 if (vapid.warning) createLogger('Config').warn(vapid.warning);
-export const VAPID_PUBLIC_KEY = vapid.config?.publicKey ?? '';
-export const VAPID_PRIVATE_KEY = vapid.config?.privateKey ?? '';
-export const VAPID_SUBJECT = vapid.config?.subject ?? '';
+if (vapidConfig) {
+  // Registers the details with web-push for every later send, and lets the library reject keys the
+  // format checks above can't (it decodes them and checks their byte lengths).
+  try {
+    webpush.setVapidDetails(vapidConfig.subject, vapidConfig.publicKey, vapidConfig.privateKey);
+  } catch (err) {
+    createLogger('Config').warn(`Web Push is off: web-push rejected the VAPID settings (${err instanceof Error ? err.message : 'unknown error'})`);
+    vapidConfig = null;
+  }
+}
+export const VAPID_PUBLIC_KEY = vapidConfig?.publicKey ?? '';
+export const VAPID_PRIVATE_KEY = vapidConfig?.privateKey ?? '';
+export const VAPID_SUBJECT = vapidConfig?.subject ?? '';
 /** True when all three VAPID settings are set and valid, so owner alerts may also go out as Web Push. */
-export const WEB_PUSH_ENABLED = vapid.config !== null;
+export const WEB_PUSH_ENABLED = vapidConfig !== null;

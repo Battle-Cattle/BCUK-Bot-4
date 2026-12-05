@@ -463,6 +463,27 @@ describe('config — VAPID / Web Push', () => {
     expect(warn.mock.calls[0]![0]).toContain(name);
   });
 
+  it('registers the details with web-push when push is on', async () => {
+    const webpush = (await import('web-push')).default;
+    const spy = vi.spyOn(webpush, 'setVapidDetails');
+    await loadConfig(GOOD);
+    expect(spy).toHaveBeenCalledWith(GOOD.VAPID_SUBJECT, PUBLIC_KEY, PRIVATE_KEY);
+    spy.mockRestore();
+  });
+
+  it('stays off and warns when web-push rejects settings that pass the format checks', async () => {
+    vi.doMock('web-push', () => ({ default: { setVapidDetails: () => { throw new Error('Vapid public key is invalid'); } } }));
+    try {
+      const config = await loadConfig(GOOD);
+      expect(config.WEB_PUSH_ENABLED).toBe(false);
+      expect(config.VAPID_PUBLIC_KEY).toBe('');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toContain('web-push rejected');
+    } finally {
+      vi.doUnmock('web-push');
+    }
+  });
+
   it('treats blank values as unset', async () => {
     const config = await loadConfig({ ...GOOD, VAPID_SUBJECT: '   ' });
     expect(config.WEB_PUSH_ENABLED).toBe(false);
