@@ -105,6 +105,17 @@ describe('GET /service-worker.js', () => {
     expect(res.text).toMatch(/const CACHE_VERSION = 'bcuk-panel-[0-9a-f]{16}';/);
   });
 
+  it('still substitutes the cache version in a worker that also carries the push handlers', async () => {
+    const app = express();
+    app.use(router);
+
+    const res = await supertest(app).get('/service-worker.js');
+
+    expect(res.text).toContain("addEventListener('push'");
+    expect(res.text).toContain("addEventListener('notificationclick'");
+    expect(res.text).not.toContain('__CACHE_VERSION__');
+  });
+
   it('serves the same version on repeated requests within the same process', async () => {
     const app = express();
     app.use(router);
