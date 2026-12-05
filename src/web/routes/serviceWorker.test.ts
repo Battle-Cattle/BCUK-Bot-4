@@ -121,7 +121,7 @@ describe('STATIC_ASSETS precache list', () => {
 
   /** Removes `/* *\/` and `//` comments but leaves string literals alone, so `'/a.js?v=/*x*\/'` keeps its query string. */
   function stripComments(code: string): string {
-    return code.replace(/('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (_m, literal?: string) => literal ?? '');
+    return code.replace(/('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`)|\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*/g, (_m, literal?: string) => literal ?? '');
   }
 
   /**
@@ -277,6 +277,11 @@ describe('STATIC_ASSETS precache list', () => {
 
   it('parsePrecacheList keeps comment delimiters that sit inside a quoted URL', () => {
     expect(parsePrecacheList("const STATIC_ASSETS = ['/a.js?v=/*build*/', \"/b.js?v=//x\"]; // end")).toEqual(['/a.js?v=/*build*/', '/b.js?v=//x']);
+  });
+
+  it('parsePrecacheList ends a line comment at any JavaScript line terminator, so a bare carriage return does not hide the next entry', () => {
+    expect(parsePrecacheList("const STATIC_ASSETS = ['/a.js', // note\r '/b.js'];")).toEqual(['/a.js', '/b.js']);
+    expect(parsePrecacheList("const STATIC_ASSETS = ['/a.js', // note\u2028 '/b.js'];")).toEqual(['/a.js', '/b.js']);
   });
 
   it('subresourcesOf rejects an iframe srcdoc, whose embedded document it does not inspect', () => {
