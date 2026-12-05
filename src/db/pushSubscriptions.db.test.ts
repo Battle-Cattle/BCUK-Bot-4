@@ -56,6 +56,25 @@ describe('push_subscription (real MySQL)', () => {
     expect(listed.every((r) => r.discordId !== other)).toBe(true);
   });
 
+  it('rejects a second row with the same endpoint hash', async () => {
+    const id = String((await insertRow('user')).discord_id);
+    const sub = input();
+    await upsertPushSubscription(id, sub);
+    const dup = insertRow('push_subscription', { discord_id: id, endpoint_hash: hashPushEndpoint(sub.endpoint) });
+    // Check the code, not instanceof: the error comes from another realm under vmThreads.
+    await expect(dup).rejects.toMatchObject({ code: 'ER_DUP_ENTRY' });
+  });
+
+  it('stops listing a user once they are no longer the owner', async () => {
+    const owner = String((await insertRow('user', { is_owner: 1 })).discord_id);
+    const sub = input();
+    await upsertPushSubscription(owner, sub);
+    expect((await listOwnerPushSubscriptions()).some((r) => r.endpoint === sub.endpoint)).toBe(true);
+    await getPool().execute('UPDATE `user` SET is_owner = 0 WHERE discord_id = ?', [owner]);
+    expect((await listOwnerPushSubscriptions()).some((r) => r.endpoint === sub.endpoint)).toBe(false);
+    expect(await countPushSubscriptionsForUser(owner)).toBe(1);
+  });
+
   it("deleteUserPushSubscription won't touch another user's row; delete-by-hash will", async () => {
     const a = String((await insertRow('user')).discord_id);
     const b = String((await insertRow('user')).discord_id);
