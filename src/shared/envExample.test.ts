@@ -17,11 +17,11 @@ function sourceFiles(dir = path.join(REPO_ROOT, 'src')): string[] {
   });
 }
 
-/** Env var names the source reads: `process.env.X`, `process.env['X']`, and config.ts's helpers' string arguments. */
+/** Env var names the source reads: `process.env.X`, `env.X`, `process.env['X']`, and config.ts's helpers' string arguments. */
 function envVarsReadBySource(): Set<string> {
   const names = new Set<string>();
   const patterns = [
-    /process\.env\.([A-Z][A-Z0-9_]*)/g,
+    /\benv\.([A-Z][A-Z0-9_]*)/g, // `process.env.X`, and `env.X` where a function takes the environment as a parameter
     /process\.env\[['"]([A-Z][A-Z0-9_]*)['"]\]/g,
     /(?:require_env|parseIntEnvInRange)\(\s*['"]([A-Z][A-Z0-9_]*)['"]/g,
   ];
