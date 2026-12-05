@@ -173,13 +173,18 @@ const PUSH_TITLE_MAX_LENGTH = 100;
 const PUSH_BODY_MAX_LENGTH = 200;
 
 /**
- * Trims a value to a non-empty string capped at `maxLength`.
+ * Trims a value to a non-empty string capped at `maxLength` UTF-16 units, without leaving half of
+ * an emoji (a lone high surrogate) at the cut.
  * @param {unknown} value - A payload field of unknown type.
- * @param {number} maxLength - Most characters to keep.
+ * @param {number} maxLength - Most UTF-16 code units to keep.
  * @returns {string} The trimmed, capped text, or '' when `value` isn't a non-blank string.
  */
 function cleanPushText(value, maxLength) {
-  return typeof value === 'string' ? value.trim().slice(0, maxLength) : '';
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const capped = value.trim().slice(0, maxLength);
+  return capped.replace(/[\uD800-\uDBFF]$/, '').trimEnd();
 }
 
 /**
@@ -188,7 +193,8 @@ function cleanPushText(value, maxLength) {
  * value the way the browser would, so a tab or newline hidden inside `/ /host` can't smuggle in
  * another origin.
  * @param {unknown} value - The `url` field of a push payload or notification.
- * @returns {string} A path starting with a single '/', with its query and hash, or '/'.
+ * @returns {string} A path starting with a single '/', with its query and hash, or '/'. Passing the
+ *   result back in returns it unchanged.
  */
 function safeNotificationUrl(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) {
@@ -197,6 +203,11 @@ function safeNotificationUrl(value) {
   try {
     const resolved = new URL(value, self.location.origin);
     if (resolved.origin !== self.location.origin) {
+      return '/';
+    }
+    // Dot segments can normalise a path to `//host/...`, which would read as another origin when
+    // the click handler resolves it again, so it must not be returned as a path.
+    if (resolved.pathname.startsWith('//')) {
       return '/';
     }
     return resolved.pathname + resolved.search + resolved.hash;

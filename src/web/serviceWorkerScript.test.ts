@@ -115,6 +115,26 @@ describe('service worker push handler', () => {
     expect(options.body).toHaveLength(200);
   });
 
+  it('does not end a capped title or body on half an emoji', async () => {
+    const worker = loadWorker();
+    await firePush(worker, pushData(JSON.stringify({ title: `${'a'.repeat(99)}😀`, body: `${'b'.repeat(199)}😀` })));
+    const [title, options] = worker.showNotification.mock.calls[0] as [string, { body: string }];
+    expect(title).toBe('a'.repeat(99));
+    expect(options.body).toBe('b'.repeat(199));
+  });
+
+  it('keeps an emoji that fits whole inside the cap', async () => {
+    const worker = loadWorker();
+    await firePush(worker, pushData(JSON.stringify({ title: `${'a'.repeat(98)}😀`, body: 'B' })));
+    expect(worker.showNotification.mock.calls[0]![0]).toBe(`${'a'.repeat(98)}😀`);
+  });
+
+  it('caps a long tag', async () => {
+    const worker = loadWorker();
+    await firePush(worker, pushData(JSON.stringify({ title: 'T', body: 'B', tag: 'x'.repeat(500) })));
+    expect(worker.showNotification.mock.calls[0]![1]).toMatchObject({ tag: 'x'.repeat(100) });
+  });
+
   it.each([
     ['//evil.example.com/x', '/'],
     ['/\\evil.example.com', '/'],
@@ -123,6 +143,8 @@ describe('service worker push handler', () => {
     ['javascript:alert(1)', '/'],
     ['admin/health', '/'],
     ['/admin/health?tab=2#top', '/admin/health?tab=2#top'],
+    ['/a/..//admin/health', '/'],
+    ['/a/../admin/health', '/admin/health'],
   ])('maps the payload url %j to %j', async (url, expected) => {
     const worker = loadWorker();
     await firePush(worker, pushData(JSON.stringify({ title: 'T', body: 'B', url })));
@@ -163,6 +185,12 @@ describe('service worker notificationclick handler', () => {
 });
 
 describe('service worker lifecycle', () => {
+  it('precaches only the offline page: push needs no offline files (#1299)', () => {
+    const source = fs.readFileSync(scriptPath, 'utf8');
+    expect(source).toMatch(/const STATIC_ASSETS = \['\/offline\.html'\];/);
+    expect(source).not.toMatch(/pwa-push/);
+  });
+
   it('never unregisters its own registration, since push subscriptions belong to it', () => {
     const source = fs.readFileSync(scriptPath, 'utf8');
     expect(source).not.toMatch(/\.unregister\s*\(/);
