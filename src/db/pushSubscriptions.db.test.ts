@@ -22,6 +22,8 @@ describe('push_subscription (real MySQL)', () => {
     const id = String((await insertRow('user')).discord_id);
     const sub = input();
     await upsertPushSubscription(id, sub);
+    // Backdate created_at so an upsert that rewrote it would show (two upserts in one second would not).
+    await getPool().execute("UPDATE push_subscription SET created_at = '2020-01-01 00:00:00' WHERE endpoint_hash = ?", [hashPushEndpoint(sub.endpoint)]);
     const [[first]] = await getPool().execute<mysql.RowDataPacket[]>('SELECT created_at FROM push_subscription WHERE endpoint_hash = ?', [hashPushEndpoint(sub.endpoint)]);
 
     await upsertPushSubscription(id, { ...sub, p256dh: 'pk2', auth: 'au2', vapidKeyId: 'k2' });

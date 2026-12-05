@@ -32,6 +32,9 @@ describe('upsertPushSubscription', () => {
     const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('INSERT INTO push_subscription');
     expect(sql).toContain('ON DUPLICATE KEY UPDATE');
+    expect(sql).toContain('AS new_row');
+    expect(sql).toContain('discord_id       = new_row.discord_id');
+    expect(sql).not.toContain('created_at');
     expect(params).toEqual(['42', INPUT.endpoint, hashPushEndpoint(INPUT.endpoint), 'pk', 'au', 'k1', null]);
   });
 });

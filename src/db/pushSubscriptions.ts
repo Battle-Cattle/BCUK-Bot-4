@@ -143,5 +143,6 @@ export async function countPushSubscriptionsForUser(discordId: string): Promise<
     'SELECT COUNT(*) AS n FROM push_subscription WHERE discord_id = ?',
     [discordId],
   );
+  // COUNT(*) comes back as a BIGINT string; a user's subscription count is bounded far below 2^53.
   return Number(rows[0]?.n ?? 0);
 }
