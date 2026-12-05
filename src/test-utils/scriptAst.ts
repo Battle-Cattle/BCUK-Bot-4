@@ -79,7 +79,8 @@ export function declaredNames(stmt: AstNode, includeVar: boolean): string[] {
 }
 
 /**
- * Collects `var` names declared anywhere in a function body without entering nested functions.
+ * Collects `var` names declared anywhere in a function body without entering nested functions or
+ * class static blocks (both are their own `var` scope).
  * @param node - Node to search
  * @param out - Accumulator the names are appended to
  * @returns The same accumulator
@@ -87,7 +88,7 @@ export function declaredNames(stmt: AstNode, includeVar: boolean): string[] {
 export function varNames(node: AstNode, out: string[] = []): string[] {
   if (node.type === 'VariableDeclaration' && node.kind === 'var') out.push(...declaredNames(node, true));
   for (const child of children(node)) {
-    if (!/^(Function|Arrow)/.test(child.type)) varNames(child, out);
+    if (!/^(Function|Arrow|StaticBlock)/.test(child.type)) varNames(child, out);
   }
   return out;
 }

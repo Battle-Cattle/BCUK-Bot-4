@@ -51,6 +51,19 @@ function visitBlock(node: AstNode, st: RefState, scopes: Scopes): void {
 }
 
 /**
+ * Visits a class static block, which is its own function-like scope: its let/const/class/function
+ * declarations and its hoisted vars shadow the name inside it.
+ * @param node - A StaticBlock
+ * @param st - Counting state
+ * @param scopes - Enclosing scopes that shadow the name
+ */
+function visitStaticBlock(node: AstNode, st: RefState, scopes: Scopes): void {
+  const body = node.body as AstNode[];
+  const inner = [...scopes, new Set([...varNames(node), ...body.flatMap((s) => declaredNames(s, false))])];
+  for (const stmt of body) visit(stmt, st, inner);
+}
+
+/**
  * Visits a catch clause, whose parameter shadows the name inside its body.
  * @param node - A CatchClause
  * @param st - Counting state
@@ -146,6 +159,7 @@ const NODE_HANDLERS: Record<string, Handler> = {
   FunctionExpression: visitFunction,
   ArrowFunctionExpression: visitFunction,
   BlockStatement: visitBlock,
+  StaticBlock: visitStaticBlock,
   CatchClause: visitCatch,
   SwitchStatement: visitSwitch,
   ForStatement: visitFor,
@@ -161,6 +175,7 @@ const NODE_HANDLERS: Record<string, Handler> = {
   LabeledStatement: (n, st, scopes) => visit(n.body as AstNode, st, scopes),
   BreakStatement: skipNode,
   ContinueStatement: skipNode,
+  MetaProperty: skipNode,
 };
 
 /**
