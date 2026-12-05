@@ -18,6 +18,13 @@ import {
 let dir: string;
 let file: string;
 
+/**
+ * How long to poll for a timer-driven write to reach the real filesystem. `waitFor`'s 1s default
+ * flaked on a loaded CI runner (coverage run, 400 test files in parallel); the test itself still
+ * has the 15s CI budget.
+ */
+const WRITE_TIMEOUT_MS = 10_000;
+
 describe('recordRateLimitedPath', () => {
   beforeEach(() => {
     // The recorder is pointed at a temporary file, so running the suite never touches the real counts.
@@ -59,7 +66,7 @@ describe('recordRateLimitedPath', () => {
     expect(fs.existsSync(file)).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000);
     vi.useRealTimers();
-    await waitFor(() => expect(fs.existsSync(file)).toBe(true));
+    await waitFor(() => expect(fs.existsSync(file)).toBe(true), { timeout: WRITE_TIMEOUT_MS });
     expect(fs.readFileSync(file, 'utf8')).toBe('2\t/x\n');
   });
 
@@ -117,7 +124,7 @@ describe('recordRateLimitedPath', () => {
     expect(fs.existsSync(file)).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000);
     vi.useRealTimers();
-    await waitFor(() => expect(fs.existsSync(file)).toBe(true));
+    await waitFor(() => expect(fs.existsSync(file)).toBe(true), { timeout: WRITE_TIMEOUT_MS });
     expect(fs.readFileSync(file, 'utf8')).toBe('1\t/retry\n');
   });
 
@@ -198,7 +205,7 @@ describe('recordRateLimitedPath', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('1\t/a\n');
     await vi.advanceTimersByTimeAsync(60_000);
     vi.useRealTimers();
-    await waitFor(() => expect(fs.readFileSync(file, 'utf8')).toBe('2\t/a\n'));
+    await waitFor(() => expect(fs.readFileSync(file, 'utf8')).toBe('2\t/a\n'), { timeout: WRITE_TIMEOUT_MS });
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
