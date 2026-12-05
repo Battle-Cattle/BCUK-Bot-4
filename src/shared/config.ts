@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { createLogger } from './logger';
 dotenv.config();
 
 /**
@@ -197,6 +198,74 @@ if (EVENTSUB_TOKEN_SECRET_PREVIOUS !== '') {
   }
 }
 
+/** Validated VAPID settings for Web Push. */
+export interface VapidConfig {
+  /** Application server public key, URL-safe base64 of a 65-byte uncompressed P-256 point. */
+  publicKey: string;
+  /** Application server private key, URL-safe base64 of 32 bytes. */
+  privateKey: string;
+  /** Contact for the push service: a `mailto:` or `https:` URL. */
+  subject: string;
+}
+
+const VAPID_PUBLIC_KEY_RE = /^[A-Za-z0-9_-]{87}$/;
+const VAPID_PRIVATE_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Checks a VAPID subject is a `mailto:` address or an `https:` URL, as push services require.
+ * @param subject - Trimmed value of VAPID_SUBJECT.
+ * @returns True when the subject is acceptable.
+ */
+function isValidVapidSubject(subject: string): boolean {
+  if (/^mailto:[^\s@]+@[^\s@]+$/.test(subject)) return true;
+  try {
+    return new URL(subject).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT. Push is on only when all three are
+ * set and valid; anything else yields `config: null`, plus a `warning` unless all three are unset.
+ * Never throws: a bad push setting must not stop the bot booting. Warnings name the settings, never their values.
+ * @param env - Environment to read, normally `process.env`.
+ * @returns The validated config (or `null` when push is off) and the warning to log, if any.
+ */
+export function parseVapidConfig(env: NodeJS.ProcessEnv): { config: VapidConfig | null; warning: string | null } {
+  const publicKey = env.VAPID_PUBLIC_KEY?.trim() ?? '';
+  const privateKey = env.VAPID_PRIVATE_KEY?.trim() ?? '';
+  const subject = env.VAPID_SUBJECT?.trim() ?? '';
+  const missing = [
+    ['VAPID_PUBLIC_KEY', publicKey],
+    ['VAPID_PRIVATE_KEY', privateKey],
+    ['VAPID_SUBJECT', subject],
+  ].filter(([, value]) => !value).map(([name]) => name);
+  if (missing.length === 3) return { config: null, warning: null };
+  if (missing.length > 0) {
+    return { config: null, warning: `Web Push is off: ${missing.join(', ')} not set (all three VAPID settings are required)` };
+  }
+  const invalid = [
+    ['VAPID_PUBLIC_KEY', VAPID_PUBLIC_KEY_RE.test(publicKey)],
+    ['VAPID_PRIVATE_KEY', VAPID_PRIVATE_KEY_RE.test(privateKey)],
+    ['VAPID_SUBJECT', isValidVapidSubject(subject)],
+  ].filter(([, ok]) => !ok).map(([name]) => name);
+  if (invalid.length > 0) {
+    return { config: null, warning: `Web Push is off: ${invalid.join(', ')} invalid (keys come from \`npx web-push generate-vapid-keys\`; the subject is a mailto: or https: URL)` };
+  }
+  return { config: { publicKey, privateKey, subject }, warning: null };
+}
+
 // OpenAI API key, used only for the owner-only "Suggest description" SFX feature.
 // Leave unset to keep that feature disabled — everything else works without it.
 export const OPENAI_API_KEY = process.env.OPENAI_API_KEY ?? '';
+
+// Web Push (VAPID) for owner alerts (#1251). Push stays off unless all three settings are set and
+// valid; a half-set or malformed config logs one warning at startup and leaves it off.
+const vapid = parseVapidConfig(process.env);
+if (vapid.warning) createLogger('Config').warn(vapid.warning);
+export const VAPID_PUBLIC_KEY = vapid.config?.publicKey ?? '';
+export const VAPID_PRIVATE_KEY = vapid.config?.privateKey ?? '';
+export const VAPID_SUBJECT = vapid.config?.subject ?? '';
+/** True when all three VAPID settings are set and valid, so owner alerts may also go out as Web Push. */
+export const WEB_PUSH_ENABLED = vapid.config !== null;

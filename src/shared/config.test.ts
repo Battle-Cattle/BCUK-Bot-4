@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
+const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
+vi.mock('./logger', () => ({ createLogger: () => ({ warn }) }));
 
 const REQUIRED_ENV: Record<string, string> = {
   DISCORD_TOKEN: 'discord-token',
@@ -425,5 +427,59 @@ describe('config — DISCORD_AUTO_PROVISION_GUILD_IDS', () => {
     await expect(loadConfig({ DISCORD_AUTO_PROVISION_GUILD_IDS: `123456789012345678,${value}` })).rejects.toThrow(
       `Invalid DISCORD_AUTO_PROVISION_GUILD_IDS: '${value}' is not a Discord server ID`,
     );
+  });
+});
+
+describe('config — VAPID / Web Push', () => {
+  const PUBLIC_KEY = 'B'.repeat(87);
+  const PRIVATE_KEY = 'a'.repeat(43);
+  const GOOD = { VAPID_PUBLIC_KEY: PUBLIC_KEY, VAPID_PRIVATE_KEY: PRIVATE_KEY, VAPID_SUBJECT: 'mailto:owner@example.com' };
+
+  beforeEach(() => {
+    warn.mockClear();
+  });
+
+  it('is off without a warning when none of the three settings is set', async () => {
+    const config = await loadConfig();
+    expect(config.WEB_PUSH_ENABLED).toBe(false);
+    expect(config.VAPID_PUBLIC_KEY).toBe('');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each(['mailto:owner@example.com', 'https://example.com/contact'])('turns on with all three set and subject %s', async (subject) => {
+    const config = await loadConfig({ ...GOOD, VAPID_SUBJECT: subject });
+    expect(config.WEB_PUSH_ENABLED).toBe(true);
+    expect(config.VAPID_PUBLIC_KEY).toBe(PUBLIC_KEY);
+    expect(config.VAPID_PRIVATE_KEY).toBe(PRIVATE_KEY);
+    expect(config.VAPID_SUBJECT).toBe(subject);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each(['VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT'])('stays off and warns naming %s when only it is missing', async (name) => {
+    const config = await loadConfig({ ...GOOD, [name]: undefined });
+    expect(config.WEB_PUSH_ENABLED).toBe(false);
+    expect(config.VAPID_PRIVATE_KEY).toBe('');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain(name);
+  });
+
+  it('treats blank values as unset', async () => {
+    const config = await loadConfig({ ...GOOD, VAPID_SUBJECT: '   ' });
+    expect(config.WEB_PUSH_ENABLED).toBe(false);
+    expect(warn.mock.calls[0]![0]).toContain('VAPID_SUBJECT');
+  });
+
+  it.each([
+    ['VAPID_PUBLIC_KEY', 'too-short'],
+    ['VAPID_PRIVATE_KEY', 'not+url/safe'.padEnd(43, 'a')],
+    ['VAPID_SUBJECT', 'http://example.com'],
+    ['VAPID_SUBJECT', 'owner@example.com'],
+    ['VAPID_SUBJECT', 'mailto:no-at-sign'],
+  ])('stays off and warns without echoing the value when %s is %s', async (name, value) => {
+    const config = await loadConfig({ ...GOOD, [name]: value });
+    expect(config.WEB_PUSH_ENABLED).toBe(false);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain(name);
+    expect(warn.mock.calls[0]![0]).not.toContain(value);
   });
 });

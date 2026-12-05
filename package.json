@@ -47,6 +47,7 @@
     "mediaplex": "^1.0.0",
     "mysql2": "^3.24.6",
     "openai": "^7.65.0",
+    "web-push": "^3.6.7",
     "winston": "^3.19.0",
     "winston-daily-rotate-file": "^5.0.0",
     "winston-transport": "^4.9.0"
@@ -74,6 +75,7 @@
     "@types/express-session": "^1.19.0",
     "@types/node": "^24.19.4",
     "@types/supertest": "^7.2.1",
+    "@types/web-push": "^3.6.4",
     "@vitest/coverage-v8": "^5.1.2",
     "@vitest/eslint-plugin": "^1.6.28",
     "acorn": "^8.19.0",
