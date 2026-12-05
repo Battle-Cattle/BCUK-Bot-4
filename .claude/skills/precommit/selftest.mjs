@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { analyzeComplexity, complexityReport, FILE_COMPLEXITY_THRESHOLD } from './complexity.mjs';
 import { addedLines, formatRanges, formatReport, isCoverable, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
 
 const DIFF = [
@@ -92,5 +93,28 @@ describe('mergeCoverage', () => {
     assert.equal(mergeCoverage().size, 0);
     mergeCoverage(main, scripts);
     assert.deepEqual([...(main.get('src/a.ts') ?? [])], [[4, 0], [5, 2]]);
+  });
+});
+
+describe('complexity', () => {
+  const small = 'function a(x: number) { if (x > 1 && x < 5) { return 1; } return x ? 2 : 3; }\nconst b = () => { for (const i of []) { void i; } };\n';
+
+  it('sums cyclomatic complexity per function and counts returns', () => {
+    const { total, functions } = analyzeComplexity('a.ts', small);
+    assert.deepEqual(functions.map((f) => [f.name, f.complexity, f.returns]), [['a', 4, 2], ['b', 2, 0]]);
+    assert.equal(total, 6);
+  });
+
+  it('does not charge a nested function to its parent', () => {
+    const { functions } = analyzeComplexity('a.ts', 'function outer() { return () => { if (1) return 1; return 2; }; }');
+    assert.deepEqual(functions.map((f) => [f.name, f.complexity]), [['outer', 1], ['(anonymous)', 2]]);
+  });
+
+  it('lists a file over the threshold and a function with many returns, and nothing otherwise', () => {
+    assert.deepEqual(complexityReport([{ name: 'src/a.ts', source: small }]), []);
+    const big = `function f(x: number) { ${'if (x) { x += 1; }\n'.repeat(FILE_COMPLEXITY_THRESHOLD)} }`;
+    assert.deepEqual(complexityReport([{ name: 'src/big.ts', source: big }]), [`  src/big.ts: total complexity ${FILE_COMPLEXITY_THRESHOLD + 1} (threshold ${FILE_COMPLEXITY_THRESHOLD})`]);
+    const returns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; return 5; }';
+    assert.match(complexityReport([{ name: 'src/r.ts', source: returns }])[0] ?? '', /src\/r\.ts:1 g: 5 returns/);
   });
 });

@@ -13,7 +13,7 @@ hooks:
 
 You triage one pull request in Battle-Cattle/BCUK-Bot-4. You change nothing: no edits, commits, pushes, comments, review resolutions or re-runs. Use Bash only for read-only commands (`git log`, `git diff`, `git show`); a hook blocks commands that change git state or write into the project.
 
-The caller gives you the PR number and, usually, the event that woke it. Collect:
+The caller gives you the PR number and, usually, the event that woke it. Start with `node .claude/skills/drive-pr/status.mjs <pr>` (read-only): it gives the head sha, check states, unresolved threads, Merge Risk and the commit each CodeRabbit and Qlty report covers. Treat a comment it marks STALE as describing an older commit. Open logs and comments only for the detail it doesn't carry. Collect:
 
 1. **CI** (`.github/workflows/ci.yml`): for each failed job, the failing step and the few log lines that show why (the assertion, the type error, the lint rule and location). Skip passing jobs.
 2. **CodeRabbit**: the **Merge Risk** line in its "📝 Walkthrough" comment (rewritten in place each review) and any caveat under it; each unresolved inline comment. Note a "Review limit reached" reply and its wait time, or a review still in progress.

@@ -9,6 +9,8 @@ description: Renders a BCUK Bot 4 web panel page (an EJS view) from fixture data
 node .claude/skills/ui-check/render.mjs <fixture.json> [outDir] [--no-a11y]
 ```
 
+For a change to `public/*.js`, `node .claude/skills/ui-check/pages.mjs` (changed scripts by default, or name them) lists the views that load them, through `include()` partials too, and a minimal set of views and fixtures to render.
+
 The output defaults to `ui-check-output/<view>/` (gitignored). Exit code 1 means a CSP violation or an uncaught page error; fix those before going further. The focus and contrast audits are report-only: they never change the exit code, and the last line printed sums them up.
 
 ## Fixtures

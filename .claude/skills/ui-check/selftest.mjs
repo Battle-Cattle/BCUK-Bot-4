@@ -14,6 +14,7 @@ import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { auditContrast, auditFocus, contrastRatio, effectiveColours, hasFocusIndicator, requiredRatio } from './a11y.mjs';
 import { deepMerge, loadFixture } from './fixture.mjs';
+import { formatPages, pickViews, scriptsLoadedBy } from './pages.mjs';
 import { findClippedContent } from './layout.mjs';
 import { renderPage, seedSessionStorage, settle, startServer } from './render.mjs';
 
@@ -725,5 +726,31 @@ describe('in the browser', () => {
     } finally {
       await page.close();
     }
+  });
+});
+
+describe('pages: views to render for changed scripts', () => {
+  const views = new Map([
+    ['dash', `<%- include('partials/foot') %><script src="/a.js?v=<%= v %>"></script>`],
+    ['other', `<%- include('partials/foot') %><script src="/b.js"></script><%# <script src="/ghost.js"></script> %>`],
+    ['partials/foot', `<script src="/shared.js"></script><%- include('inner') %>`],
+    ['partials/inner', `<script src="/deep.js"></script><%- include('foot') %>`],
+  ]);
+
+  it('finds scripts loaded directly, through nested partials and past include cycles, ignoring EJS comments', () => {
+    assert.deepEqual(scriptsLoadedBy(views, 'other'), ['b.js', 'shared.js', 'deep.js']);
+  });
+
+  it('picks a minimal covering set, preferring views that have a fixture on a tie', () => {
+    const { chosen, unloaded } = pickViews(['a.js', 'b.js', 'shared.js', 'ghost.js'], views, new Set(['other']));
+    assert.deepEqual(chosen, [{ view: 'other', scripts: ['b.js', 'shared.js'] }, { view: 'dash', scripts: ['a.js'] }]);
+    assert.deepEqual(unloaded, ['ghost.js']);
+  });
+
+  it('names the render command for a view with a fixture and flags one without', () => {
+    const lines = formatPages({ chosen: [{ view: 'dash', scripts: ['a.js'] }, { view: 'nofix', scripts: ['c.js'] }], unloaded: ['z.js'] }, new Map([['dash', 'dashboard.json']]));
+    assert.match(lines[0], /dash: covers a\.js\n {2}node .*render\.mjs .*fixtures\/dashboard\.json/);
+    assert.match(lines[1], /no fixture yet: add fixtures\/nofix\.json/);
+    assert.equal(lines[2], 'No view loads: z.js');
   });
 });

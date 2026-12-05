@@ -11,6 +11,7 @@ The loop below applies the Qlty and CodeRabbit rules at the end of this file whi
 Subscribe to its activity (`subscribe_pr_activity`) and end the turn. Never poll or `sleep`: events wake the session.
 
 ## On each event
+0. **Start with the one-call state:** `node .claude/skills/drive-pr/status.mjs <pr>` prints the head sha, each check, the unresolved review threads, CodeRabbit's Merge Risk and the commit it covers, and the commit Qlty's report is for. Anything marked STALE covers an older commit: don't act on it as if it described the head.
 1. **Don't read raw logs or review comments in the main session.** Run the `pr-triage` subagent with the PR number and the event, and work from its list. Open a specific log or comment yourself only when its one-line summary isn't enough to fix the problem.
 2. **If a CodeRabbit review is in progress, push nothing.** Fix locally and wait for the next event. A rate limit alone doesn't hold pushes.
 3. **Fix**, with each finding where the Qlty rules below put it (same PR, or a named follow-up):

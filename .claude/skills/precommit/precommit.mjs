@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, worktreeTree, writeMarker } from '../../hooks/workflow-state.mjs';
+import { complexityReport, FILE_COMPLEXITY_THRESHOLD } from './complexity.mjs';
 import { addedLines, formatReport, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
 
 /**
@@ -201,6 +202,28 @@ function reportDiffCoverage(cwd, base, reportsDirs, scriptsRan) {
 }
 
 /**
+ * Prints the added or changed `src/` files whose total complexity, or a function's return count,
+ * passes Qlty's thresholds, so "High total complexity" is caught before the push. Advice only.
+ * @param cwd the repository folder
+ * @param files the files the branch adds or changes (the ESLint targets)
+ */
+function reportComplexity(cwd, files) {
+  const sources = files
+    .filter((f) => /^src\/.*\.(ts|mts)$/.test(f) && !/\.test\.ts$|\/(__tests__|test-utils)\//.test(f))
+    .map((name) => ({ name, source: readFileSync(path.join(cwd, name), 'utf8') }));
+  let report;
+  try {
+    report = complexityReport(sources);
+  } catch (error) {
+    process.stdout.write(`\nSkipping the Qlty complexity report: ${error instanceof Error ? error.message : String(error)}\n`);
+    return;
+  }
+  if (report.length) {
+    process.stdout.write(`\n⚠ Qlty complexity (total above ${FILE_COMPLEXITY_THRESHOLD} is "High total complexity"; split the file along its seams before pushing):\n${report.join('\n')}\n`);
+  }
+}
+
+/**
  * Fetches origin/main and finds where the branch forked from it.
  * @param cwd the repository folder
  * @returns the merge-base of origin/main and HEAD
@@ -237,6 +260,7 @@ function runChecks(plan) {
       !quick && selftests.length ? runCheck(cwd, 'skill self-tests', 'node', ['--test', ...selftests]) : null,
       files.length ? runCheck(cwd, 'eslint', 'npx', ['eslint', ...files]) : null,
     ].filter(Boolean);
+    if (!quick) reportComplexity(cwd, files);
     if (!quick && !failed.includes(tests[0])) reportDiffCoverage(cwd, base, [reportsDir, scriptsReportsDir], scripts);
     return failed;
   } finally {

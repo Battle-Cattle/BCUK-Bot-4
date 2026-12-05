@@ -26,6 +26,8 @@ This is the procedure behind `CLAUDE.md`'s "ALWAYS: Before Committing". CI remai
 
    - **Diff coverage:** the test run measures coverage and prints the lines the branch adds under `src/` (not tests) that no test ran. That is the gap Qlty reports on the PR: add tests for them now. When the shell-script tests run too (`npm run test:scripts:coverage`), their report is merged with the main one, so a line only they reach isn't listed; when they didn't run in this pass, the report says so, because such lines show up as uncovered then. It is advice, not a failure: lines only `npm run test:db` reaches show as uncovered here.
 
+   - **Complexity:** on a full run, lists each added or changed `src/` file whose summed per-function cyclomatic complexity passes Qlty's "High total complexity" threshold (set in `complexity.mjs`), and functions with more than 4 returns. Advice, not a failure: split the file before pushing.
+
    Don't run these commands by hand instead: only the script records a pass. Not `npx tsc` (`CLAUDE.md` "TypeScript 6 + 7").
 
 3. **On failure:** fix it yourself when it's in code you just wrote. Hand a batch of lint/JSDoc findings in several files to the `lint-docs-fixer` subagent with the file paths and the eslint output, then review its diff. Rerun step 2 until it passes.
