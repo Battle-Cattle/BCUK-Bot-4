@@ -451,6 +451,7 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
     };
     copy('.claude/skills/precommit/precommit.mjs');
     copy('.claude/skills/precommit/diffCoverage.mjs');
+    copy('.claude/skills/precommit/complexity.mjs');
     copy('.claude/hooks/workflow-state.mjs');
     const isolated = { NODE_PATH: '', HOME: tooling, USERPROFILE: tooling };
     const result = runPrecommitWithFakeNpxIn(isolated, path.join(tooling, '.claude/skills/precommit/precommit.mjs'), 0);
