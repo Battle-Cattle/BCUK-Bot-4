@@ -1,0 +1,242 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mockLogger } from '../test-utils/loggerMock';
+
+const { listOwner, deleteByHash, sendNotification, config, listeners } = vi.hoisted(() => ({
+  listOwner: vi.fn(),
+  deleteByHash: vi.fn(),
+  sendNotification: vi.fn(),
+  config: { WEB_PUSH_ENABLED: true, VAPID_PUBLIC_KEY: 'pub-key' },
+  listeners: [] as Array<() => void>,
+}));
+
+vi.mock('../shared/logger', () => ({ createLogger: mockLogger }));
+vi.mock('../shared/config', () => config);
+vi.mock('web-push', () => ({ default: { sendNotification } }));
+vi.mock('../db', () => ({
+  listOwnerPushSubscriptions: listOwner,
+  deletePushSubscriptionByHash: deleteByHash,
+  onPushSubscriptionsChanged: (l: () => void) => { listeners.push(l); return () => { listeners.splice(listeners.indexOf(l), 1); }; },
+}));
+
+import { sendOwnerPush, startOwnerPushSender, __resetOwnerPushForTests, PUSH_REQUEST_TIMEOUT_MS } from './ownerPushSender';
+import { deriveVapidKeyId } from './vapidKeyId';
+import { waitFor } from '../test-utils/waitFor';
+
+const KEY_ID = deriveVapidKeyId('pub-key');
+const ALERT = { title: 'T', body: 'B', tag: 'twitch', url: '/dashboard', component: 'twitch' };
+
+/** Builds a stored subscription row. */
+function row(n: number, over: Record<string, unknown> = {}) {
+  return {
+    id: String(n), discordId: '1', endpoint: `https://push.example/${n}`, endpointHash: `hash${n}`, p256dh: 'p', auth: 'a',
+    vapidKeyId: KEY_ID, userAgentLabel: null, createdAt: new Date(), lastSuccessAt: null, ...over,
+  };
+}
+
+/** Builds the error `web-push` rejects with for an HTTP status. */
+function pushError(statusCode: number) {
+  return Object.assign(new Error(`status ${statusCode}`), { statusCode });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  __resetOwnerPushForTests();
+  config.WEB_PUSH_ENABLED = true;
+  listeners.length = 0;
+  listOwner.mockResolvedValue([row(1)]);
+  deleteByHash.mockResolvedValue(true);
+  sendNotification.mockResolvedValue({ statusCode: 201 });
+});
+
+describe('sendOwnerPush', () => {
+  it('does nothing when Web Push is off', async () => {
+    config.WEB_PUSH_ENABLED = false;
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+    expect(listOwner).not.toHaveBeenCalled();
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('sends the payload with TTL, high urgency, topic and a timeout under the 5 s shutdown cap, and reports success', async () => {
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    const [sub, payload, options] = sendNotification.mock.calls[0]!;
+    expect(sub).toEqual({ endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } });
+    expect(JSON.parse(payload)).toEqual({ title: 'T', body: 'B', tag: 'twitch', url: '/dashboard' });
+    expect(options).toMatchObject({ TTL: expect.any(Number), urgency: 'high', topic: 'twitch', timeout: PUSH_REQUEST_TIMEOUT_MS });
+    expect(PUSH_REQUEST_TIMEOUT_MS).toBeLessThan(5_000);
+  });
+
+  it('sanitises and shortens the topic, and leaves it out when nothing usable is left', async () => {
+    await sendOwnerPush({ ...ALERT, component: 'Twitch chat!'.repeat(5) });
+    const topic = sendNotification.mock.calls[0]![2].topic as string;
+    expect(topic).toMatch(/^[A-Za-z0-9_-]{1,32}$/);
+    sendNotification.mockClear();
+    await sendOwnerPush({ ...ALERT, component: undefined });
+    expect(sendNotification.mock.calls[0]![2]).not.toHaveProperty('topic');
+  });
+
+  it('keeps going through the other subscriptions and reports true when at least one is accepted', async () => {
+    listOwner.mockResolvedValue([row(1), row(2)]);
+    sendNotification.mockRejectedValueOnce(pushError(500)).mockResolvedValueOnce({ statusCode: 201 });
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    expect(deleteByHash).not.toHaveBeenCalled();
+  });
+
+  it('reports false when every send fails', async () => {
+    sendNotification.mockRejectedValue(pushError(503));
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+  });
+
+  it.each([404, 410])('prunes a subscription the push service answers %i for', async (status) => {
+    sendNotification.mockRejectedValue(pushError(status));
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+    expect(deleteByHash).toHaveBeenCalledWith('hash1');
+  });
+
+  it('keeps a dead subscription queued while the database is down, stops sending to it, and prunes it later', async () => {
+    sendNotification.mockRejectedValue(pushError(410));
+    deleteByHash.mockRejectedValue(new Error('db down'));
+    await sendOwnerPush(ALERT);
+    sendNotification.mockClear();
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+    expect(sendNotification).not.toHaveBeenCalled();
+
+    deleteByHash.mockResolvedValue(true);
+    listOwner.mockResolvedValue([]);
+    await sendOwnerPush(ALERT);
+    expect(deleteByHash).toHaveBeenLastCalledWith('hash1');
+    deleteByHash.mockClear();
+    await sendOwnerPush(ALERT);
+    expect(deleteByHash).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403])('logs and skips (no prune) on %i', async (status) => {
+    sendNotification.mockRejectedValue(pushError(status));
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+    expect(deleteByHash).not.toHaveBeenCalled();
+  });
+
+  it('retries once with a shorter payload on 413', async () => {
+    sendNotification.mockRejectedValueOnce(pushError(413)).mockResolvedValueOnce({ statusCode: 201 });
+    const long = { ...ALERT, body: 'x'.repeat(2_500) };
+    expect(await sendOwnerPush(long)).toBe(true);
+    expect(sendNotification).toHaveBeenCalledTimes(2);
+    const first = Buffer.byteLength(sendNotification.mock.calls[0]![1], 'utf8');
+    const second = Buffer.byteLength(sendNotification.mock.calls[1]![1], 'utf8');
+    expect(second).toBeLessThanOrEqual(800);
+    expect(second).toBeLessThan(first);
+  });
+
+  it('gives up after the 413 retry also fails', async () => {
+    sendNotification.mockRejectedValue(pushError(413));
+    expect(await sendOwnerPush({ ...ALERT, body: 'x'.repeat(2_500) })).toBe(false);
+    expect(sendNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it('cuts a long body to fit, ends it with an ellipsis and never splits a surrogate pair', async () => {
+    await sendOwnerPush({ ...ALERT, body: '😀'.repeat(5_000) });
+    const payload = sendNotification.mock.calls[0]![1] as string;
+    expect(Buffer.byteLength(payload, 'utf8')).toBeLessThanOrEqual(3_000);
+    const body = JSON.parse(payload).body as string;
+    expect(body.endsWith('…')).toBe(true);
+    expect(Array.from(body.slice(0, -1)).every((c) => c === '😀')).toBe(true);
+  });
+
+  it('sends an empty body when even the title and url fill the budget', async () => {
+    await sendOwnerPush({ ...ALERT, body: 'abc', title: 't'.repeat(900) });
+    sendNotification.mockClear();
+    sendNotification.mockRejectedValueOnce(pushError(413));
+    await sendOwnerPush({ ...ALERT, body: 'abc', title: 't'.repeat(900) });
+    expect(JSON.parse(sendNotification.mock.calls[1]![1]).body).toBe('');
+  });
+
+  it('skips subscriptions made under another VAPID key without failing or pruning them', async () => {
+    listOwner.mockResolvedValue([row(1, { vapidKeyId: 'ffffffffffffffff' }), row(2)]);
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    expect(sendNotification).toHaveBeenCalledTimes(1);
+    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://push.example/2');
+    expect(deleteByHash).not.toHaveBeenCalled();
+  });
+
+  it('returns false with nothing to send to', async () => {
+    listOwner.mockResolvedValue([]);
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the cached subscriptions when the database cannot be read', async () => {
+    await sendOwnerPush(ALERT);
+    sendNotification.mockClear();
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    expect(sendNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the database is down and nothing is cached', async () => {
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('a successful lookup replaces the cache, so a removed subscription is not resurrected', async () => {
+    await sendOwnerPush(ALERT);
+    listOwner.mockResolvedValue([]);
+    await sendOwnerPush(ALERT);
+    listOwner.mockRejectedValue(new Error('db down'));
+    sendNotification.mockClear();
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  describe('deferred alert', () => {
+    it('builds the alert after the subscriptions are loaded, immediately before sending', async () => {
+      const order: string[] = [];
+      listOwner.mockImplementation(() => { order.push('list'); return Promise.resolve([row(1)]); });
+      sendNotification.mockImplementation(() => { order.push('send'); return Promise.resolve({ statusCode: 201 }); });
+      const build = vi.fn(() => { order.push('build'); return ALERT; });
+      expect(await sendOwnerPush(build)).toBe(true);
+      expect(order).toEqual(['list', 'build', 'send']);
+      expect(build).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops the alert as stale when the function returns null, without treating it as a failure', async () => {
+      expect(await sendOwnerPush(() => null)).toBe(false);
+      expect(sendNotification).not.toHaveBeenCalled();
+      expect(deleteByHash).not.toHaveBeenCalled();
+    });
+
+    it('does not build the alert when there is nobody to send to', async () => {
+      listOwner.mockResolvedValue([]);
+      const build = vi.fn(() => ALERT);
+      await sendOwnerPush(build);
+      expect(build).not.toHaveBeenCalled();
+    });
+  });
+
+  it('never throws: a failing alert builder resolves false', async () => {
+    expect(await sendOwnerPush(() => { throw new Error('boom'); })).toBe(false);
+  });
+});
+
+describe('startOwnerPushSender', () => {
+  it('reloads the cache when subscriptions change, so a later database outage still has them', async () => {
+    const stop = startOwnerPushSender();
+    listOwner.mockResolvedValue([row(7)]);
+    listeners[0]!();
+    await waitFor(() => expect(listOwner).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://push.example/7');
+    stop();
+    expect(listeners).toHaveLength(0);
+  });
+
+  it('survives a failed reload', async () => {
+    const stop = startOwnerPushSender();
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(() => listeners[0]!()).not.toThrow();
+    await waitFor(() => expect(listOwner).toHaveBeenCalled());
+    stop();
+  });
+});
