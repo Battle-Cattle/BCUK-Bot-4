@@ -50,6 +50,32 @@ function readAttributes(html: string, start: number): { attrs: Map<string, strin
 }
 
 /**
+ * Finds where to resume after a `<script>` or `<style>` start tag, past its raw-text body.
+ * @param html - The whole document
+ * @param pos - Index just after the start tag
+ * @param name - The element name, `script` or `style`
+ * @returns The index just after the matching end tag, or the end of the document
+ */
+function skipRawText(html: string, pos: number, name: string): number {
+  const closing = new RegExp(`</${name}\\s*>`, 'i').exec(html.slice(pos));
+  return closing ? pos + closing.index + closing[0].length : html.length;
+}
+
+/**
+ * Reads the start tag at a `<`, if one begins there.
+ * @param html - The whole document
+ * @param open - Index of the `<`
+ * @returns The tag and the index to resume from, or null when the `<` does not open a start tag
+ */
+function readStartTag(html: string, open: number): { tag: StartTag; next: number } | null {
+  const name = /^<([a-zA-Z][^\s/>]*)/.exec(html.slice(open, open + 64))?.[1]?.toLowerCase();
+  if (!name) return null;
+  const { attrs, end } = readAttributes(html, open + 1 + name.length);
+  const rawText = name === 'script' || name === 'style';
+  return { tag: { name, attrs }, next: rawText ? skipRawText(html, end, name) : end };
+}
+
+/**
  * Lists every start tag in an HTML document, in order, skipping comments, end tags, doctypes and
  * the text inside `<script>` and `<style>`.
  * @param html - The document text
@@ -57,27 +83,14 @@ function readAttributes(html: string, start: number): { attrs: Map<string, strin
  */
 export function startTags(html: string): StartTag[] {
   const tags: StartTag[] = [];
-  let pos = 0;
-  while (pos < html.length) {
-    const open = html.indexOf('<', pos);
-    if (open === -1) break;
-    if (html.startsWith('<!--', open)) {
-      const close = html.indexOf('-->', open + 4);
-      pos = close === -1 ? html.length : close + 3;
-      continue;
-    }
-    const name = /^<([a-zA-Z][^\s/>]*)/.exec(html.slice(open, open + 64))?.[1]?.toLowerCase();
-    if (!name) {
-      pos = open + 1;
-      continue;
-    }
-    const { attrs, end } = readAttributes(html, open + 1 + name.length);
-    tags.push({ name, attrs });
-    pos = end;
-    if (name === 'script' || name === 'style') {
-      const closing = new RegExp(`</${name}\\s*>`, 'i').exec(html.slice(pos));
-      pos = closing ? pos + closing.index + closing[0].length : html.length;
-    }
+  let pos = html.indexOf('<');
+  while (pos !== -1 && pos < html.length) {
+    const comment = html.startsWith('<!--', pos);
+    const read = comment ? null : readStartTag(html, pos);
+    if (read) tags.push(read.tag);
+    const commentEnd = comment ? html.indexOf('-->', pos + 4) : -1;
+    const next = comment ? (commentEnd === -1 ? html.length : commentEnd + 3) : (read?.next ?? pos + 1);
+    pos = html.indexOf('<', next);
   }
   return tags;
 }
