@@ -33,6 +33,16 @@ describe('countReferences', () => {
     expect(countReferences('function f() {} for (let f = 0; f < 3; f++) {}', 'f')).toBe(0);
   });
 
+  it('gives a class static block its own scope, but still counts outer references inside it', () => {
+    expect(countReferences('const k = 1; class C { static { const k = 2; window.consume(k); } } new C();', 'k')).toBe(0);
+    expect(countReferences('var k = 1; class C { static { var k = 2; window.consume(k); } } new C();', 'k')).toBe(0);
+    expect(countReferences('const k = 1; class C { static { window.consume(k); } } new C();', 'k')).toBe(1);
+  });
+
+  it('does not count the property of new.target as a reference', () => {
+    expect(countReferences('const target = 1; function C() { return new.target; } new C();', 'target')).toBe(0);
+  });
+
   it('counts uses inside rest bindings, classes and labelled loops', () => {
     expect(countReferences('const k = 1; const [a, ...[b = k]] = x;', 'k')).toBe(1);
     expect(countReferences('const k = 1; function g(...[c = k]) {}', 'k')).toBe(1);
@@ -69,6 +79,11 @@ describe('findUnusedTopLevelNames', () => {
   it('flags a function whose only other mention is a string literal', () => {
     const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function unusedHelper() { return "unusedHelper"; }' }));
     expect(out).toEqual(['public/a.js declares top-level names nothing uses: unusedHelper']);
+  });
+
+  it('flags a name only a static block local or new.target mentions', () => {
+    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'const k = 1; class C { static { const k = 2; window.consume(k); } } new C();', 'b.js': 'const target = 1; function D() { return new.target; } new D();' }));
+    expect(out).toEqual(['public/a.js declares top-level names nothing uses: k', 'public/b.js declares top-level names nothing uses: target']);
   });
 
   it('flags an unused destructured constant', () => {

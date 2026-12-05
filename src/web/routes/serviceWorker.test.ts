@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import express from 'express';
 import supertest from 'supertest';
+import { srcsetUrls, startTags } from '../../test-utils/htmlTags';
 import router, { buildServiceWorkerBody, computeStaticAssetsVersion, renderServiceWorker } from './serviceWorker';
 
 describe('computeStaticAssetsVersion', () => {
@@ -118,37 +119,46 @@ describe('GET /service-worker.js', () => {
 describe('STATIC_ASSETS precache list', () => {
   const publicDir = path.join(__dirname, '../../../public');
 
+  /**
+   * Reads the entries of a `STATIC_ASSETS = [...]` array literal. Single-, double- and backtick-quoted
+   * strings are read; anything else in the array (a variable, a spread, a template expression) throws,
+   * so a list this reader can't understand fails the test instead of being half read.
+   */
+  function parsePrecacheList(source: string): string[] {
+    const block = /const STATIC_ASSETS = \[([\s\S]*?)\];/.exec(source);
+    if (!block) {
+      throw new Error('STATIC_ASSETS array literal not found in the service worker');
+    }
+    const body = block[1]!.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').trim().replace(/,$/, '');
+    const entries = [...body.matchAll(/\s*(?:'([^'\\\n]*)'|"([^"\\\n]*)"|`([^`\\$]*)`)\s*(?:,|$)/gy)];
+    if (entries.map((m) => m[0]).join('') !== body) {
+      throw new Error(`STATIC_ASSETS has an entry that is not a plain string literal: ${body.trim()}`);
+    }
+    return entries.map((m) => m[1] ?? m[2] ?? m[3]!);
+  }
+
   /** Reads the precache list out of the real worker source. */
   function readPrecacheList(): string[] {
-    const source = fs.readFileSync(path.join(publicDir, 'service-worker.js'), 'utf8');
-    const block = /const STATIC_ASSETS = \[([\s\S]*?)\];/.exec(source);
-    expect(block).not.toBeNull();
-    return [...block![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!);
+    return parsePrecacheList(fs.readFileSync(path.join(publicDir, 'service-worker.js'), 'utf8'));
   }
 
   const ORIGIN = 'http://local.invalid';
-
-  /** Decodes the HTML character references an attribute value can carry, so `&amp;`, `&#38;` and `&#x26;` all become `&` as the browser sees them. */
-  function decodeAttribute(value: string): string {
-    const named: Record<string, string> = { quot: '"', apos: "'", lt: '<', gt: '>', amp: '&' };
-    return value.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(quot|apos|lt|gt|amp));/g, (whole, dec?: string, hex?: string, name?: string) => {
-      if (name) {
-        return named[name]!;
-      }
-      const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex!, 16);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    });
-  }
 
   /** Maps a same-origin URL path to the file it names under public/, undoing percent-encoding. */
   function publicFileFor(pathname: string): string {
     return path.join(publicDir, decodeURIComponent(pathname));
   }
 
-  /** Collects the raw attribute values (double-, single- or un-quoted) of `attr` on every `<tag>` in the HTML. */
-  function attributeValues(html: string, tag: string, attr: string): string[] {
-    const pattern = new RegExp(`<${tag}\\b[^>]*?(?<![\\w-])${attr}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'gis');
-    return [...html.matchAll(pattern)].map((m) => decodeAttribute(m[1] ?? m[2] ?? m[3] ?? ''));
+  /** Tags that can load a resource the drift check does not follow. */
+  const UNFOLLOWED_TAGS = new Set(['source', 'video', 'audio', 'track', 'iframe', 'frame', 'embed', 'object', 'use', 'image', 'input']);
+
+  /** Throws for markup that can load a resource the drift check does not follow, so a new form fails the test. */
+  function assertSupported(tag: { name: string; attrs: Map<string, string> }): void {
+    const loads = ['src', 'data', 'poster', 'href', 'xlink:href'].some((attr) => tag.attrs.has(attr));
+    const supported = ['script', 'link', 'img'].includes(tag.name);
+    if ((UNFOLLOWED_TAGS.has(tag.name) && loads) || tag.attrs.has('imagesrcset') || (!supported && tag.attrs.has('srcset'))) {
+      throw new Error(`offline.html uses <${tag.name}> markup the precache drift test does not follow; teach subresourcesOf about it`);
+    }
   }
 
   /** Collects the targets of CSS `url(...)` and string `@import` references. */
@@ -162,8 +172,10 @@ describe('STATIC_ASSETS precache list', () => {
   /**
    * Lists the unique same-origin URLs (path plus query string, since the worker's cache.match ignores nothing)
    * an HTML page loads through script src, link href, img src or CSS url(), and what its linked local stylesheets
-   * load in turn (fonts, images, imports). Attributes may be double-, single- or un-quoted and HTML-escaped;
-   * relative references resolve against /offline.html, or against their stylesheet.
+   * load in turn (fonts, images, imports), plus every `srcset` candidate. Attributes are read by a real tokeniser
+   * (quoting, entities, attribute-like text inside values); relative references resolve against /offline.html, or
+   * against their stylesheet. Markup that can load a resource in a way this does not follow (`<source>`, `<video>`,
+   * `<iframe>`, `imagesrcset`, SVG `<use>` and the like) throws, so the test fails instead of silently missing it.
    */
   function subresourcesOf(html: string): string[] {
     const found = new Set<string>();
@@ -180,12 +192,17 @@ describe('STATIC_ASSETS precache list', () => {
       }
     };
     const page = `${ORIGIN}/offline.html`;
+    const tags = startTags(html);
+    tags.forEach(assertSupported);
     [
-      ...attributeValues(html, 'script', 'src'),
-      ...attributeValues(html, 'link', 'href'),
-      ...attributeValues(html, 'img', 'src'),
+      ...tags.filter((t) => t.name === 'script').map((t) => t.attrs.get('src')),
+      ...tags.filter((t) => t.name === 'link').map((t) => t.attrs.get('href')),
+      ...tags.filter((t) => t.name === 'img').map((t) => t.attrs.get('src')),
+      ...tags.flatMap((t) => srcsetUrls(t.attrs.get('srcset') ?? '')),
       ...cssReferences(html)
-    ].forEach((ref) => visit(ref, page));
+    ]
+      .filter((ref): ref is string => ref !== undefined && ref !== '')
+      .forEach((ref) => visit(ref, page));
     return [...found];
   }
 
@@ -230,6 +247,27 @@ describe('STATIC_ASSETS precache list', () => {
   it('subresourcesOf matches the src attribute itself, not data-src or similar', () => {
     const html = '<script data-src="/unused.js" src="/actual.js"></script><link data-href="/no.css" href="/yes.css">';
     expect(subresourcesOf(html).sort()).toEqual(['/actual.js', '/yes.css']);
+  });
+
+  it('subresourcesOf ignores attribute-like text inside another attribute value', () => {
+    const html = `<script data-note="src='/unused.js'" src="/actual.js"></script>`;
+    expect(subresourcesOf(html)).toEqual(['/actual.js']);
+  });
+
+  it('subresourcesOf collects srcset candidates, and fails loudly on markup it does not follow', () => {
+    expect(subresourcesOf('<img src="/a.png" srcset="/a.png 1x, /b.png 2x">').sort()).toEqual(['/a.png', '/b.png']);
+    expect(() => subresourcesOf('<picture><source srcset="/a.webp"></picture>')).toThrow(/<source>/);
+    expect(() => subresourcesOf('<video src="/v.mp4"></video>')).toThrow(/<video>/);
+    expect(() => subresourcesOf('<link rel="preload" as="image" imagesrcset="/a.png 1x" href="/a.png">')).toThrow(/<link>/);
+    expect(subresourcesOf('<a href="/other">x</a><form action="/post"></form>')).toEqual([]);
+  });
+
+  it('parsePrecacheList reads single-, double- and backtick-quoted entries and comments, and rejects anything else', () => {
+    expect(parsePrecacheList("const STATIC_ASSETS = ['/a.js', \"/b.js\", `/c.js`, // note\n  /* more */ '/d.js',\n];")).toEqual(['/a.js', '/b.js', '/c.js', '/d.js']);
+    expect(() => parsePrecacheList("const STATIC_ASSETS = ['/a.js', EXTRA];")).toThrow(/plain string literal/);
+    expect(() => parsePrecacheList("const STATIC_ASSETS = [...OTHER];")).toThrow(/plain string literal/);
+    expect(() => parsePrecacheList(`const STATIC_ASSETS = [\`/a$\{x}.js\`];`)).toThrow(/plain string literal/);
+    expect(() => parsePrecacheList('const OTHER = [];')).toThrow(/not found/);
   });
 
   it('publicFileFor decodes percent-encoded paths, so /my%20file.js maps to public/my file.js', () => {
