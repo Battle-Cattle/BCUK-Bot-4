@@ -275,6 +275,17 @@ export {
 } from './db/companionTokens';
 export { createCode, exchangeCodeForToken } from './db/companionOAuthCodes';
 
+// ─── Web Push subscriptions ──────────────────────────────────────────────────
+
+export {
+  hashPushEndpoint, listOwnerPushSubscriptions, countPushSubscriptionsForUser,
+} from './db/pushSubscriptions';
+export type { PushSubscriptionRow, PushSubscriptionInput } from './db/pushSubscriptions';
+export {
+  upsertPushSubscription, deletePushSubscriptionByHash, deleteUserPushSubscription,
+} from './db/pushSubscriptionWrites';
+export { onPushSubscriptionsChanged } from './db/pushSubscriptionEvents';
+
 // ─── Passkeys (WebAuthn) ─────────────────────────────────────────────────────
 
 export {
