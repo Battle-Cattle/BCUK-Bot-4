@@ -86,6 +86,14 @@ describe('sendOwnerPush', () => {
     expect(await sendOwnerPush(ALERT)).toBe(false);
   });
 
+  it('reports the result without waiting for a slow prune', async () => {
+    listOwner.mockResolvedValue([row(1), row(2)]);
+    sendNotification.mockRejectedValueOnce(pushError(410)).mockResolvedValueOnce({ statusCode: 201 });
+    deleteByHash.mockReturnValue(new Promise(() => { /* never settles: a stalled delete */ }));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    expect(deleteByHash).toHaveBeenCalledWith('hash1');
+  });
+
   it.each([404, 410])('prunes a subscription the push service answers %i for', async (status) => {
     sendNotification.mockRejectedValue(pushError(status));
     expect(await sendOwnerPush(ALERT)).toBe(false);
@@ -142,12 +150,30 @@ describe('sendOwnerPush', () => {
     expect(Array.from(body.slice(0, -1)).every((c) => c === '😀')).toBe(true);
   });
 
-  it('sends an empty body when even the title and url fill the budget', async () => {
-    await sendOwnerPush({ ...ALERT, body: 'abc', title: 't'.repeat(900) });
-    sendNotification.mockClear();
-    sendNotification.mockRejectedValueOnce(pushError(413));
-    await sendOwnerPush({ ...ALERT, body: 'abc', title: 't'.repeat(900) });
-    expect(JSON.parse(sendNotification.mock.calls[1]![1]).body).toBe('');
+  it('bounds the title, tag and url so metadata alone cannot blow the budget, on the first send and the 413 retry', async () => {
+    const huge = { ...ALERT, title: 't'.repeat(5_000), tag: 'g'.repeat(5_000), url: `/${'u'.repeat(5_000)}`, body: 'abc' };
+    sendNotification.mockRejectedValueOnce(pushError(413)).mockResolvedValueOnce({ statusCode: 201 });
+    expect(await sendOwnerPush(huge)).toBe(true);
+    const [first, retry] = sendNotification.mock.calls.map((c) => c[1] as string);
+    expect(Buffer.byteLength(first!, 'utf8')).toBeLessThanOrEqual(3_000);
+    expect(Buffer.byteLength(retry!, 'utf8')).toBeLessThanOrEqual(800);
+    expect(JSON.parse(first!).url).toBe('/');
+    expect(JSON.parse(first!).title).toHaveLength(120);
+  });
+
+  it('keeps a reasonable url intact', async () => {
+    await sendOwnerPush({ ...ALERT, url: '/dashboard?tab=alerts' });
+    expect(JSON.parse(sendNotification.mock.calls[0]![1]).url).toBe('/dashboard?tab=alerts');
+  });
+
+  it('falls back to a minimal payload when the metadata still exceeds the budget', async () => {
+    // Control characters are escaped to six bytes each, so a clipped title and tag can still be over 800 bytes.
+    const nasty = { ...ALERT, title: '\u0001'.repeat(120), tag: '\u0001'.repeat(64), url: `/${'\u0001'.repeat(500)}`, body: 'abc' };
+    sendNotification.mockRejectedValueOnce(pushError(413)).mockResolvedValueOnce({ statusCode: 201 });
+    await sendOwnerPush(nasty);
+    const retry = sendNotification.mock.calls[1]![1] as string;
+    expect(Buffer.byteLength(retry, 'utf8')).toBeLessThanOrEqual(800);
+    expect(JSON.parse(retry)).toMatchObject({ body: '', tag: 'owner-alert', url: '/' });
   });
 
   it('skips subscriptions made under another VAPID key without failing or pruning them', async () => {
@@ -176,6 +202,20 @@ describe('sendOwnerPush', () => {
     listOwner.mockRejectedValue(new Error('db down'));
     expect(await sendOwnerPush(ALERT)).toBe(false);
     expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('an older lookup that finishes after a newer one does not replace the newer result', async () => {
+    let finishOlder!: (rows: unknown[]) => void;
+    listOwner.mockImplementationOnce(() => new Promise((resolve) => { finishOlder = resolve; }));
+    const older = sendOwnerPush(ALERT); // starts lookup 1 and waits on it
+    listOwner.mockResolvedValueOnce([row(9)]);
+    await sendOwnerPush(ALERT); // lookup 2 finishes first and fills the cache with subscription 9
+    finishOlder([]); // the older lookup now finishes late, with an empty list
+    await older;
+    sendNotification.mockClear();
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://push.example/9');
   });
 
   it('a successful lookup replaces the cache, so a removed subscription is not resurrected', async () => {

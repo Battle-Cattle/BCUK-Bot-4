@@ -45,14 +45,22 @@ const MAX_TOPIC_LENGTH = 32;
 let cachedSubscriptions: PushSubscriptionRow[] = [];
 /** Endpoint hashes the push service reported gone, whose rows could not be deleted yet (database down). */
 const pendingPrunes = new Set<string>();
+/** Number of the most recently started lookup. */
+let loadsStarted = 0;
+/** Number of the lookup whose rows the cache holds, so an older lookup finishing late can't replace a newer one. */
+let cacheLoadNumber = 0;
 
 /**
  * Reloads the owner's subscriptions from the database into the cache, dropping rows waiting to be pruned.
  * @returns The current owner subscriptions; rejects when the database can't be read.
  */
 async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
+  const loadNumber = ++loadsStarted;
   const rows = await listOwnerPushSubscriptions();
-  cachedSubscriptions = rows.filter((row) => !pendingPrunes.has(row.endpointHash));
+  if (loadNumber > cacheLoadNumber) {
+    cacheLoadNumber = loadNumber;
+    cachedSubscriptions = rows.filter((row) => !pendingPrunes.has(row.endpointHash));
+  }
   return cachedSubscriptions;
 }
 
@@ -98,15 +106,39 @@ async function currentSubscriptions(): Promise<PushSubscriptionRow[]> {
   }
 }
 
+/** Longest title, in characters, sent in a payload. */
+const MAX_TITLE_CHARS = 120;
+/** Longest tag, in characters, sent in a payload. */
+const MAX_TAG_CHARS = 64;
+/** Longest url, in characters, sent in a payload; a longer one is replaced by the site root rather than cut into a broken path. */
+const MAX_URL_CHARS = 512;
+/** Title kept by the last-resort payload. */
+const FALLBACK_TITLE_CHARS = 40;
+
 /**
- * Builds the JSON payload for the service worker. A body too long for `maxBytes` is cut at a code point (never in the
- * middle of a surrogate pair) and ends with an ellipsis; title, tag and url are never cut.
+ * Cuts text to at most `max` code points, never in the middle of a surrogate pair.
+ * @param text - Text to shorten.
+ * @param max - Most code points to keep.
+ * @returns The text, or its first `max` code points.
+ */
+function clip(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : chars.slice(0, max).join('');
+}
+
+/**
+ * Builds the JSON payload for the service worker. Title, tag and url are bounded first (a url too long is replaced by
+ * `/`, never cut into a broken path). A body too long for `maxBytes` is then cut at a code point and ends with an
+ * ellipsis. If the metadata alone is still over `maxBytes`, a minimal payload with a short title and `/` is sent instead.
  * @param alert - What the notification shows.
  * @param maxBytes - Largest payload size in bytes.
- * @returns The JSON string to encrypt and send; with an empty body when even that is over `maxBytes`.
+ * @returns The JSON string to encrypt and send; at most `maxBytes` long.
  */
 function buildPayload(alert: OwnerPushAlert, maxBytes: number): string {
-  const make = (body: string): string => JSON.stringify({ title: alert.title, body, tag: alert.tag, url: alert.url });
+  const title = clip(alert.title, MAX_TITLE_CHARS);
+  const tag = clip(alert.tag, MAX_TAG_CHARS);
+  const url = Array.from(alert.url).length > MAX_URL_CHARS ? '/' : alert.url;
+  const make = (body: string): string => JSON.stringify({ title, body, tag, url });
   const fits = (json: string): boolean => Buffer.byteLength(json, 'utf8') <= maxBytes;
   const whole = make(alert.body);
   if (fits(whole)) return whole;
@@ -118,7 +150,10 @@ function buildPayload(alert: OwnerPushAlert, maxBytes: number): string {
     if (fits(make(`${chars.slice(0, mid).join('')}…`))) low = mid;
     else high = mid - 1;
   }
-  return make(low > 0 ? `${chars.slice(0, low).join('')}…` : '');
+  if (low > 0) return make(`${chars.slice(0, low).join('')}…`);
+  const empty = make('');
+  if (fits(empty)) return empty;
+  return JSON.stringify({ title: clip(alert.title, FALLBACK_TITLE_CHARS), body: '', tag: 'owner-alert', url: '/' });
 }
 
 /**
@@ -159,19 +194,19 @@ async function sendOnce(row: PushSubscriptionRow, payload: string, topic: string
 }
 
 /**
- * Handles an error status from one subscription: queues a dead one for deletion and logs the rest. The endpoint URL
+ * Handles an error status from one subscription: queues a dead one for deletion (the delete runs in the background) and logs the rest. The endpoint URL
  * is never logged (it is a capability URL); the row id identifies it.
  * @param row - The subscription that failed.
  * @param status - The push service's status code, or null for a network error or timeout.
  * @param err - The error itself, logged for context.
- * @returns Resolves once the row, if dead, has been deleted or queued for deletion.
  */
-async function handleFailure(row: PushSubscriptionRow, status: number | null, err: unknown): Promise<void> {
+function handleFailure(row: PushSubscriptionRow, status: number | null, err: unknown): void {
   if (status === 404 || status === 410) {
     pendingPrunes.add(row.endpointHash);
     cachedSubscriptions = cachedSubscriptions.filter((r) => r.endpointHash !== row.endpointHash);
     log.info(`Push subscription ${row.id} is gone (${status}) — removing it.`);
-    await flushPendingPrunes();
+    // Not awaited: a slow delete must not hold up the send's result. It never rejects, and a failed delete stays queued.
+    void flushPendingPrunes();
   } else if (status === 401 || status === 403) {
     log.error(`Push service refused our VAPID credentials for subscription ${row.id} (${status}) — skipping it.`);
   } else {
@@ -196,7 +231,7 @@ async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert): Promise
     }
     return true;
   } catch (err) {
-    await handleFailure(row, statusOf(err), err);
+    handleFailure(row, statusOf(err), err);
     return false;
   }
 }
@@ -251,4 +286,6 @@ export async function sendOwnerPush(alert: OwnerPushAlert | (() => OwnerPushAler
 export function __resetOwnerPushForTests(): void {
   cachedSubscriptions = [];
   pendingPrunes.clear();
+  loadsStarted = 0;
+  cacheLoadNumber = 0;
 }
