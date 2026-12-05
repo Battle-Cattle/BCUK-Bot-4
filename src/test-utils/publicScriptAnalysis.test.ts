@@ -39,6 +39,11 @@ describe('countReferences', () => {
     expect(countReferences('const k = 1; class C { static { window.consume(k); } } new C();', 'k')).toBe(1);
   });
 
+  it('does not let a var in a nested class static block shadow the outer static block', () => {
+    const src = 'const k = 1; class C { static { class D { static { var k = 2; } } window.consume(k); } } new C(); new C.D();';
+    expect(countReferences(src, 'k')).toBe(1);
+  });
+
   it('does not count the property of new.target as a reference', () => {
     expect(countReferences('const target = 1; function C() { return new.target; } new C();', 'target')).toBe(0);
   });

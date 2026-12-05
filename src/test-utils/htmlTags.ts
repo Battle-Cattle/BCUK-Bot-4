@@ -96,10 +96,20 @@ export function startTags(html: string): StartTag[] {
 }
 
 /**
- * Reads the URLs of an `srcset` value: each comma-separated candidate's first token.
+ * Reads the URLs of an `srcset` value as the HTML grammar does: a candidate's URL is a run of
+ * non-whitespace characters (so a comma inside it is part of it), trailing commas end a candidate
+ * with no descriptor, and any descriptor runs to the next comma.
  * @param srcset - The attribute value
  * @returns The candidate URLs
  */
 export function srcsetUrls(srcset: string): string[] {
-  return srcset.split(',').map((candidate) => candidate.trim().split(/\s+/)[0] ?? '').filter(Boolean);
+  const urls: string[] = [];
+  const candidate = /[\s,]*(\S+)([^,]*)/y;
+  for (let m = candidate.exec(srcset); m; m = candidate.exec(srcset)) {
+    const url = m[1]!.replace(/,+$/, '');
+    if (url) urls.push(url);
+    // A URL that ended in commas has no descriptor: the text after it is the next candidate.
+    if (url !== m[1]) candidate.lastIndex = m.index + m[0].length - m[2]!.length;
+  }
+  return urls;
 }

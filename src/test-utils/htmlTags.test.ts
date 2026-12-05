@@ -51,4 +51,11 @@ describe('srcsetUrls', () => {
   it('takes the URL of each candidate, with or without descriptors', () => {
     expect(srcsetUrls('/a.png 1x, /b.png 2x,/c.png 480w , /d.png')).toEqual(['/a.png', '/b.png', '/c.png', '/d.png']);
   });
+
+  it('keeps a comma that is part of a URL, and ends a candidate at trailing commas', () => {
+    expect(srcsetUrls('/a,b.png 1x, /c.png')).toEqual(['/a,b.png', '/c.png']);
+    expect(srcsetUrls('/a.png, /b.png 2x')).toEqual(['/a.png', '/b.png']);
+    expect(srcsetUrls('/a.png,/b.png')).toEqual(['/a.png,/b.png']);
+    expect(srcsetUrls('')).toEqual([]);
+  });
 });

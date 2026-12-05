@@ -119,6 +119,11 @@ describe('GET /service-worker.js', () => {
 describe('STATIC_ASSETS precache list', () => {
   const publicDir = path.join(__dirname, '../../../public');
 
+  /** Removes `/* *\/` and `//` comments but leaves string literals alone, so `'/a.js?v=/*x*\/'` keeps its query string. */
+  function stripComments(code: string): string {
+    return code.replace(/('(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (_m, literal?: string) => literal ?? '');
+  }
+
   /**
    * Reads the entries of a `STATIC_ASSETS = [...]` array literal. Single-, double- and backtick-quoted
    * strings are read; anything else in the array (a variable, a spread, a template expression) throws,
@@ -129,7 +134,7 @@ describe('STATIC_ASSETS precache list', () => {
     if (!block) {
       throw new Error('STATIC_ASSETS array literal not found in the service worker');
     }
-    const body = block[1]!.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').trim().replace(/,$/, '');
+    const body = stripComments(block[1]!).trim().replace(/,$/, '');
     const entries = [...body.matchAll(/\s*(?:'([^'\\\n]*)'|"([^"\\\n]*)"|`([^`\\$]*)`)\s*(?:,|$)/gy)];
     if (entries.map((m) => m[0]).join('') !== body) {
       throw new Error(`STATIC_ASSETS has an entry that is not a plain string literal: ${body.trim()}`);
@@ -154,7 +159,7 @@ describe('STATIC_ASSETS precache list', () => {
 
   /** Throws for markup that can load a resource the drift check does not follow, so a new form fails the test. */
   function assertSupported(tag: { name: string; attrs: Map<string, string> }): void {
-    const loads = ['src', 'data', 'poster', 'href', 'xlink:href'].some((attr) => tag.attrs.has(attr));
+    const loads = ['src', 'data', 'poster', 'href', 'xlink:href', 'srcdoc'].some((attr) => tag.attrs.has(attr));
     const supported = ['script', 'link', 'img'].includes(tag.name);
     if ((UNFOLLOWED_TAGS.has(tag.name) && loads) || tag.attrs.has('imagesrcset') || (!supported && tag.attrs.has('srcset'))) {
       throw new Error(`offline.html uses <${tag.name}> markup the precache drift test does not follow; teach subresourcesOf about it`);
@@ -268,6 +273,14 @@ describe('STATIC_ASSETS precache list', () => {
     expect(() => parsePrecacheList("const STATIC_ASSETS = [...OTHER];")).toThrow(/plain string literal/);
     expect(() => parsePrecacheList(`const STATIC_ASSETS = [\`/a$\{x}.js\`];`)).toThrow(/plain string literal/);
     expect(() => parsePrecacheList('const OTHER = [];')).toThrow(/not found/);
+  });
+
+  it('parsePrecacheList keeps comment delimiters that sit inside a quoted URL', () => {
+    expect(parsePrecacheList("const STATIC_ASSETS = ['/a.js?v=/*build*/', \"/b.js?v=//x\"]; // end")).toEqual(['/a.js?v=/*build*/', '/b.js?v=//x']);
+  });
+
+  it('subresourcesOf rejects an iframe srcdoc, whose embedded document it does not inspect', () => {
+    expect(() => subresourcesOf('<iframe srcdoc="<img src=/hidden.png>"></iframe>')).toThrow(/<iframe>/);
   });
 
   it('publicFileFor decodes percent-encoded paths, so /my%20file.js maps to public/my file.js', () => {
