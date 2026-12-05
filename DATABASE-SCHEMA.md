@@ -858,6 +858,30 @@ Expected constraints and behavior:
 - `consumePasskeyEnrollmentCode` first spends an attempt with `UPDATE ... SET attempts = attempts + 1 WHERE discord_id = ? AND expires_at > NOW() AND attempts < 5`, and only then compares, with a `DELETE ... WHERE discord_id = ? AND code_hash = ?` that consumes a matching code. Concurrent guesses therefore can't exceed 5 per code.
 - If the DM carrying a code can't be delivered, `deletePasskeyEnrollmentCode` removes that code by `discord_id` **and** `code_hash`, so a late cleanup never deletes a newer code issued to the same user.
 
+## `push_subscription`
+
+Web Push subscriptions for owner alerts: one row per browser the bot owner has subscribed. The owner-alert sender posts each alert to every row's `endpoint`, in addition to the Discord DM, so an alert still reaches the owner while Discord is down. Created by `0014_push_subscription.sql`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `BIGINT` PK, auto-increment | Surrogate key |
+| `discord_id` | `BIGINT` | FK to `user.discord_id` ON DELETE CASCADE; the user the browser subscribed as |
+| `endpoint` | `VARCHAR(2048)` | The browser vendor's push-service URL for this subscription |
+| `endpoint_hash` | `CHAR(64)`, `ascii_bin` | SHA-256 (lowercase hex) of `endpoint`; unique. A utf8mb4 `VARCHAR(2048)` is too long for a unique index, so the hash is the identity |
+| `p256dh` | `VARCHAR(255)` | The subscription's public key (base64url), used to encrypt the payload |
+| `auth` | `VARCHAR(255)` | The subscription's auth secret (base64url) |
+| `vapid_key_id` | `CHAR(16)`, `ascii_bin` | Hash of the VAPID public key the browser subscribed under. After a key rotation, rows with another id can't receive pushes until the browser subscribes again |
+| `user_agent_label` | `VARCHAR(100)` nullable | Short label for the browser, shown in the opt-in UI |
+| `created_at` | `DATETIME` | Defaults to `CURRENT_TIMESTAMP`; unchanged when the same browser re-subscribes |
+| `last_success_at` | `DATETIME` nullable | When a push last reached this endpoint (`201`); `NULL` until one has |
+
+Expected constraints and behavior:
+
+- `UNIQUE KEY uq_push_subscription_endpoint_hash (endpoint_hash)` and `KEY idx_push_subscription_discord_id (discord_id)`.
+- Subscribing is an upsert on `endpoint_hash` (`upsertPushSubscription` in `src/db/pushSubscriptions.ts`): the same browser subscribing again replaces its keys, and if it subscribes as a different user the row moves to that user.
+- The sender only reads the owner's rows (`listOwnerPushSubscriptions`: a join on `user.is_owner = 1`), so a user who stops being the owner stops receiving pushes without their rows being deleted.
+- Rows are not encrypted at rest: the endpoint is useless without the VAPID private key, which stays in the environment.
+
 ## `schema_migrations`
 
 Which files in `migrations/` have been applied. Created and maintained by the migration runner (`src/db/migrations.ts`), not by a migration. Never edit it by hand except to recover from a failed migration (see the README).

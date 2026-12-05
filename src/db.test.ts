@@ -22,6 +22,8 @@ import * as loyaltyPointsExclusionWrites from './db/loyaltyPointsExclusionWrites
 import * as advancedCommandWrites from './db/advancedCommandWrites';
 import * as timerCommandWrites from './db/timerCommandWrites';
 import * as streamMonitorWrites from './db/streamMonitorWrites';
+import * as pushSubscriptionWrites from './db/pushSubscriptionWrites';
+import { onPushSubscriptionsChanged } from './db/pushSubscriptionEvents';
 import { pingDb } from './db/health';
 
 // The facade must hand out the cache-invalidating wrappers, never the raw DB-module writes of
@@ -42,6 +44,7 @@ describe('db facade', () => {
     ['advancedCommandWrites', advancedCommandWrites],
     ['timerCommandWrites', timerCommandWrites],
     ['streamMonitorWrites', streamMonitorWrites],
+    ['pushSubscriptionWrites', pushSubscriptionWrites],
   ])('re-exports every %s wrapper', (_name, writes) => {
     const entries = Object.entries(writes);
     expect(entries.length).toBeGreaterThan(0);
@@ -52,6 +55,10 @@ describe('db facade', () => {
 
   it('re-exports onGuildInfoChanged from db/guildInfoEvents', () => {
     expect(db.onGuildInfoChanged).toBe(onGuildInfoChanged);
+  });
+
+  it('re-exports onPushSubscriptionsChanged from db/pushSubscriptionEvents', () => {
+    expect(db.onPushSubscriptionsChanged).toBe(onPushSubscriptionsChanged);
   });
 
   it('re-exports pingDb from db/health', () => {

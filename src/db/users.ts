@@ -211,6 +211,7 @@ export const USER_REFERENCING_COLUMNS: ReadonlyArray<readonly [table: string, co
   ['webauthn_credentials', 'discord_id'],
   ['passkey_enrollment_codes', 'discord_id'],
   ['shared_overlay_video', 'uploaded_by'],
+  ['push_subscription', 'discord_id'],
 ];
 
 const NOT_REFERENCED_CLAUSES = USER_REFERENCING_COLUMNS
