@@ -345,6 +345,26 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     expect(result.stdout).toContain('pull_request_review.submitted');
   });
 
+  const authored = (kind: string, author: string) => `<event source="github" kind="${kind}" from="system" author="${author}">{}</event>`;
+  const asSession = (tool_response: string) => hook('notify', { tool_name: 'ReadNotifications', tool_response }, { CLAUDE_GITHUB_USER: 'Me' });
+
+  it('says nothing for a batch of only the session\'s own comments', () => {
+    const batch = `${authored('pull_request_review_comment.created', 'me')}\n${authored('issue_comment.created', 'ME')}`;
+    expect(asSession(batch).stdout).toBe('');
+  });
+
+  it('says nothing for a bot\'s in-place comment edit', () => {
+    expect(asSession(authored('issue_comment.edited', 'coderabbitai[bot]')).stdout).toBe('');
+  });
+
+  it('still reminds when the batch has a review, CI result or third-party comment next to own echoes', () => {
+    const own = authored('issue_comment.created', 'me');
+    expect(asSession(`${own}\n${event('check_run.completed')}`).stdout).toContain('(check_run.completed)');
+    expect(asSession(`${own}\n${authored('pull_request_review.submitted', 'me')}`).stdout).toContain('pull_request_review.submitted');
+    expect(asSession(`${own}\n${authored('issue_comment.created', 'someone')}`).stdout).toContain('(issue_comment.created)');
+    expect(asSession(authored('issue_comment.created', 'coderabbitai[bot]')).stdout).toContain('pr-triage');
+  });
+
   it('says nothing for a subscription notice or a merged/closed PR alone, or for another tool', () => {
     expect(hook('notify', { tool_name: 'ReadNotifications', tool_response: event('subscription.created') }).stdout).toBe('');
     expect(hook('notify', { tool_name: 'ReadNotifications', tool_response: event('pull_request.closed') }).stdout).toBe('');
