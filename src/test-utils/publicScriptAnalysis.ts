@@ -29,8 +29,10 @@ export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>): s
   // Parse each script once: the check below asks about every name in every script.
   const programs = [...scripts].map(([file, source]) => ({ file, source, program: parse(source) }));
   // A script whose text lacks the name can't reference it, so skip walking its tree. The text match
-  // is only a necessary condition: the tree walk still decides whether it is a real reference.
-  const references = (script: { source: string; program: ReturnType<typeof parse> }, name: string): number => (script.source.includes(name) ? countReferencesIn(script.program, name) : 0);
+  // is only a necessary condition: the tree walk still decides whether it is a real reference. A
+  // script containing a `\u` escape is always walked, as an identifier can be spelled that way.
+  const references = (script: { source: string; program: ReturnType<typeof parse> }, name: string): number =>
+    script.source.includes(name) || script.source.includes('\\u') ? countReferencesIn(script.program, name) : 0;
   const problems: string[] = [];
   for (const script of programs) {
     const { file, program } = script;

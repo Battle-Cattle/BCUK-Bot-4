@@ -118,6 +118,12 @@ describe('findUnusedTopLevelNames', () => {
     expect(out).toEqual(['public/a.js declares top-level names nothing uses: foo']);
   });
 
+  it('counts a reference spelled with a unicode escape in another script', () => {
+    // Acorn decodes `\u0066oo` to `foo`, so the raw text never contains the name.
+    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function foo() {}', 'b.js': '\\u0066oo();' }));
+    expect(out).toEqual([]);
+  });
+
   it('does not count another script that shadows the name', () => {
     const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}', 'b.js': 'function g(f) { f(); } g();' }));
     expect(out).toEqual(['public/a.js declares top-level names nothing uses: f']);
