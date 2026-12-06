@@ -6,6 +6,8 @@
 
 (function () {
   const CARD_ID = 'push-card';
+  const READY_TIMEOUT_MS = 10000;
+  let pushBusy = false;
   const ERROR_TEXT = {
     subscription_limit: 'This account already has the most browsers allowed. Turn off push on one of them first.',
     unsupported_push_service: "This browser's push service isn't supported.",
@@ -91,6 +93,32 @@
   }
 
   /**
+   * Waits for the page's service worker, but not forever: without an active worker `ready` never settles.
+   * @returns {Promise<ServiceWorkerRegistration>} The active registration; rejects after READY_TIMEOUT_MS.
+   */
+  function pushReady() {
+    let timer;
+    const timeout = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () {
+        reject(new Error('The service worker is not ready'));
+      }, READY_TIMEOUT_MS);
+    });
+    return Promise.race([navigator.serviceWorker.ready, timeout]).finally(function () {
+      clearTimeout(timer);
+    });
+  }
+
+  /**
+   * Asks the server to forget a subscription. A row that is already gone counts as success.
+   * @param {string} endpoint - The subscription's push service URL.
+   * @returns {Promise<string>} Empty when the server no longer holds it, or the error code it answered with.
+   */
+  async function pushRemoveFromServer(endpoint) {
+    const result = await pushPost('/api/push/unsubscribe', { endpoint: endpoint });
+    return result.data.ok ? '' : result.data.error || 'server_error';
+  }
+
+  /**
    * Checks the key an existing subscription was made with is the server's current key.
    * @param {PushSubscription} subscription - The browser's current subscription.
    * @param {string} publicKey - The VAPID public key now configured on the server.
@@ -137,13 +165,15 @@
 
   /**
    * Replaces a subscription made under an old key: the server forgets it, then the browser drops it and subscribes again.
+   * Nothing is dropped from the browser unless the server confirmed it forgot the old one.
    * @param {ServiceWorkerRegistration} registration - The page's service worker registration.
    * @param {PushSubscription} subscription - The subscription made under the old key.
    * @param {string} publicKey - The VAPID public key now configured on the server.
    * @returns {Promise<string>} Empty when renewed, or the error code the server answered with.
    */
   async function pushRenew(registration, subscription, publicKey) {
-    await pushPost('/api/push/unsubscribe', { endpoint: subscription.endpoint });
+    const failure = await pushRemoveFromServer(subscription.endpoint);
+    if (failure) return failure;
     await subscription.unsubscribe();
     return pushSubscribe(registration, publicKey);
   }
@@ -168,7 +198,7 @@
    * @returns {Promise<string>} `unsubscribed`, `subscribed`, or `unavailable` when the server refused the re-sync.
    */
   async function pushSubscriptionState(publicKey) {
-    const registration = await navigator.serviceWorker.ready;
+    const registration = await pushReady();
     const subscription = await registration.pushManager.getSubscription();
     if (!subscription) return 'unsubscribed';
     const failure = await pushResync(registration, subscription, publicKey);
@@ -220,7 +250,7 @@
       if (permission !== 'granted') return pushRefresh();
       const config = await pushConfig();
       if (!config.data.ok || !config.data.enabled) return pushRefresh();
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await pushReady();
       const failure = await pushSubscribe(registration, config.data.publicKey);
       if (failure) pushSay(ERROR_TEXT[failure] || "Couldn't store this browser's subscription.");
       else pushSay('');
@@ -238,17 +268,16 @@
    */
   async function pushDisable() {
     try {
-      const registration = await navigator.serviceWorker.ready;
+      const registration = await pushReady();
       const subscription = await registration.pushManager.getSubscription();
-      if (subscription) {
-        await pushPost('/api/push/unsubscribe', { endpoint: subscription.endpoint });
-        await subscription.unsubscribe();
-      }
+      const failure = subscription ? await pushRemoveFromServer(subscription.endpoint) : '';
+      if (failure) return pushSay("Couldn't turn off notifications on the server. Try again.");
+      if (subscription) await subscription.unsubscribe();
       pushSay('');
-      pushShow('unsubscribed');
+      return pushShow('unsubscribed');
     } catch (error) {
       console.warn('[Push] Could not turn off push:', error);
-      pushSay("Couldn't turn off notifications. Try again.");
+      return pushSay("Couldn't turn off notifications. Try again.");
     }
   }
 
@@ -270,6 +299,28 @@
 
   const ACTIONS = { enable: pushEnable, disable: pushDisable, test: pushTest, retry: pushRefresh };
 
+  /**
+   * Runs one action at a time: a click while another action is still working is ignored, so a second "Turn on" can't
+   * store again after "Turn off" has removed the subscription. The buttons are disabled meanwhile.
+   * @param {function(): Promise<void>} action - The action to run.
+   * @returns {Promise<void>} Resolves once the action is done, or at once when another is running.
+   */
+  async function pushExclusive(action) {
+    if (pushBusy) return;
+    pushBusy = true;
+    pushCard().querySelectorAll('[data-push-action]').forEach(function (button) {
+      button.disabled = true;
+    });
+    try {
+      await action();
+    } finally {
+      pushBusy = false;
+      pushCard().querySelectorAll('[data-push-action]').forEach(function (button) {
+        button.disabled = false;
+      });
+    }
+  }
+
   /** Wires the card's buttons and shows the first state. */
   function pushInit() {
     const card = pushCard();
@@ -277,10 +328,10 @@
     card.querySelectorAll('[data-push-action]').forEach(function (button) {
       button.addEventListener('click', function () {
         const action = ACTIONS[button.dataset.pushAction];
-        if (action) void action();
+        if (action) void pushExclusive(action);
       });
     });
-    void pushRefresh();
+    void pushExclusive(pushRefresh);
   }
 
   pushInit();

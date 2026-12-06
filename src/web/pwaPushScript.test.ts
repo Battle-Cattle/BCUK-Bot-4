@@ -40,6 +40,8 @@ interface Options {
   subscribeError?: Error;
   fetchFails?: boolean;
   laterConfig?: Reply;
+  readyNever?: boolean;
+  holdPermission?: boolean;
 }
 
 /** Runs public/pwa-push.js in a fresh context with a fake card, browser and server, and lets its first sync finish. */
@@ -57,14 +59,19 @@ async function load(options: Options = {}) {
     subscribeError,
     fetchFails = false,
     laterConfig,
+    readyNever = false,
+    holdPermission = false,
   } = options;
   let configReads = 0;
+  let releasePermission: () => void = () => {};
+  const timers: Array<() => void> = [];
 
   const panels = PANELS.map((name) => ({ dataset: { pushPanel: name }, hidden: name !== 'loading' }));
   const note = { textContent: '', hidden: true };
   const handlers: Record<string, () => void> = {};
   const buttons = ['enable', 'disable', 'test', 'retry'].map((action) => ({
     dataset: { pushAction: action },
+    disabled: false,
     addEventListener: (_type: string, handler: () => void) => {
       handlers[action] = handler;
     },
@@ -99,6 +106,7 @@ async function load(options: Options = {}) {
   const notification = {
     permission,
     requestPermission: vi.fn(async () => {
+      if (holdPermission) await new Promise<void>((resolve) => { releasePermission = resolve; });
       notification.permission = requestResult;
       return requestResult;
     }),
@@ -110,7 +118,7 @@ async function load(options: Options = {}) {
   };
   if (hasPush) win.PushManager = {};
   const nav: Record<string, unknown> = { userAgent, platform: 'Win32', maxTouchPoints: 0 };
-  if (hasPush) nav.serviceWorker = { ready: Promise.resolve(registration) };
+  if (hasPush) nav.serviceWorker = { ready: readyNever ? new Promise(() => {}) : Promise.resolve(registration) };
   const context: Record<string, unknown> = {
     window: win,
     navigator: nav,
@@ -118,6 +126,8 @@ async function load(options: Options = {}) {
     document: { getElementById: (id: string) => (hasCard && id === 'push-card' ? card : null), body: { dataset: { csrfToken: 'tok' } } },
     fetch: fetchStub,
     atob,
+    setTimeout: (fn: () => void) => timers.push(fn),
+    clearTimeout: () => {},
     console: { warn },
   };
   vm.runInNewContext(SCRIPT, context);
@@ -130,6 +140,15 @@ async function load(options: Options = {}) {
     notification,
     warn,
     subscribed,
+    buttons,
+    release: async () => {
+      releasePermission();
+      await settle();
+    },
+    expireTimers: async () => {
+      timers.forEach((fn) => fn());
+      await settle();
+    },
     shown: () => panels.filter((p) => !p.hidden).map((p) => p.dataset.pushPanel),
     click: async (action: string) => {
       handlers[action]!();
@@ -316,6 +335,54 @@ describe('public/pwa-push.js buttons', () => {
     });
     await page.click('test');
     expect(page.note.textContent).toContain("isn't set up on the server");
+  });
+
+  it('"Turn off" keeps the browser subscription when the server could not remove its row', async () => {
+    const existing = makeSubscription(KEY);
+    const page = await load({ existing, replies: { '/api/push/unsubscribe': { status: 500, body: { ok: false, error: 'server_error' } } } });
+    await page.click('disable');
+    expect(existing.unsubscribe).not.toHaveBeenCalled();
+    expect(page.shown()).toEqual(['subscribed']);
+    expect(page.note.textContent).toContain("Couldn't turn off notifications on the server");
+  });
+
+  it('"Turn off" still drops the browser subscription when the server had no such row (removed: false)', async () => {
+    const existing = makeSubscription(KEY);
+    const page = await load({ existing, replies: { '/api/push/unsubscribe': { body: { ok: true, removed: false } } } });
+    await page.click('disable');
+    expect(existing.unsubscribe).toHaveBeenCalledOnce();
+    expect(page.shown()).toEqual(['unsubscribed']);
+  });
+
+  it('a key renewal keeps the old browser subscription, and subscribes nothing, when the server could not remove its row', async () => {
+    const old = makeSubscription(OTHER_KEY);
+    const page = await load({ existing: old, replies: { '/api/push/unsubscribe': { status: 500, body: { ok: false, error: 'server_error' } } } });
+    expect(old.unsubscribe).not.toHaveBeenCalled();
+    expect(page.registration.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(page.shown()).toEqual(['unavailable']);
+  });
+
+  it('shows "unavailable" with Try again when no service worker ever becomes ready', async () => {
+    const page = await load({ existing: makeSubscription(KEY), readyNever: true });
+    expect(page.shown()).toEqual(['loading']);
+    await page.expireTimers();
+    expect(page.shown()).toEqual(['unavailable']);
+    expect(page.warn).toHaveBeenCalled();
+  });
+
+  it('ignores a second click while "Turn on" is still working, and disables the buttons meanwhile', async () => {
+    const page = await load({ holdPermission: true });
+    page.buttons.forEach((button) => expect(button.disabled).toBe(false));
+    await page.click('enable');
+    await page.click('enable');
+    await page.click('disable');
+    expect(page.notification.requestPermission).toHaveBeenCalledOnce();
+    expect(page.calls.filter((c) => c.path === '/api/push/unsubscribe')).toEqual([]);
+    page.buttons.forEach((button) => expect(button.disabled).toBe(true));
+    await page.release();
+    expect(page.calls.filter((c) => c.path === '/api/push/subscribe')).toHaveLength(1);
+    expect(page.shown()).toEqual(['subscribed']);
+    page.buttons.forEach((button) => expect(button.disabled).toBe(false));
   });
 
   it('"Try again" reads the state again', async () => {
