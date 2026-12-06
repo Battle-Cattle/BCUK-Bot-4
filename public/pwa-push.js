@@ -163,23 +163,38 @@
   }
 
   /**
-   * Picks the panel for what the server and this browser say, re-syncing an existing subscription on the way.
+   * Names the panel for a browser that could subscribe, re-syncing an existing subscription on the way.
+   * @param {string} publicKey - The VAPID public key now configured on the server.
+   * @returns {Promise<string>} `unsubscribed`, `subscribed`, or `unavailable` when the server refused the re-sync.
+   */
+  async function pushSubscriptionState(publicKey) {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (!subscription) return 'unsubscribed';
+    const failure = await pushResync(registration, subscription, publicKey);
+    if (failure) pushSay(ERROR_TEXT[failure] || "Couldn't update this browser's subscription.");
+    return failure ? 'unavailable' : 'subscribed';
+  }
+
+  /**
+   * Names the panel for what the server and the browser's permission say.
+   * @returns {Promise<string>} The `data-push-panel` value to show.
+   */
+  async function pushServerState() {
+    const config = await pushConfig();
+    if (config.status !== 200 || !config.data.ok) return 'unavailable';
+    if (!config.data.enabled) return 'disabled';
+    if (Notification.permission === 'denied') return 'denied';
+    return pushSubscriptionState(config.data.publicKey);
+  }
+
+  /**
+   * Picks the panel for what this browser and the server say, and shows it.
    * @returns {Promise<void>} Resolves once a panel is showing.
    */
   async function pushSync() {
     pushSay('');
-    const problem = pushEnvironmentProblem();
-    if (problem) return pushShow(problem);
-    const config = await pushConfig();
-    if (config.status !== 200 || !config.data.ok) return pushShow('unavailable');
-    if (!config.data.enabled) return pushShow('disabled');
-    if (Notification.permission === 'denied') return pushShow('denied');
-    const registration = await navigator.serviceWorker.ready;
-    const subscription = await registration.pushManager.getSubscription();
-    if (!subscription) return pushShow('unsubscribed');
-    const failure = await pushResync(registration, subscription, config.data.publicKey);
-    if (failure) pushSay(ERROR_TEXT[failure] || "Couldn't update this browser's subscription.");
-    return pushShow(failure ? 'unavailable' : 'subscribed');
+    pushShow(pushEnvironmentProblem() || (await pushServerState()));
   }
 
   /**
