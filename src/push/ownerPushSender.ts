@@ -5,6 +5,7 @@
 // live in this process, like the rest of the bot's in-memory state (see CLAUDE.md).
 import webpush from 'web-push';
 import { createLogger } from '../shared/logger';
+import { withTimeout } from '../shared/withTimeout';
 import { VAPID_PUBLIC_KEY, WEB_PUSH_ENABLED } from '../shared/config';
 import { currentSubscriptions, markSubscriptionGone, primeSubscriptionCache, __resetSubscriptionCacheForTests } from './pushSubscriptionCache';
 import type { PushSubscriptionRow } from '../db';
@@ -163,9 +164,9 @@ function handleFailure(row: PushSubscriptionRow, status: number | null, err: unk
  * Delivers an alert to one subscription, retrying once with a smaller payload if the push service says it is too large.
  * @param row - The subscription.
  * @param alert - What the notification shows.
- * @returns True when the push service accepted it.
+ * @returns True when the push service accepted it; false after a failure, which is logged and handled here.
  */
-async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert): Promise<boolean> {
+async function attemptDelivery(row: PushSubscriptionRow, alert: OwnerPushAlert): Promise<boolean> {
   const topic = topicFor(alert.component);
   const startedAt = Date.now();
   try {
@@ -180,6 +181,23 @@ async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert): Promise
     return true;
   } catch (err) {
     handleFailure(row, statusOf(err), err);
+    return false;
+  }
+}
+
+/**
+ * Delivers an alert to one subscription within {@link PUSH_DELIVERY_BUDGET_MS} in total. The library's `timeout` is a
+ * socket inactivity timeout, so a response that keeps trickling in could outlast it; this deadline does not depend on it.
+ * The abandoned request is left to finish or fail on its own.
+ * @param row - The subscription.
+ * @param alert - What the notification shows.
+ * @returns True when the push service accepted it in time.
+ */
+async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert): Promise<boolean> {
+  try {
+    return await withTimeout(attemptDelivery(row, alert), PUSH_DELIVERY_BUDGET_MS, 'Push delivery');
+  } catch (err) {
+    handleFailure(row, null, err); // only the deadline can reject: attemptDelivery handles its own failures
     return false;
   }
 }

@@ -323,6 +323,20 @@ describe('subscription lookup deadline', () => {
     }
   });
 
+  it('gives up on a send that never settles once the delivery budget is spent', async () => {
+    vi.useFakeTimers();
+    try {
+      sendNotification.mockClear();
+      sendNotification.mockReturnValue(new Promise(() => { /* a response that trickles in forever */ }));
+      const result = sendOwnerPush(ALERT);
+      await vi.advanceTimersByTimeAsync(PUSH_DELIVERY_BUDGET_MS + 1);
+      expect(await result).toBe(false);
+      expect(sendNotification).toHaveBeenCalledTimes(1); // no retry: only a 413 is retried
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not retry a 413 that arrives after the whole delivery budget is spent', async () => {
     vi.useFakeTimers();
     try {
