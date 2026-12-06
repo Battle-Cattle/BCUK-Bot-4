@@ -350,11 +350,15 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
 
   it('says nothing for a batch of only the session\'s own comments', () => {
     const batch = `${authored('pull_request_review_comment.created', 'me')}\n${authored('issue_comment.created', 'ME')}`;
-    expect(asSession(batch).stdout).toBe('');
+    const result = asSession(batch);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe('');
   });
 
   it('says nothing for a bot\'s in-place comment edit', () => {
-    expect(asSession(authored('issue_comment.edited', 'coderabbitai[bot]')).stdout).toBe('');
+    const result = asSession(authored('issue_comment.edited', 'coderabbitai[bot]'));
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toBe('');
   });
 
   it('still reminds when the batch has a review, CI result or third-party comment next to own echoes', () => {
