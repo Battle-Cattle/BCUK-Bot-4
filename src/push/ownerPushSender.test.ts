@@ -31,7 +31,7 @@ const ALERT = { title: 'T', body: 'B', tag: 'twitch', url: '/dashboard', compone
 /** Builds a stored subscription row. */
 function row(n: number, over: Record<string, unknown> = {}) {
   return {
-    id: String(n), discordId: '1', endpoint: `https://push.example/${n}`, endpointHash: `hash${n}`, p256dh: 'p', auth: 'a',
+    id: String(n), discordId: '1', endpoint: `https://fcm.googleapis.com/send/${n}`, endpointHash: `hash${n}`, p256dh: 'p', auth: 'a',
     vapidKeyId: KEY_ID, userAgentLabel: null, createdAt: new Date(), lastSuccessAt: null, ...over,
   };
 }
@@ -62,7 +62,7 @@ describe('sendOwnerPush', () => {
   it('sends the payload with TTL, high urgency, topic and a timeout under the 5 s shutdown cap, and reports success', async () => {
     expect(await sendOwnerPush(ALERT)).toBe(true);
     const [sub, payload, options] = sendNotification.mock.calls[0]!;
-    expect(sub).toEqual({ endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } });
+    expect(sub).toEqual({ endpoint: 'https://fcm.googleapis.com/send/1', keys: { p256dh: 'p', auth: 'a' } });
     expect(JSON.parse(payload)).toEqual({ title: 'T', body: 'B', tag: 'twitch', url: '/dashboard' });
     expect(options).toMatchObject({ TTL: expect.any(Number), urgency: 'high', topic: 'twitch', timeout: PUSH_DELIVERY_BUDGET_MS });
     expect(PUSH_DELIVERY_BUDGET_MS).toBeLessThan(5_000);
@@ -192,8 +192,22 @@ describe('sendOwnerPush', () => {
     listOwner.mockResolvedValue([row(1, { vapidKeyId: 'ffffffffffffffff' }), row(2)]);
     expect(await sendOwnerPush(ALERT)).toBe(true);
     expect(sendNotification).toHaveBeenCalledTimes(1);
-    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://push.example/2');
+    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://fcm.googleapis.com/send/2');
     expect(deleteByHash).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://evil.example/x',
+    'https://evil.example{.push.apple.com/x', // WHATWG reads one host, web-push's legacy parser another
+    'https://169.254.169.254;.push.apple.com/x',
+    'https:fcm.googleapis.com/x',
+    'http://fcm.googleapis.com/x',
+  ])('never sends to a stored endpoint that is not on a known push service: %s', async (endpoint) => {
+    listOwner.mockResolvedValue([row(1, { endpoint }), row(2)]);
+    expect(await sendOwnerPush(ALERT)).toBe(true); // the other, valid row still delivers
+    expect(sendNotification).toHaveBeenCalledOnce();
+    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://fcm.googleapis.com/send/2');
+    expect(deleteByHash).not.toHaveBeenCalled(); // skipped, not pruned
   });
 
   it('returns false with nothing to send to', async () => {
@@ -227,7 +241,7 @@ describe('sendOwnerPush', () => {
     sendNotification.mockClear();
     listOwner.mockRejectedValue(new Error('db down'));
     expect(await sendOwnerPush(ALERT)).toBe(true);
-    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://push.example/9');
+    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://fcm.googleapis.com/send/9');
   });
 
   it('a successful lookup replaces the cache, so a removed subscription is not resurrected', async () => {
@@ -279,7 +293,7 @@ describe('startOwnerPushSender', () => {
     await Promise.resolve();
     listOwner.mockRejectedValue(new Error('db down'));
     expect(await sendOwnerPush(ALERT)).toBe(true);
-    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://push.example/7');
+    expect(sendNotification.mock.calls[0]![0].endpoint).toBe('https://fcm.googleapis.com/send/7');
     stop();
     expect(listeners).toHaveLength(0);
   });

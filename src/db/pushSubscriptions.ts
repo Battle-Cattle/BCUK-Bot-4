@@ -134,14 +134,18 @@ export async function listOwnerPushSubscriptions(): Promise<PushSubscriptionRow[
 }
 
 /**
- * Counts a user's subscriptions, so a route can cap how many one user stores.
+ * Counts the subscriptions that count against a user's cap when they subscribe `endpointHash` again: their rows under
+ * the current VAPID key, not counting that endpoint itself. Re-subscribing an endpoint they already have therefore never
+ * pushes them over the cap, and rows left under a rotated-out key (which can't receive anything) never fill it.
  * @param discordId - Discord snowflake of the user.
- * @returns How many subscriptions the user has.
+ * @param vapidKeyId - Id of the VAPID key now configured (see `deriveVapidKeyId`); rows under another key are not counted.
+ * @param excludeEndpointHash - SHA-256 hex of the endpoint being subscribed, left out of the count.
+ * @returns How many other subscriptions the user has under the current key.
  */
-export async function countPushSubscriptionsForUser(discordId: string): Promise<number> {
+export async function countPushSubscriptionsForUser(discordId: string, vapidKeyId: string, excludeEndpointHash: string): Promise<number> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT COUNT(*) AS n FROM push_subscription WHERE discord_id = ?',
-    [discordId],
+    'SELECT COUNT(*) AS n FROM push_subscription WHERE discord_id = ? AND vapid_key_id = ? AND endpoint_hash <> ?',
+    [discordId, vapidKeyId, excludeEndpointHash],
   );
   // COUNT(*) comes back as a BIGINT string; a user's subscription count is bounded far below 2^53.
   return Number(rows[0]?.n ?? 0);

@@ -32,7 +32,7 @@ describe('push_subscription (real MySQL)', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ p256dh: 'pk2', auth: 'au2', vapid_key_id: 'k2' });
     expect(rows[0]!.created_at).toEqual(first!.created_at);
-    expect(await countPushSubscriptionsForUser(id)).toBe(1);
+    expect(await countPushSubscriptionsForUser(id, 'k2', 'other')).toBe(1);
   });
 
   it('moves the row to another user who subscribes with the same endpoint', async () => {
@@ -41,8 +41,20 @@ describe('push_subscription (real MySQL)', () => {
     const sub = input();
     await upsertPushSubscription(a, sub);
     await upsertPushSubscription(b, sub);
-    expect(await countPushSubscriptionsForUser(a)).toBe(0);
-    expect(await countPushSubscriptionsForUser(b)).toBe(1);
+    expect(await countPushSubscriptionsForUser(a, 'k1', 'other')).toBe(0);
+    expect(await countPushSubscriptionsForUser(b, 'k1', 'other')).toBe(1);
+  });
+
+  it('counts only rows under the current key, and leaves out the endpoint being subscribed', async () => {
+    const id = String((await insertRow('user')).discord_id);
+    const current = input();
+    const rotatedOut = { ...input(), vapidKeyId: 'old' };
+    const other = input();
+    await upsertPushSubscription(id, current);
+    await upsertPushSubscription(id, rotatedOut);
+    await upsertPushSubscription(id, other);
+    expect(await countPushSubscriptionsForUser(id, 'k1', 'none')).toBe(2);
+    expect(await countPushSubscriptionsForUser(id, 'k1', hashPushEndpoint(current.endpoint))).toBe(1);
   });
 
   it('lists only owner subscriptions', async () => {
@@ -72,7 +84,7 @@ describe('push_subscription (real MySQL)', () => {
     expect((await listOwnerPushSubscriptions()).some((r) => r.endpoint === sub.endpoint)).toBe(true);
     await getPool().execute('UPDATE `user` SET is_owner = 0 WHERE discord_id = ?', [owner]);
     expect((await listOwnerPushSubscriptions()).some((r) => r.endpoint === sub.endpoint)).toBe(false);
-    expect(await countPushSubscriptionsForUser(owner)).toBe(1);
+    expect(await countPushSubscriptionsForUser(owner, 'k1', 'other')).toBe(1);
   });
 
   it("deleteUserPushSubscription won't touch another user's row; delete-by-hash will", async () => {
@@ -82,7 +94,7 @@ describe('push_subscription (real MySQL)', () => {
     const hash = hashPushEndpoint(sub.endpoint);
     await upsertPushSubscription(a, sub);
     expect(await deleteUserPushSubscription(b, hash)).toBe(false);
-    expect(await countPushSubscriptionsForUser(a)).toBe(1);
+    expect(await countPushSubscriptionsForUser(a, 'k1', 'other')).toBe(1);
     expect(await deletePushSubscriptionByHash(hash)).toBe(true);
     expect(await deletePushSubscriptionByHash(hash)).toBe(false);
   });
@@ -91,6 +103,6 @@ describe('push_subscription (real MySQL)', () => {
     const id = String((await insertRow('user')).discord_id);
     await upsertPushSubscription(id, input());
     await getPool().execute('DELETE FROM `user` WHERE discord_id = ?', [id]);
-    expect(await countPushSubscriptionsForUser(id)).toBe(0);
+    expect(await countPushSubscriptionsForUser(id, 'k1', 'other')).toBe(0);
   });
 });

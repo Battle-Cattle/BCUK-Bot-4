@@ -13,6 +13,7 @@ import dashboardStatusEventsRouter from './dashboardStatusEvents';
 import dashboardStreamStatsRouter from './dashboardStreamStats';
 import adminRouter from './admin';
 import apiRouter from './api';
+import pushSubscriptionsRouter from './pushSubscriptions';
 import sfxRouter from './sfx';
 import sfxMutationsRouter from './sfxMutations';
 import sfxPublicRouter from './sfxPublic';
@@ -93,7 +94,9 @@ export function mountRoutes(app: Express, { streamdeckLimiter }: MountRoutesOpti
   app.use('/api/companion', companionCommandsRouter);
   app.use('/guild', requireAuth, guildRouter);
   // JSON 401 rather than requireAuth's login redirect: these are fetch()ed by the panel's scripts.
-  app.use('/api', requireAuthJson, apiRouter);
+  // The push subscription routes (owner-only, each gated by requireOwnerJson) share the '/api' mount so requireAuthJson runs
+  // once; apiRouter has no catch-all, so a '/api/push/*' request falls through it to them.
+  app.use('/api', requireAuthJson, apiRouter, pushSubscriptionsRouter);
 
   // Health isn't guild-scoped (unlike the '/admin'-mounted routers below), so it's mounted here,
   // ahead of the '/'-mounted routers' requireGuildContext gate — matching '/guild'/'/api' above —
