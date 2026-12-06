@@ -8,7 +8,7 @@ function htmlAttrJson(value) {
 %>
 </head>
 <%# Unescaped EJS output here is intentional: htmlAttrJson() already HTML-escapes its result via manual character replacement, so the escaping EJS tag would double-escape the attribute value. %>
-<body data-initial-health="<%- htmlAttrJson(health) %>">
+<body data-initial-health="<%- htmlAttrJson(health) %>" data-csrf-token="<%= csrfToken %>">
   <%- include('partials/nav') %>
 
   <main class="container">
@@ -69,6 +69,54 @@ function htmlAttrJson(value) {
         </form>
       </div>
 
+      <%# Owner push opt-in (#1257). /pwa-push.js picks the state from the browser and the server, then shows the matching
+          panel and hides the rest; every panel's wording lives here. This page is owner-only, and the routes check it too. -%>
+      <div class="card card-spaced push-card" id="push-card" data-push-state="loading">
+        <div class="card-header">
+          <span class="card-icon">&#128276;</span>
+          <span class="card-label">Push Notifications</span>
+        </div>
+        <div data-push-panel="loading">
+          <p class="status-text status-text--unknown">Checking</p>
+          <p class="muted">Checking whether this browser can receive push notifications. This needs JavaScript.</p>
+        </div>
+        <div data-push-panel="unsupported" hidden>
+          <p class="status-text status-text--inactive">Not supported</p>
+          <p class="muted">This browser can't receive push notifications. Use a recent Chrome, Edge, Firefox or Safari.</p>
+        </div>
+        <div data-push-panel="ios-install" hidden>
+          <p class="status-text status-text--inactive">Install the panel first</p>
+          <p class="muted">On iPhone and iPad (iOS 16.4 or later), tap Share, then Add to Home Screen, and open the panel from the Home Screen icon. Push notifications only work there.</p>
+        </div>
+        <div data-push-panel="disabled" hidden>
+          <p class="status-text status-text--inactive">Off on the server</p>
+          <p class="muted">Web Push isn't set up on the server, so owner alerts only go out as Discord DMs.</p>
+        </div>
+        <div data-push-panel="denied" hidden>
+          <p class="status-text status-text--inactive">Blocked in this browser</p>
+          <p class="muted">Notifications are blocked for this site. Allow them in the browser's site settings, then reload this page.</p>
+        </div>
+        <div data-push-panel="unsubscribed" hidden>
+          <p class="status-text status-text--inactive">Not subscribed</p>
+          <p class="muted">Get owner alerts on this device even when Discord is down. A Discord DM is still sent for every alert.</p>
+          <button type="button" class="btn btn-sm" data-push-action="enable">Turn on notifications</button>
+        </div>
+        <div data-push-panel="subscribed" hidden>
+          <p class="status-text status-text--connected">Subscribed</p>
+          <p class="muted">This browser gets owner alerts as push notifications, as well as the Discord DM.</p>
+          <div class="push-actions">
+            <button type="button" class="btn btn-sm" data-push-action="test">Send a test</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable">Turn off</button>
+          </div>
+        </div>
+        <div data-push-panel="unavailable" hidden>
+          <p class="status-text status-text--unknown">Unavailable</p>
+          <p class="muted">Couldn't read the push settings from the server. If your session expired, reload the page and sign in again.</p>
+          <button type="button" class="btn btn-sm btn-ghost" data-push-action="retry">Try again</button>
+        </div>
+        <p class="muted push-message" role="status" data-push-key="message" hidden></p>
+      </div>
+
       <div class="card card-spaced">
         <div class="card-header">
           <span class="card-icon">&#9888;</span>
@@ -84,5 +132,6 @@ function htmlAttrJson(value) {
   <%- include('partials/pwa-register') %>
   <%- include('partials/footer') %>
   <script src="/health.js"></script>
+  <script src="/pwa-push.js"></script>
 </body>
 </html>

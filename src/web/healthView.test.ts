@@ -46,3 +46,55 @@ describe('views/health.ejs debug logging card', () => {
     expect(await render({ success, error })).toContain(banner);
   });
 });
+
+describe('views/health.ejs push notifications card', () => {
+  const states = ['loading', 'unsupported', 'ios-install', 'disabled', 'denied', 'unsubscribed', 'subscribed', 'unavailable'];
+
+  it('carries the CSRF token on the body for pwa-push.js, and loads the script after health.js', async () => {
+    const html = await render({ csrfToken: 'abc123' });
+    expect(html).toContain('data-csrf-token="abc123"');
+    expect(html.indexOf('/health.js')).toBeGreaterThan(-1);
+    expect(html.indexOf('/pwa-push.js')).toBeGreaterThan(html.indexOf('/health.js'));
+  });
+
+  it('starts in the loading state, showing only the loading panel', async () => {
+    const html = await render();
+    expect(html).toContain('id="push-card" data-push-state="loading"');
+    expect(html).toContain('<div data-push-panel="loading">');
+    for (const state of states.filter((s) => s !== 'loading')) {
+      expect(html).toContain(`<div data-push-panel="${state}" hidden>`);
+    }
+  });
+
+  it.each([
+    ['unsupported', 'Not supported', "can't receive push notifications"],
+    ['ios-install', 'Install the panel first', 'Add to Home Screen'],
+    ['disabled', 'Off on the server', 'Discord DMs'],
+    ['denied', 'Blocked in this browser', "site settings"],
+    ['unsubscribed', 'Not subscribed', 'A Discord DM is still sent'],
+    ['subscribed', 'Subscribed', 'as well as the Discord DM'],
+    ['unavailable', 'Unavailable', 'session expired'],
+  ])('the %s panel says what is wrong in words (%s) and what to do', async (state, label, hint) => {
+    const html = await render();
+    const panel = html.split(`data-push-panel="${state}"`)[1]!.split('data-push-panel=')[0]!;
+    expect(panel).toContain(label);
+    expect(panel).toContain(hint);
+    expect(panel).toMatch(/class="status-text status-text--/);
+  });
+
+  it('only the panels that need a button have one: turn on, send a test, turn off, try again', async () => {
+    const html = await render();
+    const panel = (state: string) => html.split(`data-push-panel="${state}"`)[1]!.split('data-push-panel=')[0]!;
+    expect(panel('unsubscribed')).toContain('data-push-action="enable"');
+    expect(panel('subscribed')).toContain('data-push-action="test"');
+    expect(panel('subscribed')).toContain('data-push-action="disable"');
+    expect(panel('unavailable')).toContain('data-push-action="retry"');
+    for (const state of ['unsupported', 'ios-install', 'disabled', 'denied', 'loading']) {
+      expect(panel(state)).not.toContain('data-push-action');
+    }
+  });
+
+  it('has a polite live note for the outcome of a click, hidden until it has text', async () => {
+    expect(await render()).toContain('role="status" data-push-key="message" hidden');
+  });
+});

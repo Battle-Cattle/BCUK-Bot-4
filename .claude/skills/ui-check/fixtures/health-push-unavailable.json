@@ -1,0 +1,5 @@
+{
+  "_comment": "Illustrative data for ui-check only. The push card when /api/push/config can't be read (here an unstubbed path, which answers 503): the 'Unavailable' panel with its Try again button (#1257).",
+  "extends": "health-push-disabled.json",
+  "api": { "/api/push/config": "$remove" }
+}
