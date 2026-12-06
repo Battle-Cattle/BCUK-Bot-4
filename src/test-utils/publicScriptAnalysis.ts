@@ -1,6 +1,6 @@
 import path from 'path';
-import { countReferences } from './scriptReferences';
-import { topLevelNames } from './scriptAst';
+import { countReferencesIn } from './scriptReferences';
+import { parse, topLevelNames, topLevelNamesIn } from './scriptAst';
 
 /**
  * File-level dead-code checks for the panel's classic browser scripts (`public/*.js`) and the
@@ -26,10 +26,18 @@ function escapeRe(s: string): string {
  * @returns Messages naming each file and its unused names
  */
 export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>): string[] {
+  // Parse each script once: the check below asks about every name in every script.
+  const programs = [...scripts].map(([file, source]) => ({ file, source, program: parse(source) }));
+  // A script whose text lacks the name can't reference it, so skip walking its tree. The text match
+  // is only a necessary condition: the tree walk still decides whether it is a real reference. A
+  // script containing a `\u` escape is always walked, as an identifier can be spelled that way.
+  const references = (script: { source: string; program: ReturnType<typeof parse> }, name: string): number =>
+    script.source.includes(name) || script.source.includes('\\u') ? countReferencesIn(script.program, name) : 0;
   const problems: string[] = [];
-  for (const [file, source] of scripts) {
-    const unused = topLevelNames(source).filter(
-      (name) => countReferences(source, name) === 0 && ![...scripts].some(([other, otherSource]) => other !== file && countReferences(otherSource, name) > 0),
+  for (const script of programs) {
+    const { file, program } = script;
+    const unused = topLevelNamesIn(program).filter(
+      (name) => references(script, name) === 0 && !programs.some((other) => other.file !== file && references(other, name) > 0),
     );
     if (unused.length > 0) problems.push(`public/${file} declares top-level names nothing uses: ${unused.join(', ')}`);
   }
