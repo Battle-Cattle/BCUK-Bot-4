@@ -124,6 +124,22 @@ describe('waitForClip', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(14);
   });
 
+  it('cuts off a lookup that starts with under a second left and stays pending', async () => {
+    // The first lookup (started at 1s) answers "not ready" at 13.2s, so the second starts at 14.2s with 800ms left.
+    vi.mocked(globalThis.fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        setTimeout(() => resolve(mockResponse(200, { data: [] })), 12_200);
+      }))
+      .mockReturnValueOnce(new Promise(() => undefined));
+    let settledAt = -1;
+    const start = Date.now();
+    const p = waitForClip('abc', 'u').then((url) => { settledAt = Date.now() - start; return url; });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(p).resolves.toBeNull();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    expect(settledAt).toBe(15_000);
+  });
+
   it('gives up at exactly the deadline when a lookup is stuck', async () => {
     vi.mocked(globalThis.fetch).mockReturnValue(new Promise(() => undefined));
     const p = waitForClip('abc', 'u');
