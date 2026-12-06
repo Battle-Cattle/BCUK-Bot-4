@@ -67,6 +67,11 @@ describe('getClip', () => {
     await expect(getClip('abc', 'u')).resolves.toBeNull();
   });
 
+  it('throws ClipRateLimitError on 429', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(429, {}));
+    await expect(getClip('abc', 'u')).rejects.toBeInstanceOf(ClipRateLimitError);
+  });
+
   it('throws on a non-OK response', async () => {
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(401, {}));
     await expect(getClip('abc', 'u')).rejects.toThrow('getClip failed: 401');
@@ -88,6 +93,31 @@ describe('waitForClip', () => {
 
   it('returns null at the 15 second deadline without the clip', async () => {
     vi.mocked(globalThis.fetch).mockResolvedValue(mockResponse(200, { data: [] }));
+    const p = waitForClip('abc', 'u');
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(p).resolves.toBeNull();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(14);
+  });
+
+  it('keeps polling after a 429 and returns the clip once it appears', async () => {
+    vi.mocked(globalThis.fetch)
+      .mockResolvedValueOnce(mockResponse(429, {}))
+      .mockResolvedValueOnce(mockResponse(200, { data: [{ id: 'abc', url: 'https://clips.twitch.tv/abc' }] }));
+    const p = waitForClip('abc', 'u');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(p).resolves.toBe('https://clips.twitch.tv/abc');
+  });
+
+  it('rejects when a poll fails with a non-429 error', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(500, {}));
+    const p = waitForClip('abc', 'u');
+    const assertion = expect(p).rejects.toThrow('getClip failed: 500');
+    await vi.advanceTimersByTimeAsync(1_000);
+    await assertion;
+  });
+
+  it('never starts a lookup at the deadline and still returns at 15s', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(mockResponse(429, {}));
     const p = waitForClip('abc', 'u');
     await vi.advanceTimersByTimeAsync(15_000);
     await expect(p).resolves.toBeNull();

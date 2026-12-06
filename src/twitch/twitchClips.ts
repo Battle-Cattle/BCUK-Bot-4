@@ -28,11 +28,14 @@ export class ClipMissingScopeError extends Error {
   }
 }
 
-/** Thrown by {@link createClip} on a 429: Twitch's clip creation quota is used up. */
+/** Thrown by {@link createClip} and {@link getClip} on a 429: Twitch's rate limit or clip quota is used up. */
 export class ClipRateLimitError extends Error {
-  /** Creates the error with its fixed message. */
-  constructor() {
-    super('[TwitchAPI] createClip failed: rate limited (429)');
+  /**
+   * Creates the error.
+   * @param label Name of the failing call, used in the message.
+   */
+  constructor(label: string) {
+    super(`[TwitchAPI] ${label} failed: rate limited (429)`);
     this.name = 'ClipRateLimitError';
   }
 }
@@ -64,7 +67,7 @@ export async function createClip(broadcasterId: string, userToken: string): Prom
   );
   if (res.status === 404) throw new ClipOfflineError();
   if (res.status === 401 || res.status === 403) throw new ClipMissingScopeError(res.status);
-  if (res.status === 429) throw new ClipRateLimitError();
+  if (res.status === 429) throw new ClipRateLimitError('createClip');
   assertHelixOk(res, 'createClip');
   const data = await res.json() as { data: { id: string }[] };
   const id = data.data[0]?.id;
@@ -77,13 +80,15 @@ export async function createClip(broadcasterId: string, userToken: string): Prom
  * @param clipId Twitch clip ID returned by {@link createClip}.
  * @param userToken Broadcaster OAuth user token.
  * @returns The clip, or null while Twitch has not made it readable yet.
- * @throws If Twitch returns a non-OK status.
+ * @throws {ClipRateLimitError} On 429.
+ * @throws If Twitch returns any other non-OK status.
  */
 export async function getClip(clipId: string, userToken: string): Promise<TwitchClip | null> {
   const res = await twitchFetch(
     `https://api.twitch.tv/helix/clips?id=${encodeURIComponent(clipId)}`,
     { headers: authHeaders(userToken) },
   );
+  if (res.status === 429) throw new ClipRateLimitError('getClip');
   assertHelixOk(res, 'getClip');
   const data = await res.json() as { data: TwitchClip[] };
   return data.data[0] ?? null;
@@ -108,15 +113,33 @@ async function resolveWithin<T>(promise: Promise<T>, ms: number): Promise<T | nu
 }
 
 /**
+ * One poll of {@link getClip} bounded by `remaining` ms. A 429 counts as "not readable yet", so
+ * the next poll (if the deadline allows) tries again.
+ * @param clipId Twitch clip ID.
+ * @param userToken Broadcaster OAuth user token.
+ * @param remaining Milliseconds left before the overall deadline.
+ * @returns The clip, or null if not readable yet, rate limited, or out of time.
+ * @throws If Twitch returns a non-OK status other than 429.
+ */
+async function lookupOrNull(clipId: string, userToken: string, remaining: number): Promise<TwitchClip | null> {
+  try {
+    return await resolveWithin(getClip(clipId, userToken), remaining);
+  } catch (err) {
+    if (err instanceof ClipRateLimitError) return null;
+    throw err;
+  }
+}
+
+/**
  * Polls {@link getClip} every second until the clip is readable, giving up once 15 seconds
  * have elapsed (Twitch discards a clip that never becomes readable after about that long).
  * The sleep and each lookup are capped at the time remaining, so the call never returns later
- * than the deadline. Lookups are single requests with no retry, so a lookup abandoned at the
+ * than the deadline. A 429 on a poll is treated as not ready yet. Lookups are single requests with no retry, so a lookup abandoned at the
  * deadline cannot fire again afterwards.
  * @param clipId Twitch clip ID returned by {@link createClip}.
  * @param userToken Broadcaster OAuth user token.
  * @returns The clip's public URL, or null if it never appeared in time.
- * @throws If a poll gets a non-OK response from Twitch before the deadline.
+ * @throws If a poll gets a non-OK response other than 429 from Twitch before the deadline.
  */
 export async function waitForClip(clipId: string, userToken: string): Promise<string | null> {
   const deadline = Date.now() + CLIP_POLL_TIMEOUT_MS;
@@ -126,7 +149,7 @@ export async function waitForClip(clipId: string, userToken: string): Promise<st
     await sleep(Math.min(CLIP_POLL_INTERVAL_MS, untilDeadline));
     const remaining = deadline - Date.now();
     if (remaining <= 0) return null;
-    const clip = await resolveWithin(getClip(clipId, userToken), remaining);
+    const clip = await lookupOrNull(clipId, userToken, remaining);
     if (clip) return clip.url;
   }
 }
