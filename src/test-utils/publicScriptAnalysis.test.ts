@@ -7,8 +7,8 @@ import {
   stripEjsComments,
   scriptsLoadedBy,
 } from './publicScriptAnalysis';
-import { topLevelNames } from './scriptAst';
-import { countReferences } from './scriptReferences';
+import { parse, topLevelNames, topLevelNamesIn } from './scriptAst';
+import { countReferences, countReferencesIn } from './scriptReferences';
 
 describe('topLevelNames', () => {
   it('lists functions, classes and var/let/const, including destructured bindings', () => {
@@ -78,6 +78,17 @@ describe('countReferences', () => {
   });
 });
 
+describe('parsed-tree variants', () => {
+  it('count several names, and list declarations, from one parsed tree', () => {
+    const src = 'const a = 1; function f() { return a; } f();';
+    const program = parse(src);
+    expect(topLevelNamesIn(program)).toEqual(topLevelNames(src));
+    expect(countReferencesIn(program, 'a')).toBe(countReferences(src, 'a'));
+    expect(countReferencesIn(program, 'f')).toBe(1);
+    expect(countReferencesIn(program, 'missing')).toBe(0);
+  });
+});
+
 describe('findUnusedTopLevelNames', () => {
   const scripts = (o: Record<string, string>): Map<string, string> => new Map(Object.entries(o));
 
@@ -99,6 +110,12 @@ describe('findUnusedTopLevelNames', () => {
   it('accepts a name used by its own file or another script', () => {
     expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {} f();' }))).toEqual([]);
     expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}', 'b.js': 'f();' }))).toEqual([]);
+  });
+
+  it('still flags a name whose text only appears inside a longer identifier elsewhere', () => {
+    // The text prefilter is only a necessary condition: `foo` is a substring of `foobar` but unreferenced.
+    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function foo() {}', 'b.js': 'function foobar() {} foobar();' }));
+    expect(out).toEqual(['public/a.js declares top-level names nothing uses: foo']);
   });
 
   it('does not count another script that shadows the name', () => {

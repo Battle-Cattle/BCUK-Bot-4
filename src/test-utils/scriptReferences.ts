@@ -195,6 +195,19 @@ function visit(node: AstNode, st: RefState, scopes: Scopes): void {
 }
 
 /**
+ * Counts the identifier references to a global name in an already parsed script, so a caller
+ * checking many names can parse each script once.
+ * @param program - The script's Program node, from `parse`
+ * @param name - The global name to count
+ * @returns The number of references
+ */
+export function countReferencesIn(program: AstNode, name: string): number {
+  const st: RefState = { name, count: 0 };
+  visit(program, st, []);
+  return st.count;
+}
+
+/**
  * Counts the identifier references to a global name in a script: not its declaration, string
  * literals, property names or labels, and not uses shadowed by a parameter or local declaration.
  * @param source - JavaScript source text
@@ -202,7 +215,5 @@ function visit(node: AstNode, st: RefState, scopes: Scopes): void {
  * @returns The number of references
  */
 export function countReferences(source: string, name: string): number {
-  const st: RefState = { name, count: 0 };
-  visit(parse(source), st, []);
-  return st.count;
+  return countReferencesIn(parse(source), name);
 }
