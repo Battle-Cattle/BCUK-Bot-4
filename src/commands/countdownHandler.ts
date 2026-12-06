@@ -3,6 +3,7 @@ import { resolveCommand } from './commandUtils';
 import { createRuntimeRegistry } from '../shared/runtimeRegistry';
 import type { TwitchSendRuntime } from './twitchRuntime';
 import { createCooldownGate } from './cooldownGate';
+import { sleep } from '../shared/sleep';
 
 const log = createLogger('Twitch');
 
@@ -24,15 +25,6 @@ const countdownCooldown = createCooldownGate();
 // (3 x DELAY_MS plus send latency), so a second `!321` could otherwise start while
 // the first is still sending and interleave its steps.
 const countdownsInProgress = new Set<string>();
-
-/**
- * Delays for `ms` milliseconds.
- * @param ms - Delay in milliseconds.
- * @returns A promise that resolves after the delay.
- */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 type CountdownTwitchRuntime = TwitchSendRuntime;
 

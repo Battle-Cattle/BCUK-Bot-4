@@ -10,6 +10,7 @@ import {
   DEFAULT_REFRESH_FAILURE_MAX_BACKOFF_MS,
   type BotChatToken,
 } from '../db';
+import { sleep } from '../shared/sleep';
 
 const log = createLogger('Twitch');
 
@@ -114,7 +115,7 @@ async function rebuildAfterTransientRefreshFailure(userId: string, connectionId:
     for (let attempt = 1; attempt <= MAX_TRANSIENT_REBUILD_ATTEMPTS; attempt++) {
       if (attempt > 1) {
         const backoffMs = Math.min(DEFAULT_REFRESH_FAILURE_BACKOFF_MS * 2 ** (attempt - 2), DEFAULT_REFRESH_FAILURE_MAX_BACKOFF_MS);
-        await new Promise<void>((resolve) => setTimeout(resolve, backoffMs));
+        await sleep(backoffMs);
       }
 
       let current: Awaited<ReturnType<typeof getBotChatToken>>;

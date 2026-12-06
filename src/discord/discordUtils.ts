@@ -3,6 +3,7 @@ import { DiscordAPIError, HTTPError } from '@discordjs/rest';
 import { ChannelType, RESTJSONErrorCodes } from 'discord-api-types/v10';
 import type { Client, Message, MessageEditOptions, MessageMentionOptions, MessagePayload, MessageReplyOptions, TextBasedChannel } from 'discord.js';
 import { getDiscordClient } from './discordClientStore';
+import { sleep } from '../shared/sleep';
 
 const log = createLogger('Discord');
 
@@ -71,16 +72,6 @@ export function isPermanentVoiceMisconfigurationError(err: unknown): boolean {
 }
 
 /**
- * Resolves after `ms` milliseconds.
- *
- * @param ms - Delay in milliseconds.
- * @returns Resolves once the delay has elapsed.
- */
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
  * Fetches `messageId` from `channelId` and deletes it, if a Discord client is
  * available and the channel is text-based. Not-found errors (message/channel
  * already gone) are swallowed. Transient 5xx errors are retried with backoff
@@ -107,7 +98,7 @@ export async function tryDeleteDiscordMessage(channelId: string, messageId: stri
       const wait = TRANSIENT_ERROR_RETRY_DELAYS_MS[attempt];
       if (isTransientDiscordError(err) && wait !== undefined) {
         log.warn(`Transient error deleting Discord message ${messageId} in channel ${channelId} (attempt ${attempt + 1}), retrying in ${wait}ms:`, err);
-        await delay(wait);
+        await sleep(wait);
         continue;
       }
       log.error(`Failed to delete Discord message ${messageId} in channel ${channelId}:`, err);

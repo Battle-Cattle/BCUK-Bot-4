@@ -1,6 +1,7 @@
 import { createLogger } from '../shared/logger';
 import { TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET } from '../shared/config';
 import { assertHelixOk } from './helixErrors';
+import { sleep } from '../shared/sleep';
 
 const log = createLogger('TwitchAPI');
 
@@ -133,9 +134,9 @@ export async function fetchHelixWithRetry(url: string, headers: Record<string, s
       break;
     } catch (err) {
       if (attempt >= NETWORK_RETRY_DELAYS_MS.length) throw err;
-      const wait = NETWORK_RETRY_DELAYS_MS[attempt];
+      const wait = NETWORK_RETRY_DELAYS_MS[attempt] ?? 0; // in range: the guard above throws once attempt reaches the array length
       log.warn(`Network error (attempt ${attempt + 1}), retrying in ${wait}ms`);
-      await new Promise<void>((r) => setTimeout(r, wait));
+      await sleep(wait);
     }
   }
 
@@ -145,7 +146,7 @@ export async function fetchHelixWithRetry(url: string, headers: Record<string, s
     const resetAt = Number.isFinite(parsedReset) ? parsedReset * 1000 : Date.now() + 5_000;
     const wait = Math.max(0, resetAt - Date.now());
     log.warn(`Rate limited (attempt ${attempt}/${HELIX_MAX_RETRIES}). Retrying after ${wait}ms`);
-    await new Promise<void>((r) => setTimeout(r, wait));
+    await sleep(wait);
     res = await twitchFetch(url, { headers });
   }
 
