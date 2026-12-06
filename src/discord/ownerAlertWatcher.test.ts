@@ -125,6 +125,40 @@ describe('ownerAlertWatcher', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it('treats a push delivery as the down alert while Discord is still not ready, and sends "recovered" without waiting for it', async () => {
+    push.enabled = true;
+    const pushed: string[] = [];
+    push.sendOwnerPush.mockImplementation(async (build: () => { body: string } | null) => {
+      const alert = build();
+      if (alert) pushed.push(alert.body);
+      return alert !== null;
+    });
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => gate });
+    healthStore.recordDbPing(false, 'connection refused');
+    await advanceGrace();
+    // Far short of the 30s Discord readiness wait: the push alone settled the outage as delivered.
+    expect(pushed).toEqual([expect.stringContaining('db is down')]);
+    expect(send).not.toHaveBeenCalled();
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(pushed).toEqual([expect.stringContaining('db is down'), expect.stringContaining('db recovered')]);
+    openGate(); // lets the Discord channel finish so nothing outlives the test
+    await flush();
+  });
+
+  it('sends nothing on either channel for a recovery inside the grace period, with push on', async () => {
+    push.enabled = true;
+    push.sendOwnerPush.mockResolvedValue(true);
+    healthStore.recordDbPing(false, 'connection refused');
+    await vi.advanceTimersByTimeAsync(DOWN_ALERT_GRACE_MS / 2);
+    healthStore.recordDbPing(true);
+    await advanceGrace();
+    expect(push.sendOwnerPush).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('does not alert at all on a quick reconnect that recovers within the grace period', async () => {
     healthStore.recordDbPing(false, 'connection refused');
     await vi.advanceTimersByTimeAsync(DOWN_ALERT_GRACE_MS / 2);
