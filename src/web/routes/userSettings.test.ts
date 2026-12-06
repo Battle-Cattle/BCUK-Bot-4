@@ -207,6 +207,16 @@ describe('GET /twitch-connect — session state shape', () => {
   });
 });
 
+describe('GET /twitch-connect — OAuth scopes', () => {
+  it('requests the clips:edit scope for the !clip command', async () => {
+    vi.mocked(findUser).mockResolvedValue({ is_twitch_bot_enabled: true } as any);
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 42, twitch_name: 'streamer' } as any);
+    const res = await supertest(buildApp()).get('/twitch-connect');
+    const scope = new URL(res.headers.location!).searchParams.get('scope')!;
+    expect(scope.split(' ')).toContain('clips:edit');
+  });
+});
+
 describe('getFriendlyError (passed to the template as a helper)', () => {
   it('falls back to a generic message for a key with no mapped copy', async () => {
     let captured: any;
