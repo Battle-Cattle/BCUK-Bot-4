@@ -81,8 +81,19 @@ describe('countPushSubscriptionsForUser', () => {
   it('returns the count, and 0 for no row', async () => {
     const pool = makeMockPool({ rows: [{ n: 3 }] });
     vi.mocked(getPool).mockReturnValue(pool as any);
-    expect(await countPushSubscriptionsForUser('42')).toBe(3);
+    expect(await countPushSubscriptionsForUser('42', 'k1', 'hash')).toBe(3);
     vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [] }) as any);
-    expect(await countPushSubscriptionsForUser('42')).toBe(0);
+    expect(await countPushSubscriptionsForUser('42', 'k1', 'hash')).toBe(0);
+  });
+
+  it('counts only the user\'s rows under the current key, leaving out the endpoint being subscribed', async () => {
+    const pool = makeMockPool({ rows: [{ n: 1 }] });
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await countPushSubscriptionsForUser('42', 'k1', 'hash');
+    const [sql, params] = pool.execute.mock.calls[0]!;
+    expect(sql).toContain('discord_id = ?');
+    expect(sql).toContain('vapid_key_id = ?');
+    expect(sql).toContain('endpoint_hash <> ?');
+    expect(params).toEqual(['42', 'k1', 'hash']);
   });
 });
