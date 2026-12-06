@@ -1,6 +1,6 @@
 import { sleep } from '../shared/sleep';
 import { assertHelixOk } from './helixErrors';
-import { authHeaders, fetchHelixWithRetry, twitchFetch } from './twitchApi';
+import { authHeaders, twitchFetch } from './twitchApi';
 
 /** Thrown by {@link createClip} when Twitch refuses because the channel is not live (404). */
 export class ClipOfflineError extends Error {
@@ -73,16 +73,16 @@ export async function createClip(broadcasterId: string, userToken: string): Prom
 }
 
 /**
- * Looks up a clip via Helix Get Clips.
+ * Looks up a clip via Helix Get Clips. A single request with no retry, since callers poll.
  * @param clipId Twitch clip ID returned by {@link createClip}.
  * @param userToken Broadcaster OAuth user token.
  * @returns The clip, or null while Twitch has not made it readable yet.
  * @throws If Twitch returns a non-OK status.
  */
 export async function getClip(clipId: string, userToken: string): Promise<TwitchClip | null> {
-  const res = await fetchHelixWithRetry(
+  const res = await twitchFetch(
     `https://api.twitch.tv/helix/clips?id=${encodeURIComponent(clipId)}`,
-    authHeaders(userToken),
+    { headers: authHeaders(userToken) },
   );
   assertHelixOk(res, 'getClip');
   const data = await res.json() as { data: TwitchClip[] };
@@ -108,10 +108,11 @@ async function resolveWithin<T>(promise: Promise<T>, ms: number): Promise<T | nu
 }
 
 /**
- * Polls {@link getClip} every second until the clip is readable, giving up after about
- * 15 seconds of elapsed time. Each lookup (including its 429 retry waits) is cut off at the
- * deadline, so a rate-limited lookup cannot stretch the wait. Twitch discards a clip that never
- * becomes readable after about 15 seconds.
+ * Polls {@link getClip} every second until the clip is readable, giving up once 15 seconds
+ * have elapsed (Twitch discards a clip that never becomes readable after about that long).
+ * The sleep and each lookup are capped at the time remaining, so the call never returns later
+ * than the deadline. Lookups are single requests with no retry, so a lookup abandoned at the
+ * deadline cannot fire again afterwards.
  * @param clipId Twitch clip ID returned by {@link createClip}.
  * @param userToken Broadcaster OAuth user token.
  * @returns The clip's public URL, or null if it never appeared in time.
@@ -120,11 +121,12 @@ async function resolveWithin<T>(promise: Promise<T>, ms: number): Promise<T | nu
 export async function waitForClip(clipId: string, userToken: string): Promise<string | null> {
   const deadline = Date.now() + CLIP_POLL_TIMEOUT_MS;
   for (;;) {
-    await sleep(CLIP_POLL_INTERVAL_MS);
-    // The last poll lands exactly on the deadline, so always allow one interval for a lookup.
-    const budget = Math.max(deadline - Date.now(), CLIP_POLL_INTERVAL_MS);
-    const clip = await resolveWithin(getClip(clipId, userToken), budget);
+    const untilDeadline = deadline - Date.now();
+    if (untilDeadline <= 0) return null;
+    await sleep(Math.min(CLIP_POLL_INTERVAL_MS, untilDeadline));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return null;
+    const clip = await resolveWithin(getClip(clipId, userToken), remaining);
     if (clip) return clip.url;
-    if (Date.now() >= deadline) return null;
   }
 }

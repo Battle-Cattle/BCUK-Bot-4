@@ -86,18 +86,18 @@ describe('waitForClip', () => {
     await expect(p).resolves.toBe('https://clips.twitch.tv/abc');
   });
 
-  it('returns null after about 15 seconds without the clip', async () => {
+  it('returns null at the 15 second deadline without the clip', async () => {
     vi.mocked(globalThis.fetch).mockResolvedValue(mockResponse(200, { data: [] }));
     const p = waitForClip('abc', 'u');
     await vi.advanceTimersByTimeAsync(15_000);
     await expect(p).resolves.toBeNull();
-    expect(globalThis.fetch).toHaveBeenCalledTimes(15);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(14);
   });
 
-  it('gives up at the deadline when a lookup is stuck (e.g. waiting out a 429 reset)', async () => {
+  it('gives up at exactly the deadline when a lookup is stuck', async () => {
     vi.mocked(globalThis.fetch).mockReturnValue(new Promise(() => undefined));
     const p = waitForClip('abc', 'u');
-    await vi.advanceTimersByTimeAsync(16_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     await expect(p).resolves.toBeNull();
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
