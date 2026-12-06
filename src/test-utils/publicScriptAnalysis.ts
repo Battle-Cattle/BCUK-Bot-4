@@ -27,11 +27,14 @@ function escapeRe(s: string): string {
  */
 export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>): string[] {
   // Parse each script once: the check below asks about every name in every script.
-  const programs = [...scripts].map(([file, source]) => ({ file, program: parse(source) }));
+  const programs = [...scripts].map(([file, source]) => ({ file, source, program: parse(source) }));
+  // A script whose text lacks the name can't reference it, so skip walking its tree.
+  const references = (script: { source: string; program: ReturnType<typeof parse> }, name: string): number => (script.source.includes(name) ? countReferencesIn(script.program, name) : 0);
   const problems: string[] = [];
-  for (const { file, program } of programs) {
+  for (const script of programs) {
+    const { file, program } = script;
     const unused = topLevelNamesIn(program).filter(
-      (name) => countReferencesIn(program, name) === 0 && !programs.some((other) => other.file !== file && countReferencesIn(other.program, name) > 0),
+      (name) => references(script, name) === 0 && !programs.some((other) => other.file !== file && references(other, name) > 0),
     );
     if (unused.length > 0) problems.push(`public/${file} declares top-level names nothing uses: ${unused.join(', ')}`);
   }
