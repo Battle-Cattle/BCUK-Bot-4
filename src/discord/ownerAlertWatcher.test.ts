@@ -3,6 +3,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const mockLog = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 
+const push = vi.hoisted(() => ({
+  enabled: false,
+  sendOwnerPush: vi.fn(),
+  primeOwnerPushSender: vi.fn(),
+}));
+vi.mock('../push/ownerPushSender', () => ({
+  ownerPushEnabled: () => push.enabled,
+  sendOwnerPush: push.sendOwnerPush,
+  primeOwnerPushSender: push.primeOwnerPushSender,
+}));
+
 vi.mock('../db', () => ({
   findOwnerUser: vi.fn(),
 }));
@@ -62,6 +73,8 @@ describe('ownerAlertWatcher', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    push.enabled = false;
+    push.primeOwnerPushSender.mockResolvedValue(undefined);
     __resetOwnerAlertsForTests();
     __resetOwnerAlertWatcherForTests();
     send = vi.fn().mockResolvedValue(undefined);
@@ -91,6 +104,77 @@ describe('ownerAlertWatcher', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('sends the down and recovered alerts to push under the component, as well as Discord', async () => {
+    push.enabled = true;
+    const pushed: Array<{ title: string; body: string; tag: string; component?: string }> = [];
+    push.sendOwnerPush.mockImplementation(async (build: () => (typeof pushed)[number] | null) => {
+      const alert = build();
+      if (alert) pushed.push(alert);
+      return alert !== null;
+    });
+    healthStore.recordDbPing(false, 'connection refused');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(pushed.map((p) => [p.component, p.tag, p.body])).toEqual([
+      ['db', 'owner-alert:db', expect.stringContaining('db is down')],
+      ['db', 'owner-alert:db', expect.stringContaining('db recovered')],
+    ]);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the recovered push when the component fails again before the push is built', async () => {
+    push.enabled = true;
+    const builders: Array<() => { body: string } | null> = [];
+    push.sendOwnerPush.mockImplementation(async (build: () => { body: string } | null) => {
+      builders.push(build);
+      return true;
+    });
+    healthStore.recordDbPing(false, 'connection refused');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    healthStore.recordDbPing(false, 'connection refused again'); // a new outage starts before the recovery push is built
+    await flush();
+    const recovered = builders[1]!;
+    expect(recovered()).toBeNull();
+  });
+
+  it('pushes the down alert at once while Discord is not ready, but only a delivered DM counts as the down alert', async () => {
+    push.enabled = true;
+    const pushed: string[] = [];
+    push.sendOwnerPush.mockImplementation(async (build: () => { body: string } | null) => {
+      const alert = build();
+      if (alert) pushed.push(alert.body);
+      return alert !== null;
+    });
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => { openGate = resolve; });
+    registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => gate });
+    healthStore.recordDbPing(false, 'connection refused');
+    await advanceGrace();
+    expect(pushed).toEqual([expect.stringContaining('db is down')]); // the push did not wait for Discord
+    expect(send).not.toHaveBeenCalled();
+    openGate();
+    await flush();
+    expect(send).toHaveBeenCalledExactlyOnceWith(OWNER_ID, expect.stringContaining('db is down')); // the DM follows
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(pushed).toEqual([expect.stringContaining('db is down'), expect.stringContaining('db recovered')]);
+    expect(send).toHaveBeenLastCalledWith(OWNER_ID, '✅ db recovered');
+  });
+
+  it('sends nothing on either channel for a recovery inside the grace period, with push on', async () => {
+    push.enabled = true;
+    push.sendOwnerPush.mockResolvedValue(true);
+    healthStore.recordDbPing(false, 'connection refused');
+    await vi.advanceTimersByTimeAsync(DOWN_ALERT_GRACE_MS / 2);
+    healthStore.recordDbPing(true);
+    await advanceGrace();
+    expect(push.sendOwnerPush).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('does not alert at all on a quick reconnect that recovers within the grace period', async () => {
@@ -874,6 +958,11 @@ describe('primeOwnerAlertBaseline', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('loads the push sender while priming, so the first alert has subscriptions to use', async () => {
+    await primeOwnerAlertBaseline();
+    expect(push.primeOwnerPushSender).toHaveBeenCalledTimes(1);
   });
 
   it('seeds the baseline from a currently-unhealthy component without alerting', async () => {

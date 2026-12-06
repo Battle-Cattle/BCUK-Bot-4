@@ -325,6 +325,23 @@ describe('ownerAlertReport', () => {
       expect(sentText(0)).toContain('but is down again');
     });
 
+    it('passes the component, so the recovered push replaces the component\'s down notification', () => {
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
+      expect((sendOwnerAlert.mock.calls[0] as unknown[])[2]).toBe('db');
+    });
+
+    it('lets each channel build its own recovered text, so one channel failing cannot take the wording the other needs', () => {
+      sendOwnerAlert.mockImplementationOnce(() => new Promise<boolean>(() => {}));
+      let down = true;
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => down }, true, () => []);
+      const [message, isStillRelevant, , options] = sendOwnerAlert.mock.calls[0] as unknown as [() => string, unknown, unknown, { shareText: boolean }];
+      expect(options).toEqual({ shareText: false });
+      expect(isStillRelevant).toBeUndefined(); // no check to drop the alert: whichever channel sends builds a true text
+      expect(message()).toContain('but is down again'); // one channel builds it while the component is down
+      down = false; // it recovers before the other channel sends, which builds its own
+      expect(message()).toBe('✅ db recovered');
+    });
+
     it('tries a queued catch-up report once the recovered DM is delivered, and not when it fails', async () => {
       recordMissedEpisode({ componentId: 'monitor', error: null, from: T0, to: T0 });
       settleInFlightOutage('db', { from: T0, error: null, endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);

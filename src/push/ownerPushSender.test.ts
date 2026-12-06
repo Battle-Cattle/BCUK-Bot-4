@@ -18,7 +18,10 @@ vi.mock('../db', () => ({
   onPushSubscriptionsChanged: (l: () => void) => { listeners.push(l); return () => { listeners.splice(listeners.indexOf(l), 1); }; },
 }));
 
-import { sendOwnerPush, startOwnerPushSender, __resetOwnerPushForTests, PUSH_REQUEST_TIMEOUT_MS } from './ownerPushSender';
+import {
+  sendOwnerPush, primeOwnerPushSender, ownerPushEnabled, __resetOwnerPushForTests, PUSH_DELIVERY_BUDGET_MS,
+} from './ownerPushSender';
+import { startSubscriptionCache as startOwnerPushSender, SUBSCRIPTION_LOOKUP_TIMEOUT_MS } from './pushSubscriptionCache';
 import { deriveVapidKeyId } from './vapidKeyId';
 import { waitFor } from '../test-utils/waitFor';
 
@@ -61,8 +64,8 @@ describe('sendOwnerPush', () => {
     const [sub, payload, options] = sendNotification.mock.calls[0]!;
     expect(sub).toEqual({ endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } });
     expect(JSON.parse(payload)).toEqual({ title: 'T', body: 'B', tag: 'twitch', url: '/dashboard' });
-    expect(options).toMatchObject({ TTL: expect.any(Number), urgency: 'high', topic: 'twitch', timeout: PUSH_REQUEST_TIMEOUT_MS });
-    expect(PUSH_REQUEST_TIMEOUT_MS).toBeLessThan(5_000);
+    expect(options).toMatchObject({ TTL: expect.any(Number), urgency: 'high', topic: 'twitch', timeout: PUSH_DELIVERY_BUDGET_MS });
+    expect(PUSH_DELIVERY_BUDGET_MS).toBeLessThan(5_000);
   });
 
   it('sanitises and shortens the topic, and leaves it out when nothing usable is left', async () => {
@@ -133,6 +136,15 @@ describe('sendOwnerPush', () => {
     const second = Buffer.byteLength(sendNotification.mock.calls[1]![1], 'utf8');
     expect(second).toBeLessThanOrEqual(800);
     expect(second).toBeLessThan(first);
+  });
+
+  it('skips the 413 retry when the alert went stale while the first send was in flight', async () => {
+    sendNotification.mockRejectedValue(pushError(413));
+    let calls = 0;
+    // Relevant when the subscriptions are loaded, stale by the time the 413 comes back.
+    const build = (): typeof ALERT | null => (++calls === 1 ? ALERT : null);
+    expect(await sendOwnerPush(build)).toBe(false);
+    expect(sendNotification).toHaveBeenCalledOnce();
   });
 
   it('gives up after the 413 retry also fails', async () => {
@@ -278,5 +290,142 @@ describe('startOwnerPushSender', () => {
     expect(() => listeners[0]!()).not.toThrow();
     await waitFor(() => expect(listOwner).toHaveBeenCalled());
     stop();
+  });
+});
+
+describe('subscription lookup deadline', () => {
+  it('falls back to the cached subscriptions when the lookup hangs, instead of holding the alert', async () => {
+    await sendOwnerPush(ALERT); // fills the cache with subscription 1
+    vi.useFakeTimers();
+    try {
+      listOwner.mockReturnValue(new Promise(() => { /* a wedged connection: never answers */ }));
+      sendNotification.mockClear();
+      const result = sendOwnerPush(ALERT);
+      await vi.advanceTimersByTimeAsync(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + 1);
+      expect(await result).toBe(true);
+      expect(sendNotification).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the lookup deadline under the 5 s shutdown announcement cap', () => {
+    // Worst case is a slow lookup followed by a delivery that uses its whole budget (a 413 retry included), and
+    // shutdown() stops waiting after 5 s (SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS in index.ts: change them together).
+    // Leaves a margin for scheduling.
+    expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + PUSH_DELIVERY_BUDGET_MS).toBeLessThanOrEqual(4_500);
+  });
+
+  it('gives a 413 retry only what is left of the delivery budget, so both attempts fit it', async () => {
+    vi.useFakeTimers();
+    try {
+      sendNotification.mockClear();
+      sendNotification.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        setTimeout(() => reject(Object.assign(new Error('too large'), { statusCode: 413 })), 2_000);
+      }));
+      const result = sendOwnerPush(ALERT);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await result).toBe(true);
+      expect(sendNotification).toHaveBeenCalledTimes(2);
+      expect(sendNotification.mock.calls[1]?.[2]).toMatchObject({ timeout: PUSH_DELIVERY_BUDGET_MS - 2_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up on a send that never settles once the delivery budget is spent', async () => {
+    vi.useFakeTimers();
+    try {
+      sendNotification.mockClear();
+      sendNotification.mockReturnValue(new Promise(() => { /* a response that trickles in forever */ }));
+      const result = sendOwnerPush(ALERT);
+      await vi.advanceTimersByTimeAsync(PUSH_DELIVERY_BUDGET_MS + 1);
+      expect(await result).toBe(false);
+      expect(sendNotification).toHaveBeenCalledTimes(1); // no retry: only a 413 is retried
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry a 413 that arrives after the whole delivery budget is spent', async () => {
+    vi.useFakeTimers();
+    try {
+      sendNotification.mockClear();
+      sendNotification.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        setTimeout(() => reject(Object.assign(new Error('too large'), { statusCode: 413 })), PUSH_DELIVERY_BUDGET_MS);
+      }));
+      const result = sendOwnerPush(ALERT);
+      await vi.advanceTimersByTimeAsync(PUSH_DELIVERY_BUDGET_MS);
+      expect(await result).toBe(false);
+      expect(sendNotification).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('issues one delete for a dead subscription however many sends happen while it is stalled', async () => {
+    sendNotification.mockRejectedValueOnce(pushError(410));
+    deleteByHash.mockReturnValue(new Promise(() => { /* a stalled delete */ }));
+    await sendOwnerPush(ALERT); // queues hash1; its delete never settles
+    listOwner.mockResolvedValue([row(2)]);
+    await sendOwnerPush(ALERT);
+    await sendOwnerPush(ALERT);
+    expect(deleteByHash).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not wait for a stalled prune before looking up the subscriptions', async () => {
+    sendNotification.mockRejectedValueOnce(pushError(410));
+    deleteByHash.mockReturnValue(new Promise(() => { /* a stalled delete */ }));
+    await sendOwnerPush(ALERT); // queues hash1 for pruning; its delete never settles
+    listOwner.mockResolvedValue([row(2)]);
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+  });
+});
+
+describe('primeOwnerPushSender', () => {
+  it('loads the cache and starts the change listener, so a first alert during a database outage still has recipients', async () => {
+    await primeOwnerPushSender();
+    expect(listeners).toHaveLength(1);
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+  });
+
+  it('adds only one listener however often it is called', async () => {
+    await primeOwnerPushSender();
+    await primeOwnerPushSender();
+    expect(listeners).toHaveLength(1);
+  });
+
+  it('never rejects when the database fails, and leaves the cache empty', async () => {
+    listOwner.mockRejectedValue(new Error('db down'));
+    await expect(primeOwnerPushSender()).resolves.toBeUndefined();
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+  });
+
+  it('stops waiting for a lookup that never answers, so startup is not held up', async () => {
+    vi.useFakeTimers();
+    try {
+      listOwner.mockReturnValue(new Promise(() => { /* a wedged connection: never answers */ }));
+      const primed = primeOwnerPushSender();
+      await vi.advanceTimersByTimeAsync(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + 1);
+      await expect(primed).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does nothing when Web Push is off', async () => {
+    config.WEB_PUSH_ENABLED = false;
+    await primeOwnerPushSender();
+    expect(listOwner).not.toHaveBeenCalled();
+    expect(listeners).toHaveLength(0);
+  });
+});
+
+describe('ownerPushEnabled', () => {
+  it('reports whether Web Push is configured', () => {
+    expect(ownerPushEnabled()).toBe(true);
+    config.WEB_PUSH_ENABLED = false;
+    expect(ownerPushEnabled()).toBe(false);
   });
 });

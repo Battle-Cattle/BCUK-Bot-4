@@ -202,6 +202,17 @@ Stored tokens keep the same `enc:` format whichever key wrote them, and outside 
 
 During a rotation, avoid rolling back to a build from before `EVENTSUB_TOKEN_SECRET_PREVIOUS` existed. Such a build reads tokens only with `EVENTSUB_TOKEN_SECRET`, so any token not yet re-encrypted under the new key stops working until this build runs again (the previous key is still in `.env`, so nothing is lost). Finish the rotation, up to the "can now be removed" line, before deploying such a build.
 
+### Web Push owner alerts
+
+Owner alerts (the `🔴 … is down` / `✅ … recovered` messages, the startup and shutdown notices) are normally sent as a Discord DM. With Web Push configured they are also sent to the owner's subscribed browsers, so you still hear about an outage when Discord is the thing that's down. Push is on only when `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are all set in `.env`; otherwise nothing changes.
+
+1. Generate a key pair once: `npx web-push generate-vapid-keys`. Put the two keys in `.env` with `VAPID_SUBJECT=mailto:you@example.com`, then restart the bot. Configuring VAPID alone doesn't subscribe any browser: the page where the owner opts in arrives in a later release (#1251), and until then no push is delivered.
+2. Down, recovered and startup alerts go to Discord and push together. The push goes out at once and doesn't wait for Discord, but only the Discord DM counts as delivery: if the DM fails, the bot still retries it and still sends the catch-up report, whatever the push did. The shutdown notice waits for both channels, but only up to the 5 seconds `shutdown()` allows it, so a push that is still pending after that may not arrive before the process exits. A restart's "shutting down" and "back online" pair normally arrives on each channel.
+3. A subscription the push service reports as gone (404/410) is dropped from sending at once and its deletion starts right away; if the delete fails, it stays queued and is retried on a later send. A push that fails for another reason is logged, without the endpoint URL, and doesn't affect the Discord DM.
+4. On iPhone and iPad, a web push only arrives if the panel has been added to the Home Screen (Share, then Add to Home Screen) and opened from there.
+
+**Rotating the VAPID keys.** Every existing subscription is tied to the public key it was created under, so after a rotation nothing is delivered until the owner subscribes again from each browser. Generate the new pair, replace all three values (or just the keys), restart, then re-subscribe once the opt-in page is available.
+
 ### SFX file format
 
 Any format ffmpeg reads will play, but each play of most formats starts an ffmpeg process to decode and re-encode it, which adds a short delay before the sound is heard. A file that's already **48kHz stereo Opus in an `.ogg`, `.opus` or `.webm` file** goes to Discord as it is, with no ffmpeg step, so it starts fastest. To convert one (any other kind of `.ogg`, such as Vorbis or mono Opus, still plays through ffmpeg):
