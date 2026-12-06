@@ -41,7 +41,7 @@ Tests run in Vitest's `vmThreads` pool: objects from Node built-ins come from a 
 
 ## Layout
 
-`src/index.ts` entry point · `src/db.ts` + `src/db/` DB facade and modules · `src/discord/` bot, guild registry, voice presence · `src/twitch/` chat bot, Helix client, `eventsub/`, `monitor/`, `pricing/`, `timers/` · `src/commands/` routing, cooldowns, handlers for both platforms · `src/audio/` voice playback and SFX · `src/web/` Express app and `routes/` · `src/shared/` config, logger, crypto, mutation queues, runtime registry · `src/types/` Express type augmentation · `src/test-utils/` shared fixtures. `DATABASE-SCHEMA.md` is the schema reference; `.devin/wiki.json` is a purpose-only map.
+`src/index.ts` entry point · `src/db.ts` + `src/db/` DB facade and modules · `src/discord/` bot, guild registry, voice presence · `src/twitch/` chat bot, Helix client, `eventsub/`, `monitor/`, `pricing/`, `timers/` · `src/commands/` routing, cooldowns, handlers for both platforms · `src/audio/` voice playback and SFX · `src/web/` Express app and `routes/` · `src/shared/` config, logger, crypto, mutation queues, runtime registry · `src/types/` Express type augmentation · `src/test-utils/` shared fixtures. `DATABASE-SCHEMA.md` is the schema reference.
 
 ## Code rules
 
