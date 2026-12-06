@@ -35,26 +35,6 @@ export function shareAlertText(message: string | (() => string)): () => string {
 }
 
 /**
- * Resolves true as soon as one channel reports delivery, and false once every channel has finished without. A channel
- * that rejects counts as not delivered. A slower channel keeps running after the result is known.
- * @param channels - One promise per channel, each resolving true when that channel delivered the alert.
- * @returns Whether any channel delivered; never rejects.
- */
-export function firstDelivered(channels: Array<Promise<boolean>>): Promise<boolean> {
-  return new Promise((resolve) => {
-    let pending = channels.length;
-    if (pending === 0) resolve(false);
-    for (const channel of channels) {
-      void channel.then((delivered) => delivered, () => false).then((delivered) => {
-        pending -= 1;
-        if (delivered) resolve(true);
-        else if (pending === 0) resolve(false);
-      });
-    }
-  });
-}
-
-/**
  * Turns Discord's `<t:UNIX:f>` timestamp markup, which a notification would show literally, into readable UTC.
  * @param text - Alert text that may contain Discord timestamp markup.
  * @returns The text with each timestamp as `YYYY-MM-DD HH:MM UTC`.

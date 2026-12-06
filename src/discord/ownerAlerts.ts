@@ -6,7 +6,7 @@ import { createLogger } from '../shared/logger';
 import { createRuntimeRegistry } from '../shared/runtimeRegistry';
 import { findOwnerUser } from '../db';
 import { ownerPushEnabled } from '../push/ownerPushSender';
-import { shareAlertText, firstDelivered, sendAlertAsPush } from './ownerAlertPush';
+import { shareAlertText, sendAlertAsPush } from './ownerAlertPush';
 
 const log = createLogger('OwnerAlerts');
 
@@ -151,37 +151,37 @@ async function sendAlertAsDm(message: string | (() => string), isStillRelevant?:
 }
 
 /**
-
- * Sends an alert on every channel at once: the Discord DM, and the push notification when Web Push is configured. Each
- * channel checks relevance at its own send time. A text function is built once and shared by default, so one with side
- * effects is run a single time; with `shareText` false each channel builds its own, as it would alone.
+ * Sends an alert on both channels at once: the Discord DM, and the push notification when Web Push is configured. The DM
+ * is the one that counts: the result is the DM's, so the watcher's retry and catch-up bookkeeping still follow whether
+ * the owner got the DM. Push is an extra way to hear about it while Discord is down, and a failure or a hang there changes
+ * nothing. Each channel checks relevance at its own send time. A text function is built once and shared by default, so one
+ * with side effects is run a single time; with `shareText` false each channel builds its own, as it would alone.
  * @param message - The alert text, or a function building it.
  * @param isStillRelevant - Optional staleness check, run by each channel just before it sends.
  * @param component - Component the alert is about, if known; push uses it to group notifications.
- * @param mode - `waitForAll`: wait for every channel to finish (true) or resolve as soon as one delivers (false).
- *   `shareText`: build a text function once for every channel (true) or once per channel (false).
- * @returns Whether any channel delivered the alert. Never rejects.
+ * @param mode - `waitForPush`: also wait for the push attempt to finish, so the process isn't torn down under it
+ *   (true), or leave it running on its own (false). `shareText`: build a text function once for every channel (true) or
+ *   once per channel (false).
+ * @returns Whether the Discord DM was delivered. Never rejects.
  */
 async function dispatchOwnerAlert(
   message: string | (() => string),
   isStillRelevant: (() => boolean) | undefined,
   component: string | undefined,
-  mode: { waitForAll: boolean; shareText: boolean },
+  mode: { waitForPush: boolean; shareText: boolean },
 ): Promise<boolean> {
   if (!ownerPushEnabled()) return sendAlertAsDm(message, isStillRelevant);
   const text = typeof message === 'string' || !mode.shareText ? message : shareAlertText(message);
-  const channels = [
-    sendAlertAsDm(text, isStillRelevant),
-    sendAlertAsPush(typeof text === 'string' ? () => text : text, isStillRelevant, component),
-  ];
-  if (!mode.waitForAll) return firstDelivered(channels);
-  const results = await Promise.all(channels.map((channel) => channel.catch(() => false)));
-  return results.some(Boolean);
+  // Never rejects (sendAlertAsPush catches), so leaving it running can't surface as an unhandled rejection.
+  const push = sendAlertAsPush(typeof text === 'string' ? () => text : text, isStillRelevant, component);
+  const dm = sendAlertAsDm(text, isStillRelevant);
+  if (mode.waitForPush) await push;
+  return dm;
 }
 
 /**
- * Sends an alert to the bot owner: as a Discord DM and, when Web Push is configured, as a push notification, so it
- * still arrives while Discord is down. Resolves true as soon as either delivers, without waiting for the other.
+ * Sends an alert to the bot owner: as a Discord DM and, when Web Push is configured, as a push notification too, so it
+ * still arrives while Discord is down. The push goes out at once and doesn't wait for Discord; the result is the DM's.
  * @param message - The alert text to send, or a function returning it, which each channel calls after its own waits
  *   (once in total; the result is shared), so the text can reflect the state at send time.
  * @param isStillRelevant - Optional check run immediately before each channel sends; if it returns false the alert is
@@ -189,7 +189,7 @@ async function dispatchOwnerAlert(
  * @param component - Component the alert is about, if known; push notifications for one component replace each other.
  * @param options - `shareText: false` makes each channel build a text function itself instead of sharing one build; only
  *   for a function with no side effects, whose result is the same whichever channel calls it (default: shared).
- * @returns Whether the alert was actually delivered on any channel — false if neither could deliver it. Never throws.
+ * @returns Whether the Discord DM was actually delivered — false if it could not be, whatever push did. Never throws.
  */
 export async function sendOwnerAlert(
   message: string | (() => string),
@@ -197,7 +197,7 @@ export async function sendOwnerAlert(
   component?: string,
   options?: { shareText?: boolean },
 ): Promise<boolean> {
-  return dispatchOwnerAlert(message, isStillRelevant, component, { waitForAll: false, shareText: options?.shareText ?? true });
+  return dispatchOwnerAlert(message, isStillRelevant, component, { waitForPush: false, shareText: options?.shareText ?? true });
 }
 
 /**
@@ -213,7 +213,7 @@ export async function sendOwnerAlert(
  */
 export async function announceShutdown(): Promise<void> {
   // Waits for every channel: `shutdown()` disconnects Discord right after this, which would cut off a DM still sending.
-  await dispatchOwnerAlert('🟡 Shutting down for a restart.', undefined, undefined, { waitForAll: true, shareText: true });
+  await dispatchOwnerAlert('🟡 Shutting down for a restart.', undefined, undefined, { waitForPush: true, shareText: true });
 }
 
 /**

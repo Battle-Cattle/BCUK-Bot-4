@@ -5,7 +5,7 @@ vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 const sendOwnerPush = vi.hoisted(() => vi.fn());
 vi.mock('../push/ownerPushSender', () => ({ sendOwnerPush }));
 
-import { shareAlertText, firstDelivered, discordTimestampsToText, buildPushAlert, sendAlertAsPush } from './ownerAlertPush';
+import { shareAlertText, discordTimestampsToText, buildPushAlert, sendAlertAsPush } from './ownerAlertPush';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -30,34 +30,6 @@ describe('shareAlertText', () => {
     expect(() => shared()).toThrow('boom');
     expect(() => shared()).toThrow('boom');
     expect(build).toHaveBeenCalledOnce();
-  });
-});
-
-describe('firstDelivered', () => {
-  it('resolves true as soon as one channel delivers, without waiting for the other', async () => {
-    const never = new Promise<boolean>(() => { /* a channel that is still waiting */ });
-    await expect(firstDelivered([never, Promise.resolve(true)])).resolves.toBe(true);
-  });
-
-  it('resolves false only once every channel has finished without delivering', async () => {
-    let finishSlow!: (delivered: boolean) => void;
-    const slow = new Promise<boolean>((resolve) => { finishSlow = resolve; });
-    const result = vi.fn();
-    void firstDelivered([Promise.resolve(false), slow]).then(result);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(result).not.toHaveBeenCalled();
-    finishSlow(false);
-    await vi.waitFor(() => expect(result).toHaveBeenCalledWith(false));
-  });
-
-  it('counts a rejected channel as not delivered', async () => {
-    await expect(firstDelivered([Promise.reject(new Error('x')), Promise.resolve(true)])).resolves.toBe(true);
-    await expect(firstDelivered([Promise.reject(new Error('x')), Promise.resolve(false)])).resolves.toBe(false);
-  });
-
-  it('resolves false when there are no channels', async () => {
-    await expect(firstDelivered([])).resolves.toBe(false);
   });
 });
 

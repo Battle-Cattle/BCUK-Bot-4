@@ -125,7 +125,7 @@ describe('ownerAlertWatcher', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
-  it('treats a push delivery as the down alert while Discord is still not ready, and sends "recovered" without waiting for it', async () => {
+  it('pushes the down alert at once while Discord is not ready, but only a delivered DM counts as the down alert', async () => {
     push.enabled = true;
     const pushed: string[] = [];
     push.sendOwnerPush.mockImplementation(async (build: () => { body: string } | null) => {
@@ -138,14 +138,15 @@ describe('ownerAlertWatcher', () => {
     registerOwnerAlertRuntime({ send: resolvingSend(send), waitUntilReady: () => gate });
     healthStore.recordDbPing(false, 'connection refused');
     await advanceGrace();
-    // Far short of the 30s Discord readiness wait: the push alone settled the outage as delivered.
-    expect(pushed).toEqual([expect.stringContaining('db is down')]);
+    expect(pushed).toEqual([expect.stringContaining('db is down')]); // the push did not wait for Discord
     expect(send).not.toHaveBeenCalled();
+    openGate();
+    await flush();
+    expect(send).toHaveBeenCalledExactlyOnceWith(OWNER_ID, expect.stringContaining('db is down')); // the DM follows
     healthStore.recordDbPing(true);
     await flush();
     expect(pushed).toEqual([expect.stringContaining('db is down'), expect.stringContaining('db recovered')]);
-    openGate(); // lets the Discord channel finish so nothing outlives the test
-    await flush();
+    expect(send).toHaveBeenLastCalledWith(OWNER_ID, '✅ db recovered');
   });
 
   it('sends nothing on either channel for a recovery inside the grace period, with push on', async () => {
