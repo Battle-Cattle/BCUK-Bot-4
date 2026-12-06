@@ -3,6 +3,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const mockLog = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 
+const push = vi.hoisted(() => ({
+  enabled: false,
+  sendOwnerPush: vi.fn(),
+  primeOwnerPushSender: vi.fn(),
+}));
+vi.mock('../push/ownerPushSender', () => ({
+  ownerPushEnabled: () => push.enabled,
+  sendOwnerPush: push.sendOwnerPush,
+  primeOwnerPushSender: push.primeOwnerPushSender,
+}));
+
 vi.mock('../db', () => ({
   findOwnerUser: vi.fn(),
 }));
@@ -62,6 +73,8 @@ describe('ownerAlertWatcher', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    push.enabled = false;
+    push.primeOwnerPushSender.mockResolvedValue(undefined);
     __resetOwnerAlertsForTests();
     __resetOwnerAlertWatcherForTests();
     send = vi.fn().mockResolvedValue(undefined);
@@ -91,6 +104,25 @@ describe('ownerAlertWatcher', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('sends the down and recovered alerts to push under the component, as well as Discord', async () => {
+    push.enabled = true;
+    const pushed: Array<{ title: string; body: string; tag: string; component?: string }> = [];
+    push.sendOwnerPush.mockImplementation(async (build: () => (typeof pushed)[number] | null) => {
+      const alert = build();
+      if (alert) pushed.push(alert);
+      return alert !== null;
+    });
+    healthStore.recordDbPing(false, 'connection refused');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    expect(pushed.map((p) => [p.component, p.tag, p.body])).toEqual([
+      ['db', 'owner-alert:db', expect.stringContaining('db is down')],
+      ['db', 'owner-alert:db', expect.stringContaining('db recovered')],
+    ]);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it('does not alert at all on a quick reconnect that recovers within the grace period', async () => {
@@ -874,6 +906,11 @@ describe('primeOwnerAlertBaseline', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('loads the push sender while priming, so the first alert has subscriptions to use', async () => {
+    await primeOwnerAlertBaseline();
+    expect(push.primeOwnerPushSender).toHaveBeenCalledTimes(1);
   });
 
   it('seeds the baseline from a currently-unhealthy component without alerting', async () => {

@@ -202,6 +202,17 @@ Stored tokens keep the same `enc:` format whichever key wrote them, and outside 
 
 During a rotation, avoid rolling back to a build from before `EVENTSUB_TOKEN_SECRET_PREVIOUS` existed. Such a build reads tokens only with `EVENTSUB_TOKEN_SECRET`, so any token not yet re-encrypted under the new key stops working until this build runs again (the previous key is still in `.env`, so nothing is lost). Finish the rotation, up to the "can now be removed" line, before deploying such a build.
 
+### Web Push owner alerts
+
+Owner alerts (the `🔴 … is down` / `✅ … recovered` messages, the startup and shutdown notices) are normally sent as a Discord DM. With Web Push configured they are also sent to the owner's subscribed browsers, so you still hear about an outage when Discord is the thing that's down. Push is on only when `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are all set in `.env`; otherwise nothing changes.
+
+1. Generate a key pair once: `npx web-push generate-vapid-keys`. Put the two keys in `.env` with `VAPID_SUBJECT=mailto:you@example.com`, then restart the bot.
+2. Down, recovered and startup alerts go to Discord and push together, and an alert counts as delivered as soon as either channel gets it. The shutdown notice waits for both, so a restart's "shutting down" and the following "back online" pair arrives on each channel.
+3. A subscription the push service reports as gone (404/410) is deleted on the next send. A push that fails for another reason is logged, without the endpoint URL, and doesn't affect the Discord DM.
+4. On iPhone and iPad, a web push only arrives if the panel has been added to the Home Screen (Share, then Add to Home Screen) and opened from there.
+
+**Rotating the VAPID keys.** Every existing subscription is tied to the public key it was created under, so after a rotation nothing is delivered until the owner subscribes again from each browser. Generate the new pair, replace all three values (or just the keys), restart, then re-subscribe.
+
 ### SFX file format
 
 Any format ffmpeg reads will play, but each play of most formats starts an ffmpeg process to decode and re-encode it, which adds a short delay before the sound is heard. A file that's already **48kHz stereo Opus in an `.ogg`, `.opus` or `.webm` file** goes to Discord as it is, with no ffmpeg step, so it starts fastest. To convert one (any other kind of `.ogg`, such as Vorbis or mono Opus, still plays through ffmpeg):

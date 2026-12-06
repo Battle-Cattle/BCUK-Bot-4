@@ -6,6 +6,7 @@ import { getHealthSnapshot, onHealthChanged } from '../shared/healthStore';
 import type { BackoffRetry } from '../twitch/eventsub/backoffRetry';
 import { deriveComponentOks } from './ownerAlertHealth';
 import { sendOwnerAlert, resolveOwnerDiscordId } from './ownerAlerts';
+import { primeOwnerPushSender } from '../push/ownerPushSender';
 import {
   collectStillDownUndelivered,
   recordMissedEpisode,
@@ -143,7 +144,7 @@ function dispatchDownAlert(componentId: string, error: string | null, state: Com
   // A failed send is retried only while this episode is still current and still wants a "down" DM, and
   // never once shutdown has begun (stopping does not bump the generation).
   const shouldRetry = (): boolean => !shuttingDown && isDownRetryDue(state, generation);
-  void sendOwnerAlert(`🔴 ${componentId} ${label}: ${error ?? 'unknown error'}`, stillCurrent).then((delivered) => {
+  void sendOwnerAlert(`🔴 ${componentId} ${label}: ${error ?? 'unknown error'}`, stillCurrent, componentId).then((delivered) => {
     settleDownSend(state, delivered, stillCurrent, shouldRetry, () => attemptDownAlert(componentId, state, generation, error, stillDown));
     // After shutdown begins a failed send must not start a catch-up report; a delivered one still gets its recovered DM.
     if (delivered || !shuttingDown) settleInFlightOutage(componentId, outage, delivered, getStillDownUndelivered);
@@ -248,7 +249,7 @@ function handleRecovery(componentId: string, existing: ComponentAlertState, now:
   // resurrect downAlertSent (via dispatchDownAlert's delayed .then()) after this recovery.
   existing.generation += 1;
   if (wasAlerted) {
-    void sendOwnerAlert(`✅ ${componentId} recovered`).then((delivered) => {
+    void sendOwnerAlert(`✅ ${componentId} recovered`, undefined, componentId).then((delivered) => {
       reportIfDelivered(delivered);
     });
   }
@@ -358,7 +359,8 @@ function forgetRemovedComponents(componentOks: Map<string, unknown>): void {
  * false "down" alerts for components still mid-startup (e.g. Twitch chat, before
  * `startTwitchBot()` has run). Also resolves and caches the owner's Discord ID up front (via
  * {@link resolveOwnerDiscordId}) so the very first real failure — e.g. a DB outage — doesn't skip
- * its alert because the owner-ID cache in `ownerAlerts.ts` was never populated yet.
+ * its alert because the owner-ID cache in `ownerAlerts.ts` was never populated yet, and likewise
+ * loads the owner's Web Push subscriptions (see `primeOwnerPushSender`) when push is configured.
  * Resolves the owner ID *before* taking the health snapshot — the watcher isn't listening yet
  * at this point, so nothing here reacts to concurrent health changes, but a snapshot taken
  * before that await could still go stale (e.g. Discord finishing its connect) by the time this
@@ -367,6 +369,8 @@ function forgetRemovedComponents(componentOks: Map<string, unknown>): void {
  */
 export async function primeOwnerAlertBaseline(): Promise<void> {
   await resolveOwnerDiscordId();
+  // Also gets Web Push ready (loads the owner's subscriptions, starts the change listener); never rejects.
+  await primeOwnerPushSender();
   const snapshot = getHealthSnapshot();
   const componentOks = deriveComponentOks(snapshot);
   const now = Date.now();

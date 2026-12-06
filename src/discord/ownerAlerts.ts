@@ -1,9 +1,12 @@
-// Sends DM alerts to the bot owner through the Discord runtime registered from `index.ts`. The
+// Sends alerts to the bot owner: a Discord DM through the runtime registered from `index.ts`, and, when Web Push is
+// configured, a push notification to the owner's subscribed browsers (`ownerAlertPush.ts`). The
 // health watcher that decides when a component's failure or recovery is worth a DM lives in
 // `ownerAlertWatcher.ts`.
 import { createLogger } from '../shared/logger';
 import { createRuntimeRegistry } from '../shared/runtimeRegistry';
 import { findOwnerUser } from '../db';
+import { ownerPushEnabled } from '../push/ownerPushSender';
+import { shareAlertText, firstDelivered, sendAlertAsPush } from './ownerAlertPush';
 
 const log = createLogger('OwnerAlerts');
 
@@ -119,19 +122,14 @@ function deferMessage(message: string | (() => string), isStillRelevant?: () => 
 }
 
 /**
- * Sends a DM alert to the bot owner via the registered runtime, first waiting for the runtime to
- * be ready (see {@link resolveAlertRecipient}). Never throws — a failed DM is logged and
- * swallowed so it can never crash the process (see {@link registerOwnerAlertRuntime}).
- * @param message - The alert text to send, or a function returning it, which the runtime calls after the
- *   readiness wait, the owner lookup and its own last wait before sending, so the text can reflect the
- *   state at send time.
- * @param isStillRelevant - Optional check run immediately before sending (after every wait, including the
- *   runtime's own, at the moment it builds the text); if it returns false the alert is dropped as stale (e.g. a "down" alert for a component that
- *   recovered while this send was waiting on Discord or the owner lookup).
- * @returns Whether the DM was actually delivered — false if no runtime is registered, it never
- *   became ready, the alert went stale, the owner ID couldn't be resolved, or the send failed.
+ * Sends the alert as a Discord DM, first waiting for the runtime to be ready (see {@link resolveAlertRecipient}). Never
+ * throws — a failed DM is logged and swallowed so it can never crash the process (see {@link registerOwnerAlertRuntime}).
+ * @param message - The alert text, or a function the runtime calls after its last wait.
+ * @param isStillRelevant - Optional check run immediately before sending; false drops the alert as stale.
+ * @returns Whether the DM was delivered — false if no runtime is registered, it never became ready, the alert went
+ *   stale, the owner ID couldn't be resolved, or the send failed.
  */
-export async function sendOwnerAlert(message: string | (() => string), isStillRelevant?: () => boolean): Promise<boolean> {
+async function sendAlertAsDm(message: string | (() => string), isStillRelevant?: () => boolean): Promise<boolean> {
   const runtime = runtimeRegistry.get();
   const label = typeof message === 'string' ? message : '(deferred alert text)';
   if (!runtime) {
@@ -153,17 +151,59 @@ export async function sendOwnerAlert(message: string | (() => string), isStillRe
 }
 
 /**
+ * Sends an alert on every channel at once: the Discord DM, and the push notification when Web Push is configured. The
+ * text is built once and shared, but each channel checks relevance at its own send time.
+ * @param message - The alert text, or a function building it.
+ * @param isStillRelevant - Optional staleness check, run by each channel just before it sends.
+ * @param component - Component the alert is about, if known; push uses it to group notifications.
+ * @param waitForAll - Whether to wait for every channel to finish (true) or resolve as soon as one delivers (false).
+ * @returns Whether any channel delivered the alert. Never rejects.
+ */
+async function dispatchOwnerAlert(
+  message: string | (() => string),
+  isStillRelevant: (() => boolean) | undefined,
+  component: string | undefined,
+  waitForAll: boolean,
+): Promise<boolean> {
+  if (!ownerPushEnabled()) return sendAlertAsDm(message, isStillRelevant);
+  const text = shareAlertText(message);
+  const channels = [
+    sendAlertAsDm(typeof message === 'string' ? message : text, isStillRelevant),
+    sendAlertAsPush(text, isStillRelevant, component),
+  ];
+  if (!waitForAll) return firstDelivered(channels);
+  const results = await Promise.all(channels.map((channel) => channel.catch(() => false)));
+  return results.some(Boolean);
+}
+
+/**
+ * Sends an alert to the bot owner: as a Discord DM and, when Web Push is configured, as a push notification, so it
+ * still arrives while Discord is down. Resolves true as soon as either delivers, without waiting for the other.
+ * @param message - The alert text to send, or a function returning it, which each channel calls after its own waits
+ *   (once in total; the result is shared), so the text can reflect the state at send time.
+ * @param isStillRelevant - Optional check run immediately before each channel sends; if it returns false the alert is
+ *   dropped as stale on that channel (e.g. a "down" alert for a component that recovered while the send waited).
+ * @param component - Component the alert is about, if known; push notifications for one component replace each other.
+ * @returns Whether the alert was actually delivered on any channel — false if neither could deliver it. Never throws.
+ */
+export async function sendOwnerAlert(message: string | (() => string), isStillRelevant?: () => boolean, component?: string): Promise<boolean> {
+  return dispatchOwnerAlert(message, isStillRelevant, component, false);
+}
+
+/**
  * Sends a "shutting down" DM to the owner. Call as the first thing `index.ts`'s `shutdown()`
  * does once alerting itself has been turned off (see `stopOwnerAlertWatcher` in `ownerAlertWatcher.ts`) but before
  * any component — including the Discord client this DM itself needs — actually disconnects.
  * Pairs with {@link announceStartup}, sent once the next boot finishes: together they give an
  * explicit before/after pair for a deliberate restart, rather than leaving the owner to
  * reconstruct one from the edge-triggered component alerts (`ownerAlertWatcher.ts`), which lose all memory of a
- * "down" DM the instant the process that sent it exits.
- * @returns Resolves once the DM attempt has settled, whether delivered or not — never throws.
+ * "down" DM the instant the process that sent it exits. Sent as a push notification too when Web Push is configured, and
+ * waits for the DM and the push both to finish, so a quick push can't let `shutdown()` disconnect Discord mid-DM.
+ * @returns Resolves once every channel's attempt has settled, whether delivered or not — never throws.
  */
 export async function announceShutdown(): Promise<void> {
-  await sendOwnerAlert('🟡 Shutting down for a restart.');
+  // Waits for every channel: `shutdown()` disconnects Discord right after this, which would cut off a DM still sending.
+  await dispatchOwnerAlert('🟡 Shutting down for a restart.', undefined, undefined, true);
 }
 
 /**

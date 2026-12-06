@@ -18,7 +18,10 @@ vi.mock('../db', () => ({
   onPushSubscriptionsChanged: (l: () => void) => { listeners.push(l); return () => { listeners.splice(listeners.indexOf(l), 1); }; },
 }));
 
-import { sendOwnerPush, startOwnerPushSender, __resetOwnerPushForTests, PUSH_REQUEST_TIMEOUT_MS } from './ownerPushSender';
+import {
+  sendOwnerPush, primeOwnerPushSender, ownerPushEnabled, __resetOwnerPushForTests, PUSH_REQUEST_TIMEOUT_MS,
+} from './ownerPushSender';
+import { startSubscriptionCache as startOwnerPushSender, SUBSCRIPTION_LOOKUP_TIMEOUT_MS } from './pushSubscriptionCache';
 import { deriveVapidKeyId } from './vapidKeyId';
 import { waitFor } from '../test-utils/waitFor';
 
@@ -278,5 +281,71 @@ describe('startOwnerPushSender', () => {
     expect(() => listeners[0]!()).not.toThrow();
     await waitFor(() => expect(listOwner).toHaveBeenCalled());
     stop();
+  });
+});
+
+describe('subscription lookup deadline', () => {
+  it('falls back to the cached subscriptions when the lookup hangs, instead of holding the alert', async () => {
+    await sendOwnerPush(ALERT); // fills the cache with subscription 1
+    vi.useFakeTimers();
+    try {
+      listOwner.mockReturnValue(new Promise(() => { /* a wedged connection: never answers */ }));
+      sendNotification.mockClear();
+      const result = sendOwnerPush(ALERT);
+      await vi.advanceTimersByTimeAsync(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + 1);
+      expect(await result).toBe(true);
+      expect(sendNotification).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the lookup deadline under the 5 s shutdown announcement cap', () => {
+    expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + PUSH_REQUEST_TIMEOUT_MS).toBeLessThanOrEqual(6_000);
+    expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS).toBeLessThan(5_000);
+  });
+
+  it('does not wait for a stalled prune before looking up the subscriptions', async () => {
+    sendNotification.mockRejectedValueOnce(pushError(410));
+    deleteByHash.mockReturnValue(new Promise(() => { /* a stalled delete */ }));
+    await sendOwnerPush(ALERT); // queues hash1 for pruning; its delete never settles
+    listOwner.mockResolvedValue([row(2)]);
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+  });
+});
+
+describe('primeOwnerPushSender', () => {
+  it('loads the cache and starts the change listener, so a first alert during a database outage still has recipients', async () => {
+    await primeOwnerPushSender();
+    expect(listeners).toHaveLength(1);
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+  });
+
+  it('adds only one listener however often it is called', async () => {
+    await primeOwnerPushSender();
+    await primeOwnerPushSender();
+    expect(listeners).toHaveLength(1);
+  });
+
+  it('never rejects when the database fails, and leaves the cache empty', async () => {
+    listOwner.mockRejectedValue(new Error('db down'));
+    await expect(primeOwnerPushSender()).resolves.toBeUndefined();
+    expect(await sendOwnerPush(ALERT)).toBe(false);
+  });
+
+  it('does nothing when Web Push is off', async () => {
+    config.WEB_PUSH_ENABLED = false;
+    await primeOwnerPushSender();
+    expect(listOwner).not.toHaveBeenCalled();
+    expect(listeners).toHaveLength(0);
+  });
+});
+
+describe('ownerPushEnabled', () => {
+  it('reports whether Web Push is configured', () => {
+    expect(ownerPushEnabled()).toBe(true);
+    config.WEB_PUSH_ENABLED = false;
+    expect(ownerPushEnabled()).toBe(false);
   });
 });

@@ -3,6 +3,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const mockLog = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 
+const push = vi.hoisted(() => ({
+  enabled: false,
+  sendOwnerPush: vi.fn(),
+  primeOwnerPushSender: vi.fn(),
+}));
+vi.mock('../push/ownerPushSender', () => ({
+  ownerPushEnabled: () => push.enabled,
+  sendOwnerPush: push.sendOwnerPush,
+  primeOwnerPushSender: push.primeOwnerPushSender,
+}));
+
 vi.mock('../db', () => ({
   findOwnerUser: vi.fn(),
 }));
@@ -50,6 +61,8 @@ describe('ownerAlertWatcher down-DM retry', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    push.enabled = false;
+    push.primeOwnerPushSender.mockResolvedValue(undefined);
     __resetOwnerAlertsForTests();
     __resetOwnerAlertWatcherForTests();
     send = vi.fn().mockResolvedValue(undefined);

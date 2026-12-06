@@ -3,6 +3,17 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mockLog = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 
+const push = vi.hoisted(() => ({
+  enabled: false,
+  sendOwnerPush: vi.fn(),
+  primeOwnerPushSender: vi.fn(),
+}));
+vi.mock('../push/ownerPushSender', () => ({
+  ownerPushEnabled: () => push.enabled,
+  sendOwnerPush: push.sendOwnerPush,
+  primeOwnerPushSender: push.primeOwnerPushSender,
+}));
+
 vi.mock('../db', () => ({
   findOwnerUser: vi.fn(),
 }));
@@ -226,5 +237,169 @@ describe('recovery DM text across the runtime\'s own wait', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
 
     expect(sent[0]).toContain('but is down again');
+  });
+});
+
+describe('sendOwnerAlert with Web Push on', () => {
+  let send: ReturnType<typeof vi.fn<(discordId: string, message: string | (() => string | null)) => Promise<boolean>>>;
+  /** The alerts the push channel was asked to send, as built by the sender's builder. */
+  let pushed: Array<{ title: string; body: string; tag: string; url: string; component?: string }>;
+  /** What the push channel reports for the next alert. */
+  let pushResult: boolean;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetOwnerAlertsForTests();
+    push.enabled = true;
+    pushed = [];
+    pushResult = true;
+    push.sendOwnerPush.mockImplementation(async (alert: unknown) => {
+      const built = typeof alert === 'function' ? (alert as () => typeof pushed[number] | null)() : alert;
+      if (!built) return false;
+      pushed.push(built as (typeof pushed)[number]);
+      return pushResult;
+    });
+    send = vi.fn().mockResolvedValue(true);
+    registerOwnerAlertRuntime({ send });
+    vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
+  });
+
+  /** A runtime gate held shut until the returned function opens it, standing in for Discord that is not ready. */
+  function stuckDiscord(): () => void {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    registerOwnerAlertRuntime({ send, waitUntilReady: () => gate });
+    return open;
+  }
+
+  it('sends the alert on both channels and reports delivery', async () => {
+    await expect(sendOwnerAlert('🔴 db is down: boom', undefined, 'db')).resolves.toBe(true);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(OWNER_ID, '🔴 db is down: boom'));
+    expect(pushed).toEqual([{ title: 'BCUK Bot alert', body: '🔴 db is down: boom', tag: 'owner-alert:db', url: '/', component: 'db' }]);
+  });
+
+  it('resolves true as soon as push delivers, while Discord is still waiting to be ready', async () => {
+    const openGate = stuckDiscord();
+    await expect(sendOwnerAlert('🔴 db is down', undefined, 'db')).resolves.toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    openGate(); // lets the DM channel finish so nothing outlives the test
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  });
+
+  it('resolves true when Discord delivers and push does not', async () => {
+    pushResult = false;
+    await expect(sendOwnerAlert('hello')).resolves.toBe(true);
+  });
+
+  it('resolves false only when both channels fail', async () => {
+    pushResult = false;
+    send.mockResolvedValue(false);
+    await expect(sendOwnerAlert('hello')).resolves.toBe(false);
+  });
+
+  it('still pushes when no Discord runtime was ever registered', async () => {
+    vi.resetModules();
+    const fresh = await import('./ownerAlerts.js');
+    await expect(fresh.sendOwnerAlert('🔴 db is down')).resolves.toBe(true);
+  });
+
+  it('builds a deferred message once for both channels', async () => {
+    const message = vi.fn(() => 'report');
+    await expect(sendOwnerAlert(message)).resolves.toBe(true);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    // The runtime builds the text itself when it sends; that and the push channel share one build.
+    expect((send.mock.calls[0]![1] as () => string | null)()).toBe('report');
+    expect(pushed[0]!.body).toBe('report');
+    expect(message).toHaveBeenCalledOnce();
+  });
+
+  it('shares the one text with Discord even when push built it first', async () => {
+    const openGate = stuckDiscord();
+    const message = vi.fn(() => 'built once');
+    await sendOwnerAlert(message); // push delivers while Discord waits
+    openGate();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect((send.mock.calls[0]![1] as () => string | null)()).toBe('built once');
+    expect(message).toHaveBeenCalledOnce();
+  });
+
+  it('does not build the text when the alert is stale on both channels', async () => {
+    const message = vi.fn(() => 'unused');
+    await expect(sendOwnerAlert(message, () => false)).resolves.toBe(false);
+    expect(message).not.toHaveBeenCalled();
+    expect(pushed).toEqual([]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('judges staleness on each channel at its own send time', async () => {
+    const openGate = stuckDiscord();
+    let relevant = true;
+    await expect(sendOwnerAlert('🔴 db is down', () => relevant)).resolves.toBe(true); // push sent while still relevant
+    relevant = false; // recovers while Discord is still not ready
+    openGate();
+    // Discord now judges it stale and sends nothing, so the owner sees no 'down' for a component that has recovered.
+    await vi.waitFor(() => expect(mockLog.info).toHaveBeenCalledWith('Owner alert no longer relevant — skipping:', '🔴 db is down'));
+    expect(send).not.toHaveBeenCalled();
+    expect(pushed).toHaveLength(1);
+  });
+
+  it('never throws when the text function throws', async () => {
+    // A runtime that builds the text, as the real one does just before sending.
+    send.mockImplementation(async (_id, message) => {
+      if (typeof message === 'function') message();
+      return true;
+    });
+    await expect(sendOwnerAlert(() => { throw new Error('boom'); })).resolves.toBe(false);
+  });
+
+  it('gives an alert with no component an empty tag, so it never replaces an unrelated notification', async () => {
+    await sendOwnerAlert('🟡 something');
+    expect(pushed[0]!.tag).toBe('');
+  });
+
+  it('never rejects when the push channel does', async () => {
+    push.sendOwnerPush.mockRejectedValue(new Error('push exploded'));
+    await expect(sendOwnerAlert('hello')).resolves.toBe(true); // Discord still delivers
+  });
+});
+
+describe('announceShutdown / announceStartup with Web Push on', () => {
+  let send: ReturnType<typeof vi.fn<(discordId: string, message: string | (() => string | null)) => Promise<boolean>>>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetOwnerAlertsForTests();
+    push.enabled = true;
+    push.sendOwnerPush.mockImplementation(async (alert: unknown) => {
+      if (typeof alert === 'function') (alert as () => unknown)();
+      return true;
+    });
+    vi.mocked(findOwnerUser).mockResolvedValue(OWNER_ROW as any);
+    send = vi.fn();
+  });
+
+  it('announceShutdown waits for the DM even though push delivers first, so shutdown cannot cut it off', async () => {
+    let finishDm!: () => void;
+    send.mockImplementation(() => new Promise<boolean>((resolve) => { finishDm = () => resolve(true); }));
+    registerOwnerAlertRuntime({ send });
+    let settled = false;
+    const done = announceShutdown().then(() => { settled = true; });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    expect(push.sendOwnerPush).toHaveBeenCalledOnce();
+    expect(settled).toBe(false); // push already delivered, but the DM has not finished
+    finishDm();
+    await done;
+    expect(settled).toBe(true);
+  });
+
+  it('announceStartup does not wait for a Discord channel that is not ready', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    registerOwnerAlertRuntime({ send: send.mockResolvedValue(true), waitUntilReady: () => gate });
+    await expect(announceStartup()).resolves.toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+    open();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
   });
 });

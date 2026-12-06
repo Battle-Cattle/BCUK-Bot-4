@@ -1,13 +1,12 @@
 // Sends an owner alert as Web Push to every browser the owner has subscribed (#1251), alongside the Discord DM, so an
-// alert still reaches the owner while Discord is down. Nothing calls this yet: `sendOwnerAlert` is wired to it in a
-// later part.
+// alert still reaches the owner while Discord is down. `sendOwnerAlert` calls it through `ownerAlertPush.ts`.
 //
-// Single instance only: the subscription cache and the queue of rows waiting to be pruned live in this process,
-// like the rest of the bot's in-memory state (see CLAUDE.md).
+// Single instance only: the subscription cache and the queue of rows waiting to be pruned (`pushSubscriptionCache.ts`)
+// live in this process, like the rest of the bot's in-memory state (see CLAUDE.md).
 import webpush from 'web-push';
 import { createLogger } from '../shared/logger';
 import { VAPID_PUBLIC_KEY, WEB_PUSH_ENABLED } from '../shared/config';
-import { listOwnerPushSubscriptions, deletePushSubscriptionByHash, onPushSubscriptionsChanged } from '../db';
+import { currentSubscriptions, markSubscriptionGone, primeSubscriptionCache, __resetSubscriptionCacheForTests } from './pushSubscriptionCache';
 import type { PushSubscriptionRow } from '../db';
 import { deriveVapidKeyId } from './vapidKeyId';
 
@@ -41,70 +40,17 @@ const RETRY_PAYLOAD_BYTES = 800;
 /** Cap on the Topic header: 32 URL-safe base64 characters. */
 const MAX_TOPIC_LENGTH = 32;
 
-/** Subscriptions as of the last successful lookup, used when the database can't be read. */
-let cachedSubscriptions: PushSubscriptionRow[] = [];
-/** Endpoint hashes the push service reported gone, whose rows could not be deleted yet (database down). */
-const pendingPrunes = new Set<string>();
-/** Number of the most recently started lookup. */
-let loadsStarted = 0;
-/** Number of the lookup whose rows the cache holds, so an older lookup finishing late can't replace a newer one. */
-let cacheLoadNumber = 0;
+
 
 /**
- * Reloads the owner's subscriptions from the database into the cache, dropping rows waiting to be pruned.
- * @returns The current owner subscriptions; rejects when the database can't be read.
+ * Whether owner alerts can also go out as Web Push (all three VAPID settings are set and valid).
+ * @returns True when {@link sendOwnerPush} can send.
  */
-async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
-  const loadNumber = ++loadsStarted;
-  const rows = await listOwnerPushSubscriptions();
-  if (loadNumber > cacheLoadNumber) {
-    cacheLoadNumber = loadNumber;
-    cachedSubscriptions = rows.filter((row) => !pendingPrunes.has(row.endpointHash));
-  }
-  return cachedSubscriptions;
+export function ownerPushEnabled(): boolean {
+  return WEB_PUSH_ENABLED;
 }
 
-/**
- * Starts keeping the cache fresh: whenever a subscription is added or removed it is reloaded in the background, so a
- * database outage that follows still finds the new rows.
- * @returns A function that stops listening.
- */
-export function startOwnerPushSender(): () => void {
-  return onPushSubscriptionsChanged(() => {
-    loadSubscriptions().catch((err: unknown) => { log.warn('Could not refresh push subscriptions after a change:', err); });
-  });
-}
 
-/**
- * Deletes the rows a push service reported gone and that an earlier send could not delete (database down), dropping
- * the ones that went.
- * @returns Resolves once every queued delete has been tried; a failure leaves that hash queued.
- */
-async function flushPendingPrunes(): Promise<void> {
-  for (const hash of Array.from(pendingPrunes)) {
-    try {
-      await deletePushSubscriptionByHash(hash);
-      pendingPrunes.delete(hash);
-    } catch (err) {
-      log.warn('Could not prune a dead push subscription yet — will retry:', err);
-      return;
-    }
-  }
-}
-
-/**
- * Looks up the subscriptions to send to: a fresh read when the database answers, otherwise the last cached list.
- * @returns The owner's subscriptions, empty when the lookup fails and nothing is cached.
- */
-async function currentSubscriptions(): Promise<PushSubscriptionRow[]> {
-  await flushPendingPrunes();
-  try {
-    return await loadSubscriptions();
-  } catch (err) {
-    log.error('Failed to load push subscriptions — falling back to the cached list:', err);
-    return cachedSubscriptions.filter((row) => !pendingPrunes.has(row.endpointHash));
-  }
-}
 
 /** Longest title, in characters, sent in a payload. */
 const MAX_TITLE_CHARS = 120;
@@ -202,11 +148,8 @@ async function sendOnce(row: PushSubscriptionRow, payload: string, topic: string
  */
 function handleFailure(row: PushSubscriptionRow, status: number | null, err: unknown): void {
   if (status === 404 || status === 410) {
-    pendingPrunes.add(row.endpointHash);
-    cachedSubscriptions = cachedSubscriptions.filter((r) => r.endpointHash !== row.endpointHash);
     log.info(`Push subscription ${row.id} is gone (${status}) — removing it.`);
-    // Not awaited: a slow delete must not hold up the send's result. It never rejects, and a failed delete stays queued.
-    void flushPendingPrunes();
+    markSubscriptionGone(row.endpointHash);
   } else if (status === 401 || status === 403) {
     log.error(`Push service refused our VAPID credentials for subscription ${row.id} (${status}) — skipping it.`);
   } else {
@@ -282,10 +225,16 @@ export async function sendOwnerPush(alert: OwnerPushAlert | (() => OwnerPushAler
   }
 }
 
+/**
+ * Gets the sender ready at startup by loading the owner's subscriptions and listening for changes. Does nothing when
+ * Web Push is off, and never rejects.
+ * @returns Resolves once the first load has finished or failed.
+ */
+export async function primeOwnerPushSender(): Promise<void> {
+  if (WEB_PUSH_ENABLED) await primeSubscriptionCache();
+}
+
 /** Test-only: forgets the cached subscriptions and queued prunes, so each test starts from a clean slate. */
 export function __resetOwnerPushForTests(): void {
-  cachedSubscriptions = [];
-  pendingPrunes.clear();
-  loadsStarted = 0;
-  cacheLoadNumber = 0;
+  __resetSubscriptionCacheForTests();
 }
