@@ -312,3 +312,107 @@ export async function getSharedChatSession(broadcasterId: string): Promise<Share
   return data.data[0] ?? null;
 }
 
+
+/** Thrown by {@link createClip} when Twitch refuses because the channel is not live (404). */
+export class ClipOfflineError extends Error {
+  /** Creates the error with its fixed message. */
+  constructor() {
+    super('[TwitchAPI] createClip failed: channel is offline');
+    this.name = 'ClipOfflineError';
+  }
+}
+
+/**
+ * Thrown by {@link createClip} on a 401/403: the stored streamer token lacks `clips:edit`
+ * (tokens connected before the scope was added) or is otherwise not allowed to clip. Twitch
+ * gives the same status for a missing scope and an invalid token, so the streamer must
+ * reconnect Twitch either way.
+ */
+export class ClipMissingScopeError extends Error {
+  /**
+   * Creates the error.
+   * @param status HTTP status Twitch returned (401 or 403).
+   */
+  constructor(status: number) {
+    super(`[TwitchAPI] createClip failed: ${status} (token missing clips:edit scope or not authorised)`);
+    this.name = 'ClipMissingScopeError';
+  }
+}
+
+/** Thrown by {@link createClip} on a 429: Twitch's clip creation quota is used up. */
+export class ClipRateLimitError extends Error {
+  /** Creates the error with its fixed message. */
+  constructor() {
+    super('[TwitchAPI] createClip failed: rate limited (429)');
+    this.name = 'ClipRateLimitError';
+  }
+}
+
+/** A clip as returned by Twitch's Get Clips endpoint (only the fields the bot uses). */
+export interface TwitchClip {
+  id: string;
+  url: string;
+}
+
+const CLIP_POLL_INTERVAL_MS = 1_000;
+const CLIP_POLL_TIMEOUT_MS = 15_000;
+
+/**
+ * Creates a clip of the broadcaster's live stream via Helix Create Clip. Not retried: the call
+ * is not idempotent, so a retry could create a second clip and burn quota.
+ * @param broadcasterId Twitch user ID of the channel to clip.
+ * @param userToken Broadcaster OAuth user token with the `clips:edit` scope.
+ * @returns The new clip's ID (the clip may not be readable yet; see {@link waitForClip}).
+ * @throws {ClipOfflineError} On 404, the channel is not live.
+ * @throws {ClipMissingScopeError} On 401/403, the token lacks `clips:edit`.
+ * @throws {ClipRateLimitError} On 429.
+ * @throws If Twitch returns any other non-OK status or no clip ID.
+ */
+export async function createClip(broadcasterId: string, userToken: string): Promise<string> {
+  const res = await twitchFetch(
+    `https://api.twitch.tv/helix/clips?broadcaster_id=${encodeURIComponent(broadcasterId)}`,
+    { method: 'POST', headers: authHeaders(userToken) },
+  );
+  if (res.status === 404) throw new ClipOfflineError();
+  if (res.status === 401 || res.status === 403) throw new ClipMissingScopeError(res.status);
+  if (res.status === 429) throw new ClipRateLimitError();
+  assertHelixOk(res, 'createClip');
+  const data = await res.json() as { data: { id: string }[] };
+  const id = data.data[0]?.id;
+  if (!id) throw new Error('[TwitchAPI] createClip returned no clip id');
+  return id;
+}
+
+/**
+ * Looks up a clip via Helix Get Clips.
+ * @param clipId Twitch clip ID returned by {@link createClip}.
+ * @param userToken Broadcaster OAuth user token.
+ * @returns The clip, or null while Twitch has not made it readable yet.
+ * @throws If Twitch returns a non-OK status.
+ */
+export async function getClip(clipId: string, userToken: string): Promise<TwitchClip | null> {
+  const res = await fetchHelixWithRetry(
+    `https://api.twitch.tv/helix/clips?id=${encodeURIComponent(clipId)}`,
+    authHeaders(userToken),
+  );
+  assertHelixOk(res, 'getClip');
+  const data = await res.json() as { data: TwitchClip[] };
+  return data.data[0] ?? null;
+}
+
+/**
+ * Polls {@link getClip} every second for up to 15 seconds until the clip is readable.
+ * Twitch discards a clip that never becomes readable after about 15 seconds.
+ * @param clipId Twitch clip ID returned by {@link createClip}.
+ * @param userToken Broadcaster OAuth user token.
+ * @returns The clip's public URL, or null if it never appeared in time.
+ * @throws If a poll gets a non-OK response from Twitch.
+ */
+export async function waitForClip(clipId: string, userToken: string): Promise<string | null> {
+  for (let waited = 0; waited < CLIP_POLL_TIMEOUT_MS; waited += CLIP_POLL_INTERVAL_MS) {
+    await sleep(CLIP_POLL_INTERVAL_MS);
+    const clip = await getClip(clipId, userToken);
+    if (clip) return clip.url;
+  }
+  return null;
+}
