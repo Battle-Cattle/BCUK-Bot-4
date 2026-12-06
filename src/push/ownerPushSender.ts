@@ -27,10 +27,11 @@ export interface OwnerPushAlert {
 }
 
 /**
- * Per-request socket timeout. The shutdown announcement is cut off after 5 s (`SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS` in
- * `index.ts`), and the sends run in parallel, so one push service that hangs can't hold it past that.
+ * Time one subscription's delivery may take in total, a 413 retry included: the retry gets only what is left of it. The
+ * shutdown announcement is cut off after 5 s (`SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS` in `index.ts`) and the sends run in
+ * parallel, so with the subscription lookup's deadline a push service that hangs can't hold it past that.
  */
-export const PUSH_REQUEST_TIMEOUT_MS = 3_000;
+export const PUSH_DELIVERY_BUDGET_MS = 2_500;
 /** How long a push service keeps an undelivered alert for a browser that is offline: an hour. */
 const PUSH_TTL_SECONDS = 3_600;
 /** Largest JSON payload sent first; the Web Push limit is about 4 KB, and this leaves headroom for encryption overhead. */
@@ -128,13 +129,14 @@ function statusOf(err: unknown): number | null {
  * @param row - The subscription.
  * @param payload - JSON to deliver.
  * @param topic - Push `Topic`, if any.
+ * @param timeoutMs - Socket timeout for this request, in milliseconds.
  * @returns The status the push service answered with; rejects with the library's error otherwise.
  */
-async function sendOnce(row: PushSubscriptionRow, payload: string, topic: string | undefined): Promise<number> {
+async function sendOnce(row: PushSubscriptionRow, payload: string, topic: string | undefined, timeoutMs: number): Promise<number> {
   const result = await webpush.sendNotification(
     { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
     payload,
-    { TTL: PUSH_TTL_SECONDS, urgency: 'high', timeout: PUSH_REQUEST_TIMEOUT_MS, ...(topic ? { topic } : {}) },
+    { TTL: PUSH_TTL_SECONDS, urgency: 'high', timeout: timeoutMs, ...(topic ? { topic } : {}) },
   );
   return result.statusCode;
 }
@@ -165,12 +167,15 @@ function handleFailure(row: PushSubscriptionRow, status: number | null, err: unk
  */
 async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert): Promise<boolean> {
   const topic = topicFor(alert.component);
+  const startedAt = Date.now();
   try {
     try {
-      await sendOnce(row, buildPayload(alert, MAX_PAYLOAD_BYTES), topic);
+      await sendOnce(row, buildPayload(alert, MAX_PAYLOAD_BYTES), topic, PUSH_DELIVERY_BUDGET_MS);
     } catch (err) {
-      if (statusOf(err) !== 413) throw err;
-      await sendOnce(row, buildPayload(alert, RETRY_PAYLOAD_BYTES), topic);
+      // The retry only gets what is left of the delivery budget, and is skipped when none is.
+      const remaining = PUSH_DELIVERY_BUDGET_MS - (Date.now() - startedAt);
+      if (statusOf(err) !== 413 || remaining <= 0) throw err;
+      await sendOnce(row, buildPayload(alert, RETRY_PAYLOAD_BYTES), topic, remaining);
     }
     return true;
   } catch (err) {

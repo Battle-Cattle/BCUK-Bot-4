@@ -14,7 +14,7 @@ const log = createLogger('OwnerPush');
  * connection-acquire timeout, so a wedged connection could otherwise hold an alert (and the owner-alert state that
  * waits on its result) for minutes.
  */
-export const SUBSCRIPTION_LOOKUP_TIMEOUT_MS = 2_000;
+export const SUBSCRIPTION_LOOKUP_TIMEOUT_MS = 1_500;
 
 /** Subscriptions as of the last successful lookup, used when the database can't be read. */
 let cachedSubscriptions: PushSubscriptionRow[] = [];

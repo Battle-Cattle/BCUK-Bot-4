@@ -19,7 +19,7 @@ vi.mock('../db', () => ({
 }));
 
 import {
-  sendOwnerPush, primeOwnerPushSender, ownerPushEnabled, __resetOwnerPushForTests, PUSH_REQUEST_TIMEOUT_MS,
+  sendOwnerPush, primeOwnerPushSender, ownerPushEnabled, __resetOwnerPushForTests, PUSH_DELIVERY_BUDGET_MS,
 } from './ownerPushSender';
 import { startSubscriptionCache as startOwnerPushSender, SUBSCRIPTION_LOOKUP_TIMEOUT_MS } from './pushSubscriptionCache';
 import { deriveVapidKeyId } from './vapidKeyId';
@@ -64,8 +64,8 @@ describe('sendOwnerPush', () => {
     const [sub, payload, options] = sendNotification.mock.calls[0]!;
     expect(sub).toEqual({ endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } });
     expect(JSON.parse(payload)).toEqual({ title: 'T', body: 'B', tag: 'twitch', url: '/dashboard' });
-    expect(options).toMatchObject({ TTL: expect.any(Number), urgency: 'high', topic: 'twitch', timeout: PUSH_REQUEST_TIMEOUT_MS });
-    expect(PUSH_REQUEST_TIMEOUT_MS).toBeLessThan(5_000);
+    expect(options).toMatchObject({ TTL: expect.any(Number), urgency: 'high', topic: 'twitch', timeout: PUSH_DELIVERY_BUDGET_MS });
+    expect(PUSH_DELIVERY_BUDGET_MS).toBeLessThan(5_000);
   });
 
   it('sanitises and shortens the topic, and leaves it out when nothing usable is left', async () => {
@@ -301,8 +301,42 @@ describe('subscription lookup deadline', () => {
   });
 
   it('keeps the lookup deadline under the 5 s shutdown announcement cap', () => {
-    // Worst case is a slow lookup followed by a slow request, and shutdown() stops waiting after 5 s.
-    expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + PUSH_REQUEST_TIMEOUT_MS).toBeLessThanOrEqual(5_000);
+    // Worst case is a slow lookup followed by a delivery that uses its whole budget (a 413 retry included), and
+    // shutdown() stops waiting after 5 s. Leaves a margin for scheduling.
+    expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + PUSH_DELIVERY_BUDGET_MS).toBeLessThanOrEqual(4_500);
+  });
+
+  it('gives a 413 retry only what is left of the delivery budget, so both attempts fit it', async () => {
+    vi.useFakeTimers();
+    try {
+      sendNotification.mockClear();
+      sendNotification.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        setTimeout(() => reject(Object.assign(new Error('too large'), { statusCode: 413 })), 2_000);
+      }));
+      const result = sendOwnerPush(ALERT);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await result).toBe(true);
+      expect(sendNotification).toHaveBeenCalledTimes(2);
+      expect(sendNotification.mock.calls[1]?.[2]).toMatchObject({ timeout: PUSH_DELIVERY_BUDGET_MS - 2_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not retry a 413 that arrives after the whole delivery budget is spent', async () => {
+    vi.useFakeTimers();
+    try {
+      sendNotification.mockClear();
+      sendNotification.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+        setTimeout(() => reject(Object.assign(new Error('too large'), { statusCode: 413 })), PUSH_DELIVERY_BUDGET_MS);
+      }));
+      const result = sendOwnerPush(ALERT);
+      await vi.advanceTimersByTimeAsync(PUSH_DELIVERY_BUDGET_MS);
+      expect(await result).toBe(false);
+      expect(sendNotification).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not wait for a stalled prune before looking up the subscriptions', async () => {

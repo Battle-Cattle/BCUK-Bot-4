@@ -341,12 +341,15 @@ describe('ownerAlertReport', () => {
       expect(isStillRelevant()).toBe(false);
     });
 
-    it('keeps the qualified text for a channel that sends after the component is down again', () => {
+    it('drops the qualified text on a channel that sends after the component has recovered again', () => {
       sendOwnerAlert.mockImplementationOnce(() => new Promise<boolean>(() => {}));
-      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => true }, true, () => []);
+      let down = true;
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => down }, true, () => []);
       const [message, isStillRelevant] = sendOwnerAlert.mock.calls[0] as [() => string, () => boolean];
-      message();
-      expect(isStillRelevant()).toBe(true); // "had recovered … but is down again" stays true however long it waits
+      expect(message()).toContain('but is down again'); // the first channel to send builds it while the component is down
+      expect(isStillRelevant()).toBe(true);
+      down = false; // it recovers while the other channel still waits
+      expect(isStillRelevant()).toBe(false);
     });
 
     it('tries a queued catch-up report once the recovered DM is delivered, and not when it fails', async () => {
