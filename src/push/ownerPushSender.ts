@@ -30,7 +30,7 @@ export interface OwnerPushAlert {
  * Per-request socket timeout. The shutdown announcement is cut off after 5 s (`SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS` in
  * `index.ts`), and the sends run in parallel, so one push service that hangs can't hold it past that.
  */
-export const PUSH_REQUEST_TIMEOUT_MS = 4_000;
+export const PUSH_REQUEST_TIMEOUT_MS = 3_000;
 /** How long a push service keeps an undelivered alert for a browser that is offline: an hour. */
 const PUSH_TTL_SECONDS = 3_600;
 /** Largest JSON payload sent first; the Web Push limit is about 4 KB, and this leaves headroom for encryption overhead. */

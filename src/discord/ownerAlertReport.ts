@@ -171,12 +171,20 @@ export function settleInFlightOutage(componentId: string, outage: InFlightOutage
   if (outage.endedAt === null) return;
   if (delivered) {
     // Chosen at send time, after the readiness wait: a newer outage may have begun by then, and an
-    // unqualified "recovered" would be wrong.
+    // unqualified "recovered" would be wrong. The text is built once and shared by every channel, so a channel that
+    // sends later than the one that built an unqualified "recovered" drops it if the component is down again by then.
     const endedAt = outage.endedAt;
-    void sendOwnerAlert(() =>
-      outage.isStillDown()
-        ? `✅ ${componentId} had recovered from an outage ${discordTime(outage.from)} to ${discordTime(endedAt)}, but is down again`
-        : `✅ ${componentId} recovered`,
+    let builtPlain = false;
+    void sendOwnerAlert(
+      () => {
+        const down = outage.isStillDown();
+        builtPlain = !down;
+        return down
+          ? `✅ ${componentId} had recovered from an outage ${discordTime(outage.from)} to ${discordTime(endedAt)}, but is down again`
+          : `✅ ${componentId} recovered`;
+      },
+      () => !(builtPlain && outage.isStillDown()),
+      componentId,
     ).then((sent) => {
       // A delivered DM shows the channel works, so try any queued catch-up report; a failed one isn't retried straight away.
       if (sent) void sendCatchUpReport(getStillDown);

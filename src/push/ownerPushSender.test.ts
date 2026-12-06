@@ -301,8 +301,8 @@ describe('subscription lookup deadline', () => {
   });
 
   it('keeps the lookup deadline under the 5 s shutdown announcement cap', () => {
-    expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + PUSH_REQUEST_TIMEOUT_MS).toBeLessThanOrEqual(6_000);
-    expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS).toBeLessThan(5_000);
+    // Worst case is a slow lookup followed by a slow request, and shutdown() stops waiting after 5 s.
+    expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + PUSH_REQUEST_TIMEOUT_MS).toBeLessThanOrEqual(5_000);
   });
 
   it('does not wait for a stalled prune before looking up the subscriptions', async () => {
@@ -332,6 +332,18 @@ describe('primeOwnerPushSender', () => {
     listOwner.mockRejectedValue(new Error('db down'));
     await expect(primeOwnerPushSender()).resolves.toBeUndefined();
     expect(await sendOwnerPush(ALERT)).toBe(false);
+  });
+
+  it('stops waiting for a lookup that never answers, so startup is not held up', async () => {
+    vi.useFakeTimers();
+    try {
+      listOwner.mockReturnValue(new Promise(() => { /* a wedged connection: never answers */ }));
+      const primed = primeOwnerPushSender();
+      await vi.advanceTimersByTimeAsync(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + 1);
+      await expect(primed).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does nothing when Web Push is off', async () => {

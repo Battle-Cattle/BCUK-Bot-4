@@ -54,14 +54,15 @@ export function startSubscriptionCache(): () => void {
 
 /**
  * Gets the cache ready at startup: starts the change listener (once) and loads the subscriptions, so even a first alert
- * that coincides with a database outage has the owner's browsers to send to. Never rejects: a failed load is logged
- * and the cache stays empty.
- * @returns Resolves once the first load has finished or failed.
+ * that coincides with a database outage has the owner's browsers to send to. Never rejects: a failed or stalled load
+ * (after {@link SUBSCRIPTION_LOOKUP_TIMEOUT_MS}) is logged and the cache stays empty.
+ * @returns Resolves once the first load has finished, failed or timed out.
  */
 export async function primeSubscriptionCache(): Promise<void> {
   stopListening ??= startSubscriptionCache();
   try {
-    await loadSubscriptions();
+    // Bounded like a send: a query that never settles must not hold up startup. A late result still fills the cache.
+    await withTimeout(loadSubscriptions(), SUBSCRIPTION_LOOKUP_TIMEOUT_MS, 'Push subscription lookup');
   } catch (err) {
     log.warn('Could not load push subscriptions at startup — the cache stays empty until the next send:', err);
   }

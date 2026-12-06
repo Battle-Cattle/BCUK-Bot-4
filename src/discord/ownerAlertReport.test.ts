@@ -325,6 +325,30 @@ describe('ownerAlertReport', () => {
       expect(sentText(0)).toContain('but is down again');
     });
 
+    it('passes the component, so the recovered push replaces the component\'s down notification', () => {
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
+      expect((sendOwnerAlert.mock.calls[0] as unknown[])[2]).toBe('db');
+    });
+
+    it('drops an unqualified recovered text on a channel that sends after the component is down again', () => {
+      sendOwnerAlert.mockImplementationOnce(() => new Promise<boolean>(() => {})); // the mock builds the text itself below
+      let down = false;
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => down }, true, () => []);
+      const [message, isStillRelevant] = sendOwnerAlert.mock.calls[0] as [() => string, () => boolean];
+      expect(isStillRelevant()).toBe(true); // nothing built yet
+      expect(message()).toBe('✅ db recovered'); // the first channel to send builds it while the component is up
+      down = true; // a newer outage begins while the other channel still waits
+      expect(isStillRelevant()).toBe(false);
+    });
+
+    it('keeps the qualified text for a channel that sends after the component is down again', () => {
+      sendOwnerAlert.mockImplementationOnce(() => new Promise<boolean>(() => {}));
+      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => true }, true, () => []);
+      const [message, isStillRelevant] = sendOwnerAlert.mock.calls[0] as [() => string, () => boolean];
+      message();
+      expect(isStillRelevant()).toBe(true); // "had recovered … but is down again" stays true however long it waits
+    });
+
     it('tries a queued catch-up report once the recovered DM is delivered, and not when it fails', async () => {
       recordMissedEpisode({ componentId: 'monitor', error: null, from: T0, to: T0 });
       settleInFlightOutage('db', { from: T0, error: null, endedAt: T0 + 5_000, isStillDown: () => false }, true, () => []);
