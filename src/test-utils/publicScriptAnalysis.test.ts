@@ -7,8 +7,8 @@ import {
   stripEjsComments,
   scriptsLoadedBy,
 } from './publicScriptAnalysis';
-import { topLevelNames } from './scriptAst';
-import { countReferences } from './scriptReferences';
+import { parse, topLevelNames, topLevelNamesIn } from './scriptAst';
+import { countReferences, countReferencesIn } from './scriptReferences';
 
 describe('topLevelNames', () => {
   it('lists functions, classes and var/let/const, including destructured bindings', () => {
@@ -75,6 +75,17 @@ describe('countReferences', () => {
     expect(countReferences('const k = 1; function g(a = k) {}', 'k')).toBe(1);
     expect(countReferences('const k = 1; const o = { [k]: 1 };', 'k')).toBe(1);
     expect(countReferences('const k = 1; const o = { k };', 'k')).toBe(1);
+  });
+});
+
+describe('parsed-tree variants', () => {
+  it('count several names, and list declarations, from one parsed tree', () => {
+    const src = 'const a = 1; function f() { return a; } f();';
+    const program = parse(src);
+    expect(topLevelNamesIn(program)).toEqual(topLevelNames(src));
+    expect(countReferencesIn(program, 'a')).toBe(countReferences(src, 'a'));
+    expect(countReferencesIn(program, 'f')).toBe(1);
+    expect(countReferencesIn(program, 'missing')).toBe(0);
   });
 });
 

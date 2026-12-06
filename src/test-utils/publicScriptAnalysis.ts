@@ -1,6 +1,6 @@
 import path from 'path';
-import { countReferences } from './scriptReferences';
-import { topLevelNames } from './scriptAst';
+import { countReferencesIn } from './scriptReferences';
+import { parse, topLevelNames, topLevelNamesIn } from './scriptAst';
 
 /**
  * File-level dead-code checks for the panel's classic browser scripts (`public/*.js`) and the
@@ -26,10 +26,12 @@ function escapeRe(s: string): string {
  * @returns Messages naming each file and its unused names
  */
 export function findUnusedTopLevelNames(scripts: ReadonlyMap<string, string>): string[] {
+  // Parse each script once: the check below asks about every name in every script.
+  const programs = [...scripts].map(([file, source]) => ({ file, program: parse(source) }));
   const problems: string[] = [];
-  for (const [file, source] of scripts) {
-    const unused = topLevelNames(source).filter(
-      (name) => countReferences(source, name) === 0 && ![...scripts].some(([other, otherSource]) => other !== file && countReferences(otherSource, name) > 0),
+  for (const { file, program } of programs) {
+    const unused = topLevelNamesIn(program).filter(
+      (name) => countReferencesIn(program, name) === 0 && !programs.some((other) => other.file !== file && countReferencesIn(other.program, name) > 0),
     );
     if (unused.length > 0) problems.push(`public/${file} declares top-level names nothing uses: ${unused.join(', ')}`);
   }

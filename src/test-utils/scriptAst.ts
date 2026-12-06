@@ -94,11 +94,19 @@ export function varNames(node: AstNode, out: string[] = []): string[] {
 }
 
 /**
+ * Lists the names an already parsed script declares at the top level.
+ * @param program - The script's Program node, from `parse`
+ * @returns The top-level declared names
+ */
+export function topLevelNamesIn(program: AstNode): string[] {
+  return (program.body as AstNode[]).flatMap((stmt) => declaredNames(stmt, true));
+}
+
+/**
  * Lists the names a top-level script declares (functions, classes, var/let/const including destructured bindings).
  * @param source - JavaScript source text
  * @returns The top-level declared names
  */
 export function topLevelNames(source: string): string[] {
-  return (parse(source).body as AstNode[]).flatMap((stmt) => declaredNames(stmt, true));
+  return topLevelNamesIn(parse(source));
 }
-
