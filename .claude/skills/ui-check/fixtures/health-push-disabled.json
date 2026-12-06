@@ -1,0 +1,16 @@
+{
+  "_comment": "Illustrative data for ui-check only. The owner Health page with the push card: the server answers that Web Push is off, so the card shows its 'Off on the server' panel (#1257).",
+  "view": "health",
+  "locals": {
+    "user": { "discordId": "1", "discordName": "Owner", "accessLevel": 3, "isOwner": true, "currentGuildId": null, "guilds": [] },
+    "csrfToken": "tok",
+    "health": { "discordConnected": true, "twitchChatConnected": true, "db": { "lastPingOk": true, "lastPingAt": null, "lastError": null }, "eventsub": {}, "monitor": { "lastPollAt": null, "lastPollOk": true, "lastError": null }, "schedulers": {}, "disk": null, "errors": [] },
+    "debugLoggingUntil": null,
+    "debugLoggingHourOptions": [1, 6, 24, 72],
+    "defaultDebugLoggingHours": 24,
+    "success": null,
+    "error": null
+  },
+  "api": { "/api/push/config": { "ok": true, "enabled": false, "publicKey": null } },
+  "waitMs": 800
+}

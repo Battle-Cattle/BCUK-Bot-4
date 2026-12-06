@@ -1,0 +1,272 @@
+/* ── Owner push opt-in (health page, #1257) ───────────────────────────── */
+// Shows whether this browser gets owner alerts as push notifications and lets the owner turn that on or off.
+// Notification permission is only ever asked from the "Turn on" click. On every load the subscription is re-synced
+// with the server, and renewed when the server's VAPID key changed (the service worker can't do that: it has no
+// CSRF token). The routes are in src/web/routes/pushSubscriptions.ts.
+
+(function () {
+  const CARD_ID = 'push-card';
+  const ERROR_TEXT = {
+    subscription_limit: 'This account already has the most browsers allowed. Turn off push on one of them first.',
+    unsupported_push_service: "This browser's push service isn't supported.",
+    key_mismatch: 'The push key changed. Reload the page and try again.',
+    push_disabled: "Web Push isn't set up on the server.",
+    invalid_subscription: "The browser's subscription was refused. Try again.",
+  };
+
+  /**
+   * Finds the card, or null on a page without one.
+   * @returns {HTMLElement|null} The `#push-card` element.
+   */
+  function pushCard() {
+    return document.getElementById(CARD_ID);
+  }
+
+  /**
+   * Shows one panel of the card and hides the rest.
+   * @param {string} state - The `data-push-panel` value to show.
+   */
+  function pushShow(state) {
+    const card = pushCard();
+    if (!card) return;
+    card.dataset.pushState = state;
+    card.querySelectorAll('[data-push-panel]').forEach(function (panel) {
+      panel.hidden = panel.dataset.pushPanel !== state;
+    });
+  }
+
+  /**
+   * Sets the note under the panels, or hides it for an empty text.
+   * @param {string} text - What to say, or '' to clear the note.
+   */
+  function pushSay(text) {
+    const note = pushCard() && pushCard().querySelector('[data-push-key="message"]');
+    if (!note) return;
+    note.textContent = text;
+    note.hidden = text === '';
+  }
+
+  /**
+   * Sends a same-origin POST with the CSRF token, and reads the JSON answer if there is one.
+   * @param {string} path - The `/api/push/...` path.
+   * @param {object} [body] - The JSON body to send.
+   * @returns {Promise<{status: number, data: object}>} The HTTP status and the parsed body (`{}` when it isn't JSON).
+   */
+  async function pushPost(path, body) {
+    const res = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': document.body.dataset.csrfToken || '' },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await res.json().catch(function () {
+      return {};
+    });
+    return { status: res.status, data: data };
+  }
+
+  /**
+   * Reads whether Web Push is on, and the key to subscribe with.
+   * @returns {Promise<{status: number, data: object}>} The HTTP status and `{ ok, enabled, publicKey }`.
+   */
+  async function pushConfig() {
+    const res = await fetch('/api/push/config', { credentials: 'same-origin' });
+    const data = await res.json().catch(function () {
+      return {};
+    });
+    return { status: res.status, data: data };
+  }
+
+  /**
+   * Turns an unpadded base64url string into the bytes `pushManager.subscribe` wants.
+   * @param {string} value - The VAPID public key as served by `/api/push/config`.
+   * @returns {Uint8Array} The decoded key.
+   */
+  function pushDecodeKey(value) {
+    const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
+    return Uint8Array.from(raw, function (char) {
+      return char.charCodeAt(0);
+    });
+  }
+
+  /**
+   * Checks the key an existing subscription was made with is the server's current key.
+   * @param {PushSubscription} subscription - The browser's current subscription.
+   * @param {string} publicKey - The VAPID public key now configured on the server.
+   * @returns {boolean} True when they are the same key.
+   */
+  function pushKeyMatches(subscription, publicKey) {
+    const current = subscription.options && subscription.options.applicationServerKey;
+    if (!current) return false;
+    const have = new Uint8Array(current);
+    const want = pushDecodeKey(publicKey);
+    return have.length === want.length && have.every(function (byte, i) {
+      return byte === want[i];
+    });
+  }
+
+  /**
+   * Works out whether this browser can't use push at all, and why.
+   * @returns {'ios-install'|'unsupported'|null} `ios-install` on an iPhone or iPad where the panel isn't on the Home
+   *   Screen yet, `unsupported` when the browser lacks service workers, push or notifications, or null when it can.
+   */
+  function pushEnvironmentProblem() {
+    const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const installed = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (isIos && !installed) return 'ios-install';
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
+    return null;
+  }
+
+  /**
+   * Subscribes the browser under the server's key and tells the server.
+   * @param {ServiceWorkerRegistration} registration - The page's service worker registration.
+   * @param {string} publicKey - The VAPID public key now configured on the server.
+   * @returns {Promise<string>} Empty when stored, or the error code the server answered with.
+   */
+  async function pushSubscribe(registration, publicKey) {
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: pushDecodeKey(publicKey),
+    });
+    const body = Object.assign({}, subscription.toJSON(), { applicationServerKey: publicKey });
+    const result = await pushPost('/api/push/subscribe', body);
+    return result.data.ok ? '' : result.data.error || 'server_error';
+  }
+
+  /**
+   * Replaces a subscription made under an old key: the server forgets it, then the browser drops it and subscribes again.
+   * @param {ServiceWorkerRegistration} registration - The page's service worker registration.
+   * @param {PushSubscription} subscription - The subscription made under the old key.
+   * @param {string} publicKey - The VAPID public key now configured on the server.
+   * @returns {Promise<string>} Empty when renewed, or the error code the server answered with.
+   */
+  async function pushRenew(registration, subscription, publicKey) {
+    await pushPost('/api/push/unsubscribe', { endpoint: subscription.endpoint });
+    await subscription.unsubscribe();
+    return pushSubscribe(registration, publicKey);
+  }
+
+  /**
+   * Brings an existing subscription up to date with the server: renewed when the key changed, otherwise stored again.
+   * @param {ServiceWorkerRegistration} registration - The page's service worker registration.
+   * @param {PushSubscription} subscription - The browser's current subscription.
+   * @param {string} publicKey - The VAPID public key now configured on the server.
+   * @returns {Promise<string>} Empty when in sync, or the error code the server answered with.
+   */
+  async function pushResync(registration, subscription, publicKey) {
+    if (!pushKeyMatches(subscription, publicKey)) return pushRenew(registration, subscription, publicKey);
+    const body = Object.assign({}, subscription.toJSON(), { applicationServerKey: publicKey });
+    const result = await pushPost('/api/push/subscribe', body);
+    return result.data.ok ? '' : result.data.error || 'server_error';
+  }
+
+  /**
+   * Picks the panel for what the server and this browser say, re-syncing an existing subscription on the way.
+   * @returns {Promise<void>} Resolves once a panel is showing.
+   */
+  async function pushSync() {
+    pushSay('');
+    const problem = pushEnvironmentProblem();
+    if (problem) return pushShow(problem);
+    const config = await pushConfig();
+    if (config.status !== 200 || !config.data.ok) return pushShow('unavailable');
+    if (!config.data.enabled) return pushShow('disabled');
+    if (Notification.permission === 'denied') return pushShow('denied');
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (!subscription) return pushShow('unsubscribed');
+    const failure = await pushResync(registration, subscription, config.data.publicKey);
+    if (failure) pushSay(ERROR_TEXT[failure] || "Couldn't update this browser's subscription.");
+    return pushShow(failure ? 'unavailable' : 'subscribed');
+  }
+
+  /**
+   * Runs {@link pushSync}, and shows the unavailable panel if anything in it throws.
+   * @returns {Promise<void>} Resolves once a panel is showing.
+   */
+  async function pushRefresh() {
+    try {
+      await pushSync();
+    } catch (error) {
+      console.warn('[Push] Could not read the push state:', error);
+      pushShow('unavailable');
+    }
+  }
+
+  /**
+   * "Turn on notifications": asks for permission (this is the click), subscribes and stores the subscription.
+   * @returns {Promise<void>} Resolves once the card shows the result.
+   */
+  async function pushEnable() {
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') return pushRefresh();
+      const config = await pushConfig();
+      if (!config.data.ok || !config.data.enabled) return pushRefresh();
+      const registration = await navigator.serviceWorker.ready;
+      const failure = await pushSubscribe(registration, config.data.publicKey);
+      if (failure) pushSay(ERROR_TEXT[failure] || "Couldn't store this browser's subscription.");
+      else pushSay('');
+      return pushShow(failure ? 'unsubscribed' : 'subscribed');
+    } catch (error) {
+      console.warn('[Push] Could not turn on push:', error);
+      pushSay("Couldn't turn on notifications in this browser.");
+      return pushShow('unsubscribed');
+    }
+  }
+
+  /**
+   * "Turn off": removes the subscription from the server, then from the browser.
+   * @returns {Promise<void>} Resolves once the card shows the result.
+   */
+  async function pushDisable() {
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        await pushPost('/api/push/unsubscribe', { endpoint: subscription.endpoint });
+        await subscription.unsubscribe();
+      }
+      pushSay('');
+      pushShow('unsubscribed');
+    } catch (error) {
+      console.warn('[Push] Could not turn off push:', error);
+      pushSay("Couldn't turn off notifications. Try again.");
+    }
+  }
+
+  /**
+   * "Send a test": asks the server to push a test notification to the owner's browsers, and reports what happened.
+   * @returns {Promise<void>} Resolves once the note shows the result.
+   */
+  async function pushTest() {
+    try {
+      const result = await pushPost('/api/push/test');
+      if (result.status === 429) return pushSay('Wait ' + result.data.retryAfterSeconds + ' seconds before sending another test.');
+      if (!result.data.ok) return pushSay(ERROR_TEXT[result.data.error] || "Couldn't send the test.");
+      return pushSay(result.data.delivered ? 'Test sent. It should arrive in a moment.' : 'No push service accepted the test. Try turning push off and on again.');
+    } catch (error) {
+      console.warn('[Push] Could not send the test:', error);
+      return pushSay("Couldn't send the test.");
+    }
+  }
+
+  const ACTIONS = { enable: pushEnable, disable: pushDisable, test: pushTest, retry: pushRefresh };
+
+  /** Wires the card's buttons and shows the first state. */
+  function pushInit() {
+    const card = pushCard();
+    if (!card) return;
+    card.querySelectorAll('[data-push-action]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        const action = ACTIONS[button.dataset.pushAction];
+        if (action) void action();
+      });
+    });
+    void pushRefresh();
+  }
+
+  pushInit();
+})();
