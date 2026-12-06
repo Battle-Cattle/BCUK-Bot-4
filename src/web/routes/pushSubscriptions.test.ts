@@ -258,11 +258,35 @@ describe('POST /api/push/subscribe', () => {
 
   it('answers 500 server_error when the work times out', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    vi.mocked(countPushSubscriptionsForUser).mockImplementation(() => new Promise(() => {}));
+    let finishCount!: () => void;
+    vi.mocked(countPushSubscriptionsForUser).mockImplementation(() => new Promise((resolve) => { finishCount = () => resolve(0); }));
     const pending = post('/push/subscribe', subscription()).then((r) => r);
     await vi.waitFor(() => expect(countPushSubscriptionsForUser).toHaveBeenCalled());
     await vi.advanceTimersByTimeAsync(5_001);
     expect((await pending).status).toBe(500);
+    finishCount(); // the user's slot stays held until the work settles, and the queue is shared across tests
+  });
+
+  it('keeps the user\'s slot held after a timed-out subscribe, so a second one cannot pass the cap while the first write is still running', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const releases: Array<() => void> = [];
+    vi.mocked(countPushSubscriptionsForUser).mockImplementation(() => new Promise((resolve) => { releases.push(() => resolve(0)); }));
+    const app = buildApp();
+    const first = post('/push/subscribe', subscription(), app).then((r) => r);
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(5_001);
+    expect((await first).status).toBe(500);
+    let secondStatus: number | undefined;
+    const second = post('/push/subscribe', subscription({ endpoint: 'https://fcm.googleapis.com/fcm/send/two' }), app).then((r) => {
+      secondStatus = r.status;
+    });
+    // Let the request reach the server on real I/O (only setTimeout is faked), then fire its deadline.
+    for (let i = 0; i < 50; i++) await new Promise<void>((resolve) => { setImmediate(resolve); });
+    await vi.advanceTimersByTimeAsync(5_001);
+    await second;
+    expect(secondStatus).toBe(500); // timed out waiting for the slot
+    expect(countPushSubscriptionsForUser).toHaveBeenCalledOnce(); // the second never started its count
+    releases[0]!();
   });
 
   it('never logs the endpoint, the keys or the User-Agent', async () => {

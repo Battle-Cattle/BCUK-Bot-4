@@ -1,7 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { createLogger } from '../../shared/logger';
 import { createMutationQueue } from '../../shared/mutationQueue';
-import { withTimeout } from '../../shared/withTimeout';
 import { VAPID_PUBLIC_KEY, WEB_PUSH_ENABLED } from '../../shared/config';
 import {
   upsertPushSubscription,
@@ -26,7 +25,7 @@ const router = Router();
 
 /** Most subscriptions (browsers) one owner may have under the current VAPID key. */
 export const MAX_PUSH_SUBSCRIPTIONS_PER_USER = 10;
-/** How long a subscribe waits for its turn and its database work before giving up, in milliseconds. */
+/** How long a subscribe waits for its turn plus its database work before giving up, in milliseconds. */
 const SUBSCRIBE_TIMEOUT_MS = 5_000;
 /** Minimum time between two test notifications from one user, in milliseconds. */
 export const PUSH_TEST_COOLDOWN_MS = 30_000;
@@ -130,8 +129,14 @@ router.post('/push/subscribe', requireOwnerJson, csrfProtection, async (req, res
   const endpointHash = hashPushEndpoint(parsed.value.endpoint);
   const label = userAgentLabel(req.get('user-agent'));
   try {
-    const outcome = await subscribeQueue.run(discordId, () =>
-      withTimeout(storeSubscription(discordId, parsed.value, label, endpointHash), SUBSCRIBE_TIMEOUT_MS, 'Push subscribe'));
+    // `runMany` bounds the queue wait and the work under one deadline, and keeps the user's slot held until the work
+    // settles even after the caller has timed out, so a stalled write can't let a second subscribe pass the cap.
+    const outcome = await subscribeQueue.runMany(
+      [discordId],
+      () => storeSubscription(discordId, parsed.value, label, endpointHash),
+      SUBSCRIBE_TIMEOUT_MS,
+      'Push subscribe',
+    );
     if (outcome === 'limit') {
       sendError(res, 409, 'subscription_limit', { max: MAX_PUSH_SUBSCRIPTIONS_PER_USER });
       return;
