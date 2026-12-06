@@ -302,7 +302,8 @@ describe('subscription lookup deadline', () => {
 
   it('keeps the lookup deadline under the 5 s shutdown announcement cap', () => {
     // Worst case is a slow lookup followed by a delivery that uses its whole budget (a 413 retry included), and
-    // shutdown() stops waiting after 5 s. Leaves a margin for scheduling.
+    // shutdown() stops waiting after 5 s (SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS in index.ts: change them together).
+    // Leaves a margin for scheduling.
     expect(SUBSCRIPTION_LOOKUP_TIMEOUT_MS + PUSH_DELIVERY_BUDGET_MS).toBeLessThanOrEqual(4_500);
   });
 
@@ -351,6 +352,16 @@ describe('subscription lookup deadline', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('issues one delete for a dead subscription however many sends happen while it is stalled', async () => {
+    sendNotification.mockRejectedValueOnce(pushError(410));
+    deleteByHash.mockReturnValue(new Promise(() => { /* a stalled delete */ }));
+    await sendOwnerPush(ALERT); // queues hash1; its delete never settles
+    listOwner.mockResolvedValue([row(2)]);
+    await sendOwnerPush(ALERT);
+    await sendOwnerPush(ALERT);
+    expect(deleteByHash).toHaveBeenCalledTimes(1);
   });
 
   it('does not wait for a stalled prune before looking up the subscriptions', async () => {

@@ -26,6 +26,8 @@ let loadsStarted = 0;
 let cacheLoadNumber = 0;
 /** Stops the change listener {@link primeSubscriptionCache} started, or null when it has not been started. */
 let stopListening: (() => void) | null = null;
+/** The prune flush in progress, so concurrent callers share it. */
+let flushing: Promise<void> | null = null;
 
 /**
  * Reloads the owner's subscriptions from the database into the cache, dropping rows waiting to be pruned.
@@ -73,7 +75,17 @@ export async function primeSubscriptionCache(): Promise<void> {
  * the ones that went.
  * @returns Resolves once every queued delete has been tried; a failure leaves that hash queued.
  */
-async function flushPendingPrunes(): Promise<void> {
+function flushPendingPrunes(): Promise<void> {
+  // One flush at a time: a send that starts while a delete is stalled would otherwise issue the same DELETE again.
+  flushing ??= runPrunes().finally(() => { flushing = null; });
+  return flushing;
+}
+
+/**
+ * Deletes each queued dead subscription in turn, stopping at the first failure.
+ * @returns Resolves once every queued delete has been tried; a failure leaves that hash queued.
+ */
+async function runPrunes(): Promise<void> {
   for (const hash of Array.from(pendingPrunes)) {
     try {
       await deletePushSubscriptionByHash(hash);
@@ -121,4 +133,5 @@ export function __resetSubscriptionCacheForTests(): void {
   cacheLoadNumber = 0;
   stopListening?.();
   stopListening = null;
+  flushing = null;
 }

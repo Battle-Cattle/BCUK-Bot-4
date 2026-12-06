@@ -60,8 +60,11 @@ export function firstDelivered(channels: Array<Promise<boolean>>): Promise<boole
  * @returns The text with each timestamp as `YYYY-MM-DD HH:MM UTC`.
  */
 export function discordTimestampsToText(text: string): string {
-  return text.replace(/<t:(\d{1,15})(?::[tTdDfFR])?>/g, (_match, seconds: string) => {
-    const iso = new Date(Number(seconds) * 1000).toISOString();
+  return text.replace(/<t:(\d{1,15})(?::[tTdDfFR])?>/g, (_match: string, seconds: string) => {
+    const date = new Date(Number(seconds) * 1000);
+    // A huge number is outside the range a Date can hold; leave the markup alone rather than throw.
+    if (Number.isNaN(date.getTime())) return _match;
+    const iso = date.toISOString();
     return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
   });
 }

@@ -330,26 +330,16 @@ describe('ownerAlertReport', () => {
       expect((sendOwnerAlert.mock.calls[0] as unknown[])[2]).toBe('db');
     });
 
-    it('drops an unqualified recovered text on a channel that sends after the component is down again', () => {
-      sendOwnerAlert.mockImplementationOnce(() => new Promise<boolean>(() => {})); // the mock builds the text itself below
-      let down = false;
-      settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => down }, true, () => []);
-      const [message, isStillRelevant] = sendOwnerAlert.mock.calls[0] as [() => string, () => boolean];
-      expect(isStillRelevant()).toBe(true); // nothing built yet
-      expect(message()).toBe('✅ db recovered'); // the first channel to send builds it while the component is up
-      down = true; // a newer outage begins while the other channel still waits
-      expect(isStillRelevant()).toBe(false);
-    });
-
-    it('drops the qualified text on a channel that sends after the component has recovered again', () => {
+    it('lets each channel build its own recovered text, so one channel failing cannot take the wording the other needs', () => {
       sendOwnerAlert.mockImplementationOnce(() => new Promise<boolean>(() => {}));
       let down = true;
       settleInFlightOutage('db', { from: T0, error: 'boom', endedAt: T0 + 5_000, isStillDown: () => down }, true, () => []);
-      const [message, isStillRelevant] = sendOwnerAlert.mock.calls[0] as [() => string, () => boolean];
-      expect(message()).toContain('but is down again'); // the first channel to send builds it while the component is down
-      expect(isStillRelevant()).toBe(true);
-      down = false; // it recovers while the other channel still waits
-      expect(isStillRelevant()).toBe(false);
+      const [message, isStillRelevant, , options] = sendOwnerAlert.mock.calls[0] as unknown as [() => string, unknown, unknown, { shareText: boolean }];
+      expect(options).toEqual({ shareText: false });
+      expect(isStillRelevant).toBeUndefined(); // no check to drop the alert: whichever channel sends builds a true text
+      expect(message()).toContain('but is down again'); // one channel builds it while the component is down
+      down = false; // it recovers before the other channel sends, which builds its own
+      expect(message()).toBe('✅ db recovered');
     });
 
     it('tries a queued catch-up report once the recovered DM is delivered, and not when it fails', async () => {

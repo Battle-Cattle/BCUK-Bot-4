@@ -62,6 +62,10 @@ describe('firstDelivered', () => {
 });
 
 describe('discordTimestampsToText', () => {
+  it('leaves a timestamp outside the range a date can hold as it is, instead of throwing', () => {
+    expect(discordTimestampsToText('at <t:999999999999999:f>')).toBe('at <t:999999999999999:f>');
+  });
+
   it('replaces Discord timestamp markup with readable UTC, whatever the style letter', () => {
     expect(discordTimestampsToText('down from <t:1700000000:f> to <t:1700003600>')).toBe('down from 2023-11-14 22:13 UTC to 2023-11-14 23:13 UTC');
     expect(discordTimestampsToText('<t:1700000000:R>')).toBe('2023-11-14 22:13 UTC');

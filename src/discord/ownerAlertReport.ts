@@ -171,21 +171,16 @@ export function settleInFlightOutage(componentId: string, outage: InFlightOutage
   if (outage.endedAt === null) return;
   if (delivered) {
     // Chosen at send time, after the readiness wait: a newer outage may have begun by then, and an
-    // unqualified "recovered" would be wrong. The text is built once and shared by every channel, so a channel that
-    // sends later than the one that built it drops it when it no longer matches: a plain "recovered" once the component
-    // is down again, "but is down again" once it has recovered.
+    // unqualified "recovered" would be wrong. The text has no side effects, so each channel builds its own at its own
+    // send time instead of sharing one build: a channel never sends wording that was true only for the other one.
     const endedAt = outage.endedAt;
-    let builtDown: boolean | null = null;
     void sendOwnerAlert(
-      () => {
-        const down = outage.isStillDown();
-        builtDown = down;
-        return down
-          ? `✅ ${componentId} had recovered from an outage ${discordTime(outage.from)} to ${discordTime(endedAt)}, but is down again`
-          : `✅ ${componentId} recovered`;
-      },
-      () => builtDown === null || builtDown === outage.isStillDown(),
+      () => outage.isStillDown()
+        ? `✅ ${componentId} had recovered from an outage ${discordTime(outage.from)} to ${discordTime(endedAt)}, but is down again`
+        : `✅ ${componentId} recovered`,
+      undefined,
       componentId,
+      { shareText: false },
     ).then((sent) => {
       // A delivered DM shows the channel works, so try any queued catch-up report; a failed one isn't retried straight away.
       if (sent) void sendCatchUpReport(getStillDown);
@@ -247,8 +242,9 @@ function takeReportSnapshot(getStillDown: () => StillDownEpisode[]): ReportSnaps
 
 /**
  * Sends one catch-up message for the held outages plus the components still down, and records what it
- * named. The report is built only after the send's readiness wait, owner lookup and the runtime's own last
- * wait, so a component that recovered or began failing during them is described as it is at send time.
+ * named. The report is built by whichever channel sends first, after that channel's readiness wait, owner lookup and
+ * last wait, so a component that recovered or began failing during them is described as it is at that moment; it is
+ * built once and shared (it records what it named), so a channel that sends later may carry a slightly older snapshot.
  * @param getStillDown - Returns the components currently failing whose "down" DM was never delivered.
  * @param isCurrent - Whether the run this message belongs to is still valid; checked again just before sending.
  * @returns True if a message was delivered, false if there was nothing to report or the send failed.

@@ -151,27 +151,30 @@ async function sendAlertAsDm(message: string | (() => string), isStillRelevant?:
 }
 
 /**
- * Sends an alert on every channel at once: the Discord DM, and the push notification when Web Push is configured. The
- * text is built once and shared, but each channel checks relevance at its own send time.
+
+ * Sends an alert on every channel at once: the Discord DM, and the push notification when Web Push is configured. Each
+ * channel checks relevance at its own send time. A text function is built once and shared by default, so one with side
+ * effects is run a single time; with `shareText` false each channel builds its own, as it would alone.
  * @param message - The alert text, or a function building it.
  * @param isStillRelevant - Optional staleness check, run by each channel just before it sends.
  * @param component - Component the alert is about, if known; push uses it to group notifications.
- * @param waitForAll - Whether to wait for every channel to finish (true) or resolve as soon as one delivers (false).
+ * @param mode - `waitForAll`: wait for every channel to finish (true) or resolve as soon as one delivers (false).
+ *   `shareText`: build a text function once for every channel (true) or once per channel (false).
  * @returns Whether any channel delivered the alert. Never rejects.
  */
 async function dispatchOwnerAlert(
   message: string | (() => string),
   isStillRelevant: (() => boolean) | undefined,
   component: string | undefined,
-  waitForAll: boolean,
+  mode: { waitForAll: boolean; shareText: boolean },
 ): Promise<boolean> {
   if (!ownerPushEnabled()) return sendAlertAsDm(message, isStillRelevant);
-  const text = shareAlertText(message);
+  const text = typeof message === 'string' || !mode.shareText ? message : shareAlertText(message);
   const channels = [
-    sendAlertAsDm(typeof message === 'string' ? message : text, isStillRelevant),
-    sendAlertAsPush(text, isStillRelevant, component),
+    sendAlertAsDm(text, isStillRelevant),
+    sendAlertAsPush(typeof text === 'string' ? () => text : text, isStillRelevant, component),
   ];
-  if (!waitForAll) return firstDelivered(channels);
+  if (!mode.waitForAll) return firstDelivered(channels);
   const results = await Promise.all(channels.map((channel) => channel.catch(() => false)));
   return results.some(Boolean);
 }
@@ -184,10 +187,17 @@ async function dispatchOwnerAlert(
  * @param isStillRelevant - Optional check run immediately before each channel sends; if it returns false the alert is
  *   dropped as stale on that channel (e.g. a "down" alert for a component that recovered while the send waited).
  * @param component - Component the alert is about, if known; push notifications for one component replace each other.
+ * @param options - `shareText: false` makes each channel build a text function itself instead of sharing one build; only
+ *   for a function with no side effects, whose result is the same whichever channel calls it (default: shared).
  * @returns Whether the alert was actually delivered on any channel — false if neither could deliver it. Never throws.
  */
-export async function sendOwnerAlert(message: string | (() => string), isStillRelevant?: () => boolean, component?: string): Promise<boolean> {
-  return dispatchOwnerAlert(message, isStillRelevant, component, false);
+export async function sendOwnerAlert(
+  message: string | (() => string),
+  isStillRelevant?: () => boolean,
+  component?: string,
+  options?: { shareText?: boolean },
+): Promise<boolean> {
+  return dispatchOwnerAlert(message, isStillRelevant, component, { waitForAll: false, shareText: options?.shareText ?? true });
 }
 
 /**
@@ -203,7 +213,7 @@ export async function sendOwnerAlert(message: string | (() => string), isStillRe
  */
 export async function announceShutdown(): Promise<void> {
   // Waits for every channel: `shutdown()` disconnects Discord right after this, which would cut off a DM still sending.
-  await dispatchOwnerAlert('🟡 Shutting down for a restart.', undefined, undefined, true);
+  await dispatchOwnerAlert('🟡 Shutting down for a restart.', undefined, undefined, { waitForAll: true, shareText: true });
 }
 
 /**

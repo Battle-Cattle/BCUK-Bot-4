@@ -323,6 +323,22 @@ describe('sendOwnerAlert with Web Push on', () => {
     expect(message).toHaveBeenCalledOnce();
   });
 
+  it('lets each channel build its own text when the caller opts out of sharing, so a failed push cannot take its wording', async () => {
+    pushResult = false; // push builds the text first and then fails
+    const openGate = stuckDiscord();
+    let state = 'down again';
+    const message = vi.fn(() => `state: ${state}`);
+    const result = sendOwnerAlert(message, undefined, undefined, { shareText: false }); // can't settle while Discord waits
+    await vi.waitFor(() => expect(pushed).toHaveLength(1));
+    expect(pushed[0]!.body).toBe('state: down again');
+    state = 'recovered'; // the component recovers while Discord still waits
+    openGate();
+    await expect(result).resolves.toBe(true);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect((send.mock.calls[0]![1] as () => string | null)()).toBe('state: recovered');
+    expect(message).toHaveBeenCalledTimes(2);
+  });
+
   it('does not build the text when the alert is stale on both channels', async () => {
     const message = vi.fn(() => 'unused');
     await expect(sendOwnerAlert(message, () => false)).resolves.toBe(false);
