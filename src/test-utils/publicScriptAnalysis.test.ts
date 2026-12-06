@@ -112,6 +112,12 @@ describe('findUnusedTopLevelNames', () => {
     expect(findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}', 'b.js': 'f();' }))).toEqual([]);
   });
 
+  it('still flags a name whose text only appears inside a longer identifier elsewhere', () => {
+    // The text prefilter is only a necessary condition: `foo` is a substring of `foobar` but unreferenced.
+    const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function foo() {}', 'b.js': 'function foobar() {} foobar();' }));
+    expect(out).toEqual(['public/a.js declares top-level names nothing uses: foo']);
+  });
+
   it('does not count another script that shadows the name', () => {
     const out = findUnusedTopLevelNames(scripts({ 'a.js': 'function f() {}', 'b.js': 'function g(f) { f(); } g();' }));
     expect(out).toEqual(['public/a.js declares top-level names nothing uses: f']);
