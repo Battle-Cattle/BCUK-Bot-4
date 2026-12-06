@@ -1,5 +1,6 @@
 import { createMutationQueue } from '../shared/mutationQueue';
 import { withTimeout } from '../shared/withTimeout';
+import { sleep } from '../shared/sleep';
 
 /**
  * Twitch's chat message rate limits (dev.twitch.tv/docs/irc/#rate-limits), per bot account,
@@ -67,15 +68,6 @@ const lastNonPrivilegedSendAtByChannel = new Map<string, number>();
 const globalQueue = createMutationQueue<'global'>();
 
 /**
- * Resolves after `ms` milliseconds.
- * @param ms - Delay in milliseconds.
- * @returns A promise that resolves once the delay has elapsed.
- */
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => { setTimeout(resolve, ms); });
-}
-
-/**
  * Drops entries older than the rolling window from {@link sentTimestamps} (mutated in place).
  * @param now - Current time in epoch ms.
  */
@@ -98,7 +90,7 @@ async function waitForWindowRoom(limit: number): Promise<void> {
     pruneExpired(now);
     const oldest = sentTimestamps[0];
     if (sentTimestamps.length < limit || oldest === undefined) return;
-    await delay(WINDOW_MS - (now - oldest));
+    await sleep(WINDOW_MS - (now - oldest));
   }
 }
 
@@ -110,7 +102,7 @@ async function waitForChannelFloor(channel: string): Promise<void> {
   const last = lastNonPrivilegedSendAtByChannel.get(channel);
   if (last === undefined) return;
   const elapsed = Date.now() - last;
-  if (elapsed < NON_PRIVILEGED_CHANNEL_FLOOR_MS) await delay(NON_PRIVILEGED_CHANNEL_FLOOR_MS - elapsed);
+  if (elapsed < NON_PRIVILEGED_CHANNEL_FLOOR_MS) await sleep(NON_PRIVILEGED_CHANNEL_FLOOR_MS - elapsed);
 }
 
 /**

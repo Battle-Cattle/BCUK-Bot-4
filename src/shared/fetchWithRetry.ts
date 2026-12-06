@@ -1,4 +1,5 @@
 import type { Logger } from 'winston';
+import { sleep } from './sleep';
 
 /** HTTP status codes treated as transient failures on an upstream API, worth a retry. */
 const TRANSIENT_STATUS_CODES = new Set([502, 503, 504]);
@@ -36,7 +37,7 @@ export async function fetchWithRetry(
       // cancelled — leaving it unconsumed across retries can exhaust the connection pool.
       await lastResponse.body?.cancel();
       // Delay before the next attempt.
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      await sleep(retryDelayMs);
     }
   }
   // Unreachable in practice — the loop above always runs at least once (attempt 0
