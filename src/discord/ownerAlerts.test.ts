@@ -414,6 +414,20 @@ describe('announceShutdown / announceStartup with Web Push on', () => {
     expect(settled).toBe(true);
   });
 
+  it('announceShutdown also waits for a push that is still pending after the DM has finished', async () => {
+    let finishPush!: () => void;
+    push.sendOwnerPush.mockImplementation(() => new Promise<boolean>((resolve) => { finishPush = () => resolve(true); }));
+    registerOwnerAlertRuntime({ send: send.mockResolvedValue(true) });
+    let settled = false;
+    const done = announceShutdown().then(() => { settled = true; });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await new Promise<void>((resolve) => { setTimeout(resolve, 20); });
+    expect(settled).toBe(false); // the DM is done, but the push attempt is not
+    finishPush();
+    await done;
+    expect(settled).toBe(true);
+  });
+
   it('announceStartup pushes at once and still waits for Discord to be ready before the DM', async () => {
     let open!: () => void;
     const gate = new Promise<void>((resolve) => { open = resolve; });

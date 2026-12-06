@@ -164,9 +164,10 @@ function handleFailure(row: PushSubscriptionRow, status: number | null, err: unk
  * Delivers an alert to one subscription, retrying once with a smaller payload if the push service says it is too large.
  * @param row - The subscription.
  * @param alert - What the notification shows.
+ * @param stillRelevant - Checked again before the retry: false means the alert went stale while the first send was in flight.
  * @returns True when the push service accepted it; false after a failure, which is logged and handled here.
  */
-async function attemptDelivery(row: PushSubscriptionRow, alert: OwnerPushAlert): Promise<boolean> {
+async function attemptDelivery(row: PushSubscriptionRow, alert: OwnerPushAlert, stillRelevant: () => boolean): Promise<boolean> {
   const topic = topicFor(alert.component);
   const startedAt = Date.now();
   try {
@@ -176,6 +177,11 @@ async function attemptDelivery(row: PushSubscriptionRow, alert: OwnerPushAlert):
       // The retry only gets what is left of the delivery budget, and is skipped when none is.
       const remaining = PUSH_DELIVERY_BUDGET_MS - (Date.now() - startedAt);
       if (statusOf(err) !== 413 || remaining <= 0) throw err;
+      // A retry of a stale alert would replace the newer notification that shares its tag and topic.
+      if (!stillRelevant()) {
+        log.info('Owner push went stale before its 413 retry — skipping the retry.');
+        return false;
+      }
       await sendOnce(row, buildPayload(alert, RETRY_PAYLOAD_BYTES), topic, remaining);
     }
     return true;
@@ -191,11 +197,12 @@ async function attemptDelivery(row: PushSubscriptionRow, alert: OwnerPushAlert):
  * The abandoned request is left to finish or fail on its own.
  * @param row - The subscription.
  * @param alert - What the notification shows.
+ * @param stillRelevant - Whether the alert is still current, checked again before a 413 retry.
  * @returns True when the push service accepted it in time.
  */
-async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert): Promise<boolean> {
+async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert, stillRelevant: () => boolean): Promise<boolean> {
   try {
-    return await withTimeout(attemptDelivery(row, alert), PUSH_DELIVERY_BUDGET_MS, 'Push delivery');
+    return await withTimeout(attemptDelivery(row, alert, stillRelevant), PUSH_DELIVERY_BUDGET_MS, 'Push delivery');
   } catch (err) {
     handleFailure(row, null, err); // only the deadline can reject: attemptDelivery handles its own failures
     return false;
@@ -227,9 +234,20 @@ function resolveAlert(alert: OwnerPushAlert | (() => OwnerPushAlert | null)): Ow
 }
 
 /**
+ * Asks again whether an alert is still current, for a retry after the first send. A fixed alert always is; a builder is
+ * run again and counts as current while it still returns an alert, so it must be cheap and safe to repeat.
+ * @param alert - The alert, or the function building it.
+ * @returns False when the builder now drops the alert as no longer relevant.
+ */
+function stillRelevant(alert: OwnerPushAlert | (() => OwnerPushAlert | null)): boolean {
+  return typeof alert !== 'function' || alert() !== null;
+}
+
+/**
  * Sends an owner alert as Web Push to every owner subscription. Never throws. Does nothing when Web Push is off.
  * @param alert - What to show, or a function building it that runs immediately before sending, after the
- *   subscriptions are loaded; returning null drops the alert as no longer relevant (not a failure).
+ *   subscriptions are loaded and again before a 413 retry (so it must be cheap and safe to repeat); returning null
+ *   drops the alert as no longer relevant (not a failure).
  * @returns True when at least one push service accepted the alert; false when push is off, there are no subscriptions
  *   for the current VAPID key, the alert went stale, or every send failed.
  * @public Called by `sendOwnerAlert` once it is wired to push.
@@ -240,7 +258,7 @@ export async function sendOwnerPush(alert: OwnerPushAlert | (() => OwnerPushAler
     const usable = await usableSubscriptions();
     const resolved = usable.length > 0 ? resolveAlert(alert) : null;
     if (!resolved) return false;
-    const results = await Promise.all(usable.map((row) => deliver(row, resolved)));
+    const results = await Promise.all(usable.map((row) => deliver(row, resolved, () => stillRelevant(alert))));
     return results.some(Boolean);
   } catch (err) {
     log.error('Failed to send owner push:', err);

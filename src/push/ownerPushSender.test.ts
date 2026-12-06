@@ -138,6 +138,15 @@ describe('sendOwnerPush', () => {
     expect(second).toBeLessThan(first);
   });
 
+  it('skips the 413 retry when the alert went stale while the first send was in flight', async () => {
+    sendNotification.mockRejectedValue(pushError(413));
+    let calls = 0;
+    // Relevant when the subscriptions are loaded, stale by the time the 413 comes back.
+    const build = (): typeof ALERT | null => (++calls === 1 ? ALERT : null);
+    expect(await sendOwnerPush(build)).toBe(false);
+    expect(sendNotification).toHaveBeenCalledOnce();
+  });
+
   it('gives up after the 413 retry also fails', async () => {
     sendNotification.mockRejectedValue(pushError(413));
     expect(await sendOwnerPush({ ...ALERT, body: 'x'.repeat(2_500) })).toBe(false);

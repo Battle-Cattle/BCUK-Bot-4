@@ -249,7 +249,10 @@ function handleRecovery(componentId: string, existing: ComponentAlertState, now:
   // resurrect downAlertSent (via dispatchDownAlert's delayed .then()) after this recovery.
   existing.generation += 1;
   if (wasAlerted) {
-    void sendOwnerAlert(`✅ ${componentId} recovered`, undefined, componentId).then((delivered) => {
+    // Drop the notice if the component fails again before a channel sends it (push can wait on its subscription lookup).
+    const recoveryGeneration = existing.generation;
+    const stillRecovered = (): boolean => existing.generation === recoveryGeneration;
+    void sendOwnerAlert(`✅ ${componentId} recovered`, stillRecovered, componentId).then((delivered) => {
       reportIfDelivered(delivered);
     });
   }

@@ -125,6 +125,23 @@ describe('ownerAlertWatcher', () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it('drops the recovered push when the component fails again before the push is built', async () => {
+    push.enabled = true;
+    const builders: Array<() => { body: string } | null> = [];
+    push.sendOwnerPush.mockImplementation(async (build: () => { body: string } | null) => {
+      builders.push(build);
+      return true;
+    });
+    healthStore.recordDbPing(false, 'connection refused');
+    await advanceGrace();
+    healthStore.recordDbPing(true);
+    await flush();
+    healthStore.recordDbPing(false, 'connection refused again'); // a new outage starts before the recovery push is built
+    await flush();
+    const recovered = builders[1]!;
+    expect(recovered()).toBeNull();
+  });
+
   it('pushes the down alert at once while Discord is not ready, but only a delivered DM counts as the down alert', async () => {
     push.enabled = true;
     const pushed: string[] = [];
