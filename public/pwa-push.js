@@ -7,6 +7,7 @@
 (function () {
   const CARD_ID = 'push-card';
   const READY_TIMEOUT_MS = 10000;
+  const TEST_TIMEOUT_MS = 15000;
   let pushBusy = false;
   const ERROR_TEXT = {
     subscription_limit: 'This account already has the most browsers allowed. Turn off push on one of them first.',
@@ -93,19 +94,30 @@
   }
 
   /**
+   * Races a promise against a deadline, so a stalled request can't hold the card's buttons forever.
+   * @param {Promise<*>} work - The pending work.
+   * @param {number} ms - Milliseconds to wait before giving up.
+   * @param {string} message - The error message when the deadline passes first.
+   * @returns {Promise<*>} What the work resolves with; rejects with an Error when the deadline passes first.
+   */
+  function pushDeadline(work, ms, message) {
+    let timer;
+    const timeout = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () {
+        reject(new Error(message));
+      }, ms);
+    });
+    return Promise.race([work, timeout]).finally(function () {
+      clearTimeout(timer);
+    });
+  }
+
+  /**
    * Waits for the page's service worker, but not forever: without an active worker `ready` never settles.
    * @returns {Promise<ServiceWorkerRegistration>} The active registration; rejects after READY_TIMEOUT_MS.
    */
   function pushReady() {
-    let timer;
-    const timeout = new Promise(function (resolve, reject) {
-      timer = setTimeout(function () {
-        reject(new Error('The service worker is not ready'));
-      }, READY_TIMEOUT_MS);
-    });
-    return Promise.race([navigator.serviceWorker.ready, timeout]).finally(function () {
-      clearTimeout(timer);
-    });
+    return pushDeadline(navigator.serviceWorker.ready, READY_TIMEOUT_MS, 'The service worker is not ready');
   }
 
   /**
@@ -287,7 +299,8 @@
    */
   async function pushTest() {
     try {
-      const result = await pushPost('/api/push/test');
+      // Only the test is bounded: a subscription change must stay serialized until its store can no longer complete.
+      const result = await pushDeadline(pushPost('/api/push/test'), TEST_TIMEOUT_MS, 'The test request timed out');
       if (result.status === 429) return pushSay('Wait ' + result.data.retryAfterSeconds + ' seconds before sending another test.');
       if (!result.data.ok) return pushSay(ERROR_TEXT[result.data.error] || "Couldn't send the test.");
       return pushSay(result.data.delivered ? 'Test sent. It should arrive in a moment.' : 'No push service accepted the test. Try turning push off and on again.');

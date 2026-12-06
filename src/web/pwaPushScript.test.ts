@@ -42,6 +42,7 @@ interface Options {
   laterConfig?: Reply;
   readyNever?: boolean;
   holdPermission?: boolean;
+  holdTest?: boolean;
 }
 
 /** Runs public/pwa-push.js in a fresh context with a fake card, browser and server, and lets its first sync finish. */
@@ -61,6 +62,7 @@ async function load(options: Options = {}) {
     laterConfig,
     readyNever = false,
     holdPermission = false,
+    holdTest = false,
   } = options;
   let configReads = 0;
   let releasePermission: () => void = () => {};
@@ -97,6 +99,7 @@ async function load(options: Options = {}) {
   const calls: Array<{ path: string; method: string; headers: Record<string, string>; body: unknown }> = [];
   const fetchStub = vi.fn(async (url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}) => {
     if (fetchFails) throw new Error('network down');
+    if (holdTest && url === '/api/push/test') await new Promise<void>(() => {});
     calls.push({ path: url, method: init.method ?? 'GET', headers: init.headers ?? {}, body: init.body ? JSON.parse(init.body) : undefined });
     if (url === '/api/push/config') configReads++;
     const configReply = configReads > 1 && laterConfig ? laterConfig : config;
@@ -382,6 +385,15 @@ describe('public/pwa-push.js buttons', () => {
     await page.release();
     expect(page.calls.filter((c) => c.path === '/api/push/subscribe')).toHaveLength(1);
     expect(page.shown()).toEqual(['subscribed']);
+    page.buttons.forEach((button) => expect(button.disabled).toBe(false));
+  });
+
+  it('gives up on a stalled test request and frees the buttons, so "Turn off" works again', async () => {
+    const page = await load({ existing: makeSubscription(KEY), holdTest: true });
+    await page.click('test');
+    page.buttons.forEach((button) => expect(button.disabled).toBe(true));
+    await page.expireTimers();
+    expect(page.note.textContent).toBe("Couldn't send the test.");
     page.buttons.forEach((button) => expect(button.disabled).toBe(false));
   });
 
