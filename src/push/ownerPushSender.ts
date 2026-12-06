@@ -10,6 +10,7 @@ import { VAPID_PUBLIC_KEY, WEB_PUSH_ENABLED } from '../shared/config';
 import { currentSubscriptions, markSubscriptionGone, primeSubscriptionCache, __resetSubscriptionCacheForTests } from './pushSubscriptionCache';
 import type { PushSubscriptionRow } from '../db';
 import { deriveVapidKeyId } from './vapidKeyId';
+import { checkPushEndpoint } from './pushEndpoint';
 
 const log = createLogger('OwnerPush');
 
@@ -198,9 +199,16 @@ async function attemptDelivery(row: PushSubscriptionRow, alert: OwnerPushAlert, 
  * @param row - The subscription.
  * @param alert - What the notification shows.
  * @param stillRelevant - Whether the alert is still current, checked again before a 413 retry.
- * @returns True when the push service accepted it in time.
+ * @returns True when the push service accepted it in time; false when it failed, or the row's endpoint is not on a known push service.
  */
 async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert, stillRelevant: () => boolean): Promise<boolean> {
+  // The subscribe route only stores endpoints that pass this check; repeating it here keeps a row that got in some other
+  // way (a manual insert, an older allow-list) from making the bot send to an arbitrary host. `web-push` parses the URL
+  // with Node's legacy parser, so the check also guards against the two parsers disagreeing about the host.
+  if (checkPushEndpoint(row.endpoint) !== 'ok') {
+    log.warn(`Push subscription ${row.id} has an endpoint on no known push service — skipping it.`);
+    return false;
+  }
   try {
     return await withTimeout(attemptDelivery(row, alert, stillRelevant), PUSH_DELIVERY_BUDGET_MS, 'Push delivery');
   } catch (err) {

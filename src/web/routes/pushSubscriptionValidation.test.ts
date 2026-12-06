@@ -1,11 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
-  isAllowedPushHost,
   validateEndpoint,
   validateSubscribeBody,
   validateUnsubscribeBody,
   userAgentLabel,
-  MAX_PUSH_ENDPOINT_LENGTH,
 } from './pushSubscriptionValidation';
 
 /** A 65-byte uncompressed P-256 point (first byte 0x04) as unpadded base64url: 87 characters. */
@@ -27,69 +25,20 @@ describe('key fixtures', () => {
   });
 });
 
-describe('isAllowedPushHost', () => {
-  it.each([
-    'fcm.googleapis.com',
-    'updates.push.services.mozilla.com',
-    'web.push.apple.com',
-    'wns2-par02p.notify.windows.com',
-  ])('allows %s', (host) => {
-    expect(isAllowedPushHost(host)).toBe(true);
-  });
-
-  it.each([
-    'googleapis.com',
-    'evil.example',
-    'push.services.mozilla.com.evil.example',
-    'notpush.apple.com.example',
-    'fcm.googleapis.com.evil.example',
-    '127.0.0.1',
-    'localhost',
-  ])('refuses %s', (host) => {
-    expect(isAllowedPushHost(host)).toBe(false);
-  });
-});
-
 describe('validateEndpoint', () => {
   it('returns the endpoint exactly as sent', () => {
     expect(validateEndpoint(ENDPOINT)).toEqual({ ok: true, value: ENDPOINT });
   });
 
-  it.each([
-    ['not a string', 42],
-    ['empty', ''],
-    ['not a URL', 'fcm.googleapis.com/x'],
-    ['plain http', 'http://fcm.googleapis.com/x'],
-    ['credentials', 'https://user:pw@fcm.googleapis.com/x'],
-    ['a username only', 'https://user@fcm.googleapis.com/x'],
-    ['a port', 'https://fcm.googleapis.com:8443/x'],
-    ['a fragment', 'https://fcm.googleapis.com/x#frag'],
-    ['a space', 'https://fcm.googleapis.com/a b'],
-    ['non-ASCII', 'https://fcm.googleapis.com/é'],
-    ['over the length cap', `https://fcm.googleapis.com/${'a'.repeat(MAX_PUSH_ENDPOINT_LENGTH)}`],
-  ])('refuses %s with 400 invalid_subscription', (_name, endpoint) => {
-    expect(validateEndpoint(endpoint)).toEqual({ ok: false, rejection: { status: 400, error: 'invalid_subscription' } });
-  });
-
-  it('accepts the explicit default port, since a URL drops it', () => {
-    expect(validateEndpoint('https://fcm.googleapis.com:443/x').ok).toBe(true);
-  });
-
-  it('accepts an endpoint of exactly the length cap', () => {
-    const prefix = 'https://fcm.googleapis.com/';
-    expect(validateEndpoint(prefix + 'a'.repeat(MAX_PUSH_ENDPOINT_LENGTH - prefix.length)).ok).toBe(true);
-  });
-
-  it.each(['https://evil.example/x', 'https://127.0.0.1/x', 'https://[::1]/x', 'https://localhost/x'])(
-    'refuses %s with 400 unsupported_push_service',
+  it.each([42, undefined, null, '', 'not a url', 'http://fcm.googleapis.com/x', 'https://evil.example{.push.apple.com/x'])(
+    'refuses %j with 400 invalid_subscription',
     (endpoint) => {
-      expect(validateEndpoint(endpoint)).toEqual({ ok: false, rejection: { status: 400, error: 'unsupported_push_service' } });
+      expect(validateEndpoint(endpoint)).toEqual({ ok: false, rejection: { status: 400, error: 'invalid_subscription' } });
     },
   );
 
-  it('does not trim or normalise what it accepts', () => {
-    const upper = 'https://FCM.googleapis.com/Fcm/Send/AbC';
-    expect(validateEndpoint(upper)).toEqual({ ok: true, value: upper });
+  it('refuses a clean URL on another host with 400 unsupported_push_service', () => {
+    expect(validateEndpoint('https://evil.example/x')).toEqual({ ok: false, rejection: { status: 400, error: 'unsupported_push_service' } });
   });
 });
 
@@ -144,7 +93,7 @@ describe('validateUnsubscribeBody', () => {
     expect(validateUnsubscribeBody({ endpoint: 'https://old-push.example/x' }).ok).toBe(true);
   });
 
-  it.each([undefined, null, 'x', [], {}, { endpoint: 1 }, { endpoint: '' }, { endpoint: 'a'.repeat(MAX_PUSH_ENDPOINT_LENGTH + 1) }])(
+  it.each([undefined, null, 'x', [], {}, { endpoint: 1 }, { endpoint: '' }, { endpoint: 'a'.repeat(2049) }])(
     'refuses %j with 400 invalid_subscription',
     (input) => {
       expect(validateUnsubscribeBody(input)).toEqual({ ok: false, rejection: { status: 400, error: 'invalid_subscription' } });

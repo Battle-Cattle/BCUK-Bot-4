@@ -1,11 +1,8 @@
-/** Longest endpoint URL stored: the `push_subscription.endpoint` column is `VARCHAR(2048)`. */
-export const MAX_PUSH_ENDPOINT_LENGTH = 2048;
+import { MAX_PUSH_ENDPOINT_LENGTH, checkPushEndpoint } from '../../push/pushEndpoint';
 
 /** Longest browser label stored: the `push_subscription.user_agent_label` column is `VARCHAR(100)`. */
 const MAX_USER_AGENT_LABEL_LENGTH = 100;
 
-/** Printable ASCII with no spaces: what a push endpoint URL looks like once a browser has encoded it. */
-const ENDPOINT_CHARS = /^[\x21-\x7e]+$/;
 /** An uncompressed P-256 public key (65 bytes) as unpadded base64url. */
 const P256DH_RE = /^[A-Za-z0-9_-]{87}$/;
 /** A 16-byte push auth secret as unpadded base64url. */
@@ -17,18 +14,6 @@ const UNCOMPRESSED_POINT_PREFIX = 0x04;
 const P256DH_BYTES = 65;
 /** Byte length of a push auth secret. */
 const AUTH_BYTES = 16;
-
-/**
- * Hosts of the push services browsers use. The server POSTs to a stored endpoint on every alert, so an endpoint on any
- * other host would be a persistent request to a URL the browser (or whoever holds the session) chose. Checking for private
- * addresses when the URL is stored would not stop a DNS name that later resolves to one; a list of the vendors' own hosts does.
- */
-const PUSH_SERVICE_HOSTS: ReadonlyArray<{ exact?: string; suffix?: string }> = [
-  { exact: 'fcm.googleapis.com' }, // Chrome, Edge, Brave, Opera and other Chromium browsers
-  { suffix: '.push.services.mozilla.com' }, // Firefox
-  { suffix: '.push.apple.com' }, // Safari and Home Screen web apps
-  { suffix: '.notify.windows.com' }, // Windows Push Notification Services
-];
 
 /** A push subscription body that passed validation, ready to store. */
 export interface ValidSubscription {
@@ -84,35 +69,16 @@ function decodeKey(value: unknown, pattern: RegExp, bytes: number): Buffer | nul
 }
 
 /**
- * Tells whether a host belongs to a known push service.
- * @param hostname - Lowercase hostname of the endpoint URL.
- * @returns True when it is one of {@link PUSH_SERVICE_HOSTS}.
- */
-export function isAllowedPushHost(hostname: string): boolean {
-  return PUSH_SERVICE_HOSTS.some((h) => hostname === h.exact || (h.suffix !== undefined && hostname.endsWith(h.suffix)));
-}
-
-/**
- * Checks a push endpoint is a plain https URL on a known push service. The string is never trimmed or normalised: its hash
- * is what a later unsubscribe looks the row up by, so it must stay exactly what the browser sent.
+ * Checks a push endpoint is a plain https URL on a known push service (see {@link checkPushEndpoint}, which the sender
+ * re-checks before every send).
  * @param endpoint - The candidate endpoint.
  * @returns The endpoint unchanged, or the reason to refuse it.
  */
 export function validateEndpoint(endpoint: unknown): Validated<string> {
-  if (typeof endpoint !== 'string' || endpoint.length === 0 || endpoint.length > MAX_PUSH_ENDPOINT_LENGTH || !ENDPOINT_CHARS.test(endpoint)) {
-    return refuse(400, 'invalid_subscription');
-  }
-  let url: URL;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    return refuse(400, 'invalid_subscription');
-  }
-  // `url.port` is '' for the default 443, so any other port (or credentials or a fragment) is refused.
-  if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '' || url.hash !== '') {
-    return refuse(400, 'invalid_subscription');
-  }
-  return isAllowedPushHost(url.hostname) ? { ok: true, value: endpoint } : refuse(400, 'unsupported_push_service');
+  if (typeof endpoint !== 'string') return refuse(400, 'invalid_subscription');
+  const check = checkPushEndpoint(endpoint);
+  if (check === 'ok') return { ok: true, value: endpoint };
+  return refuse(400, check === 'unsupported_host' ? 'unsupported_push_service' : 'invalid_subscription');
 }
 
 /**
