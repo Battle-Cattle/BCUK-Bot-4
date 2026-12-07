@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { markClipScopeMissing, hasClipScopeMissing, clearClipScopeMissing, getClipScopeEpoch } from './clipScopeFlag';
+import { markClipScopeMissing, hasClipScopeMissing, clearClipScopeMissing, getClipScopeSequence } from './clipScopeFlag';
 
 describe('clipScopeFlag', () => {
   it('is unset until marked', () => {
@@ -21,23 +21,34 @@ describe('clipScopeFlag', () => {
   });
 
   describe('a refusal that began before a clear', () => {
-    afterEach(() => clearClipScopeMissing(1005));
+    afterEach(() => {
+      clearClipScopeMissing(1005);
+      clearClipScopeMissing(1006);
+    });
 
-    it('is ignored, even when both happen in the same millisecond', () => {
-      const epoch = getClipScopeEpoch();
-      clearClipScopeMissing(1006); // any record: the owner is not known when the epoch is noted
+    it('is ignored when the same streamer was cleared since, even in the same millisecond', () => {
+      const sequence = getClipScopeSequence(1005);
+      clearClipScopeMissing(1005);
 
-      markClipScopeMissing(1005, epoch);
+      markClipScopeMissing(1005, sequence);
       expect(hasClipScopeMissing(1005)).toBe(false);
     });
 
-    it('still marks when the epoch was noted after the clear', () => {
+    it('is kept when only another streamer was cleared', () => {
+      const sequence = getClipScopeSequence(1005);
       clearClipScopeMissing(1006);
-      markClipScopeMissing(1005, getClipScopeEpoch());
+
+      markClipScopeMissing(1005, sequence);
       expect(hasClipScopeMissing(1005)).toBe(true);
     });
 
-    it('marks by default, with the current epoch', () => {
+    it('still marks when the sequence was noted after the clear', () => {
+      clearClipScopeMissing(1005);
+      markClipScopeMissing(1005, getClipScopeSequence(1005));
+      expect(hasClipScopeMissing(1005)).toBe(true);
+    });
+
+    it('marks by default, with the current sequence', () => {
       markClipScopeMissing(1005);
       expect(hasClipScopeMissing(1005)).toBe(true);
     });
