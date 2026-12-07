@@ -106,25 +106,23 @@ async function createClipFlaggingRefusal(broadcasterId: string, token: string, o
  * Creates a clip of the channel with the streamer's stored OAuth token and waits for it to be readable.
  * @param channel - Twitch channel login, used in log lines.
  * @param broadcasterId - Twitch user ID of the channel.
- * @param streamerId - `streamer.id` that dispatch resolved for the channel, used to note the scope-flag counter before the token lookup.
  * @returns The clip's public URL, or null if the streamer has no usable token or the clip never appeared.
  * @throws {ClipOfflineError} If the channel isn't live.
  * @throws {ClipMissingScopeError} If Twitch refused the streamer's token.
  * @throws {ClipRateLimitError} If Twitch rate-limited the request.
  */
-async function makeClipUrl(channel: string, broadcasterId: string, streamerId: number): Promise<string | null> {
-  const dispatchSequence = getClipScopeSequence(streamerId); // before the lookup: a reconnect after this point makes a later 401 stale
+async function makeClipUrl(channel: string, broadcasterId: string): Promise<string | null> {
   const streamer = await getStreamerByTwitchUserId(broadcasterId);
+  // The scope flag belongs to whoever owns the token that is used. Note that owner's counter before the token is read:
+  // a reconnect after this point replaces the token, so a later 401 from the old one is stale and must not set the flag.
+  const ownerSequence = streamer ? getClipScopeSequence(streamer.id) : 0;
   const token = streamer ? await getValidToken(streamer) : null;
-  if (!token) {
+  if (!streamer || !token) {
     log.warn(`[Twitch] !clip in ${channel}: no connected streamer token, skipping`);
     return null;
   }
 
-  // The scope flag belongs to whoever owns the token that is used, not to the record dispatch resolved separately.
-  const ownerId = streamer!.id; // non-null: a token only exists when the lookup above found the streamer
-  // Normally the owner is the streamer dispatch resolved; if the two records differ, fall back to the owner's current counter.
-  const ownerSequence = ownerId === streamerId ? dispatchSequence : getClipScopeSequence(ownerId);
+  const ownerId = streamer.id;
   const clipId = await createClipFlaggingRefusal(broadcasterId, token, ownerId, ownerSequence);
   clearClipScopeMissing(ownerId);
   const url = await waitForClip(clipId, token);
@@ -188,7 +186,7 @@ export async function executeClipForTwitch(request: ClipRequest): Promise<void> 
 
   inFlightChannels.add(key);
   try {
-    const url = await makeClipUrl(channel, broadcasterId, streamerId);
+    const url = await makeClipUrl(channel, broadcasterId);
     if (!url) return;
     await runtime.send(channel, `@${caller.name} clip created: ${url}`);
     log.info(`[Twitch] Sent !clip in ${channel} for ${caller.name} — ${url}`);

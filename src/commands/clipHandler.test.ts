@@ -123,6 +123,16 @@ describe('executeClipForTwitch — failures stay silent in chat', () => {
     expect(hasClipScopeMissing(7)).toBe(false);
   });
 
+  it('ignores a 401 for the token owner when the reconnect lands during the token lookup and dispatch passed another id', async () => {
+    vi.mocked(getValidToken).mockImplementationOnce(async () => {
+      clearClipScopeMissing(7); // owner 7 reconnects while its token is being read
+      return 'old-token';
+    });
+    vi.mocked(createClip).mockRejectedValueOnce(new ClipMissingScopeError(401));
+    await executeClipForTwitch(req({ streamerId: 9 }));
+    expect(hasClipScopeMissing(7)).toBe(false);
+  });
+
   it('does not flag the streamer on a 403, which reconnecting would not fix', async () => {
     vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(403));
     await executeClipForTwitch(req());
