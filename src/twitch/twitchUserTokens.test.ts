@@ -115,6 +115,15 @@ describe('getValidToken', () => {
     expect(saveStreamerToken).toHaveBeenCalledWith(1, expect.objectContaining({ scopes: ['clips:edit', 'channel:read:subscriptions'] }));
   });
 
+  it.each([['a string', 'clips:edit'], ['null', null]])('still saves the token, and leaves the stored scopes alone, when the refresh response lists scope as %s', async (_name, scope) => {
+    const streamer = makeStreamer({ eventsub_token_expiry: String(Date.now() + 2 * 60 * 1000) });
+    vi.mocked(twitchFetch).mockResolvedValue(
+      mockFetch(200, { access_token: 'n', refresh_token: 'r', expires_in: 3600, scope }),
+    );
+    await expect(getValidToken(streamer)).resolves.toBe('n');
+    expect(saveStreamerToken).toHaveBeenCalledWith(1, expect.objectContaining({ accessToken: 'n', scopes: undefined }));
+  });
+
   it('returns null and calls clearStreamerToken when refresh fails with TwitchAuthError', async () => {
     const streamer = makeStreamer({
       eventsub_token_expiry: String(Date.now() + 1 * 60 * 1000),

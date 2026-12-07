@@ -125,7 +125,9 @@ async function postTokenRequest(grantParams: Record<string, string>, label: stri
   });
   if (res.status === 400 || res.status === 401) throw new TwitchAuthError(`[TwitchAPI] ${label}: invalid/expired credentials (${res.status})`);
   assertHelixOk(res, label);
-  return res.json() as Promise<OAuthTokens>;
+  const tokens = await res.json() as OAuthTokens;
+  // Twitch documents `scope` as an array; anything else is treated as absent so it can never break saving the token.
+  return { ...tokens, scope: Array.isArray(tokens.scope) ? tokens.scope : undefined };
 }
 
 /**

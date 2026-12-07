@@ -1,13 +1,15 @@
 // Learns which OAuth scopes a stored broadcaster token holds when the connect flow didn't record
 // them (#1333): tokens saved before `streamer.eventsub_token_scopes` existed. Two paths share
 // `ensureStreamerScopes`: a boot pass over every streamer with a token and unknown scopes, and a
-// lazy check when a streamer's own dashboard or settings page loads. A token Twitch rejects is
-// left exactly as it is (no clear, no prompt): the reconnect prompt only ever follows scopes
-// Twitch actually reported.
+// lazy check when a streamer's own dashboard or settings page loads. Neither refreshes a token:
+// an expired one records its scopes when whatever refreshes it next (EventSub, channel points)
+// saves the refresh response, and a page load can therefore never clear a token or race that
+// refresh. A token Twitch rejects is left exactly as it is (no clear, no prompt): the reconnect
+// prompt only ever follows scopes Twitch actually reported.
 import { createLogger } from '../shared/logger';
 import { getStreamersWithUnknownScopes, saveStreamerScopesIfUnknown } from '../db';
 import type { DbStreamerEventSub } from '../db';
-import { getUserFromToken, getValidToken } from './twitchUserTokens';
+import { getUserFromToken } from './twitchUserTokens';
 import { describeMissingScopes, missingScopes } from './twitchScopes';
 
 const log = createLogger('TwitchScopes');
@@ -22,20 +24,12 @@ const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 const inFlight = new Map<number, Promise<string[] | null>>();
 const lastAttempt = new Map<number, number>();
 
-/** Options for {@link ensureStreamerScopes}. */
-interface EnsureOptions {
-  /** Whether an expired token may be refreshed to validate it. The boot pass never refreshes, so it can't race EventSub's own refresh of the same token. */
-  allowRefresh: boolean;
-}
-
 /**
- * Picks the access token to validate, or null when none should be used now.
+ * Picks the access token to validate, or null when it should be left to the refresh path.
  * @param streamer - Streamer row with the stored token.
- * @param allowRefresh - Whether an expired token may be refreshed.
- * @returns An access token, or null when there is none or it is expired and refreshing isn't allowed.
+ * @returns The stored access token, or null when there is none or it is expired or about to be.
  */
-async function tokenToValidate(streamer: DbStreamerEventSub, allowRefresh: boolean): Promise<string | null> {
-  if (allowRefresh) return getValidToken(streamer);
+function tokenToValidate(streamer: DbStreamerEventSub): string | null {
   const expiry = streamer.eventsub_token_expiry;
   // eventsub_token_expiry is BIGINT epoch ms — safe to coerce.
   if (expiry != null && Date.now() > Number(expiry) - EXPIRY_BUFFER_MS) return null;
@@ -43,15 +37,16 @@ async function tokenToValidate(streamer: DbStreamerEventSub, allowRefresh: boole
 }
 
 /**
- * Asks Twitch which scopes the streamer's stored token holds and saves them if still unknown.
+ * Asks Twitch which scopes the streamer's stored token holds and saves them if still unknown. The
+ * retry window opens only once Twitch is actually called, so a token skipped as expired costs nothing.
  * @param streamer - Streamer row whose scopes are unknown.
- * @param allowRefresh - Whether an expired token may be refreshed to validate it.
- * @returns The scopes Twitch reported, or null when the token can't be checked or Twitch lists none.
+ * @returns The scopes Twitch reported, or null when the token isn't checked, can't be, or Twitch lists none.
  */
-async function validateAndSave(streamer: DbStreamerEventSub, allowRefresh: boolean): Promise<string[] | null> {
+async function validateAndSave(streamer: DbStreamerEventSub): Promise<string[] | null> {
+  const token = tokenToValidate(streamer);
+  if (!token) return null;
+  lastAttempt.set(streamer.id, Date.now());
   try {
-    const token = await tokenToValidate(streamer, allowRefresh);
-    if (!token) return null;
     const validated = await getUserFromToken(token);
     if (!validated?.scopes) return null;
     await saveStreamerScopesIfUnknown(streamer.id, validated.scopes);
@@ -77,17 +72,15 @@ function attemptedRecently(streamerId: number): boolean {
  * throws. Concurrent calls for one streamer share a single request, and a streamer Twitch couldn't
  * answer for isn't asked again for {@link RETRY_MS}.
  * @param streamer - Streamer row, as read from the DB.
- * @param options - See {@link EnsureOptions}.
  * @returns The token's scopes, or null when they are still unknown.
  */
-export function ensureStreamerScopes(streamer: DbStreamerEventSub, options: EnsureOptions): Promise<string[] | null> {
+export function ensureStreamerScopes(streamer: DbStreamerEventSub): Promise<string[] | null> {
   if (streamer.eventsub_token_scopes !== null) return Promise.resolve(streamer.eventsub_token_scopes);
   const pending = inFlight.get(streamer.id); // checked before the retry window: a running attempt opened it
   if (pending) return pending;
   if (!streamer.eventsub_access_token || attemptedRecently(streamer.id)) return Promise.resolve(null);
 
-  lastAttempt.set(streamer.id, Date.now());
-  const attempt = validateAndSave(streamer, options.allowRefresh).finally(() => inFlight.delete(streamer.id));
+  const attempt = validateAndSave(streamer).finally(() => inFlight.delete(streamer.id));
   inFlight.set(streamer.id, attempt);
   return attempt;
 }
@@ -102,7 +95,7 @@ export async function backfillStreamerScopes(): Promise<void> {
   const streamers = await getStreamersWithUnknownScopes();
   let saved = 0;
   for (const streamer of streamers) {
-    if (await ensureStreamerScopes(streamer, { allowRefresh: false })) saved++;
+    if (await ensureStreamerScopes(streamer)) saved++;
   }
   log.info(`Scope backfill: ${saved} of ${streamers.length} stored token(s) validated`);
 }
@@ -120,7 +113,7 @@ export async function missingScopeLabels(streamer: DbStreamerEventSub): Promise<
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), LAZY_TIMEOUT_MS); });
   try {
-    const scopes = await Promise.race([ensureStreamerScopes(streamer, { allowRefresh: true }), timeout]);
+    const scopes = await Promise.race([ensureStreamerScopes(streamer), timeout]);
     return describeMissingScopes(missingScopes(scopes));
   } finally {
     clearTimeout(timer);

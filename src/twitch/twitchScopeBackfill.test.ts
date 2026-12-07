@@ -2,11 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../shared/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock('../db', () => ({ getStreamersWithUnknownScopes: vi.fn(), saveStreamerScopesIfUnknown: vi.fn() }));
-vi.mock('./twitchUserTokens', () => ({ getUserFromToken: vi.fn(), getValidToken: vi.fn() }));
+vi.mock('./twitchUserTokens', () => ({ getUserFromToken: vi.fn() }));
 
 import { getStreamersWithUnknownScopes, saveStreamerScopesIfUnknown } from '../db';
 import type { DbStreamerEventSub } from '../db';
-import { getUserFromToken, getValidToken } from './twitchUserTokens';
+import { getUserFromToken } from './twitchUserTokens';
 import { ensureStreamerScopes, backfillStreamerScopes, missingScopeLabels } from './twitchScopeBackfill';
 import { REQUIRED_BROADCASTER_SCOPES } from './twitchScopes';
 
@@ -30,68 +30,65 @@ function streamer(overrides: Partial<DbStreamerEventSub> = {}): DbStreamerEventS
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(saveStreamerScopesIfUnknown).mockResolvedValue(true);
-  vi.mocked(getValidToken).mockResolvedValue('valid');
   vi.mocked(getUserFromToken).mockResolvedValue({ id: 'u1', login: 'streamer', scopes: ['clips:edit'] });
 });
 
 describe('ensureStreamerScopes', () => {
   it('returns already-known scopes without asking Twitch', async () => {
-    await expect(ensureStreamerScopes(streamer({ eventsub_token_scopes: ['a'] }), { allowRefresh: true })).resolves.toEqual(['a']);
+    await expect(ensureStreamerScopes(streamer({ eventsub_token_scopes: ['a'] }))).resolves.toEqual(['a']);
     expect(getUserFromToken).not.toHaveBeenCalled();
   });
 
   it('does nothing for a streamer with no stored token', async () => {
-    await expect(ensureStreamerScopes(streamer({ eventsub_access_token: null }), { allowRefresh: true })).resolves.toBeNull();
+    await expect(ensureStreamerScopes(streamer({ eventsub_access_token: null }))).resolves.toBeNull();
     expect(getUserFromToken).not.toHaveBeenCalled();
   });
 
   it('validates the stored token and saves the scopes Twitch reports', async () => {
     const s = streamer();
-    await expect(ensureStreamerScopes(s, { allowRefresh: false })).resolves.toEqual(['clips:edit']);
+    await expect(ensureStreamerScopes(s)).resolves.toEqual(['clips:edit']);
     expect(getUserFromToken).toHaveBeenCalledWith('access');
     expect(saveStreamerScopesIfUnknown).toHaveBeenCalledWith(s.id, ['clips:edit']);
-    expect(getValidToken).not.toHaveBeenCalled();
   });
 
   it('leaves a token Twitch rejects alone: nothing saved, no error', async () => {
     vi.mocked(getUserFromToken).mockResolvedValue(null);
-    await expect(ensureStreamerScopes(streamer(), { allowRefresh: false })).resolves.toBeNull();
+    await expect(ensureStreamerScopes(streamer())).resolves.toBeNull();
     expect(saveStreamerScopesIfUnknown).not.toHaveBeenCalled();
   });
 
   it('saves nothing when Twitch lists no scopes', async () => {
     vi.mocked(getUserFromToken).mockResolvedValue({ id: 'u1', login: 'streamer', scopes: null });
-    await expect(ensureStreamerScopes(streamer(), { allowRefresh: false })).resolves.toBeNull();
+    await expect(ensureStreamerScopes(streamer())).resolves.toBeNull();
     expect(saveStreamerScopesIfUnknown).not.toHaveBeenCalled();
   });
 
   it('swallows a Twitch error and returns null', async () => {
     vi.mocked(getUserFromToken).mockRejectedValue(new Error('503'));
-    await expect(ensureStreamerScopes(streamer(), { allowRefresh: false })).resolves.toBeNull();
+    await expect(ensureStreamerScopes(streamer())).resolves.toBeNull();
   });
 
-  it('never refreshes at boot: an expired token is skipped', async () => {
-    const s = streamer({ eventsub_token_expiry: String(Date.now() - 1000) });
-    await expect(ensureStreamerScopes(s, { allowRefresh: false })).resolves.toBeNull();
-    expect(getValidToken).not.toHaveBeenCalled();
+  it('never refreshes: an expired or nearly expired token is skipped without calling Twitch', async () => {
+    for (const expiry of [Date.now() - 1000, Date.now() + 60_000]) {
+      await expect(ensureStreamerScopes(streamer({ eventsub_token_expiry: String(expiry) }))).resolves.toBeNull();
+    }
     expect(getUserFromToken).not.toHaveBeenCalled();
   });
 
-  it('validates a token with no recorded expiry at boot', async () => {
-    await expect(ensureStreamerScopes(streamer({ eventsub_token_expiry: null }), { allowRefresh: false })).resolves.toEqual(['clips:edit']);
+  it('does not open the retry window for a token it skipped as expired, so a later check still asks Twitch', async () => {
+    const id = nextId++;
+    await ensureStreamerScopes(streamer({ id, eventsub_token_expiry: String(Date.now() - 1000) }));
+    await expect(ensureStreamerScopes(streamer({ id }))).resolves.toEqual(['clips:edit']);
+    expect(getUserFromToken).toHaveBeenCalledTimes(1);
   });
 
-  it('lazily refreshes through getValidToken when allowed, and skips when it has no token', async () => {
-    await expect(ensureStreamerScopes(streamer(), { allowRefresh: true })).resolves.toEqual(['clips:edit']);
-    expect(getUserFromToken).toHaveBeenCalledWith('valid');
-
-    vi.mocked(getValidToken).mockResolvedValue(null);
-    await expect(ensureStreamerScopes(streamer(), { allowRefresh: true })).resolves.toBeNull();
+  it('validates a token with no recorded expiry', async () => {
+    await expect(ensureStreamerScopes(streamer({ eventsub_token_expiry: null }))).resolves.toEqual(['clips:edit']);
   });
 
   it('shares one request between concurrent calls for a streamer', async () => {
     const s = streamer();
-    const [a, b] = await Promise.all([ensureStreamerScopes(s, { allowRefresh: false }), ensureStreamerScopes(s, { allowRefresh: false })]);
+    const [a, b] = await Promise.all([ensureStreamerScopes(s), ensureStreamerScopes(s)]);
     expect(a).toEqual(b);
     expect(getUserFromToken).toHaveBeenCalledTimes(1);
   });
@@ -99,8 +96,8 @@ describe('ensureStreamerScopes', () => {
   it('does not ask again for a streamer it could not check within the retry window', async () => {
     vi.mocked(getUserFromToken).mockResolvedValue(null);
     const s = streamer();
-    await ensureStreamerScopes(s, { allowRefresh: false });
-    await ensureStreamerScopes(s, { allowRefresh: false });
+    await ensureStreamerScopes(s);
+    await ensureStreamerScopes(s);
     expect(getUserFromToken).toHaveBeenCalledTimes(1);
   });
 
@@ -109,9 +106,9 @@ describe('ensureStreamerScopes', () => {
     try {
       vi.mocked(getUserFromToken).mockResolvedValue(null);
       const s = streamer({ eventsub_token_expiry: null });
-      await ensureStreamerScopes(s, { allowRefresh: false });
+      await ensureStreamerScopes(s);
       vi.advanceTimersByTime(11 * 60 * 1000);
-      await ensureStreamerScopes(s, { allowRefresh: false });
+      await ensureStreamerScopes(s);
       expect(getUserFromToken).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
