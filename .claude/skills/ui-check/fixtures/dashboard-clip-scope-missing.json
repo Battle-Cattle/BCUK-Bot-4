@@ -1,0 +1,7 @@
+{
+  "_comment": "Illustrative data for ui-check only. The viewer's Twitch token works but lacks the clips:edit scope, so the dashboard shows the clip-specific reconnect modal (not dismissed) instead of the notifications wording (#1276).",
+  "extends": "dashboard-busy-feed.json",
+  "locals": {
+    "clipScopeMissing": true
+  }
+}

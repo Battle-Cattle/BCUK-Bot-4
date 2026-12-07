@@ -3,6 +3,8 @@ import { GLOBAL_COOLDOWN_MS } from '../shared/config';
 /** A per-key cooldown gate: `tryClaim` throttles, `forget` drops a key's recorded claim time. */
 export interface CooldownGate {
   tryClaim(key: string): boolean;
+  /** Returns true if `key` is still inside its cooldown, without claiming it. */
+  isCoolingDown(key: string): boolean;
   forget(key: string): void;
 }
 
@@ -11,9 +13,10 @@ export interface CooldownGate {
  * throttle the custom-command and counter-trigger chat handlers per guild/channel, mirroring
  * the per-guild cooldown `commandRouter.ts` already applies to SFX triggers — without it, any
  * unprivileged chat member can spam a matching message as fast as they can send it.
+ * @param windowMs - Cooldown length in milliseconds; defaults to `GLOBAL_COOLDOWN_MS`.
  * @returns A new gate with its own empty claim-time map.
  */
-export function createCooldownGate(): CooldownGate {
+export function createCooldownGate(windowMs: number = GLOBAL_COOLDOWN_MS): CooldownGate {
   const lastClaimedAt = new Map<string, number>();
 
   return {
@@ -26,9 +29,18 @@ export function createCooldownGate(): CooldownGate {
     tryClaim(key: string): boolean {
       const now = Date.now();
       const last = lastClaimedAt.get(key) ?? 0;
-      if (now - last < GLOBAL_COOLDOWN_MS) return false;
+      if (now - last < windowMs) return false;
       lastClaimedAt.set(key, now);
       return true;
+    },
+
+    /**
+     * Reports whether `key` is still inside its cooldown window, leaving its claim time untouched.
+     * @param key - Throttle scope to check.
+     * @returns True if a previous claim for `key` is still within the window.
+     */
+    isCoolingDown(key: string): boolean {
+      return Date.now() - (lastClaimedAt.get(key) ?? 0) < windowMs;
     },
 
     /**

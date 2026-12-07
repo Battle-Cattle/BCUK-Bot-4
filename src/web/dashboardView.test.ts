@@ -19,6 +19,7 @@ function render(locals: Record<string, unknown> = {}): Promise<string> {
     usageStats: { sfxCount: 1, commandCount: 2, counterCount: 3 },
     csrfToken: 'tok',
     needsReconnect: false,
+    clipScopeMissing: false,
     ownChannel: null,
     ...locals,
   });
@@ -345,6 +346,29 @@ describe('views/dashboard.ejs layout', () => {
     const fine = await render({ needsReconnect: false });
     expect(fine).not.toContain('twitch-reconnect-link');
     expect(fine).not.toContain('Reconnect your Twitch account');
+  });
+
+  it('shows a clip-specific reconnect modal, and no channel-list link, when only the clips:edit scope is missing (#1276)', async () => {
+    const html = await render({ clipScopeMissing: true });
+
+    expect(html).toContain('id="reconnect-modal"');
+    expect(html).toContain('!clip');
+    expect(html).toContain('href="/user/settings/twitch-connect"');
+    expect(html).not.toContain('some notifications are not working');
+    expect(html).not.toContain('twitch-reconnect-link');
+    expect(html).toContain('data-reconnect-kind="clip"');
+  });
+
+  it('keeps the notifications wording when the token has failed, even if the clip scope is also missing (#1276)', async () => {
+    const html = await render({ needsReconnect: true, clipScopeMissing: true });
+
+    expect(html).toContain('some notifications are not working');
+    expect(html).not.toContain('<code>!clip</code>');
+    expect(html).toContain('data-reconnect-kind="token"');
+  });
+
+  it('shows no reconnect modal when nothing needs reconnecting (#1276)', async () => {
+    expect(await render()).not.toContain('id="reconnect-modal"');
   });
 
   it('puts a connection roll-up above the Twitch channel list, outside its scroll region (#1074)', async () => {

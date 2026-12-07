@@ -23,6 +23,11 @@ describe('assertNotReservedCommand', () => {
     expect(() => assertNotReservedCommand('!so')).toThrow(ReservedCommandError);
   });
 
+  it('throws ReservedCommandError for !clip, however it is written', () => {
+    expect(() => assertNotReservedCommand('!clip')).toThrow(ReservedCommandError);
+    expect(() => assertNotReservedCommand(' !CLIP ')).toThrow(ReservedCommandError);
+  });
+
   it('is case-insensitive — !MULTI throws', () => {
     expect(() => assertNotReservedCommand('!MULTI')).toThrow(ReservedCommandError);
   });

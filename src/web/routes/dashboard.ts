@@ -6,12 +6,27 @@ import { normalizeTwitchChannelName } from '../../twitch/twitchChannelName';
 import { csrfProtection } from '../csrf';
 import { getStreamerByDiscordId, getSfxTriggerCount, getCustomCommandCount, getCounterCount, getRecentStreamerEvents } from '../../db';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
+import { hasClipScopeMissing } from '../../twitch/clipScopeFlag';
 import { renderView } from './viewHelpers';
 import { renderOrError } from './errorHandling';
 import { RECENT_EVENTS_LIMIT, type DashboardEvent } from './dashboardEvents';
 
 const log = createLogger('Web');
 const router = Router();
+
+/**
+ * Works out which reconnect notice the dashboard shows for the viewer's own Twitch connection.
+ *
+ * @param streamer - The viewer's streamer record, or null when they have none.
+ * @returns `needsReconnect` when EventSub subscriptions failed authorisation; `clipScopeMissing` when only `!clip` lacks its scope (kept apart so rewards and notifications are not reported broken).
+ */
+function reconnectFlags(streamer: Awaited<ReturnType<typeof getStreamerByDiscordId>>): { needsReconnect: boolean; clipScopeMissing: boolean } {
+  const connected = !!streamer?.eventsub_access_token;
+  return {
+    needsReconnect: connected && !!streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name),
+    clipScopeMissing: connected && hasClipScopeMissing(streamer.id),
+  };
+}
 
 /**
  * GET / — renders the main dashboard page. Includes overall bot status, usage-stat
@@ -40,7 +55,7 @@ router.get('/', csrfProtection, async (req, res) => {
     ]);
     const ownChannel = access?.dbUser.twitch_name ? normalizeTwitchChannelName(access.dbUser.twitch_name) : null;
 
-    const needsReconnect = !!(streamer?.eventsub_access_token && streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name));
+    const { needsReconnect, clipScopeMissing } = reconnectFlags(streamer);
     const hasStreamer = !!streamer;
     let recentEvents: DashboardEvent[] = [];
     if (streamer) {
@@ -58,6 +73,7 @@ router.get('/', csrfProtection, async (req, res) => {
       hasStreamer,
       csrfToken: req.csrfToken(),
       needsReconnect,
+      clipScopeMissing,
       ownChannel,
     });
   });
