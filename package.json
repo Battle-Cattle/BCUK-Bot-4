@@ -45,7 +45,7 @@
     "ffmpeg-static": "^5.2.0",
     "helmet": "^8.3.0",
     "mediaplex": "^1.0.0",
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.26.1",
     "openai": "^7.65.0",
     "web-push": "^3.6.7",
     "winston": "^3.19.0",
@@ -55,7 +55,7 @@
   "overrides": {
     "ws": ">=8.21.1",
     "undici": "^6.29.1",
-    "mysql2": "^3.24.6",
+    "mysql2": "^3.26.1",
     "qs": ">=6.16.0",
     "minimatch": "^11.0.1",
     "madge": {
