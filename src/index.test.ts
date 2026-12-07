@@ -72,6 +72,7 @@ vi.mock('./twitch/eventsub/twitchEventSubReconciliation', () => ({
   startEventSubReconciliation: vi.fn(),
   stopEventSubReconciliation: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('./twitch/twitchScopeBackfill', () => ({ backfillStreamerScopes: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./web/server', () => ({ startWebPanel: vi.fn(), stopWebPanel: vi.fn() }));
 vi.mock('./web/routes/overlayVideoTranscode', () => ({ stopWebmTranscodes: vi.fn() }));
 vi.mock('./web/routes/overlayOrphanSweep', () => ({ startOverlayOrphanSweep: vi.fn(), stopOverlayOrphanSweep: vi.fn() }));
@@ -430,6 +431,18 @@ describe('startup — reward pricing scheduler', () => {
     expect(vi.mocked(startEventSub)).toHaveBeenCalledOnce();
     expect(vi.mocked(startEventSubReconciliation)).toHaveBeenCalledOnce();
     expect(vi.mocked(startChannelReconciliationPoll)).toHaveBeenCalledOnce();
+    expect(exitSpy).not.toHaveBeenCalled();
+  });
+
+  it('starts the token scope backfill without waiting for it, and only logs when it fails', async () => {
+    const { backfillStreamerScopes } = await import('./twitch/twitchScopeBackfill.js');
+    const failure = new Error('Twitch down');
+    vi.mocked(backfillStreamerScopes).mockRejectedValueOnce(failure);
+
+    await runMain();
+    await waitFor(() => expect(lastBotLogger!.error).toHaveBeenCalledWith('Twitch scope backfill failed:', failure));
+
+    expect(vi.mocked(backfillStreamerScopes)).toHaveBeenCalledOnce();
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
