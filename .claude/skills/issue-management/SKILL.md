@@ -7,7 +7,7 @@ description: BCUK Bot 4's rules for GitHub issues - severity labels vs the Prior
 
 Every issue has three independent ratings:
 
-- **Severity = impact**: how much it matters if it's never done (or how bad the bug is). It's a label: `severity:critical`/`severity:high`/`severity:medium`/`severity:low`. Titles don't need a severity prefix. Add a type label too (`bug`, `enhancement`, `documentation`, `security`, …).
+- **Severity = impact**: how much it matters if it's never done (or how bad the bug is). It's a label: `severity:critical`/`severity:high`/`severity:medium`/`severity:low`. Titles don't need a severity prefix. Add a type label too (`bug`, `feature`, `enhancement`, `chore`, `documentation`, `security`, …). `feature` is a capability that doesn't exist yet; `enhancement` improves an existing user-facing feature; `chore` is internal cleanup, refactoring, tooling or test work with no user-facing change. Sub-issues take their parent's type unless their own scope clearly differs.
 - **Priority = urgency**: how soon it should be done. It's the org-level **Priority** issue field (`Urgent`/`High`/`Medium`/`Low`), not a label or title prefix. Every open issue has one.
 - **Effort = size of the work**: how much it takes to finish. It's the org-level **Effort** issue field (`High`/`Medium`/`Low`), set alongside Priority whenever an issue is created or triaged. Every open issue has one.
   - `Low`: one small, focused PR (a contained fix, a doc or config change).

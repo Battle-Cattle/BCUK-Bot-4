@@ -243,7 +243,7 @@ Channel-point rewards that wait for the streamer's companion app to confirm it r
 
 ## `redemption_companion_ack`
 
-One row per redemption of a `reward_companion_confirmation` reward, written by `handleRedemption` as a required effect after the dynamic-pricing increment. It's the ledger that makes the fulfil-or-refund decision happen exactly once. The companion app acknowledges over `POST /api/companion/rewards/ack`: success marks the row `fulfilled` and asks Twitch to mark the redemption `FULFILLED` (a failed call is retried, up to 3 attempts 30s apart; if every attempt fails the row stays `fulfilled`, the viewer is never refunded, and the redemption is left in the streamer's request queue for manual recovery). A failure, no companion app connected, or no acknowledgement within 3 minutes (`REDEMPTION_ACK_TIMEOUT_MS`) asks Twitch to mark it `CANCELED`, refunding the viewer, and takes its increment back off the reward's dynamic price; a transient Twitch error puts the row back to `pending` for a retry, and a permanent refusal (see `status`) leaves it `refund_failed`: the viewer isn't refunded, though the price increment is still taken back off.
+One row per redemption of a `reward_companion_confirmation` reward, written by `handleRedemption` as a required effect after the dynamic-pricing increment. It's the ledger that makes the fulfil-or-refund decision happen exactly once. The companion app acknowledges over `POST /api/companion/rewards/ack`: success marks the row `fulfilled` and asks Twitch to mark the redemption `FULFILLED` (a failed call is retried, up to 3 attempts 30s apart; if every attempt fails the row stays `fulfilled`, the viewer is never refunded, and the redemption is left in the streamer's request queue for manual recovery). A failure, no companion app connected, or no acknowledgement within 3 minutes (`REDEMPTION_ACK_TIMEOUT_MS`) claims the row as `refunding`, asks Twitch to mark the redemption `CANCELED`, refunding the viewer, then moves it to `refunded` and takes its increment back off the reward's dynamic price; a transient Twitch error puts a freshly claimed row back to `pending` for a retry (a row recovered from `refunding` stays `refunding`), and a permanent refusal (see `status`) leaves it `refund_failed`: the viewer isn't refunded, though the price increment is still taken back off.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -252,18 +252,18 @@ One row per redemption of a `reward_companion_confirmation` reward, written by `
 | `twitch_reward_id` | `VARCHAR(255)` | Twitch reward UUID |
 | `reward_title` | `VARCHAR(255)` | The reward's title when redeemed, for logs and the refund chat notice |
 | `user_login` | `VARCHAR(64)` | The viewer's Twitch login |
-| `status` | `ENUM('pending','fulfilled','refunded','refund_failed')` | `pending` while waiting for the companion app. `refund_failed` when Twitch refused the refund for good (no usable token, the reward wasn't created by this app, or the redemption is no longer unfulfilled) |
+| `status` | `ENUM('pending','fulfilled','refunded','refund_failed','refunding')` | `pending` while waiting for the companion app. `refunding` from the moment a refund is claimed until Twitch has answered (a crash in between leaves the row here for the startup sweep). `refund_failed` when Twitch refused the refund for good (no usable token, the reward wasn't created by this app, or the redemption is no longer unfulfilled) |
 | `refund_reason` | `VARCHAR(64)` nullable | `no_companion`, `companion_error`, `no_ack` or `restart` |
 | `error_message` | `VARCHAR(255)` nullable | Error text the companion app reported, or why Twitch refused the refund |
 | `redeemed_at_ms` | `BIGINT` | Epoch ms the redemption was handled — a refund removes only the share of its pricing increment that hasn't decayed since |
 | `created_at` | `TIMESTAMP` | Defaults to `CURRENT_TIMESTAMP` |
-| `resolved_at` | `TIMESTAMP` nullable | When the status left `pending`. The prune key (`idx_redemption_companion_ack_resolved`) |
+| `resolved_at` | `TIMESTAMP` nullable | When the row reached a final status (`fulfilled`, `refunded` or `refund_failed`); empty while `pending` or `refunding`. The prune key (`idx_redemption_companion_ack_resolved`) |
 
 Expected constraints and behavior:
 
-- A `pending` row is resolved with a conditional `UPDATE … WHERE status = 'pending'`, so a late acknowledgement and a timeout can't both act. A transient Twitch failure puts the row back to `pending` for a retry.
-- Rows still `pending` at startup are refunded (`restart`); the acknowledgement timers live in memory.
-- Resolved rows are pruned by age (`REDEMPTION_LEDGER_RETENTION_MS`, 6 hours) from the reconciliation tick; `pending` rows are never pruned.
+- A `pending` row is claimed in one transaction (`SELECT … FOR UPDATE`, then the `UPDATE`), so a late acknowledgement and a timeout can't both act and a failed read-back rolls the claim back. A transient Twitch failure puts a freshly claimed row back to `pending` for a retry; a row recovered from `refunding` stays `refunding` and is retried in recovery mode.
+- Rows still `pending` at startup are refunded (`restart`); the acknowledgement timers live in memory. A row left `refunding` (a crash between the claim and Twitch's answer) is claimed again by the same sweep, keeping its refund reason; for such a row a Twitch "not found / no longer unfulfilled" answer counts as already refunded, since the first attempt may have reached Twitch; a row that was still `pending` gets `refund_failed` on that answer instead. A transient Twitch error puts a freshly claimed row back to `pending` keeping its refund reason and error text; a row recovered from `refunding` stays `refunding`, so its retry (also a recovery) still counts a 404 as refunded.
+- Resolved rows are pruned by age (`REDEMPTION_LEDGER_RETENTION_MS`, 6 hours) from the reconciliation tick; `pending` and `refunding` rows are never pruned.
 
 ## `reward_pricing`
 
@@ -857,6 +857,30 @@ Expected constraints and behavior:
 - `savePasskeyEnrollmentCode` (`src/db/passkeyEnrollmentCodes.ts`) prunes expired rows, replaces the user's code only if it is older than the 60-second resend cooldown, then does a plain `INSERT`; the primary key makes a concurrent second send fail as a duplicate, so the cooldown holds.
 - `consumePasskeyEnrollmentCode` first spends an attempt with `UPDATE ... SET attempts = attempts + 1 WHERE discord_id = ? AND expires_at > NOW() AND attempts < 5`, and only then compares, with a `DELETE ... WHERE discord_id = ? AND code_hash = ?` that consumes a matching code. Concurrent guesses therefore can't exceed 5 per code.
 - If the DM carrying a code can't be delivered, `deletePasskeyEnrollmentCode` removes that code by `discord_id` **and** `code_hash`, so a late cleanup never deletes a newer code issued to the same user.
+
+## `push_subscription`
+
+Web Push subscriptions for owner alerts: one row per browser the bot owner has subscribed. The owner-alert sender posts each alert to every row's `endpoint`, in addition to the Discord DM, so an alert still reaches the owner while Discord is down. Created by `0014_push_subscription.sql`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `BIGINT` PK, auto-increment | Surrogate key |
+| `discord_id` | `BIGINT` | FK to `user.discord_id` ON DELETE CASCADE; the user the browser subscribed as |
+| `endpoint` | `VARCHAR(2048)` | The browser vendor's push-service URL for this subscription |
+| `endpoint_hash` | `CHAR(64)`, `ascii_bin` | SHA-256 (lowercase hex) of `endpoint`; unique. A utf8mb4 `VARCHAR(2048)` is too long for a unique index, so the hash is the identity |
+| `p256dh` | `VARCHAR(255)` | The subscription's public key (base64url), used to encrypt the payload |
+| `auth` | `VARCHAR(255)` | The subscription's auth secret (base64url) |
+| `vapid_key_id` | `CHAR(16)`, `ascii_bin` | Hash of the VAPID public key the browser subscribed under. After a key rotation, rows with another id can't receive pushes until the browser subscribes again |
+| `user_agent_label` | `VARCHAR(100)` nullable | Short label for the browser, shown in the opt-in UI |
+| `created_at` | `DATETIME` | Defaults to `CURRENT_TIMESTAMP`; unchanged when the same browser re-subscribes |
+| `last_success_at` | `DATETIME` nullable | When a push last reached this endpoint (`201`); `NULL` until one has |
+
+Expected constraints and behavior:
+
+- `UNIQUE KEY uq_push_subscription_endpoint_hash (endpoint_hash)` and `KEY idx_push_subscription_discord_id (discord_id)`.
+- Subscribing is an upsert on `endpoint_hash` (`upsertPushSubscription` in `src/db/pushSubscriptions.ts`): the same browser subscribing again replaces its keys, and if it subscribes as a different user the row moves to that user.
+- The sender only reads the owner's rows (`listOwnerPushSubscriptions`: a join on `user.is_owner = 1`), so a user who stops being the owner stops receiving pushes without their rows being deleted.
+- Rows are not encrypted at rest: the endpoint is useless without the VAPID private key, which stays in the environment.
 
 ## `schema_migrations`
 

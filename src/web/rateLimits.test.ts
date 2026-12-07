@@ -10,6 +10,8 @@ import { waitFor } from '../test-utils/waitFor';
 vi.mock('../db/users', () => ({ AccessLevel: ACCESS_LEVEL_MOCK }));
 const mockLog = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }));
 vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
+const mockRecordPath = vi.hoisted(() => vi.fn());
+vi.mock('./rateLimitedPaths', () => ({ recordRateLimitedPath: mockRecordPath }));
 
 import { AccessLevel } from '../db/users';
 import {
@@ -341,6 +343,27 @@ describe('limitReachedHandler', () => {
     expect(blocked.text).toBe('Slow down');
     expect(mockLog.error).toHaveBeenCalledTimes(1);
     expect(mockLog.error).toHaveBeenCalledWith('unit-a rate limit reached for one (2/1 requests in the window), last GET /thing');
+  });
+
+  it('counts every blocked request against its path, even when the log line is suppressed', async () => {
+    mockRecordPath.mockClear();
+    const agent = limitedApp('unit-paths');
+    for (const key of ['k', 'k', 'k']) await agent.get('/thing').set('x-key', key);
+    expect(mockRecordPath).toHaveBeenCalledTimes(2);
+    expect(mockRecordPath).toHaveBeenCalledWith('/thing');
+  });
+
+  it('records the full path of a request to a mounted router, mount point included', async () => {
+    mockRecordPath.mockClear();
+    const app = express();
+    const router = express.Router();
+    router.use(rateLimit({ windowMs: 60_000, limit: 1, keyGenerator: () => 'mounted', handler: limitReachedHandler('unit-mounted') }));
+    router.get('/sfx', (_req, res) => { res.send('ok'); });
+    app.use('/api/streamdeck', router);
+    const agent = supertest(app);
+    await agent.get('/api/streamdeck/sfx?x=1');
+    await agent.get('/api/streamdeck/sfx?x=1');
+    expect(mockRecordPath).toHaveBeenCalledWith('/api/streamdeck/sfx');
   });
 
   it('logs each limiter and key once per window, not on every blocked request', async () => {

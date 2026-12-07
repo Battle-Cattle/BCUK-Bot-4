@@ -5,23 +5,23 @@
 // from that limit is waited out rather than failing the upload.
 
 /** Smallest piece the page ever sends (a failed piece halves the piece size down to this). */
-var CHUNK_MIN_PIECE_BYTES = 512 * 1024;
+const CHUNK_MIN_PIECE_BYTES = 512 * 1024;
 
 /**
  * Most pieces one file is split into, however often pieces fail. The panel's session limit is
  * 600 requests per 15 minutes; this leaves room for the upload's own status checks and retries
  * and for the rest of the page.
  */
-var MAX_PIECE_REQUESTS = 300;
+const MAX_PIECE_REQUESTS = 300;
 
 /** Times one piece waits out the session's request limit before the upload gives up. */
-var MAX_RATE_LIMIT_WAITS = 3;
+const MAX_RATE_LIMIT_WAITS = 3;
 
 /** Wait after a 429 that names no `Retry-After`. */
-var DEFAULT_RETRY_AFTER_MS = 60 * 1000;
+const DEFAULT_RETRY_AFTER_MS = 60 * 1000;
 
 /** Longest single wait after a 429: the session limit's whole window. */
-var MAX_RETRY_AFTER_MS = 15 * 60 * 1000;
+const MAX_RETRY_AFTER_MS = 15 * 60 * 1000;
 
 /**
  * The smallest piece a file of `fileSize` bytes is sent in: {@link CHUNK_MIN_PIECE_BYTES}, or
@@ -51,7 +51,7 @@ function smallerPiece(current, fileSize) {
  * @returns {number} Milliseconds to wait.
  */
 function rateLimitWaitMs(res) {
-  var seconds = Number(res.headers && res.headers.get ? res.headers.get('Retry-After') : NaN);
+  const seconds = Number(res.headers && res.headers.get ? res.headers.get('Retry-After') : NaN);
   if (!Number.isFinite(seconds) || seconds <= 0) return DEFAULT_RETRY_AFTER_MS;
   return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
 }
@@ -76,8 +76,8 @@ function delay(ms) {
  *   that never lifts reported as `upload_failed`.
  */
 async function sendPacedPiece(upload, piece) {
-  for (var waits = 0; ; waits++) {
-    var answer = await sendPiece(upload.base, upload.id, upload.file, piece, upload.onSent);
+  for (let waits = 0; ; waits++) {
+    const answer = await sendPiece(upload.base, upload.id, upload.file, piece, upload.onSent);
     if (!answer.retryAfterMs) return answer;
     // The refused piece wasn't stored: show only what the server holds while waiting.
     if (upload.onSent) upload.onSent(piece.offset);

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { SCRIPT_TEST_TIMEOUT_MS, deploy, failureReport, notLinux, pushV2, read, restarts, sandbox, useSandbox, workHead } from './test-utils/deploySandbox';
+import { SCRIPT_TEST_TIMEOUT_MS, deploy, failureReport, notLinux, pushV2, read, restarts, sandbox, sleeps, useSandbox, workHead } from './test-utils/deploySandbox';
 
 /** End-to-end tests for deploy.sh: health. Linux only; see deploySandbox.ts. */
 describe.skipIf(notLinux)('deploy.sh (health)', { timeout: SCRIPT_TEST_TIMEOUT_MS }, () => {
@@ -76,37 +76,40 @@ describe.skipIf(notLinux)('deploy.sh (health)', { timeout: SCRIPT_TEST_TIMEOUT_M
     expect(failureReport()).toContain('Rolled back');
   });
 
+  // These three assert upper bounds on the sleeps deploy.sh asked for (see `sleeps()`), never that a
+  // sleep happened: a wait whose deadline passes before its first sleep (a loaded runner can spend
+  // that long on the first probe) legitimately sleeps nothing, so requiring a sleep would only
+  // bring a runner-speed dependence back. The two with a long poll interval use a 1s deadline, far
+  // longer than a stub probe takes, so a sleep is there to be bounded in any realistic run.
+
   it('honours a fractional health timeout instead of rounding it to whole seconds', () => {
     pushV2();
-    const started = Date.now();
     const result = deploy({ UNHEALTHY_BUILDS: 'v1 v2', DEPLOY_HEALTH_TIMEOUT_SECONDS: '0.4' });
 
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("didn't answer http://127.0.0.1:3000/healthz within 0.4s");
-    // Two waits (the new build, then the previous one) of 0.4s each: far below the 1-2s each that
-    // whole-second deadlines cost.
-    expect(Date.now() - started).toBeLessThan(4_000);
+    // Two waits (the new build, then the previous one), each sleeping at most its 0.4s deadline in
+    // total: under 1s between them. Whole-second deadlines would sleep 1-2s each.
+    expect(sleeps().reduce((sum, seconds) => sum + seconds, 0)).toBeLessThan(1);
   });
 
   it('never sleeps past the health timeout, however long the poll interval', () => {
     pushV2();
-    const started = Date.now();
-    // Without the cap each wait would sleep the full 5s before noticing its 0.3s deadline had passed.
-    const result = deploy({ UNHEALTHY_BUILDS: 'v1 v2', DEPLOY_POLL_INTERVAL_SECONDS: '5' });
+    // Without the cap each wait would sleep the full 5s before noticing its 1s deadline had passed.
+    const result = deploy({ UNHEALTHY_BUILDS: 'v1 v2', DEPLOY_HEALTH_TIMEOUT_SECONDS: '1', DEPLOY_POLL_INTERVAL_SECONDS: '5' });
 
     expect(result.status).toBe(1);
-    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(Math.max(0, ...sleeps())).toBeLessThanOrEqual(1);
   });
 
   it('ends the stability window on time, however long the poll interval, and still checks at its end', () => {
     pushV2();
-    const started = Date.now();
-    // Call 1 is the health check; call 2 is the check at the end of the 0.3s window, which fails.
-    const result = deploy({ DEPLOY_STABILITY_SECONDS: '0.3', DEPLOY_POLL_INTERVAL_SECONDS: '5', CURL_FAIL_CALL: '2' });
+    // Call 1 is the health check; call 2 is the check at the end of the 1s window, which fails.
+    const result = deploy({ DEPLOY_STABILITY_SECONDS: '1', DEPLOY_POLL_INTERVAL_SECONDS: '5', CURL_FAIL_CALL: '2' });
 
     expect(result.status).toBe(1);
-    expect(failureReport()).toContain('stopped answering within 0.3s');
-    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(failureReport()).toContain('stopped answering within 1s');
+    expect(Math.max(0, ...sleeps())).toBeLessThanOrEqual(1);
   });
 
   it.each(['abc', '-1', '1e3', '1.2.3'])("refuses a timeout or interval of '%s' before changing anything", (bad) => {

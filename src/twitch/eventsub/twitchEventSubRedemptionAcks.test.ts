@@ -5,7 +5,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('../../db', () => ({
   claimRedemptionAck: vi.fn(),
   releaseRedemptionAck: vi.fn(),
-  updateRedemptionAckStatus: vi.fn(),
+  finishRedemptionRefund: vi.fn(),
   listPendingRedemptionAcks: vi.fn(),
   isCompanionConfirmationRequired: vi.fn(),
   recordPendingRedemptionAck: vi.fn(),
@@ -21,7 +21,7 @@ vi.mock('../twitchRewardsApi', () => {
 vi.mock('../pricing/rewardPricingService', () => ({ revertRedemptionPricing: vi.fn() }));
 
 import {
-  claimRedemptionAck, releaseRedemptionAck, updateRedemptionAckStatus, listPendingRedemptionAcks,
+  claimRedemptionAck, releaseRedemptionAck, finishRedemptionRefund, listPendingRedemptionAcks,
   isCompanionConfirmationRequired, recordPendingRedemptionAck, getStreamerById,
 } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
@@ -119,7 +119,8 @@ describe('refundRedemption', () => {
   it('cancels the redemption on Twitch, reverts its pricing and tells the viewer', async () => {
     expect(await refundRedemption('red1', 'no_ack', { channel: 'streamer' })).toBe(true);
 
-    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', { status: 'refunded', refundReason: 'no_ack', errorMessage: undefined });
+    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ status: 'refunding', refundReason: 'no_ack', recovering: undefined }));
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refunded', null);
     expect(updateRedemptionStatus).toHaveBeenCalledWith('bc1', 'rwd1', 'red1', 'CANCELED', 'user-token');
     expect(revertRedemptionPricing).toHaveBeenCalledWith(3, 'rwd1', 1_000);
     expect(send).toHaveBeenCalledWith('streamer', expect.stringContaining('@alice your "Lights" redemption was refunded'));
@@ -136,7 +137,7 @@ describe('refundRedemption', () => {
     vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
     expect(await refundRedemption('red1', 'companion_error', { channel: 'streamer' })).toBe(true);
 
-    expect(updateRedemptionAckStatus).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
     expect(revertRedemptionPricing).toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -145,13 +146,123 @@ describe('refundRedemption', () => {
     vi.mocked(getValidToken).mockResolvedValueOnce(null);
     expect(await refundRedemption('red1', 'restart')).toBe(true);
     expect(updateRedemptionStatus).not.toHaveBeenCalled();
-    expect(updateRedemptionAckStatus).toHaveBeenCalledWith('red1', 'refund_failed', 'No valid broadcaster token');
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'No valid broadcaster token');
+  });
+
+  it('writes the final status before reverting pricing, so a recovery can never revert it twice', async () => {
+    const order: string[] = [];
+    vi.mocked(finishRedemptionRefund).mockImplementationOnce(async () => { order.push('finish'); });
+    vi.mocked(revertRedemptionPricing).mockImplementationOnce(async () => { order.push('revert'); });
+    await refundRedemption('red1', 'no_ack');
+    expect(order).toEqual(['finish', 'revert']);
+  });
+
+  it('leaves the row refunding and reverts nothing when the final status write fails', async () => {
+    vi.mocked(finishRedemptionRefund).mockRejectedValueOnce(new Error('db down'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('db down');
+    expect(releaseRedemptionAck).not.toHaveBeenCalled();
+    expect(revertRedemptionPricing).not.toHaveBeenCalled();
+  });
+
+  it('for a row an earlier attempt had claimed, counts Twitch\'s "no longer unfulfilled" as already refunded, not refund_failed', async () => {
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'restart', { recovering: true })).toBe(true);
+    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ recovering: true }));
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refunded', null);
+    expect(revertRedemptionPricing).toHaveBeenCalled();
+  });
+
+  it('for a pending row that never reached Twitch, still records refund_failed on a 404 (the streamer may have fulfilled it by hand)', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'restart', { recovering: true })).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
+  });
+
+  it('when recovering, still records refund_failed for a refusal that is not a 404', async () => {
+    vi.mocked(getValidToken).mockResolvedValueOnce(null);
+    expect(await refundRedemption('red1', 'restart', { recovering: true })).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'No valid broadcaster token');
   });
 
   it('releases the claim and rethrows on a transient Twitch failure, without reverting pricing', async () => {
     vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
     await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('503');
     expect(releaseRedemptionAck).toHaveBeenCalledWith('red1');
+    expect(revertRedemptionPricing).not.toHaveBeenCalled();
+  });
+
+  it('still throws the Twitch error when releasing the claim fails too', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
+    vi.mocked(releaseRedemptionAck).mockRejectedValueOnce(new Error('db blip'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('503');
+  });
+
+  it('counts a 404 on the retry as refunded when an earlier cancel threw and its claim was released', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('timeout'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('timeout');
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'no_ack')).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refunded', null);
+  });
+
+  it('does not treat a retry\'s 404 as refunded when the earlier failure came before any cancel was sent', async () => {
+    vi.mocked(getValidToken).mockRejectedValueOnce(new Error('token lookup failed'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('token lookup failed');
+    expect(updateRedemptionStatus).not.toHaveBeenCalled();
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'no_ack')).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
+  });
+
+  it('does not turn a retry\'s 404 into refunded when the token lookup and the claim release both failed before any cancel was sent', async () => {
+    vi.mocked(getValidToken).mockRejectedValueOnce(new Error('token lookup failed'));
+    vi.mocked(releaseRedemptionAck).mockRejectedValueOnce(new Error('db blip'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('token lookup failed');
+    // The row is still `refunding`, so the recovering retry reclaims it as resumed.
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'no_ack', { recovering: true })).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refund_failed', 'not unfulfilled');
+  });
+
+  it('keeps a crashed run\'s cancel uncertainty when a lookup fails before this process sends anything', async () => {
+    vi.mocked(claimRedemptionAck).mockResolvedValue({ ...CLAIMED, resumed: true });
+    vi.mocked(getValidToken).mockRejectedValueOnce(new Error('token lookup failed'));
+    await expect(refundRedemption('red1', 'restart', { recovering: true })).rejects.toThrow('token lookup failed');
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'restart', { recovering: true })).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenLastCalledWith('red1', 'refunded', null);
+  });
+
+  it('keeps the cancel marker of an in-flight refund when a call that cannot claim the row returns', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('timeout'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('timeout');
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce(null);
+    expect(await refundRedemption('red1', 'no_ack')).toBe(false);
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    expect(await refundRedemption('red1', 'no_ack')).toBe(true);
+    expect(finishRedemptionRefund).toHaveBeenLastCalledWith('red1', 'refunded', null);
+  });
+
+  it('retries a failed final write with the outcome Twitch already gave, without asking Twitch again', async () => {
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+    vi.mocked(finishRedemptionRefund).mockRejectedValueOnce(new Error('db down'));
+    await expect(refundRedemption('red1', 'no_ack')).rejects.toThrow('db down');
+    expect(updateRedemptionStatus).toHaveBeenCalledTimes(1);
+
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
+    expect(await refundRedemption('red1', 'no_ack', { recovering: true })).toBe(true);
+    expect(updateRedemptionStatus).toHaveBeenCalledTimes(1);
+    expect(finishRedemptionRefund).toHaveBeenLastCalledWith('red1', 'refund_failed', 'not unfulfilled');
+  });
+
+  it('leaves a resumed claim refunding, not pending, on a transient Twitch failure, so its retry still knows it may already be cancelled', async () => {
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
+    await expect(refundRedemption('red1', 'restart', { recovering: true })).rejects.toThrow('503');
+    expect(releaseRedemptionAck).not.toHaveBeenCalled();
+    expect(finishRedemptionRefund).not.toHaveBeenCalled();
     expect(revertRedemptionPricing).not.toHaveBeenCalled();
   });
 
@@ -180,7 +291,19 @@ describe('trackRedemptionAck', () => {
     await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS - 1);
     expect(claimRedemptionAck).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ refundReason: 'no_ack' }));
+    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ refundReason: 'no_ack', recovering: false }));
+  });
+
+  it('retries a failed live refund as a recovering one, so it can reclaim a row left refunding', async () => {
+    vi.useFakeTimers();
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('503'));
+    vi.mocked(releaseRedemptionAck).mockRejectedValueOnce(new Error('db blip'));
+    trackRedemptionAck('red1', 'streamer');
+
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+    expect(claimRedemptionAck).toHaveBeenLastCalledWith('red1', expect.objectContaining({ recovering: true }));
   });
 
   it('retries a refund that failed after another timeout', async () => {
@@ -213,7 +336,7 @@ describe('pushRedemptionForConfirmation', () => {
     await pushRedemptionForConfirmation('d1', EVENT);
 
     expect(pushCompanionEvent).not.toHaveBeenCalled();
-    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ refundReason: 'no_companion' }));
+    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ refundReason: 'no_companion', recovering: undefined }));
     expect(send).toHaveBeenCalledWith('streamer', expect.stringContaining("companion app isn't connected"));
     await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
     expect(claimRedemptionAck).toHaveBeenCalledTimes(1);
@@ -267,7 +390,7 @@ describe('acknowledgeRedemption', () => {
   it('refunds with the companion error on failure, noticing in the tracked channel', async () => {
     trackRedemptionAck('red1', 'streamer');
     expect(await acknowledgeRedemption('red1', { ok: false, error: 'bulb offline' })).toBe(true);
-    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', { status: 'refunded', refundReason: 'companion_error', errorMessage: 'bulb offline' });
+    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ status: 'refunding', refundReason: 'companion_error', errorMessage: 'bulb offline' }));
     expect(send).toHaveBeenCalledWith('streamer', expect.stringContaining("couldn't run it"));
   });
 
@@ -291,9 +414,21 @@ describe('sweepPendingRedemptionAcks', () => {
   it('refunds every pending redemption with the restart reason', async () => {
     vi.mocked(listPendingRedemptionAcks).mockResolvedValueOnce(['red1', 'red2']);
     expect(await sweepPendingRedemptionAcks()).toBe(2);
-    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ refundReason: 'restart' }));
-    expect(claimRedemptionAck).toHaveBeenCalledWith('red2', expect.objectContaining({ refundReason: 'restart' }));
+    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ refundReason: 'restart', recovering: true }));
+    expect(claimRedemptionAck).toHaveBeenCalledWith('red2', expect.objectContaining({ refundReason: 'restart', recovering: true }));
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('finishes a row left refunding by a crash: re-cancels it, counts Twitch\'s 404 as refunded and reverts pricing once', async () => {
+    vi.mocked(listPendingRedemptionAcks).mockResolvedValueOnce(['red1']);
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce({ ...CLAIMED, resumed: true });
+    vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+
+    expect(await sweepPendingRedemptionAcks()).toBe(1);
+
+    expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ status: 'refunding', recovering: true }));
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refunded', null);
+    expect(revertRedemptionPricing).toHaveBeenCalledOnce();
   });
 
   it('skips redemptions with a live timer, and retries one whose refund failed later', async () => {
@@ -309,6 +444,47 @@ describe('sweepPendingRedemptionAcks', () => {
     await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
     expect(claimRedemptionAck).toHaveBeenCalledWith('red1', expect.objectContaining({ refundReason: 'no_ack' }));
     expect(claimRedemptionAck).toHaveBeenCalledWith('red2', expect.objectContaining({ refundReason: 'restart' }));
+  });
+
+  it('keeps recovery mode when it retries a startup refund whose claim failed, so a refunding row is still reclaimed', async () => {
+    vi.useFakeTimers();
+    vi.mocked(listPendingRedemptionAcks).mockResolvedValueOnce(['red1']);
+    vi.mocked(claimRedemptionAck).mockRejectedValueOnce(new Error('db down'));
+
+    expect(await sweepPendingRedemptionAcks()).toBe(0);
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+
+    expect(claimRedemptionAck).toHaveBeenCalledTimes(2);
+    expect(claimRedemptionAck).toHaveBeenLastCalledWith('red1', expect.objectContaining({ refundReason: 'restart', recovering: true }));
+  });
+
+  it('retries a resumed startup refund that failed transiently in recovery mode, then counts the 404 as refunded', async () => {
+    vi.useFakeTimers();
+    vi.mocked(listPendingRedemptionAcks).mockResolvedValueOnce(['red1']);
+    vi.mocked(claimRedemptionAck).mockResolvedValue({ ...CLAIMED, resumed: true });
+    vi.mocked(updateRedemptionStatus)
+      .mockRejectedValueOnce(new Error('503'))
+      .mockRejectedValueOnce(new TwitchRedemptionNotFoundError('not unfulfilled'));
+
+    expect(await sweepPendingRedemptionAcks()).toBe(0);
+    expect(releaseRedemptionAck).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+
+    expect(claimRedemptionAck).toHaveBeenLastCalledWith('red1', expect.objectContaining({ recovering: true }));
+    expect(finishRedemptionRefund).toHaveBeenCalledWith('red1', 'refunded', null);
+  });
+
+  it('keeps recovery mode through repeated retries of a startup refund', async () => {
+    vi.useFakeTimers();
+    vi.mocked(listPendingRedemptionAcks).mockResolvedValueOnce(['red1']);
+    vi.mocked(claimRedemptionAck).mockRejectedValueOnce(new Error('db down')).mockRejectedValueOnce(new Error('db down'));
+
+    await sweepPendingRedemptionAcks();
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+
+    expect(claimRedemptionAck).toHaveBeenCalledTimes(3);
+    expect(claimRedemptionAck).toHaveBeenLastCalledWith('red1', expect.objectContaining({ recovering: true }));
   });
 });
 

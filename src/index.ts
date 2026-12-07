@@ -15,6 +15,7 @@ import { startTwitchMonitor, stopTwitchMonitor, getMultiTwitchDataForChannel } f
 import { startEventSub, stopEventSub, reloadEventSubSubscriptions } from './twitch/eventsub/twitchEventSub';
 import { startEventSubReconciliation, stopEventSubReconciliation } from './twitch/eventsub/twitchEventSubReconciliation';
 import { startWebPanel, stopWebPanel } from './web/server';
+import { flushRateLimitedPaths } from './web/rateLimitedPaths';
 import { stopWebmTranscodes } from './web/routes/overlayVideoTranscode';
 import { startOverlayOrphanSweep, stopOverlayOrphanSweep } from './web/routes/overlayOrphanSweep';
 import { disconnect } from './audio/audioPlayer';
@@ -76,6 +77,9 @@ const DISCORD_READY_FOR_OWNER_DM_TIMEOUT_MS = 30_000;
  * this keeps shutdown inside `TimeoutStopSec=30` (deploy/bcuk-bot.service).
  */
 const SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS = 5_000;
+
+/** Longest shutdown waits for the rate-limited paths file to be written before moving on. */
+const RATE_LIMITED_PATHS_FLUSH_TIMEOUT_MS = 3_000;
 /**
  * Longest a shutdown may take before it gives up on the remaining teardown and exits 1 (after the
  * log flush), so a hung step (a bot or EventSub disconnect, the pool close) is logged and the exit
@@ -193,7 +197,7 @@ async function shutdown(signal: string): Promise<void> {
 }
 
 /**
- * The teardown steps of {@link shutdown}, in order: owner alerts, the web panel, transcodes and
+ * The teardown steps of {@link shutdown}, in order: owner alerts, the web panel, the rate-limited paths file, transcodes and
  * schedulers, EventSub and the monitor, the bots, audio, then the DB pool.
  * @returns Resolves once every step has run; a failing step is logged and skipped (see {@link safeStop}).
  */
@@ -209,6 +213,11 @@ async function teardown(): Promise<void> {
     withTimeout(announceShutdown(), SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS, 'Shutdown announcement'));
   // Stop taking web requests before the components they'd act on start disconnecting.
   await safeStop('web panel', stopWebPanel);
+  // The panel no longer answers requests, so no more rate-limited hits arrive: persist the ones still
+  // waiting in their one-minute batching window. Bounded, and ahead of the slower disconnects below,
+  // so a stuck write or a hanging component can't cost the counts or the clean exit.
+  await safeStop('rate-limited paths', () =>
+    withTimeout(flushRateLimitedPaths(), RATE_LIMITED_PATHS_FLUSH_TIMEOUT_MS, 'Rate-limited paths flush'));
   // With no more uploads coming in, kill any overlay video conversion still running, so an ffmpeg
   // child isn't left encoding after the bot exits.
   stopWebmTranscodes();
@@ -328,6 +337,24 @@ async function sweepPendingCompanionAcks(): Promise<void> {
 }
 
 /**
+ * Sends a DM to the bot owner for the owner-alert runtime. A deferred message is evaluated only after the
+ * Discord user fetch, so its text reflects the state at the moment of sending.
+ * @param discordId - Discord user id of the owner to DM.
+ * @param message - The alert text, or a function returning it; the function returns null when the alert is
+ *   no longer relevant (e.g. shutdown began during the fetch), and then nothing is sent.
+ * @returns True once the DM was sent, false if the message function dropped it.
+ */
+async function sendOwnerDm(discordId: string, message: string | (() => string | null)): Promise<boolean> {
+  const client = getDiscordClient();
+  if (!client) throw new Error('Discord client is not ready');
+  const user = await client.users.fetch(discordId);
+  const text = typeof message === 'string' ? message : message();
+  if (text === null) return false;
+  await user.send(text);
+  return true;
+}
+
+/**
  * Boots the bot: restores a debug logging window saved before the restart (and starts pruning old
  * debug log files), so the window also captures the rest of startup; verifies DB connectivity, wires every Twitch/EventSub runtime callback,
  * loads the guild registry, then starts the Discord bot, Twitch bot, web panel, and
@@ -397,12 +424,7 @@ async function main(): Promise<void> {
     // Alerts can fire before Discord finishes connecting (e.g. startTwitchBot() reporting a
     // missing bot token), so wait for clientReady rather than dropping them.
     waitUntilReady: () => waitForDiscordReady(DISCORD_READY_FOR_OWNER_DM_TIMEOUT_MS),
-    send: async (discordId, message) => {
-      const client = getDiscordClient();
-      if (!client) throw new Error('Discord client is not ready');
-      const user = await client.users.fetch(discordId);
-      await user.send(message);
-    },
+    send: sendOwnerDm,
   });
   await primeOwnerAlertBaseline();
   startOwnerAlertWatcher();

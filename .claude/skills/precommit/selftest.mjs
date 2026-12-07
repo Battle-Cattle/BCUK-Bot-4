@@ -5,7 +5,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { addedLines, formatRanges, formatReport, isCoverable, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
+import { analyzeComplexity, complexityReport, FILE_COMPLEXITY_THRESHOLD } from './complexity.mjs';
+import { addedLines, formatRanges, formatReport, isCoverable, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
 
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -69,5 +70,51 @@ describe('uncoveredAdded', () => {
   it('formats ranges and the report', () => {
     assert.equal(formatRanges([1, 2, 3, 7, 9, 10]), '1-3, 7, 9-10');
     assert.deepEqual(formatReport(uncoveredAdded(added, covered)), ['  src/a.ts: 4, 12', '  src/b.ts: no test loads this file']);
+  });
+});
+
+describe('mergeCoverage', () => {
+  const main = parseLcov('SF:/r/src/a.ts\nDA:4,0\nDA:5,2\nend_of_record\n', '/r');
+  const scripts = parseLcov('SF:/r/src/a.ts\nDA:4,3\nend_of_record\nSF:/r/src/b.ts\nDA:1,0\nend_of_record\n', '/r');
+
+  it('sums the hits of a line the reports share, keeps lines and files only one tracks', () => {
+    const merged = mergeCoverage(main, scripts);
+    assert.deepEqual([...(merged.get('src/a.ts') ?? [])], [[4, 3], [5, 2]]);
+    assert.deepEqual([...(merged.get('src/b.ts') ?? [])], [[1, 0]]);
+  });
+
+  it('counts a line as run when only the other report ran it', () => {
+    const added = new Map([['src/a.ts', new Set([4, 5])], ['src/b.ts', new Set([1])]]);
+    assert.deepEqual([...uncoveredAdded(added, main)], [['src/a.ts', [4]], ['src/b.ts', null]]);
+    assert.deepEqual([...uncoveredAdded(added, mergeCoverage(main, scripts))], [['src/b.ts', [1]]]);
+  });
+
+  it('merges nothing into an empty map, and leaves its inputs alone', () => {
+    assert.equal(mergeCoverage().size, 0);
+    mergeCoverage(main, scripts);
+    assert.deepEqual([...(main.get('src/a.ts') ?? [])], [[4, 0], [5, 2]]);
+  });
+});
+
+describe('complexity', () => {
+  const small = 'function a(x: number) { if (x > 1 && x < 5) { return 1; } return x ? 2 : 3; }\nconst b = () => { for (const i of []) { void i; } };\n';
+
+  it('sums cyclomatic complexity per function and counts returns', () => {
+    const { total, functions } = analyzeComplexity('a.ts', small);
+    assert.deepEqual(functions.map((f) => [f.name, f.complexity, f.returns]), [['a', 4, 2], ['b', 2, 0]]);
+    assert.equal(total, 6);
+  });
+
+  it('does not charge a nested function to its parent', () => {
+    const { functions } = analyzeComplexity('a.ts', 'function outer() { return () => { if (1) return 1; return 2; }; }');
+    assert.deepEqual(functions.map((f) => [f.name, f.complexity]), [['outer', 1], ['(anonymous)', 2]]);
+  });
+
+  it('lists a file over the threshold and a function with many returns, and nothing otherwise', () => {
+    assert.deepEqual(complexityReport([{ name: 'src/a.ts', source: small }]), []);
+    const big = `function f(x: number) { ${'if (x) { x += 1; }\n'.repeat(FILE_COMPLEXITY_THRESHOLD)} }`;
+    assert.deepEqual(complexityReport([{ name: 'src/big.ts', source: big }]), [`  src/big.ts: total complexity ${FILE_COMPLEXITY_THRESHOLD + 1} (threshold ${FILE_COMPLEXITY_THRESHOLD})`]);
+    const returns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; return 5; }';
+    assert.match(complexityReport([{ name: 'src/r.ts', source: returns }])[0] ?? '', /src\/r\.ts:1 g: 5 returns/);
   });
 });

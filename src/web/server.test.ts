@@ -150,6 +150,7 @@ vi.mock('./routes/dashboard', () => ({
 }));
 vi.mock('./routes/admin', () => ({ default: markerRouter('admin') }));
 vi.mock('./routes/api', () => ({ default: errorTriggerRouter() }));
+vi.mock('./routes/pushSubscriptions', () => ({ default: markerRouter('push') }));
 vi.mock('./routes/sfx', () => ({ default: emptyRouter() }));
 vi.mock('./routes/sfxMutations', () => ({ default: emptyRouter() }));
 vi.mock('./routes/sfxPublic', () => ({ default: emptyRouter() }));
@@ -205,6 +206,14 @@ describe('server route wiring', () => {
   it('mounts /api behind requireAuthJson, so a poll from an expired session gets a 401 instead of the login page', async () => {
     await request(app).get('/api/__trigger_error');
     expect(requireAuthJson).toHaveBeenCalled();
+  });
+
+  it('mounts the push subscription routes under /api, behind requireAuthJson exactly once', async () => {
+    vi.mocked(requireAuthJson).mockClear();
+    const res = await request(app).get('/api/__marker_push');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ label: 'push' });
+    expect(requireAuthJson).toHaveBeenCalledTimes(1);
   });
 
   it('mounts /admin behind both requireAuth and requireGuildContext', async () => {

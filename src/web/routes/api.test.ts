@@ -206,3 +206,10 @@ describe('POST /voice/leave', () => {
     expect(vi.mocked(disconnect)).not.toHaveBeenCalled();
   });
 });
+
+describe('POST /session/renew', () => {
+  it('answers 204 with no body (the renewal happens in enforceSessionLifetime)', async () => {
+    const res = await supertest(buildApp()).post('/session/renew').expect(204);
+    expect(res.text).toBe('');
+  });
+});

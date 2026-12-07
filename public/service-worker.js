@@ -13,31 +13,14 @@ const STATIC_EXTENSIONS = ['.css', '.js', '.json', '.png', '.svg', '.woff2'];
 // recent-activity feed), so a script fetch('/') must not be cached past logout either.
 const BYPASS_PATH_PREFIXES = ['/api', '/auth', '/admin', '/dashboard', '/channel-points', '/'];
 
-const STATIC_ASSETS = [
-  '/offline.html',
-  '/style.css',
-  '/dashboard-utils.js',
-  '/dashboard-status.js',
-  '/dashboard-voice.js',
-  '/dashboard-events.js',
-  '/app.js',
-  '/sfx.js',
-  '/navbar.js',
-  '/admin.js',
-  '/commands.js',
-  '/counters.js',
-  '/streams-utils.js',
-  '/streams-discord.js',
-  '/streams-live-detail.js',
-  '/streams-live-table.js',
-  '/streams-live-poll.js',
-  '/pwa-register.js',
-  '/manifest.json',
-  '/icons/BCUK-192.svg',
-  '/icons/BCUK-512.svg',
-  '/icons/BCUK-192.png',
-  '/icons/BCUK-512.png'
-];
+// Intended offline experience: the offline page ONLY. Navigations are network-first and fall
+// back to this page; it is self-contained (inline <style>, no <script>, <link> or <img>), so it
+// is the only thing install must have. Everything else (dashboard scripts, style.css, icons)
+// is cached at runtime by stale-while-revalidate after first use, so it is deliberately NOT
+// precached: cache.addAll is all-or-nothing, so each extra entry is an install-failure risk and
+// a download on every cache-version bump. If offline.html ever references a sub-resource, add it
+// here; serviceWorker.test.ts fails until the list equals offline.html plus what it references.
+const STATIC_ASSETS = ['/offline.html'];
 
 /** Precaches the static assets on install. */
 self.addEventListener('install', (event) => {
@@ -177,3 +160,115 @@ function isBypassPath(pathname) {
     (prefix) => pathname === prefix || pathname.startsWith(prefix + '/')
   );
 }
+
+// Web Push for owner alerts (#1251). The server's push sender delivers JSON like
+// `{ "title": "...", "body": "...", "url": "/admin/health", "tag": "..." }`.
+// Safari revokes a subscription whose push shows no notification, so the push handler ALWAYS shows
+// one, whatever the payload holds. Never unregister this worker in `activate`: subscriptions belong
+// to its registration. Keep titles and bodies short, since they show on the lock screen.
+const PUSH_DEFAULT_TITLE = 'BCUK Bot';
+const PUSH_DEFAULT_BODY = 'Open the panel for details.';
+const PUSH_ICON = '/icons/BCUK-192.png';
+const PUSH_TITLE_MAX_LENGTH = 100;
+const PUSH_BODY_MAX_LENGTH = 200;
+
+/**
+ * Trims a value to a non-empty string capped at `maxLength` UTF-16 units, without leaving half of
+ * an emoji (a lone high surrogate) at the cut.
+ * @param {unknown} value - A payload field of unknown type.
+ * @param {number} maxLength - Most UTF-16 code units to keep.
+ * @returns {string} The trimmed, capped text, or '' when `value` isn't a non-blank string.
+ */
+function cleanPushText(value, maxLength) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const capped = value.trim().slice(0, maxLength);
+  return capped.replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+}
+
+/**
+ * Turns a payload URL into a same-origin path that is safe to open. Anything that isn't one
+ * (another origin, `//host`, `/\host`, a scheme, a non-string) becomes '/'. The check resolves the
+ * value the way the browser would, so a tab or newline hidden inside `/ /host` can't smuggle in
+ * another origin.
+ * @param {unknown} value - The `url` field of a push payload or notification.
+ * @returns {string} A path starting with a single '/', with its query and hash, or '/'. Passing the
+ *   result back in returns it unchanged.
+ */
+function safeNotificationUrl(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) {
+    return '/';
+  }
+  try {
+    const resolved = new URL(value, self.location.origin);
+    if (resolved.origin !== self.location.origin) {
+      return '/';
+    }
+    // Dot segments can normalise a path to `//host/...`, which would read as another origin when
+    // the click handler resolves it again, so it must not be returned as a path.
+    if (resolved.pathname.startsWith('//')) {
+      return '/';
+    }
+    return resolved.pathname + resolved.search + resolved.hash;
+  } catch (_error) {
+    return '/';
+  }
+}
+
+/**
+ * Reads a push event's payload without ever throwing. JSON is expected; plain text becomes the body.
+ * @param {PushEvent} event - The push event.
+ * @returns {{ title: string, body: string, url: string, tag: string }} Fields with defaults filled in;
+ *   `tag` is '' when the payload carries none.
+ */
+function readPushPayload(event) {
+  let fields = {};
+  try {
+    if (event.data) {
+      try {
+        const parsed = event.data.json();
+        fields = parsed && typeof parsed === 'object' ? parsed : {};
+      } catch (_notJson) {
+        fields = { body: event.data.text() };
+      }
+    }
+  } catch (_unreadable) {
+    fields = {};
+  }
+  return {
+    title: cleanPushText(fields.title, PUSH_TITLE_MAX_LENGTH) || PUSH_DEFAULT_TITLE,
+    body: cleanPushText(fields.body, PUSH_BODY_MAX_LENGTH) || PUSH_DEFAULT_BODY,
+    url: safeNotificationUrl(fields.url),
+    tag: cleanPushText(fields.tag, PUSH_TITLE_MAX_LENGTH),
+  };
+}
+
+/** Shows a notification for every push, falling back to a generic one for a malformed payload. */
+self.addEventListener('push', (event) => {
+  const payload = readPushPayload(event);
+  const options = { body: payload.body, icon: PUSH_ICON, data: { url: payload.url } };
+  if (payload.tag) {
+    options.tag = payload.tag;
+  }
+  event.waitUntil(self.registration.showNotification(payload.title, options));
+});
+
+/**
+ * Focuses the open window already showing `path`, or opens a new one there.
+ * @param {string} path - A same-origin path from {@link safeNotificationUrl}.
+ * @returns {Promise<unknown>} Settles once the window is focused or opened.
+ */
+async function focusOrOpenWindow(path) {
+  const targetHref = new URL(path, self.location.origin).href;
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const existing = windows.find((client) => client.url === targetHref);
+  return existing ? existing.focus() : self.clients.openWindow(path);
+}
+
+/** Closes the tapped notification and brings its page to the front. */
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data;
+  event.waitUntil(focusOrOpenWindow(safeNotificationUrl(data && data.url)));
+});

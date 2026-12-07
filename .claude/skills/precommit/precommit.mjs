@@ -15,8 +15,9 @@
 //
 // A full pass also records the tree as verified, which the push hook requires: a --quick pass lets
 // the commit through but not the push. The test run measures coverage, and the lines the branch
-// adds that no test ran are listed (Qlty's diff-coverage gap); that list is advice, not a failure,
-// because lines only the real-MySQL tests reach (`npm run test:db`) show as uncovered here.
+// adds that no test ran are listed (Qlty's diff-coverage gap), counting the shell-script tests' own
+// report when they ran; that list is advice, not a failure, because lines only the real-MySQL tests
+// reach (`npm run test:db`) show as uncovered here.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -25,7 +26,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, worktreeTree, writeMarker } from '../../hooks/workflow-state.mjs';
-import { addedLines, formatReport, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
+import { complexityReport, FILE_COMPLEXITY_THRESHOLD } from './complexity.mjs';
+import { addedLines, formatReport, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
 
 /**
  * Changes that need the full suite (CLAUDE.md "ALWAYS: Before Committing"). The hooks and this script
@@ -150,10 +152,12 @@ function runCheck(cwd, label, command, args) {
 /**
  * Builds the vitest flags that write an lcov report outside the working tree.
  * @param reportsDir folder to write the report to
+ * @param enable whether to add `--coverage` itself; false for a script that already passes it, since
+ *   vitest rejects the flag twice
  * @returns the extra vitest arguments
  */
-function coverageArgs(reportsDir) {
-  return ['--coverage', '--coverage.reporter=lcov', `--coverage.reportsDirectory=${reportsDir}`];
+function coverageArgs(reportsDir, enable = true) {
+  return [...(enable ? ['--coverage'] : []), '--coverage.reporter=lcov', `--coverage.reportsDirectory=${reportsDir}`];
 }
 
 /**
@@ -170,14 +174,17 @@ function npmTestTakesFlags(cwd) {
 }
 
 /**
- * Prints the lines the branch adds that the coverage report shows no test ran.
+ * Prints the lines the branch adds that the coverage reports show no test ran. A line any report
+ * shows run counts as covered, so lines only the shell-script tests reach aren't listed when those
+ * ran too.
  * @param cwd the repository folder
  * @param base the merge-base with origin/main
- * @param reportsDir folder the lcov report was written to
+ * @param reportsDirs folders the lcov reports were written to (the main suite's, then the shell-script tests')
+ * @param scriptsRan whether the shell-script tests ran, so their report is among them
  */
-function reportDiffCoverage(cwd, base, reportsDir) {
-  const lcovPath = path.join(reportsDir, 'lcov.info');
-  if (!existsSync(lcovPath)) return;
+function reportDiffCoverage(cwd, base, reportsDirs, scriptsRan) {
+  const lcovPaths = reportsDirs.map((dir) => path.join(dir, 'lcov.info')).filter((file) => existsSync(file));
+  if (!lcovPaths.length) return;
   const diff = git(['diff', '-U0', '--diff-filter=d', base, '--', 'src'], { cwd });
   const untracked = git(['ls-files', '--others', '--exclude-standard', '--', 'src'], { cwd }).split('\n').filter(Boolean);
   const added = addedLines(diff);
@@ -186,9 +193,33 @@ function reportDiffCoverage(cwd, base, reportsDir) {
     const lines = addedLines(`+++ b/${file}\n@@ -0,0 +1,${total} @@`).get(file);
     if (lines) added.set(file, lines);
   }
-  const report = formatReport(uncoveredAdded(added, parseLcov(readFileSync(lcovPath, 'utf8'), cwd)));
+  const covered = mergeCoverage(...lcovPaths.map((file) => parseLcov(readFileSync(file, 'utf8'), cwd)));
+  const report = formatReport(uncoveredAdded(added, covered));
   if (report.length) {
-    process.stdout.write(`\n⚠ Added lines no test ran here (Qlty will flag these unless the MySQL tests cover them):\n${report.join('\n')}\n`);
+    const note = scriptsRan ? '' : ' (the shell-script tests did not run in this pass, so lines only they reach show here too)';
+    process.stdout.write(`\n⚠ Added lines no test ran here (Qlty will flag these unless the MySQL tests cover them)${note}:\n${report.join('\n')}\n`);
+  }
+}
+
+/**
+ * Prints the added or changed `src/` files whose total complexity, or a function's return count,
+ * passes Qlty's thresholds, so "High total complexity" is caught before the push. Advice only.
+ * @param cwd the repository folder
+ * @param files the files the branch adds or changes (the ESLint targets)
+ */
+function reportComplexity(cwd, files) {
+  const sources = files
+    .filter((f) => /^src\/.*\.(ts|mts)$/.test(f) && !/\.test\.ts$|\/(__tests__|test-utils)\//.test(f))
+    .map((name) => ({ name, source: readFileSync(path.join(cwd, name), 'utf8') }));
+  let report;
+  try {
+    report = complexityReport(sources);
+  } catch (error) {
+    process.stdout.write(`\nSkipping the Qlty complexity report: ${error instanceof Error ? error.message : String(error)}\n`);
+    return;
+  }
+  if (report.length) {
+    process.stdout.write(`\n⚠ Qlty complexity (total above ${FILE_COMPLEXITY_THRESHOLD} is "High total complexity"; split the file along its seams before pushing):\n${report.join('\n')}\n`);
   }
 }
 
@@ -216,6 +247,7 @@ function fetchBase(cwd) {
 function runChecks(plan) {
   const { cwd, base, quick, full, scripts, files, selftests } = plan;
   const reportsDir = mkdtempSync(path.join(tmpdir(), 'precommit-coverage-'));
+  const scriptsReportsDir = mkdtempSync(path.join(tmpdir(), 'precommit-coverage-scripts-'));
   try {
     const flags = coverageArgs(reportsDir);
     const tests = full
@@ -224,14 +256,16 @@ function runChecks(plan) {
     const failed = [
       runCheck(cwd, 'typecheck', 'npm', ['run', 'typecheck']),
       quick ? null : runCheck(cwd, ...tests),
-      !quick && scripts ? runCheck(cwd, 'tests (scripts)', 'npm', ['run', 'test:scripts']) : null,
+      !quick && scripts ? runCheck(cwd, 'tests (scripts)', 'npm', ['run', 'test:scripts:coverage', '--', ...coverageArgs(scriptsReportsDir, false)]) : null,
       !quick && selftests.length ? runCheck(cwd, 'skill self-tests', 'node', ['--test', ...selftests]) : null,
       files.length ? runCheck(cwd, 'eslint', 'npx', ['eslint', ...files]) : null,
     ].filter(Boolean);
-    if (!quick && !failed.includes(tests[0])) reportDiffCoverage(cwd, base, reportsDir);
+    if (!quick) reportComplexity(cwd, files);
+    if (!quick && !failed.includes(tests[0])) reportDiffCoverage(cwd, base, [reportsDir, scriptsReportsDir], scripts);
     return failed;
   } finally {
     rmSync(reportsDir, { recursive: true, force: true });
+    rmSync(scriptsReportsDir, { recursive: true, force: true });
   }
 }
 

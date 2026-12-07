@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import express from 'express';
 import supertest from 'supertest';
 import { csrfProtection, oauthStateMatches } from './csrf';
+import { SESSION_RENEW_INTERVAL_MS } from './sessionRenewal';
 
 const SESSION_TOKEN = 'a'.repeat(64); // 32 hex bytes
 
@@ -147,5 +148,42 @@ describe('oauthStateMatches', () => {
 
   it('returns false without throwing when byte lengths differ (multi-byte input)', () => {
     expect(oauthStateMatches('é', 'e')).toBe(false);
+  });
+});
+
+describe('csrfProtection — session renewal (#1250)', () => {
+  /** An app whose session records `lastSeenAt` as `lastSeenAt` and is logged in unless `loggedIn` is false; returns the session too. */
+  function renewalApp(loggedIn = true) {
+    const sess: Record<string, unknown> = { csrfToken: SESSION_TOKEN, loginAt: 1, lastSeenAt: 1, ...(loggedIn ? { user: {} } : {}) };
+    const app = express();
+    app.use(express.json());
+    app.use((req: any, _res: any, next: any) => { req.session = sess; next(); });
+    app.use(csrfProtection);
+    app.use((_err: any, _req: any, res: any, _next: any) => { res.sendStatus(403); });
+    app.post('/test', (_req, res) => { res.json({ ok: true }); });
+    app.get('/test', (_req, res) => { res.json({ ok: true }); });
+    return { app, sess };
+  }
+
+  it('renews a logged-in session on a POST with a valid token', async () => {
+    const { app, sess } = renewalApp();
+    await supertest(app).post('/test').set('X-CSRF-Token', SESSION_TOKEN).expect(200);
+    expect(sess.lastSeenAt).toBeGreaterThan(Date.now() - SESSION_RENEW_INTERVAL_MS);
+  });
+
+  it('does not renew on a POST with a missing or wrong token', async () => {
+    const { app, sess } = renewalApp();
+    await supertest(app).post('/test').expect(403);
+    await supertest(app).post('/test').set('X-CSRF-Token', 'f'.repeat(64)).expect(403);
+    expect(sess.lastSeenAt).toBe(1);
+  });
+
+  it('does not renew on a GET, or when nobody is logged in', async () => {
+    const { app, sess } = renewalApp();
+    await supertest(app).get('/test').expect(200);
+    expect(sess.lastSeenAt).toBe(1);
+    const anon = renewalApp(false);
+    await supertest(anon.app).post('/test').set('X-CSRF-Token', SESSION_TOKEN).expect(200);
+    expect(anon.sess.lastSeenAt).toBe(1);
   });
 });

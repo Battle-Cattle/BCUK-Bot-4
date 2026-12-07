@@ -36,6 +36,18 @@ function getSessionGuildId(req: Request, res: Response): string | null {
 }
 
 /**
+ * POST /session/renew: does nothing itself. It is a non-GET request carrying the CSRF token, so
+ * `enforceSessionLifetime` renews the session on it (at most every 5 minutes). The panel's
+ * `session-renew.js` calls it when a resumed tab or installed PWA becomes visible, since that sends
+ * no page load (#1249). An expired session never gets here: `requireAuthJson` answers 401.
+ * @param _req - Express request (unused).
+ * @param res - Express response; answers 204.
+ */
+router.post('/session/renew', csrfProtection, (_req, res) => {
+  res.status(204).end();
+});
+
+/**
  * GET /status — live bot status JSON, polled by the dashboard frontend every
  * few seconds. Voice status, the Discord "Server" name, and Twitch channels
  * are all scoped to the viewer's current guild so a Manager on guild B's

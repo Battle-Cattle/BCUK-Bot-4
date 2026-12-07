@@ -2,8 +2,8 @@
  * Login page: "Sign in with fingerprint" via a discoverable passkey.
  */
 (function () {
-  var button = document.getElementById('passkey-login');
-  var wrapper = document.getElementById('passkey-login-wrapper');
+  const button = document.getElementById('passkey-login');
+  const wrapper = document.getElementById('passkey-login-wrapper');
   if (!button || !wrapper || !window.BCUKPasskey) return;
 
   /**
@@ -21,13 +21,13 @@
   async function signIn() {
     button.disabled = true;
     try {
-      var optionsRes = await window.BCUKPasskey.postJson('/auth/passkey/login/options', {});
+      const optionsRes = await window.BCUKPasskey.postJson('/auth/passkey/login/options', {});
       if (!optionsRes.ok) {
         fail('passkey_failed');
         return;
       }
 
-      var assertion;
+      let assertion;
       try {
         assertion = await window.SimpleWebAuthnBrowser.startAuthentication({ optionsJSON: optionsRes.data });
       } catch (err) {
@@ -36,7 +36,7 @@
         return;
       }
 
-      var verifyRes = await window.BCUKPasskey.postJson('/auth/passkey/login/verify', { response: assertion });
+      const verifyRes = await window.BCUKPasskey.postJson('/auth/passkey/login/verify', { response: assertion });
       if (verifyRes.ok && verifyRes.data && verifyRes.data.redirect) {
         window.location.href = verifyRes.data.redirect;
       } else {

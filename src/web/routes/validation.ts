@@ -66,6 +66,19 @@ export function parsePositiveIntId(value: string | string[] | undefined): number
 }
 
 /**
+ * Parse a positive integer id from a JSON request body, where a client may send a number (`7`) or a
+ * numeric string (`"7"`). A string goes through the strict {@link parsePositiveIntId}, so `"1e3"`,
+ * `"0x10"`, `" 7 "` and the like are rejected rather than coerced the way `Number()` would; a number
+ * must itself be a positive safe integer. Anything else (a boolean, array, object, null) is rejected.
+ * @param value - The raw JSON field value.
+ * @returns The ID as a positive safe integer, or null when missing, malformed or out of range.
+ */
+export function parseJsonIdField(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 1 ? value : null;
+  return typeof value === 'string' ? parsePositiveIntId(value) : null;
+}
+
+/**
  * Parse a positive BIGINT id form field directly to `bigint`, avoiding precision loss above
  * `Number.MAX_SAFE_INTEGER`. A repeated field (arriving as an array) is rejected rather than
  * silently taking the first value, so a duplicated/tampered id can't slip past validation.
@@ -205,4 +218,21 @@ export function parseRewardIdParam(value: string | string[] | undefined): string
 export function toStringArray(value: string | string[] | undefined): string[] {
   if (Array.isArray(value)) return value;
   return value ? [value] : [];
+}
+
+/** Default alert display time in ms, used when the duration field is blank or not a number. */
+const DEFAULT_ALERT_DURATION_MS = 6000;
+
+/**
+ * Parses an alert duration form field given in seconds, clamped to 1-60s in 0.01s steps. A blank
+ * or non-numeric value means the default, not 1s: `Number('')` is 0, which the clamp would
+ * otherwise raise to a 1s alert.
+ * @param value - Raw form value (seconds), of any type.
+ * @returns The duration in milliseconds.
+ */
+export function parseAlertDurationMs(value: unknown): number {
+  if (typeof value !== 'string' || value.trim() === '') return DEFAULT_ALERT_DURATION_MS;
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds)) return DEFAULT_ALERT_DURATION_MS;
+  return Math.round(Math.min(60, Math.max(1, seconds)) * 1000);
 }

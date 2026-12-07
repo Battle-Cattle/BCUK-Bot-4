@@ -2,7 +2,7 @@ import { Client, GatewayCloseCodes, GatewayIntentBits, Partials, WebSocketShardE
 import { DISCORD_TOKEN } from '../shared/config';
 import { setDiscordReady } from '../shared/statusStore';
 import { recordDiscordConnected } from '../shared/healthStore';
-import { disconnect as disconnectAllVoice } from '../audio/audioPlayer';
+import { disconnectAllRemembering, connect as connectVoice } from '../audio/audioPlayer';
 import { registerMessageCreateHandler } from './discordMessageDispatch';
 import { registerGuildCreateHandler, registerGuildDeleteHandler } from './discordGuildEvents';
 import { createLogger } from '../shared/logger';
@@ -16,6 +16,29 @@ import {
 const log = createLogger('Discord');
 
 let bootingClient: Client | null = null;
+
+/** Voice channels to rejoin once the replacement client is ready (keyed by guild). */
+const pendingVoiceRejoins = new Map<string, string>();
+
+/** Tears down every guild's voice and remembers the channels so `clientReady` can rejoin them. */
+function disconnectAllVoice(): void {
+  for (const { guildId, channelId } of disconnectAllRemembering()) pendingVoiceRejoins.set(guildId, channelId);
+}
+
+/**
+ * Rejoins the voice channels remembered by {@link disconnectAllVoice} on the new client. A failed
+ * join is retried by audioPlayer's own per-guild backoff.
+ * @param client - The newly ready Discord client.
+ */
+function rejoinRememberedVoice(client: Client): void {
+  const targets = [...pendingVoiceRejoins];
+  pendingVoiceRejoins.clear();
+  for (const [guildId, channelId] of targets) {
+    connectVoice(client, guildId, channelId).catch((err: unknown) => {
+      log.error(`Voice rejoin after client replacement failed for guild ${guildId}:`, err);
+    });
+  }
+}
 
 // ─── Reconnect backoff ──────────────────────────────────────────────────────
 //
@@ -123,6 +146,7 @@ function registerClientReadyHandler(client: Client): void {
     recordDiscordConnected(true);
     setGatewayConnected(true);
     clearWatchdogRecovery();
+    rejoinRememberedVoice(c);
     const waiters = readyWaiters;
     readyWaiters = [];
     waiters.forEach((resolve) => { resolve(); });
@@ -244,8 +268,9 @@ function onShardResumed(shardId: number): void {
  * destroyed client, so it can never receive gateway voice updates again and
  * `scheduleReconnect` would retry forever against a dead client. `disconnectAllVoice()` (no
  * `guildId` — every guild, since every one of them loses its client here) tears every guild's
- * voice connection down first, so each cleanly reconnects once `startDiscordBot()`'s new client
- * is ready, the same way it would after a normal `!voice` disconnect.
+ * voice connection down first, and remembers each guild's target channel, which
+ * {@link rejoinRememberedVoice} rejoins once `startDiscordBot()`'s new client is ready (guilds the
+ * user had already disconnected stay out).
  * @param client - The Discord client to register the handlers on.
  */
 function registerConnectionHandlers(client: Client): void {

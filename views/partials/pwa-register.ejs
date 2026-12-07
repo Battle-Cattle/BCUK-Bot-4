@@ -1,1 +1,3 @@
   <script src="/pwa-register.js" defer></script>
+  <%# Also keeps a resumed tab or PWA signed in (#1249); it does nothing on a page without a CSRF token. -%>
+  <script src="/session-renew.js" defer></script>

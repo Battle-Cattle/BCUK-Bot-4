@@ -16,7 +16,7 @@ vi.mock('../twitchRewardsApi', () => {
 import { getStreamerById, markPricingUnsupported } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
 import { updateRewardCost, TwitchRewardUnsupportedError, TwitchRewardAuthError } from '../twitchRewardsApi';
-import { rewardKey, resolveBroadcasterToken, pushRewardCostUpdate, __resetPushRateLimiterForTests } from './rewardPricePush';
+import { rewardKey, resolveBroadcasterToken, pushRewardCostUpdate, clearRewardPushRecord, __resetPushRateLimiterForTests, __pushRateLimiterSizeForTests } from './rewardPricePush';
 
 const streamer = { id: 1, twitch_user_id: 'bc1' } as any;
 
@@ -96,5 +96,33 @@ describe('pushRewardCostUpdate', () => {
     await expect(pushRewardCostUpdate(1, 'rwd1', 300, 200)).resolves.toEqual({ lastPushedCost: 200, unsupported: false });
     await expect(pushRewardCostUpdate(1, 'rwd1', 300, 200)).resolves.toEqual({ lastPushedCost: 200, unsupported: false });
     expect(markPricingUnsupported).not.toHaveBeenCalled();
+  });
+});
+
+describe('clearRewardPushRecord', () => {
+  it('drops the reward from the rate limiter so the map does not grow for deleted rewards', async () => {
+    await pushRewardCostUpdate(1, 'rwd1', 300, 200);
+    await pushRewardCostUpdate(1, 'rwd2', 300, 200);
+    expect(__pushRateLimiterSizeForTests()).toBe(2);
+
+    clearRewardPushRecord(1, 'rwd1');
+    expect(__pushRateLimiterSizeForTests()).toBe(1);
+
+    // rwd1 is no longer rate-limited; rwd2 still is.
+    vi.mocked(updateRewardCost).mockClear();
+    await pushRewardCostUpdate(1, 'rwd1', 400, 300);
+    await pushRewardCostUpdate(1, 'rwd2', 400, 300);
+    expect(updateRewardCost).toHaveBeenCalledExactlyOnceWith('bc1', 'rwd1', 400, 'user-token');
+  });
+
+  it('does nothing for a reward with no entry', () => {
+    expect(() => clearRewardPushRecord(9, 'never-pushed')).not.toThrow();
+    expect(__pushRateLimiterSizeForTests()).toBe(0);
+  });
+
+  it('only counts successful pushes (a failed push leaves nothing to clean up)', async () => {
+    vi.mocked(updateRewardCost).mockRejectedValueOnce(new Error('boom'));
+    await pushRewardCostUpdate(1, 'rwd1', 300, 200);
+    expect(__pushRateLimiterSizeForTests()).toBe(0);
   });
 });

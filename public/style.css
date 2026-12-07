@@ -819,3 +819,9 @@ details[open] > .disclosure-toggle::before { transform: rotate(90deg); }
 /* Shared overlay admin: readiness values shown while the stream is down are the last known state, not live.
    The note at the top says so; the dashed underline and muted text are the non-colour cue. */
 .stale { color: var(--muted); text-decoration: underline dashed; text-underline-offset: .2em; }
+
+/* Owner push opt-in card (health page). Each panel is shown or hidden by pwa-push.js; `.btn` sets its own display,
+   so [hidden] needs the explicit rule below. */
+.push-card [hidden] { display: none; }
+.push-card .push-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.push-card .push-message { margin-top: .75rem; }

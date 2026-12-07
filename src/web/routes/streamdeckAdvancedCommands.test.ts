@@ -78,7 +78,10 @@ describe('POST /advanced-commands/trigger', () => {
     }
   });
 
-  it.each([[{}], [{ commandId: 0 }], [{ commandId: 'abc' }], [{ commandId: 1.5 }]])('rejects %o', async (body) => {
+  it.each([
+    [{}], [{ commandId: 0 }], [{ commandId: -1 }], [{ commandId: 'abc' }], [{ commandId: 1.5 }],
+    [{ commandId: '1e3' }], [{ commandId: '0x10' }], [{ commandId: ' 7 ' }], [{ commandId: [7] }],
+  ])('rejects %o', async (body) => {
     {
       const r = await supertest(app()).post('/advanced-commands/trigger').send(body);
       expect(r.status).toBe(400);
@@ -123,6 +126,15 @@ describe('POST /advanced-commands/enabled', () => {
     }
     expect(setAdvancedCommandEnabled).toHaveBeenLastCalledWith(3, 7, false);
   });
+
+  it.each([[{ commandId: '1e3' }], [{ commandId: '0x10' }], [{ commandId: ' 7 ' }], [{ commandId: 1.5 }], [{ commandId: [7] }]])(
+    'rejects the malformed id %o without touching the command',
+    async (body) => {
+      const r = await supertest(app()).post('/advanced-commands/enabled').send(body);
+      expect(r.status).toBe(400);
+      expect(setAdvancedCommandEnabled).not.toHaveBeenCalled();
+    },
+  );
 
   it('rejects a non-boolean enabled, and 404s an unknown command', async () => {
     {

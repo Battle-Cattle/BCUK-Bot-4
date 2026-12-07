@@ -11,8 +11,7 @@ vi.mock('../../db', () => ({
   getLoyaltyPointsConfig: vi.fn(),
   isExcludedFromLoyaltyPoints: vi.fn(),
   recordAdvancedCommandUsage: vi.fn(),
-  adjustLoyaltyPointsBalance: vi.fn(),
-  spendLoyaltyPoints: vi.fn(),
+  spendAndRecordAdvancedCommandUsage: vi.fn(),
 }));
 vi.mock('../../twitch/monitor/twitchMonitor', () => ({ getChannelStreamStart: vi.fn(), isChannelLive: vi.fn() }));
 vi.mock('./advancedCommandEffects', () => ({ runAdvancedCommandEffects: vi.fn() }));
@@ -60,7 +59,7 @@ beforeEach(() => {
   vi.mocked(db.getAdvancedCommand).mockResolvedValue(command());
   vi.mocked(db.getLoyaltyPointsConfig).mockResolvedValue({ enabled: true } as any);
   vi.mocked(db.isExcludedFromLoyaltyPoints).mockResolvedValue(false);
-  vi.mocked(db.spendLoyaltyPoints).mockResolvedValue(400);
+  vi.mocked(db.spendAndRecordAdvancedCommandUsage).mockResolvedValue(400);
   vi.mocked(db.countAdvancedCommandUses).mockResolvedValue(0);
   vi.mocked(getChannelStreamStart).mockReturnValue(START);
   vi.mocked(isChannelLive).mockReturnValue(true);
@@ -74,11 +73,11 @@ describe('executeAdvancedCommandForTwitch', () => {
   it('charges, records, fires and waits for the companion acknowledgement', async () => {
     await executeAdvancedCommandForTwitch(message());
 
-    expect(db.spendLoyaltyPoints).toHaveBeenCalledWith(3, 'alice', 100);
-    expect(db.recordAdvancedCommandUsage).toHaveBeenCalledWith(expect.objectContaining({
+    expect(db.spendAndRecordAdvancedCommandUsage).toHaveBeenCalledWith(expect.objectContaining({
       commandId: 7, streamerId: 3, source: 'chat', twitchUsername: 'alice', pointsSpent: 100,
       streamStartedAt: START, status: 'pending',
     }));
+    expect(db.recordAdvancedCommandUsage).not.toHaveBeenCalled();
     const use = vi.mocked(runAdvancedCommandEffects).mock.calls[0]![0];
     expect(use).toMatchObject({ channel: 'streamer', discordId: '99', userName: 'Alice', args: 'now', balance: 400 });
     expect(trackAdvancedCommandAck).toHaveBeenCalledWith(use.eventId, 'streamer');
@@ -98,7 +97,7 @@ describe('executeAdvancedCommandForTwitch', () => {
   ])('silently ignores a %s command', async (_label, setup) => {
     setup();
     await executeAdvancedCommandForTwitch(message());
-    expect(db.spendLoyaltyPoints).not.toHaveBeenCalled();
+    expect(db.spendAndRecordAdvancedCommandUsage).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -107,7 +106,7 @@ describe('executeAdvancedCommandForTwitch', () => {
     vi.mocked(isChannelLive).mockReturnValue(false);
     await executeAdvancedCommandForTwitch(message());
     await executeAdvancedCommandForTwitch(message());
-    expect(db.spendLoyaltyPoints).not.toHaveBeenCalled();
+    expect(db.spendAndRecordAdvancedCommandUsage).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledExactlyOnceWith('streamer', '@alice Hydrate only works while the stream is live.');
   });
 
@@ -116,7 +115,7 @@ describe('executeAdvancedCommandForTwitch', () => {
     await executeAdvancedCommandForTwitch(message());
     await executeAdvancedCommandForTwitch(message());
     await executeAdvancedCommandForTwitch(message());
-    expect(db.spendLoyaltyPoints).toHaveBeenCalledOnce();
+    expect(db.spendAndRecordAdvancedCommandUsage).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledOnce();
     expect(send.mock.calls[0]![1]).toMatch(/^@alice Hydrate is on cooldown — your cooldown \d+s left\.$/);
   });
@@ -160,7 +159,7 @@ describe('executeAdvancedCommandForTwitch', () => {
     const roles = { isBroadcaster: true, isMod: false, isVip: false, isSubscriber: false };
     vi.mocked(db.getLoyaltyPointsBalance).mockResolvedValue(70);
     await executeAdvancedCommandForTwitch(message({ userLogin: 'streamer', userName: 'Streamer', roles }));
-    expect(db.spendLoyaltyPoints).not.toHaveBeenCalled();
+    expect(db.spendAndRecordAdvancedCommandUsage).not.toHaveBeenCalled();
     expect(db.getLoyaltyPointsConfig).not.toHaveBeenCalled();
     // `{balance}` still shows what they have, not a blank.
     expect(db.getLoyaltyPointsBalance).toHaveBeenCalledWith(3, 'streamer');
@@ -181,7 +180,7 @@ describe('executeAdvancedCommandForTwitch', () => {
     vi.mocked(db.countAdvancedCommandUses).mockResolvedValue(3);
     await executeAdvancedCommandForTwitch(message());
     expect(db.countAdvancedCommandUses).toHaveBeenCalledWith(7, { streamStartedAt: START });
-    expect(db.spendLoyaltyPoints).not.toHaveBeenCalled();
+    expect(db.spendAndRecordAdvancedCommandUsage).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledWith('streamer', 'Hydrate has been used the maximum 3 times this stream.');
   });
 
@@ -202,15 +201,17 @@ describe('executeAdvancedCommandForTwitch', () => {
     vi.mocked(db.getAdvancedCommand).mockResolvedValue(command({ priceStep: 50, maxCost: 180 }));
     vi.mocked(db.countAdvancedCommandUses).mockResolvedValue(1);
     await executeAdvancedCommandForTwitch(message());
-    expect(db.spendLoyaltyPoints).toHaveBeenCalledWith(3, 'alice', 150);
+    expect(db.spendAndRecordAdvancedCommandUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ twitchUsername: 'alice', pointsSpent: 150 }),
+    );
   });
 
   it('tells the viewer when they can\'t afford it', async () => {
-    vi.mocked(db.spendLoyaltyPoints).mockResolvedValue(null);
+    vi.mocked(db.spendAndRecordAdvancedCommandUsage).mockResolvedValue(null);
     vi.mocked(db.getLoyaltyPointsBalance).mockResolvedValue(30);
     await executeAdvancedCommandForTwitch(message());
     expect(send).toHaveBeenCalledWith('streamer', '@alice Hydrate costs 100 points — you have 30.');
-    expect(db.recordAdvancedCommandUsage).not.toHaveBeenCalled();
+    expect(runAdvancedCommandEffects).not.toHaveBeenCalled();
   });
 
   it('stays silent for a paid command when loyalty points are off or the viewer is excluded', async () => {
@@ -218,7 +219,7 @@ describe('executeAdvancedCommandForTwitch', () => {
     await executeAdvancedCommandForTwitch(message());
     vi.mocked(db.isExcludedFromLoyaltyPoints).mockResolvedValueOnce(true);
     await executeAdvancedCommandForTwitch(message());
-    expect(db.spendLoyaltyPoints).not.toHaveBeenCalled();
+    expect(db.spendAndRecordAdvancedCommandUsage).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -247,11 +248,18 @@ describe('executeAdvancedCommandForTwitch', () => {
     expect(trackAdvancedCommandAck).toHaveBeenCalledWith(eventId, 'streamer');
   });
 
-  it('credits the points back and rethrows when recording the use fails', async () => {
-    vi.mocked(db.recordAdvancedCommandUsage).mockRejectedValueOnce(new Error('DB down'));
+  it('rethrows without firing when charging and recording the use fails, leaving no compensation to run', async () => {
+    vi.mocked(db.spendAndRecordAdvancedCommandUsage).mockRejectedValueOnce(new Error('DB down'));
     await expect(executeAdvancedCommandForTwitch(message())).rejects.toThrow('DB down');
-    expect(db.adjustLoyaltyPointsBalance).toHaveBeenCalledWith(3, 'alice', 100);
     expect(runAdvancedCommandEffects).not.toHaveBeenCalled();
+  });
+
+  it('does not start a cooldown for a use that failed to record, so the viewer can retry', async () => {
+    vi.mocked(db.getAdvancedCommand).mockResolvedValue(command({ userCooldownSeconds: 60 }));
+    vi.mocked(db.spendAndRecordAdvancedCommandUsage).mockRejectedValueOnce(new Error('DB down'));
+    await expect(executeAdvancedCommandForTwitch(message())).rejects.toThrow('DB down');
+    await executeAdvancedCommandForTwitch(message());
+    expect(runAdvancedCommandEffects).toHaveBeenCalledOnce();
   });
 });
 
@@ -263,7 +271,7 @@ describe('triggerAdvancedCommandFromStreamDeck', () => {
     vi.mocked(isChannelLive).mockReturnValue(false);
     expect(await triggerAdvancedCommandFromStreamDeck(streamer, 7)).toBe('ok');
     expect(db.getAdvancedCommand).toHaveBeenCalledWith(3, 7);
-    expect(db.spendLoyaltyPoints).not.toHaveBeenCalled();
+    expect(db.spendAndRecordAdvancedCommandUsage).not.toHaveBeenCalled();
     expect(db.countAdvancedCommandUses).not.toHaveBeenCalled();
     expect(db.recordAdvancedCommandUsage).toHaveBeenCalledWith(expect.objectContaining({
       source: 'streamdeck', twitchUsername: null, pointsSpent: 0,
@@ -275,7 +283,7 @@ describe('triggerAdvancedCommandFromStreamDeck', () => {
     vi.mocked(db.getAdvancedCommand).mockResolvedValue(command({ globalCooldownSeconds: 60, userCooldownSeconds: 60 }));
     expect(await triggerAdvancedCommandFromStreamDeck(streamer, 7)).toBe('ok');
     await executeAdvancedCommandForTwitch(message());
-    expect(db.spendLoyaltyPoints).toHaveBeenCalledOnce();
+    expect(db.spendAndRecordAdvancedCommandUsage).toHaveBeenCalledOnce();
     expect(send).not.toHaveBeenCalled();
     expect(await triggerAdvancedCommandFromStreamDeck(streamer, 7)).toBe('ok');
     expect(runAdvancedCommandEffects).toHaveBeenCalledTimes(3);
@@ -300,8 +308,10 @@ describe('executeAdvancedCommandForTwitch — uses arriving together (#1003)', (
     const later = <T>(value: () => T): Promise<T> => new Promise((resolve) => { setTimeout(() => resolve(value()), 1); });
     vi.mocked(db.countAdvancedCommandUses).mockImplementation((_id, _window, login?: string) =>
       later(() => recorded.filter((l) => login === undefined || l === login).length));
-    vi.mocked(db.recordAdvancedCommandUsage).mockImplementation((usage) => later(() => { recorded.push(usage.twitchUsername!); }));
-    vi.mocked(db.spendLoyaltyPoints).mockImplementation(() => later(() => 400));
+    vi.mocked(db.spendAndRecordAdvancedCommandUsage).mockImplementation((usage) => later(() => {
+      recorded.push(usage.twitchUsername!);
+      return 400;
+    }));
     return recorded;
   }
 
@@ -316,7 +326,7 @@ describe('executeAdvancedCommandForTwitch — uses arriving together (#1003)', (
     ]);
 
     expect(runAdvancedCommandEffects).toHaveBeenCalledOnce();
-    expect(db.spendLoyaltyPoints).toHaveBeenCalledOnce();
+    expect(db.spendAndRecordAdvancedCommandUsage).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledWith('streamer', expect.stringContaining('@bob Hydrate is on cooldown'));
   });
 
@@ -331,7 +341,7 @@ describe('executeAdvancedCommandForTwitch — uses arriving together (#1003)', (
 
     expect(recorded).toEqual(['alice']);
     expect(runAdvancedCommandEffects).toHaveBeenCalledOnce();
-    expect(db.spendLoyaltyPoints).toHaveBeenCalledOnce();
+    expect(db.spendAndRecordAdvancedCommandUsage).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledWith('streamer', 'Hydrate has been used the maximum 1 times this stream.');
   });
 
@@ -344,7 +354,7 @@ describe('executeAdvancedCommandForTwitch — uses arriving together (#1003)', (
       executeAdvancedCommandForTwitch(message({ userLogin: 'bob', userName: 'Bob' })),
     ]);
 
-    expect(vi.mocked(db.spendLoyaltyPoints).mock.calls.map((call) => call[2]).sort((a, b) => a - b)).toEqual([100, 150]);
+    expect(vi.mocked(db.spendAndRecordAdvancedCommandUsage).mock.calls.map((call) => call[0].pointsSpent).sort((a, b) => a - b)).toEqual([100, 150]);
     expect(runAdvancedCommandEffects).toHaveBeenCalledTimes(2);
   });
 

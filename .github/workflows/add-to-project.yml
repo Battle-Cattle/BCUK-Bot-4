@@ -1,0 +1,25 @@
+name: Add to project
+
+# Adds every new, reopened or transferred issue to the Battle-Cattle overview board
+# (https://github.com/orgs/Battle-Cattle/projects/11). Needs the ADD_TO_PROJECT_PAT secret:
+# a token with the `project` scope (classic PAT) or Projects read/write (fine-grained, org-owned),
+# because the default GITHUB_TOKEN can't write to an organisation project.
+
+on:
+  issues:
+    types:
+      - opened
+      - reopened
+      - transferred
+
+permissions: {}
+
+jobs:
+  add-to-project:
+    name: Add issue to project board
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05 # v2.0.1
+        with:
+          project-url: https://github.com/orgs/Battle-Cattle/projects/11
+          github-token: ${{ secrets.ADD_TO_PROJECT_PAT }}

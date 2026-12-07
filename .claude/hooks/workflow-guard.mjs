@@ -14,12 +14,14 @@
 //   leaving draft                  unless acceptance-checker ran on the current HEAD (create_pull_request
 //                                  without draft: true, or update_pull_request with draft: false)
 //   resolving a review thread      always: the reviewer (CodeRabbit, Qlty or a person) closes its own thread
-// notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks.
+// notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks. It skips echoes of the
+// session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user) and bots' in-place comment edits.
 //
 // A git or filesystem error lets the call through: the guard must never wedge a session over a
 // broken check. The person running the session can turn it off with CLAUDE_WORKFLOW_GUARD=off in
 // Claude Code's own environment (a Bash command can't set it for the hook).
 
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -196,6 +198,49 @@ function checkPre(toolName, input, cwd) {
  */
 const NO_TRIAGE_KINDS = new Set(['subscription.created', 'pull_request.closed']);
 
+/** Comment events the session's own replies come back as. */
+const COMMENT_KINDS = new Set(['issue_comment.created', 'issue_comment.edited', 'pull_request_review_comment.created', 'pull_request_review_comment.edited']);
+
+/**
+ * Finds the GitHub login this session posts as: `CLAUDE_GITHUB_USER` when set, else the token's user.
+ * @returns the login, or null when it can't be found (then no event counts as the session's own)
+ */
+function sessionLogin() {
+  if (process.env.CLAUDE_GITHUB_USER) return process.env.CLAUDE_GITHUB_USER.toLowerCase();
+  try {
+    const login = execFileSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return login ? login.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Splits a ReadNotifications result into its GitHub events.
+ * @param text the tool_response as text (plain or JSON-escaped)
+ * @returns each event's kind and the author it carries, if any (lowercased)
+ */
+function parseEvents(text) {
+  const heads = [...text.matchAll(/source=\\?"github\\?"\s+kind=\\?"([\w.]+)\\?"/g)];
+  return heads.map((m, i) => {
+    const chunk = text.slice(m.index, heads[i + 1]?.index ?? text.length);
+    const author = /\bauthor=\\?"([^"\\]+)/.exec(chunk) ?? /\\?"author\\?"\s*:\s*\\?"([^"\\]+)/.exec(chunk);
+    return { kind: m[1], author: author?.[1]?.toLowerCase() ?? null };
+  });
+}
+
+/**
+ * Whether an event is only an echo: a comment the session itself wrote, or a bot's in-place comment edit.
+ * @param event the parsed event
+ * @param self the session's own GitHub login, or null when unknown
+ * @returns true when there is nothing new for pr-triage to find in it
+ */
+function isEcho(event, self) {
+  if (!COMMENT_KINDS.has(event.kind) || !event.author) return false;
+  if (self && event.author === self) return true;
+  return event.kind === 'issue_comment.edited' && event.author.endsWith('[bot]');
+}
+
 /**
  * Builds the reminder for PR activity in a ReadNotifications result.
  * @param response the tool_response of the ReadNotifications call
@@ -203,10 +248,13 @@ const NO_TRIAGE_KINDS = new Set(['subscription.created', 'pull_request.closed'])
  */
 function triageReminder(response) {
   const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
-  const kinds = [...text.matchAll(/source=\\?"github\\?"\s+kind=\\?"([\w.]+)\\?"/g)]
-    .map((m) => m[1])
-    .filter((kind) => !NO_TRIAGE_KINDS.has(kind));
-  if (kinds.length === 0) return null;
+  let events = parseEvents(text).filter((e) => !NO_TRIAGE_KINDS.has(e.kind));
+  if (events.some((e) => e.author)) {
+    const self = sessionLogin();
+    events = events.filter((e) => !isEcho(e, self));
+  }
+  if (events.length === 0) return null;
+  const kinds = events.map((e) => e.kind);
   return `PR activity arrived (${[...new Set(kinds)].join(', ')}). CLAUDE.md "Delegation": dispatch the pr-triage subagent for it ` +
     'before acting, and follow the drive-pr skill for what to do with its findings.';
 }

@@ -6,13 +6,13 @@
 // to the routes `src/web/routes/chunkedUploadRoutes.ts` mounts under the form's `action`.
 
 /** Attempts at sending one piece before the upload gives up (a dropped connection is retried). */
-var CHUNK_SEND_ATTEMPTS = 6;
+const CHUNK_SEND_ATTEMPTS = 6;
 
 /** Piece size; matches the server's `CHUNK_MAX_BYTES` (8 MB). */
-var CHUNK_PIECE_BYTES = 8 * 1024 * 1024;
+const CHUNK_PIECE_BYTES = 8 * 1024 * 1024;
 
 /** Wait before the first retry of a failed piece, doubled for each further one. */
-var CHUNK_RETRY_BASE_MS = 1000;
+const CHUNK_RETRY_BASE_MS = 1000;
 
 /**
  * Error raised when the server refuses a chunked-upload step, carrying the outcome to show.
@@ -41,8 +41,8 @@ function chunkedHeaders() {
  * @returns {Promise<Response>} The response, unless it redirected.
  */
 async function chunkedFetch(url, init) {
-  var headers = Object.assign(chunkedHeaders(), init.headers || {});
-  var res = await fetch(url, Object.assign({}, init, { headers: headers, credentials: 'same-origin' }));
+  const headers = Object.assign(chunkedHeaders(), init.headers || {});
+  const res = await fetch(url, Object.assign({}, init, { headers: headers, credentials: 'same-origin' }));
   if (res.redirected) throw new ChunkedUploadStop(outcomeFromUrl(res.url));
   return res;
 }
@@ -73,10 +73,10 @@ function xhrResponse(xhr) {
  */
 function putPiece(url, body, onSent) {
   return new Promise(function (resolve, reject) {
-    var xhr = new XMLHttpRequest();
-    var requested = new URL(url, window.location.href).href;
+    const xhr = new XMLHttpRequest();
+    const requested = new URL(url, window.location.href).href;
     xhr.open('PUT', url);
-    var headers = Object.assign(chunkedHeaders(), { 'Content-Type': 'application/octet-stream' });
+    const headers = Object.assign(chunkedHeaders(), { 'Content-Type': 'application/octet-stream' });
     Object.keys(headers).forEach(function (name) { xhr.setRequestHeader(name, headers[name]); });
     xhr.upload.addEventListener('progress', function (event) { onSent(event.loaded); });
     xhr.addEventListener('load', function () {
@@ -98,7 +98,7 @@ function putPiece(url, body, onSent) {
  */
 async function chunkedError(res) {
   try {
-    var body = await res.json();
+    const body = await res.json();
     if (body && typeof body.error === 'string') return body;
   } catch {
     // Not JSON (e.g. a proxy's error page): reported as a plain failure below.
@@ -115,19 +115,19 @@ async function chunkedError(res) {
  * @returns {Promise<string>} The upload ID.
  */
 async function startChunkedUpload(base, file, retried) {
-  var fingerprint = await fileFingerprint(file);
-  var res = await chunkedFetch(base + '/start', {
+  const fingerprint = await fileFingerprint(file);
+  const res = await chunkedFetch(base + '/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: file.name, size: file.size, type: file.type }),
   });
   if (res.ok) {
-    var id = (await res.json()).id;
+    const id = (await res.json()).id;
     rememberChunkedUpload(base, { id: id, name: file.name, size: file.size, lastModified: file.lastModified, fingerprint: fingerprint });
     return id;
   }
-  var failure = await chunkedError(res);
-  var running = failure.error === 'upload_busy' && failure.activeId && !retried
+  const failure = await chunkedError(res);
+  const running = failure.error === 'upload_busy' && failure.activeId && !retried
     ? await handleRunningUpload(base, file, { activeId: failure.activeId, fingerprint: fingerprint })
     : null;
   if (running === '') return startChunkedUpload(base, file, true);
@@ -143,7 +143,7 @@ async function startChunkedUpload(base, file, retried) {
  */
 async function confirmedOffset(base, id) {
   try {
-    var res = await chunkedFetch(base + '/' + id, { method: 'GET' });
+    const res = await chunkedFetch(base + '/' + id, { method: 'GET' });
     return res.ok ? (await res.json()).received : null;
   } catch (err) {
     if (err instanceof ChunkedUploadStop) throw err;
@@ -165,7 +165,7 @@ async function confirmedOffset(base, id) {
  */
 async function sendPiece(base, id, file, piece, onSent) {
   try {
-    var res = await putPiece(
+    const res = await putPiece(
       base + '/' + id + '/chunk?offset=' + piece.offset,
       file.slice(piece.offset, piece.offset + piece.size),
       function (loaded) { if (onSent) onSent(piece.offset + loaded); },
@@ -188,18 +188,18 @@ async function sendPiece(base, id, file, piece, onSent) {
  * @returns {Promise<number>} The confirmed offset after the piece.
  */
 async function sendNextPiece(upload, offset) {
-  for (var attempt = 0; attempt < CHUNK_SEND_ATTEMPTS; attempt++) {
-    var answer = await sendPacedPiece(upload, { offset: offset, size: upload.chunkSize });
+  for (let attempt = 0; attempt < CHUNK_SEND_ATTEMPTS; attempt++) {
+    const answer = await sendPacedPiece(upload, { offset: offset, size: upload.chunkSize });
     if (typeof answer.received === 'number') return answer.received;
     // The bar shows only what the server holds while this piece is retried.
     if (upload.onSent) upload.onSent(offset);
     if (answer.error && answer.error !== 'bad_offset') {
-      var code = answer.error === 'not_found' ? 'upload_expired' : answer.error;
+      const code = answer.error === 'not_found' ? 'upload_expired' : answer.error;
       throw new ChunkedUploadStop(errorOutcome(code));
     }
     if (!answer.error) upload.chunkSize = smallerPiece(upload.chunkSize, upload.file.size);
     await delay(CHUNK_RETRY_BASE_MS * Math.pow(2, attempt));
-    var confirmed = await confirmedOffset(upload.base, upload.id);
+    const confirmed = await confirmedOffset(upload.base, upload.id);
     if (confirmed !== null && confirmed !== offset) return confirmed;
   }
   throw new ChunkedUploadStop(errorOutcome('upload_failed'));
@@ -213,9 +213,9 @@ async function sendNextPiece(upload, offset) {
  *   the whole-number percentage changes.
  */
 function uploadedBytesDisplay(progress, size) {
-  var shown = -1;
+  let shown = -1;
   return function (bytes) {
-    var percent = size > 0 ? Math.floor((Math.min(bytes, size) / size) * 100) : 100;
+    const percent = size > 0 ? Math.floor((Math.min(bytes, size) / size) * 100) : 100;
     if (percent === shown) return;
     shown = percent;
     showUploadProgress(progress, percent, 'Uploading… ' + percent + '%');
@@ -231,9 +231,9 @@ function uploadedBytesDisplay(progress, size) {
  * @returns {Promise<void>} Resolves once every byte is confirmed.
  */
 async function sendAllPieces(upload, progress) {
-  var show = uploadedBytesDisplay(progress, upload.file.size);
+  const show = uploadedBytesDisplay(progress, upload.file.size);
   upload.onSent = show;
-  var offset = (await confirmedOffset(upload.base, upload.id)) || 0;
+  let offset = (await confirmedOffset(upload.base, upload.id)) || 0;
   while (offset < upload.file.size) {
     show(offset);
     offset = await sendNextPiece(upload, offset);
@@ -252,16 +252,16 @@ async function sendAllPieces(upload, progress) {
  * @returns {Promise<void>} Resolves once the browser has been sent on.
  */
 async function submitChunkedUpload(form, fallbackPath) {
-  var base = form.getAttribute('action');
-  var input = form.querySelector('input[type="file"]');
-  var file = input && input.files && input.files[0];
-  var progress = findUploadProgress(form);
-  var outcome = errorOutcome('invalid_file');
+  const base = form.getAttribute('action');
+  const input = form.querySelector('input[type="file"]');
+  const file = input && input.files && input.files[0];
+  const progress = findUploadProgress(form);
+  let outcome = errorOutcome('invalid_file');
   try {
     if (file) {
       nameUploadProgress(progress, 'Upload progress');
       showUploadProgress(progress, 0, 'Uploading… 0%');
-      var id = await startChunkedUpload(base, file);
+      const id = await startChunkedUpload(base, file);
       await sendAllPieces({ base: base, id: id, file: file, chunkSize: CHUNK_PIECE_BYTES }, progress);
       outcome = await completeChunkedUpload(form, base, id, progress);
       // Only now: a completion that never reached the server leaves the upload resumable.

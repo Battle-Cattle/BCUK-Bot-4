@@ -9,7 +9,7 @@
  *   callers checking several classes can stop at the first match.
  */
 function confirmSubmit(event, className, buildMessage) {
-  var target = event.target;
+  const target = event.target;
   if (!(target instanceof HTMLFormElement)) return false;
   if (!target.classList.contains(className)) return false;
   if (!window.confirm(buildMessage(target))) event.preventDefault();
@@ -26,11 +26,11 @@ function confirmSubmit(event, className, buildMessage) {
  * @returns {void}
  */
 function registerCopyToClipboardHandler(buttonId, sourceId, idleLabel) {
-  var button = document.getElementById(buttonId);
+  const button = document.getElementById(buttonId);
   if (!button) return;
   button.addEventListener('click', function () {
-    var sourceEl = document.getElementById(sourceId);
-    var text = sourceEl ? sourceEl.textContent : '';
+    const sourceEl = document.getElementById(sourceId);
+    const text = sourceEl ? sourceEl.textContent : '';
     if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
       alert('Could not copy automatically — please copy it manually.');
       return;
@@ -42,11 +42,24 @@ function registerCopyToClipboardHandler(buttonId, sourceId, idleLabel) {
   });
 }
 
+/**
+ * Makes a page that is restored from the browser's back/forward cache fetch itself afresh, so a
+ * status page doesn't keep showing what was true when the user left it (e.g. a token revoked on
+ * another device since). Navigates to the page's own path with a replace, which is a GET: a
+ * `location.reload()` of a page that was the result of a POST would resubmit that form.
+ * @returns {void}
+ */
+function registerBfcacheRefresh() {
+  window.addEventListener('pageshow', function (event) {
+    if (event.persisted) window.location.replace(window.location.pathname);
+  });
+}
+
 /** Milliseconds between polls of a form's processing-progress endpoint while the server works. */
-var UPLOAD_PROGRESS_POLL_MS = 2000;
+const UPLOAD_PROGRESS_POLL_MS = 2000;
 
 /** Milliseconds before a progress poll that hasn't answered is abandoned, so polling carries on. */
-var UPLOAD_PROGRESS_FETCH_TIMEOUT_MS = 10000;
+const UPLOAD_PROGRESS_FETCH_TIMEOUT_MS = 10000;
 
 /**
  * Generates an ID for one upload, sent as `X-Upload-Id` so the page can ask the server how the
@@ -55,7 +68,7 @@ var UPLOAD_PROGRESS_FETCH_TIMEOUT_MS = 10000;
  * @returns {string} 16 random bytes as 32 lowercase hex characters.
  */
 function newUploadId() {
-  var bytes = new Uint8Array(16);
+  const bytes = new Uint8Array(16);
   window.crypto.getRandomValues(bytes);
   return Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
 }
@@ -68,7 +81,7 @@ function newUploadId() {
  *   display's parts, or null when the form has none.
  */
 function findUploadProgress(form) {
-  var box = form.querySelector('[data-upload-progress]');
+  const box = form.querySelector('[data-upload-progress]');
   if (!box) return null;
   return { box: box, bar: box.querySelector('progress'), label: box.querySelector('[data-upload-progress-label]') };
 }
@@ -132,25 +145,25 @@ function describeProcessing(state, fallbackText) {
  * @returns {function(): void} Stops polling.
  */
 function pollProcessingProgress(form, uploadId, progress) {
-  var url = form.dataset.progressUrl;
+  const url = form.dataset.progressUrl;
   if (!url || !progress) return function () {};
-  var fallbackText = form.dataset.processingLabel || 'Processing…';
-  var stopped = false;
-  var timer;
+  const fallbackText = form.dataset.processingLabel || 'Processing…';
+  let stopped = false;
+  let timer;
   /**
    * Fetches the current state once and schedules the next poll.
    * @returns {void}
    */
   function tick() {
-    var controller = new AbortController();
-    var deadline = setTimeout(function () { controller.abort(); }, UPLOAD_PROGRESS_FETCH_TIMEOUT_MS);
+    const controller = new AbortController();
+    const deadline = setTimeout(function () { controller.abort(); }, UPLOAD_PROGRESS_FETCH_TIMEOUT_MS);
     fetch(url + '/' + uploadId, { headers: { Accept: 'application/json' }, signal: controller.signal })
       .then(function (res) { return res.ok ? res.json() : null; })
       .catch(function () { return null; })
       .then(function (state) {
         clearTimeout(deadline);
         if (stopped) return;
-        var shown = describeProcessing(state, fallbackText);
+        const shown = describeProcessing(state, fallbackText);
         showUploadProgress(progress, shown.percent, shown.text);
         timer = setTimeout(tick, UPLOAD_PROGRESS_POLL_MS);
       });
@@ -176,13 +189,13 @@ function pollProcessingProgress(form, uploadId, progress) {
  */
 function registerUploadFormHandler(formClassName, fallbackPath) {
   document.addEventListener('submit', function (event) {
-    var form = event.target;
+    const form = event.target;
     if (!(form instanceof HTMLFormElement) || !form.classList.contains(formClassName)) return;
     event.preventDefault();
     // Disabling the button alone doesn't block an Enter-key or scripted resubmit.
     if (form.dataset.submitting === 'true') return;
     form.dataset.submitting = 'true';
-    var submitBtn = form.querySelector('button[type="submit"]');
+    const submitBtn = form.querySelector('button[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;
     void submitChunkedUpload(form, fallbackPath);
   });
@@ -196,9 +209,9 @@ function registerUploadFormHandler(formClassName, fallbackPath) {
  * @returns {void}
  */
 function applyUserHueBadge(el) {
-  var discordId = el.dataset.userHue;
-  var h = 5381;
-  for (var i = 0; i < discordId.length; i++) {
+  const discordId = el.dataset.userHue;
+  let h = 5381;
+  for (let i = 0; i < discordId.length; i++) {
     h = ((h << 5) + h) ^ discordId.charCodeAt(i);
     h >>>= 0;
   }
@@ -225,22 +238,22 @@ function registerUserHueBadges() {
  */
 function registerToggleEditHandler(buttonClass, idAttr, rowPrefix) {
   document.addEventListener('click', function (event) {
-    var target = event.target;
+    const target = event.target;
     if (!(target instanceof Element)) return;
 
-    var button = target.closest('.' + buttonClass);
+    const button = target.closest('.' + buttonClass);
     if (!(button instanceof HTMLElement)) return;
 
-    var itemId = button.getAttribute(idAttr);
+    const itemId = button.getAttribute(idAttr);
     if (!itemId) return;
 
-    var row = document.getElementById(rowPrefix + itemId);
+    const row = document.getElementById(rowPrefix + itemId);
     if (!(row instanceof HTMLElement)) return;
 
     row.classList.toggle('is-hidden');
 
-    var isOpen = !row.classList.contains('is-hidden');
-    var openerButton = document.querySelector(
+    const isOpen = !row.classList.contains('is-hidden');
+    const openerButton = document.querySelector(
       '.' + buttonClass + '[aria-expanded][' + idAttr + '="' + itemId + '"]'
     );
     if (openerButton instanceof HTMLElement) {

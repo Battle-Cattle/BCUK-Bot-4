@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import type { RequestHandler } from 'express';
+import { renewSession } from './sessionRenewal';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -93,6 +94,10 @@ function getSubmittedCsrfToken(req: Parameters<RequestHandler>[0]): string | nul
  *
  * The submitted token must match the session's `csrfToken` via constant-time
  * comparison. Mismatches call `next` with an error bearing `code: 'EBADCSRFTOKEN'`.
+ *
+ * A non-safe request that passes renews a logged-in session (#1250): a user action counts only once
+ * its token is valid, so a forged request can't extend the session. This runs after
+ * `enforceSessionLifetime`, so an expired session has already been replaced and isn't renewed.
  * @param req - The incoming request; its session's token is created if missing and `req.csrfToken` is set.
  * @param _res - Unused response.
  * @param next - Called with no argument to continue, or with an `EBADCSRFTOKEN` error on a mismatch.
@@ -119,5 +124,6 @@ export const csrfProtection: RequestHandler = (req, _res, next) => {
     return;
   }
 
+  if (req.session.user) renewSession(req.session, Date.now());
   next();
 };

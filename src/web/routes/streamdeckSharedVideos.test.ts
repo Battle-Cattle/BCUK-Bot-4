@@ -117,7 +117,9 @@ describe('GET /shared-videos', () => {
 describe('POST /shared-videos/trigger', () => {
   const post = (body: unknown) => supertest(app()).post('/shared-videos/trigger').set(auth).send(body as object);
 
-  it.each([{}, { videoId: 0 }, { videoId: 'x' }, { videoId: 1.5 }])('400s an invalid id %j', async (body) => {
+  it.each([
+    {}, { videoId: 0 }, { videoId: -1 }, { videoId: 'x' }, { videoId: 1.5 }, { videoId: '1e3' }, { videoId: '0x10' }, { videoId: ' 2 ' }, { videoId: [2] },
+  ])('400s an invalid id %j', async (body) => {
     await post(body).expect(400);
     expect(pushSharedPlay).not.toHaveBeenCalled();
   });

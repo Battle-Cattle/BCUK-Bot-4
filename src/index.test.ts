@@ -76,6 +76,7 @@ vi.mock('./web/server', () => ({ startWebPanel: vi.fn(), stopWebPanel: vi.fn() }
 vi.mock('./web/routes/overlayVideoTranscode', () => ({ stopWebmTranscodes: vi.fn() }));
 vi.mock('./web/routes/overlayOrphanSweep', () => ({ startOverlayOrphanSweep: vi.fn(), stopOverlayOrphanSweep: vi.fn() }));
 vi.mock('./audio/audioPlayer', () => ({ disconnect: vi.fn() }));
+vi.mock('./web/rateLimitedPaths', () => ({ flushRateLimitedPaths: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./commands/customCommandHandler', () => ({ registerTwitchChatRuntime: vi.fn() }));
 vi.mock('./commands/counterHandler', () => ({ registerCounterTwitchRuntime: vi.fn() }));
 vi.mock('./commands/pointsHandler', () => ({ registerPointsTwitchRuntime: vi.fn() }));
@@ -605,6 +606,39 @@ describe('owner-alert runtime', () => {
     expect(fetch).toHaveBeenCalledWith('123');
     expect(userSend).toHaveBeenCalledWith('hi');
   });
+
+  it('send evaluates a deferred message only after the user fetch, so the text reflects the state at the moment of sending', async () => {
+    const { registerOwnerAlertRuntime } = await import('./discord/ownerAlerts.js');
+    const { getDiscordClient } = await import('./discord/discordClientStore.js');
+    let state = 'before';
+    const userSend = vi.fn().mockResolvedValue(undefined);
+    const fetch = vi.fn().mockImplementation(async () => {
+      state = 'after'; // changes while the fetch is in flight
+      return { send: userSend };
+    });
+    vi.mocked(getDiscordClient).mockReturnValue({ users: { fetch } } as any);
+
+    await runMain();
+
+    const send = vi.mocked(registerOwnerAlertRuntime).mock.calls[0]![0].send;
+    await send('123', () => `state: ${state}`);
+
+    expect(userSend).toHaveBeenCalledExactlyOnceWith('state: after');
+  });
+
+  it('send sends nothing and resolves false when a deferred message returns null', async () => {
+    const { registerOwnerAlertRuntime } = await import('./discord/ownerAlerts.js');
+    const { getDiscordClient } = await import('./discord/discordClientStore.js');
+    const userSend = vi.fn().mockResolvedValue(undefined);
+    const fetch = vi.fn().mockResolvedValue({ send: userSend });
+    vi.mocked(getDiscordClient).mockReturnValue({ users: { fetch } } as any);
+
+    await runMain();
+
+    const send = vi.mocked(registerOwnerAlertRuntime).mock.calls[0]![0].send;
+    await expect(send('123', () => null)).resolves.toBe(false);
+    expect(userSend).not.toHaveBeenCalled();
+  });
 });
 
 describe('shutdown', () => {
@@ -687,6 +721,44 @@ describe('shutdown', () => {
     const [closePoolOrder] = vi.mocked(closePool).mock.invocationCallOrder;
     expect(stopWebOrder).toBeLessThan(stopTranscodesOrder!);
     expect(stopTranscodesOrder).toBeLessThan(closePoolOrder!);
+  });
+
+  it('writes the pending rate-limited path counts once the web panel has stopped and before the pool closes', async () => {
+    const { flushRateLimitedPaths } = await import('./web/rateLimitedPaths.js');
+    const { stopWebPanel } = await import('./web/server.js');
+    const { stopTwitchBot } = await import('./twitch/twitchBot.js');
+    const { closePool } = await import('./db.js');
+
+    await runMain();
+    process.emit('SIGINT');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(vi.mocked(flushRateLimitedPaths)).toHaveBeenCalledOnce();
+    const [stopWebOrder] = vi.mocked(stopWebPanel).mock.invocationCallOrder;
+    const [flushOrder] = vi.mocked(flushRateLimitedPaths).mock.invocationCallOrder;
+    const [stopTwitchOrder] = vi.mocked(stopTwitchBot).mock.invocationCallOrder;
+    const [closePoolOrder] = vi.mocked(closePool).mock.invocationCallOrder;
+    expect(stopWebOrder).toBeLessThan(flushOrder!);
+    expect(flushOrder).toBeLessThan(stopTwitchOrder!);
+    expect(flushOrder).toBeLessThan(closePoolOrder!);
+  });
+
+  it('gives up on a hanging rate-limited paths write after 3s and still shuts down cleanly', async () => {
+    const { flushRateLimitedPaths } = await import('./web/rateLimitedPaths.js');
+    const { closePool } = await import('./db.js');
+    vi.mocked(flushRateLimitedPaths).mockReturnValueOnce(new Promise<void>(() => undefined));
+
+    await runMain();
+    vi.useFakeTimers();
+    try {
+      process.emit('SIGINT');
+      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.mocked(closePool)).toHaveBeenCalledOnce();
+      expect(exitSpy).toHaveBeenCalledWith(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('still closes the pool and exits(0) when a teardown step rejects', async () => {

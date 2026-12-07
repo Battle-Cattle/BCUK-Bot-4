@@ -129,7 +129,7 @@ export type {
 } from './db/redemptionCompanionAck';
 export {
   listCompanionConfirmationRewardIds, isCompanionConfirmationRequired, setCompanionConfirmationRequired,
-  recordPendingRedemptionAck, claimRedemptionAck, releaseRedemptionAck, updateRedemptionAckStatus,
+  recordPendingRedemptionAck, claimRedemptionAck, releaseRedemptionAck, finishRedemptionRefund,
   getRedemptionAckStreamerId, listPendingRedemptionAcks, pruneResolvedRedemptionAcks,
 } from './db/redemptionCompanionAck';
 
@@ -223,7 +223,7 @@ export type {
   AdvancedCommandUsageEntry, AdvancedCommandUsageWindow, NewAdvancedCommandUsage, ResolvedAdvancedCommandUsage,
 } from './db/advancedCommandUsage';
 export {
-  recordAdvancedCommandUsage, countAdvancedCommandUses, resolveAdvancedCommandUsage,
+  recordAdvancedCommandUsage, spendAndRecordAdvancedCommandUsage, countAdvancedCommandUses, resolveAdvancedCommandUsage,
   getAdvancedCommandUsageStreamerId, listPendingAdvancedCommandUsage, listRecentAdvancedCommandUsage,
 } from './db/advancedCommandUsage';
 
@@ -274,6 +274,17 @@ export {
   revokeTokenByHash,
 } from './db/companionTokens';
 export { createCode, exchangeCodeForToken } from './db/companionOAuthCodes';
+
+// ─── Web Push subscriptions ──────────────────────────────────────────────────
+
+export {
+  hashPushEndpoint, listOwnerPushSubscriptions, countPushSubscriptionsForUser,
+} from './db/pushSubscriptions';
+export type { PushSubscriptionRow, PushSubscriptionInput } from './db/pushSubscriptions';
+export {
+  upsertPushSubscription, deletePushSubscriptionByHash, deleteUserPushSubscription,
+} from './db/pushSubscriptionWrites';
+export { onPushSubscriptionsChanged } from './db/pushSubscriptionEvents';
 
 // ─── Passkeys (WebAuthn) ─────────────────────────────────────────────────────
 

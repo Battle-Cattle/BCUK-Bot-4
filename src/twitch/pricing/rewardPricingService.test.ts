@@ -34,7 +34,7 @@ import {
   applyRedemptionPricing, applyDecayTick, resetAndDeletePricing, deleteRewardAndPricing, revertRedemptionPricing,
   registerRewardPricingRuntime, cancelPendingRedemptionPushes,
 } from './rewardPricingService';
-import { __resetPushRateLimiterForTests } from './rewardPricePush';
+import { __resetPushRateLimiterForTests, __pushRateLimiterSizeForTests } from './rewardPricePush';
 
 const settings = { half_life_seconds: 1800, time_to_max_multiplier: 2 };
 const streamer = { id: 1, twitch_user_id: 'bc1', eventsub_access_token: 'tok' } as any;
@@ -713,5 +713,40 @@ describe('live pricing update push', () => {
 
     await expect(applyRedemptionPricing(1, 'rwd1', 'redemption-1')).resolves.toBeUndefined();
     expect(recordPricingUpdate).toHaveBeenCalled();
+  });
+});
+
+describe('push rate limiter cleanup on delete', () => {
+  /** Runs a decay tick that pushes a changed price, leaving a rate-limiter entry for the reward. */
+  async function seedPushRecord(): Promise<void> {
+    vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ id: 42, demand: 0.5, last_pushed_cost: 999 }));
+    await applyDecayTick(1, 'rwd1');
+    expect(__pushRateLimiterSizeForTests()).toBe(1);
+  }
+
+  it('resetAndDeletePricing forgets the reward\'s last-push record', async () => {
+    await seedPushRecord();
+    await resetAndDeletePricing(1, 'rwd1');
+    expect(__pushRateLimiterSizeForTests()).toBe(0);
+  });
+
+  it('deleteRewardAndPricing forgets the reward\'s last-push record', async () => {
+    await seedPushRecord();
+    await deleteRewardAndPricing(1, 'rwd1');
+    expect(__pushRateLimiterSizeForTests()).toBe(0);
+  });
+
+  it('deleteRewardAndPricing forgets the record even when no pricing config row remains', async () => {
+    await seedPushRecord();
+    vi.mocked(getPricingForReward).mockResolvedValue(null);
+    await deleteRewardAndPricing(1, 'rwd1');
+    expect(__pushRateLimiterSizeForTests()).toBe(0);
+  });
+
+  it('keeps the record when the Twitch delete fails (the reward still exists)', async () => {
+    await seedPushRecord();
+    vi.mocked(deleteCustomReward).mockRejectedValueOnce(new Error('twitch down'));
+    await expect(deleteRewardAndPricing(1, 'rwd1')).rejects.toThrow();
+    expect(__pushRateLimiterSizeForTests()).toBe(1);
   });
 });

@@ -353,6 +353,24 @@ export function disconnect(guildId?: string): void {
 }
 
 /**
+ * Disconnects every guild's voice connection like {@link disconnect}, but first reports which
+ * guilds were meant to be in voice, so a caller replacing the Discord client can rejoin them
+ * on the new one. Guilds the user had already disconnected (no auto-reconnect target) are omitted.
+ *
+ * @returns The guild/channel pairs that were joined or being rejoined when this ran.
+ */
+export function disconnectAllRemembering(): Array<{ guildId: string; channelId: string }> {
+  const targets: Array<{ guildId: string; channelId: string }> = [];
+  for (const state of states.values()) {
+    if (state.shouldAutoReconnect && state.targetChannelId) {
+      targets.push({ guildId: state.guildId, channelId: state.targetChannelId });
+    }
+  }
+  disconnect();
+  return targets;
+}
+
+/**
  * Returns true if a sound is currently being played in the given guild.
  *
  * @param guildId - Guild to check.

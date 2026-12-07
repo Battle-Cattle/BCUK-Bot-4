@@ -1,6 +1,5 @@
 # BCUK Bot 4
 
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Battle-Cattle/BCUK-Bot-4)
 [![Maintainability](https://qlty.sh/gh/Battle-Cattle/projects/BCUK-Bot-4/maintainability.svg)](https://qlty.sh/gh/Battle-Cattle/projects/BCUK-Bot-4)
 [![Code Coverage](https://qlty.sh/gh/Battle-Cattle/projects/BCUK-Bot-4/coverage.svg)](https://qlty.sh/gh/Battle-Cattle/projects/BCUK-Bot-4)
 ![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/Battle-Cattle/BCUK-Bot-4?utm_source=oss&utm_medium=github&utm_campaign=Battle-Cattle%2FBCUK-Bot-4&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
@@ -124,7 +123,7 @@ The web panel serves uploaded files straight from disk: overlay videos from `OVE
 
 ### Web panel sessions
 
-A web panel login lasts 24 hours from the last time a page of the panel was loaded, and never more than 7 days from login; after that the user logs in again. Only real page loads renew it: the dashboard's background refreshes and live connections don't, so a tab left open still logs out a day after it was last used. A page load renews the session at most once every 5 minutes. Browsers that don't send `Sec-Fetch-Mode` headers never renew, so their sessions end 24 hours after login, as before.
+A web panel login lasts 24 hours from the last time a page of the panel was loaded or the user acted in it (any non-GET request with a valid CSRF token, such as a toggle or SFX control; a request with a missing or wrong token doesn't renew), and never more than 7 days from login; after that the user logs in again. Only those renew it: the dashboard's background refreshes, polling and live connections (GETs) don't, so a tab left open still logs out a day after it was last used. A tab or installed app resumed from memory sends no page load, so when it becomes visible again the panel sends a small renewal request. A renewal happens at most once every 5 minutes. Browsers that don't send `Sec-Fetch-Mode` headers can't renew through page loads, but their non-GET actions still renew; if they make none, their sessions end 24 hours after login, as before.
 
 A user can end every other session of theirs with **Sign out other sessions** on User Settings; the browser that pressed it stays signed in, under a new session cookie. Removing a passkey does the same, since it may have been used to sign in elsewhere. The other sessions are ended on their next request (`user.session_generation`, copied into each session at login).
 
@@ -201,6 +200,17 @@ If startup warns that some token rows changed during re-encryption, restart once
 Stored tokens keep the same `enc:` format whichever key wrote them, and outside a rotation startup leaves them untouched, so a deploy can always be rolled back without breaking tokens.
 
 During a rotation, avoid rolling back to a build from before `EVENTSUB_TOKEN_SECRET_PREVIOUS` existed. Such a build reads tokens only with `EVENTSUB_TOKEN_SECRET`, so any token not yet re-encrypted under the new key stops working until this build runs again (the previous key is still in `.env`, so nothing is lost). Finish the rotation, up to the "can now be removed" line, before deploying such a build.
+
+### Web Push owner alerts
+
+Owner alerts (the `🔴 … is down` / `✅ … recovered` messages, the startup and shutdown notices) are normally sent as a Discord DM. With Web Push configured they are also sent to the owner's subscribed browsers, so you still hear about an outage when Discord is the thing that's down. Push is on only when `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` are all set in `.env`; otherwise nothing changes.
+
+1. Generate a key pair once: `npx web-push generate-vapid-keys`. Put the two keys in `.env` with `VAPID_SUBJECT=mailto:you@example.com`, then restart the bot. Configuring VAPID alone doesn't subscribe any browser: the page where the owner opts in arrives in a later release (#1251), and until then no push is delivered.
+2. Down, recovered and startup alerts go to Discord and push together. The push goes out at once and doesn't wait for Discord, but only the Discord DM counts as delivery: if the DM fails, the bot still retries it and still sends the catch-up report, whatever the push did. The shutdown notice waits for both channels, but only up to the 5 seconds `shutdown()` allows it, so a push that is still pending after that may not arrive before the process exits. A restart's "shutting down" and "back online" pair normally arrives on each channel.
+3. A subscription the push service reports as gone (404/410) is dropped from sending at once and its deletion starts right away; if the delete fails, it stays queued and is retried on a later send. A push that fails for another reason is logged, without the endpoint URL, and doesn't affect the Discord DM.
+4. On iPhone and iPad, a web push only arrives if the panel has been added to the Home Screen (Share, then Add to Home Screen) and opened from there.
+
+**Rotating the VAPID keys.** Every existing subscription is tied to the public key it was created under, so after a rotation nothing is delivered until the owner subscribes again from each browser. Generate the new pair, replace all three values (or just the keys), restart, then re-subscribe once the opt-in page is available.
 
 ### SFX file format
 

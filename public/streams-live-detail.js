@@ -1,8 +1,10 @@
 /* global createMetadataItem, createLink */
 
-var expandedLiveRows = Object.create(null);
+// Reassigned from streams-live-poll.js and streams-live-table.js, which prefer-const cannot see.
+// eslint-disable-next-line prefer-const
+let expandedLiveRows = Object.create(null);
 
-var liveTableColumnsCache = null;
+let liveTableColumnsCache = null;
 
 /**
  * Returns (and caches) the live table's column count, used for full-width colspans.
@@ -11,7 +13,7 @@ var liveTableColumnsCache = null;
 function getLiveTableColumns() {
   if (liveTableColumnsCache !== null) return liveTableColumnsCache;
 
-  var headerRow = document.querySelector('#live-table thead tr');
+  const headerRow = document.querySelector('#live-table thead tr');
   liveTableColumnsCache = headerRow && headerRow.children
     ? headerRow.children.length
     : 1;
@@ -35,12 +37,12 @@ function getLiveRowKey(item) {
  * @returns The `.live-link-row` element.
  */
 function createLinkRow(label, url, text) {
-  var row = document.createElement('div');
+  const row = document.createElement('div');
   row.className = 'live-link-row';
-  var labelSpan = document.createElement('span');
+  const labelSpan = document.createElement('span');
   labelSpan.className = 'live-meta-label';
   labelSpan.textContent = label;
-  var valueSpan = document.createElement('span');
+  const valueSpan = document.createElement('span');
   valueSpan.className = 'live-meta-value mono';
   valueSpan.appendChild(createLink(url, text));
   row.appendChild(labelSpan);
@@ -55,15 +57,15 @@ function createLinkRow(label, url, text) {
  * @returns The `.live-detail-section` element.
  */
 function createDetailSection(titleText, metaItems) {
-  var section = document.createElement('section');
+  const section = document.createElement('section');
   section.className = 'live-detail-section';
 
-  var title = document.createElement('h4');
+  const title = document.createElement('h4');
   title.className = 'live-message-title';
   title.textContent = titleText;
   section.appendChild(title);
 
-  var metaGrid = document.createElement('div');
+  const metaGrid = document.createElement('div');
   metaGrid.className = 'live-meta-grid';
   metaItems.forEach(function (metaItem) { metaGrid.appendChild(metaItem); });
   section.appendChild(metaGrid);
@@ -76,13 +78,13 @@ function createDetailSection(titleText, metaItems) {
  * @returns The Multi-Twitch `.live-detail-section` element.
  */
 function createMultiTwitchSection(multiTwitch) {
-  var participants = multiTwitch && multiTwitch.participants && multiTwitch.participants.length
+  const participants = multiTwitch && multiTwitch.participants && multiTwitch.participants.length
     ? multiTwitch.participants.join(', ')
     : '—';
 
-  var url = multiTwitch ? multiTwitch.url : null;
+  const url = multiTwitch ? multiTwitch.url : null;
 
-  var section = createDetailSection('Multi-Twitch', [
+  const section = createDetailSection('Multi-Twitch', [
     createMetadataItem('Setting', multiTwitch && multiTwitch.enabled ? 'Enabled' : 'Disabled'),
     createMetadataItem('Applicable Now', multiTwitch && multiTwitch.applicable ? 'Yes' : 'No'),
     createMetadataItem('Participants', participants, 'mono'),
@@ -98,22 +100,22 @@ function createMultiTwitchSection(multiTwitch) {
  * @returns {HTMLTableRowElement} The detail row.
  */
 function createDetailRow(item) {
-  var key = getLiveRowKey(item);
-  var detailTr = document.createElement('tr');
+  const key = getLiveRowKey(item);
+  const detailTr = document.createElement('tr');
   detailTr.className = 'files-row live-detail-row';
   detailTr.dataset.liveKey = key;
   detailTr.style.display = expandedLiveRows[key] ? 'table-row' : 'none';
 
-  var detailTd = document.createElement('td');
+  const detailTd = document.createElement('td');
   detailTd.colSpan = getLiveTableColumns();
 
-  var shell = document.createElement('div');
+  const shell = document.createElement('div');
   shell.className = 'live-detail-shell';
 
-  var grid = document.createElement('div');
+  const grid = document.createElement('div');
   grid.className = 'live-detail-grid';
 
-  var detailsSection = createDetailSection('Current Details', [
+  const detailsSection = createDetailSection('Current Details', [
     createMetadataItem('Streamer ID', item.streamerId, 'mono'),
     createMetadataItem('Group ID', item.groupId, 'mono'),
     createMetadataItem('Group', item.groupName),
@@ -129,7 +131,7 @@ function createDetailRow(item) {
   grid.appendChild(createMultiTwitchSection(item.multiTwitch));
   shell.appendChild(grid);
 
-  var previewGrid = document.createElement('div');
+  const previewGrid = document.createElement('div');
   previewGrid.className = 'live-preview-grid';
   previewGrid.dataset.liveKey = key;
   previewGrid.dataset.hydrated = 'false';
