@@ -11,28 +11,30 @@
 
 const clipScopeMissing = new Set<number>();
 
-// How many times each streamer's record has been cleared. A request notes it before it looks up the streamer and token
-// it will use; if it has changed by the time Twitch refuses, a reconnect, disconnect or successful clip for that
-// streamer happened in between, so the refusal may be for a replaced token and must not set the flag again. A counter,
-// not a timestamp, so two events in one millisecond can't tie. Per streamer, so another streamer's clear can't hide a real refusal.
-const clearSequence = new Map<number, number>();
+// A global, ever-increasing clear counter, and the value it had at each streamer's latest clear. A request notes the
+// counter before it looks up the streamer record (which carries the token it will use); if that streamer was cleared after
+// the noted value, a reconnect, disconnect or successful clip replaced the token meanwhile, so a refusal of the old token
+// must not set the flag again. A counter, not a timestamp, so two events in one millisecond can't tie. Comparing against
+// the token owner's own last clear means another streamer's clear can't hide a real refusal, and the owner need not be known
+// when the counter is noted.
+let clearCounter = 0;
+const lastClearAt = new Map<number, number>();
 
 /**
- * Reads a streamer's clear counter, to be noted before a request looks up the token it will use.
- * @param streamerId - The streamer's `streamer.id`.
- * @returns How many times the streamer's record has been cleared so far.
+ * Reads the global clear counter, to be noted before a request looks up the streamer and token it will use.
+ * @returns How many clears (of any streamer) have happened so far.
  */
-export function getClipScopeSequence(streamerId: number): number {
-  return clearSequence.get(streamerId) ?? 0;
+export function getClipScopeSequence(): number {
+  return clearCounter;
 }
 
 /**
  * Records that a streamer's stored token was refused when creating a clip.
  * @param streamerId - The streamer's `streamer.id`.
- * @param sequence - The streamer's clear counter as noted before the refused request looked up its token; the refusal is ignored if the record was cleared since, because the refused token may be stale.
+ * @param since - The global clear counter as noted before the refused request looked up its streamer and token; the refusal is ignored if this streamer was cleared after it, because the refused token may be stale.
  */
-export function markClipScopeMissing(streamerId: number, sequence: number = getClipScopeSequence(streamerId)): void {
-  if (sequence !== getClipScopeSequence(streamerId)) return;
+export function markClipScopeMissing(streamerId: number, since: number = clearCounter): void {
+  if ((lastClearAt.get(streamerId) ?? 0) > since) return;
   clipScopeMissing.add(streamerId);
 }
 
@@ -51,5 +53,6 @@ export function hasClipScopeMissing(streamerId: number): boolean {
  */
 export function clearClipScopeMissing(streamerId: number): void {
   clipScopeMissing.delete(streamerId);
-  clearSequence.set(streamerId, getClipScopeSequence(streamerId) + 1);
+  clearCounter++;
+  lastClearAt.set(streamerId, clearCounter);
 }

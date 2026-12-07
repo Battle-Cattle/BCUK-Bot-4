@@ -133,6 +133,16 @@ describe('executeClipForTwitch — failures stay silent in chat', () => {
     expect(hasClipScopeMissing(7)).toBe(false);
   });
 
+  it('ignores a 401 when the reconnect lands during the streamer lookup, which already read the old token', async () => {
+    vi.mocked(getStreamerByTwitchUserId).mockImplementationOnce(async () => {
+      clearClipScopeMissing(7); // the reconnect saves a new token just after this row was read
+      return STREAMER;
+    });
+    vi.mocked(createClip).mockRejectedValueOnce(new ClipMissingScopeError(401));
+    await executeClipForTwitch(req());
+    expect(hasClipScopeMissing(7)).toBe(false);
+  });
+
   it('does not flag the streamer on a 403, which reconnecting would not fix', async () => {
     vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(403));
     await executeClipForTwitch(req());

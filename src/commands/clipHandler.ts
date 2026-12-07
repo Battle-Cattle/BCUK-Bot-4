@@ -87,7 +87,7 @@ function logClipFailure(channel: string, streamerId: number, err: unknown): void
  * @param broadcasterId - Twitch user ID of the channel to clip.
  * @param token - The streamer's access token.
  * @param ownerId - `streamer.id` of the token's owner.
- * @param sequence - The owner's scope-flag clear counter noted before the streamer and token were looked up, so a refusal that raced a reconnect is ignored.
+ * @param sequence - The global scope-flag clear counter noted before the streamer and token were looked up, so a refusal that raced a reconnect is ignored.
  * @returns The new clip's ID.
  * @throws {ClipOfflineError} If the channel isn't live.
  * @throws {ClipMissingScopeError} If Twitch refused the token.
@@ -112,10 +112,10 @@ async function createClipFlaggingRefusal(broadcasterId: string, token: string, o
  * @throws {ClipRateLimitError} If Twitch rate-limited the request.
  */
 async function makeClipUrl(channel: string, broadcasterId: string): Promise<string | null> {
+  // Noted before the lookup, because the streamer row carries the token: a reconnect after this point replaces it,
+  // so a later 401 from the old one is stale and must not set the flag (the owner isn't known yet, hence the global counter).
+  const sequence = getClipScopeSequence();
   const streamer = await getStreamerByTwitchUserId(broadcasterId);
-  // The scope flag belongs to whoever owns the token that is used. Note that owner's counter before the token is read:
-  // a reconnect after this point replaces the token, so a later 401 from the old one is stale and must not set the flag.
-  const ownerSequence = streamer ? getClipScopeSequence(streamer.id) : 0;
   const token = streamer ? await getValidToken(streamer) : null;
   if (!streamer || !token) {
     log.warn(`[Twitch] !clip in ${channel}: no connected streamer token, skipping`);
@@ -123,7 +123,7 @@ async function makeClipUrl(channel: string, broadcasterId: string): Promise<stri
   }
 
   const ownerId = streamer.id;
-  const clipId = await createClipFlaggingRefusal(broadcasterId, token, ownerId, ownerSequence);
+  const clipId = await createClipFlaggingRefusal(broadcasterId, token, ownerId, sequence);
   clearClipScopeMissing(ownerId);
   const url = await waitForClip(clipId, token);
   if (!url) log.warn(`[Twitch] !clip in ${channel}: clip ${clipId} did not become readable in time`);

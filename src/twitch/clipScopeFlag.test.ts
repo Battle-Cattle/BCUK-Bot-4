@@ -27,7 +27,7 @@ describe('clipScopeFlag', () => {
     });
 
     it('is ignored when the same streamer was cleared since, even in the same millisecond', () => {
-      const sequence = getClipScopeSequence(1005);
+      const sequence = getClipScopeSequence();
       clearClipScopeMissing(1005);
 
       markClipScopeMissing(1005, sequence);
@@ -35,7 +35,7 @@ describe('clipScopeFlag', () => {
     });
 
     it('is kept when only another streamer was cleared', () => {
-      const sequence = getClipScopeSequence(1005);
+      const sequence = getClipScopeSequence();
       clearClipScopeMissing(1006);
 
       markClipScopeMissing(1005, sequence);
@@ -44,7 +44,7 @@ describe('clipScopeFlag', () => {
 
     it('still marks when the sequence was noted after the clear', () => {
       clearClipScopeMissing(1005);
-      markClipScopeMissing(1005, getClipScopeSequence(1005));
+      markClipScopeMissing(1005, getClipScopeSequence());
       expect(hasClipScopeMissing(1005)).toBe(true);
     });
 
