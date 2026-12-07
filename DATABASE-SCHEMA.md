@@ -883,6 +883,18 @@ Expected constraints and behavior:
 - The sender only reads the owner's rows (`listOwnerPushSubscriptions`: a join on `user.is_owner = 1`), so a user who stops being the owner stops receiving pushes without their rows being deleted.
 - Rows are not encrypted at rest: the endpoint is useless without the VAPID private key, which stays in the environment.
 
+## `guild_clip_config`
+
+Per-guild settings for the Twitch `!clip` command. Sparse: a guild with no row gets today's behaviour (`!clip` enabled, open to everyone, no Discord post), so nothing changes until a manager saves the clip card on the Streams page. A streamer belongs to exactly one guild (`streamer.group_id` → `stream_group.guild_id`), so the settings apply to every streamer of the guild. Created by `0016_guild_clip_config.sql`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `guild_id` | `BIGINT` PK | FK to `guild.guild_id` ON DELETE CASCADE |
+| `enabled` | `TINYINT(1)` | `1` (the default) lets `!clip` run; `0` makes it do nothing in this guild's channels |
+| `min_role` | `ENUM('everyone','subscriber','moderator')` | Lowest chat role that may use `!clip`; the broadcaster always may. Defaults to `everyone` |
+| `discord_channel_id` | `BIGINT` nullable | Text channel each created clip link is posted to, as plain text with no mentions; `NULL` (the default) posts nothing |
+| `updated_at` | `TIMESTAMP` | Set on every change |
+
 ## `schema_migrations`
 
 Which files in `migrations/` have been applied. Created and maintained by the migration runner (`src/db/migrations.ts`), not by a migration. Never edit it by hand except to recover from a failed migration (see the README).

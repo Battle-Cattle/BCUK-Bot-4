@@ -273,8 +273,18 @@ describe('handleTwitchMessage', () => {
 
     await waitFor(() => expect(executeClipForTwitch).toHaveBeenCalledExactlyOnceWith({
       channel: 'streamer', rawMessage: '!clip', broadcasterId: 'streamer-id', streamerId: 42,
-      caller: { id: 'alice-id', name: 'Alice' }, command: '!clip',
+      caller: { id: 'alice-id', name: 'Alice' },
+      roles: { isBroadcaster: false, isMod: false, isVip: false, isSubscriber: false }, command: '!clip',
     }));
+  });
+
+  it('passes the sender\'s chat badges to !clip, counting a founder as a subscriber', async () => {
+    sendMessage('#streamer', 'alice', '!clip', { isMod: true, isFounder: true, channelId: 'streamer-id' });
+
+    await waitFor(() => expect(executeClipForTwitch).toHaveBeenCalledOnce());
+    expect(vi.mocked(executeClipForTwitch).mock.calls[0]?.[0].roles).toEqual({
+      isBroadcaster: false, isMod: true, isVip: false, isSubscriber: true,
+    });
   });
 
   it('dispatches !clip with a null streamer id when the channel has no linked streamer', async () => {

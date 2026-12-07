@@ -140,6 +140,12 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
     // Parsed once and threaded into every handler below instead of each one re-parsing
     // the same message independently.
     const command = extractCommand(message);
+    const roles = {
+      isBroadcaster: msg.userInfo.isBroadcaster,
+      isMod: msg.userInfo.isMod,
+      isVip: msg.userInfo.isVip,
+      isSubscriber: msg.userInfo.isSubscriber || msg.userInfo.isFounder,
+    };
 
     // The channel's Discord ID is resolved once per message and shared by everything that
     // needs it (guild-scoped commands and the streamer-ID lookup), rather than each consumer
@@ -158,12 +164,7 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
         userName: displayName,
         message,
         command,
-        roles: {
-          isBroadcaster: msg.userInfo.isBroadcaster,
-          isMod: msg.userInfo.isMod,
-          isVip: msg.userInfo.isVip,
-          isSubscriber: msg.userInfo.isSubscriber || msg.userInfo.isFounder,
-        },
+        roles,
       }),
       'Advanced command error',
       log,
@@ -180,7 +181,7 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
       streamerIdPromise.then((streamerId) =>
         executeClipForTwitch({
           channel: normalizedChannel, rawMessage: message, broadcasterId: msg.channelId, streamerId,
-          caller: { id: msg.userInfo.userId, name: displayName }, command,
+          caller: { id: msg.userInfo.userId, name: displayName }, roles, command,
         })),
       'Clip error',
       log,
