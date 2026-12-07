@@ -93,10 +93,12 @@ function logClipFailure(channel: string, streamerId: number, err: unknown): void
  * @throws {ClipRateLimitError} If Twitch rate-limited the request.
  */
 async function createClipFlaggingRefusal(broadcasterId: string, token: string, ownerId: number): Promise<string> {
+  const startedAt = Date.now();
   try {
     return await createClip(broadcasterId, token);
   } catch (err) {
-    if (err instanceof ClipMissingScopeError && err.status === 401) markClipScopeMissing(ownerId);
+    // startedAt lets a refusal that raced a reconnect (old token, answered after the flag was cleared) be ignored.
+    if (err instanceof ClipMissingScopeError && err.status === 401) markClipScopeMissing(ownerId, startedAt);
     throw err;
   }
 }

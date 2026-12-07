@@ -11,11 +11,17 @@
 
 const clipScopeMissing = new Set<number>();
 
+// When each streamer's record was last cleared. A refusal for a request that began before then used a token that
+// has since been replaced (or a clip has since succeeded), so it must not set the flag again.
+const clearedAt = new Map<number, number>();
+
 /**
  * Records that a streamer's stored token was refused when creating a clip.
  * @param streamerId - The streamer's `streamer.id`.
+ * @param requestStartedAt - Epoch milliseconds when the refused request began; ignored if the record was cleared after that, because the refused token is then stale.
  */
-export function markClipScopeMissing(streamerId: number): void {
+export function markClipScopeMissing(streamerId: number, requestStartedAt: number = Date.now()): void {
+  if (requestStartedAt < (clearedAt.get(streamerId) ?? 0)) return;
   clipScopeMissing.add(streamerId);
 }
 
@@ -34,4 +40,5 @@ export function hasClipScopeMissing(streamerId: number): boolean {
  */
 export function clearClipScopeMissing(streamerId: number): void {
   clipScopeMissing.delete(streamerId);
+  clearedAt.set(streamerId, Date.now());
 }
