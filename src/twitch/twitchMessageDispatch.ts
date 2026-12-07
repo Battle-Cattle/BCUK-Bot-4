@@ -106,7 +106,7 @@ function dispatchPointsHandlers(
 /**
  * Twurple `onMessage` event handler: records the message for timer commands'
  * `min_messages` gate (see `twitchChatActivity.ts`), then dispatches it to
- * every command handler (custom commands, counters, `!multi`, `!so`, the shared
+ * every command handler (custom commands, counters, `!multi`, `!so`, `!clip`, the shared
  * command router, countdowns) in parallel via {@link fireAndForget}. Ignores
  * messages from channels not in the active set, and messages shared into this
  * channel from a partner channel in a Twitch shared-chat session (so each

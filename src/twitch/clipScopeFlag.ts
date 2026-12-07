@@ -1,5 +1,6 @@
 // Interim, in-memory record of streamers whose stored Twitch token is missing the `clips:edit`
-// scope. `!clip` sets it when Twitch refuses to create a clip with a 401/403, and the user
+// scope. `!clip` sets it when Twitch refuses to create a clip with a 401 (a 403 can mean the channel
+// restricts who may clip, which reconnecting wouldn't fix, so it is not recorded), and the user
 // settings page and dashboard read it to ask the streamer to reconnect. Twitch gives the same
 // answer for a missing scope and an invalid token, and the bot doesn't store a token's scopes,
 // so this is only learned after someone tries `!clip`. It resets on restart. Issue #1333
@@ -48,7 +49,9 @@ export function hasClipScopeMissing(streamerId: number): boolean {
 }
 
 /**
- * Clears the record, after the streamer reconnects or disconnects Twitch, or a clip succeeds.
+ * Clears the record, after the streamer reconnects Twitch, disconnects it from their settings page, or a clip succeeds.
+ * Other ways a token goes away (admin disconnect, EventSub revocation, failed refresh) leave it set; both views show it
+ * only while a token is stored, and a reconnect clears it.
  * @param streamerId - The streamer's `streamer.id`.
  */
 export function clearClipScopeMissing(streamerId: number): void {

@@ -63,13 +63,11 @@ export interface ClipRequest {
 }
 
 /**
- * Logs why a clip attempt failed, at a level that fits the cause, and flags the streamer for a
- * Twitch reconnect when their token was refused. Never touches chat: failures are silent there.
+ * Logs why a clip attempt failed, at a level that fits the cause. Never touches chat: failures are silent there.
  * @param channel - Twitch channel the attempt was made in.
- * @param streamerId - The channel's `streamer.id`, used to flag a missing scope.
  * @param err - What the clip attempt threw.
  */
-function logClipFailure(channel: string, streamerId: number, err: unknown): void {
+function logClipFailure(channel: string, err: unknown): void {
   if (err instanceof ClipOfflineError) {
     log.info(`[Twitch] !clip in ${channel}: channel is offline, no clip made`);
   } else if (err instanceof ClipMissingScopeError) {
@@ -191,7 +189,7 @@ export async function executeClipForTwitch(request: ClipRequest): Promise<void> 
     await runtime.send(channel, `@${caller.name} clip created: ${url}`);
     log.info(`[Twitch] Sent !clip in ${channel} for ${caller.name} — ${url}`);
   } catch (err) {
-    logClipFailure(channel, streamerId, err);
+    logClipFailure(channel, err);
   } finally {
     inFlightChannels.delete(key);
   }
