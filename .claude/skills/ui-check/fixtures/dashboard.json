@@ -95,7 +95,7 @@
     ],
     "hasStreamer": true,
     "needsReconnect": false,
-    "clipScopeMissing": false,
+    "missingScopes": [],
     "ownChannel": null
   },
   "api": {

@@ -18,7 +18,7 @@ function render(locals: Record<string, unknown> = {}): Promise<string> {
     streamer: { twitch_name: 'streamer', config: {} },
     isConnected: true,
     needsReconnect: false,
-    clipScopeMissing: false,
+    missingScopes: [],
     passkeys: [],
     csrfToken: 'tok',
     error: undefined,
@@ -33,19 +33,19 @@ describe('user settings view: reconnect banners', () => {
   it('shows no reconnect banner when neither flag is set', async () => {
     const html = await render();
     expect(html).not.toContain('missing required permissions');
-    expect(html).not.toContain('refused to create a clip');
+    expect(html).not.toContain("doesn't have permission for");
   });
 
-  it('shows the clip banner, with a reconnect link, when only the clip scope is missing', async () => {
-    const html = await render({ clipScopeMissing: true });
-    expect(html).toContain('refused to create a clip');
-    expect(html).toContain('<code>!clip</code>');
+  it('shows the missing-scope banner, naming what is affected and linking to reconnect, when a required scope is missing', async () => {
+    const html = await render({ missingScopes: ['the !clip command', 'follow alerts'] });
+    expect(html).toContain("doesn't have permission for: the !clip command, follow alerts");
+    expect(html).toContain('/user/settings/twitch-connect');
     expect(html).not.toContain('missing required permissions');
   });
 
   it('shows only the token banner when both flags are set', async () => {
-    const html = await render({ needsReconnect: true, clipScopeMissing: true });
+    const html = await render({ needsReconnect: true, missingScopes: ['the !clip command'] });
     expect(html).toContain('missing required permissions');
-    expect(html).not.toContain('refused to create a clip');
+    expect(html).not.toContain("doesn't have permission for");
   });
 });

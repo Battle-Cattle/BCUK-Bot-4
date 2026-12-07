@@ -5,7 +5,6 @@ import { exchangeCode, getUserFromToken } from '../../twitch/twitchUserTokens';
 import { TWITCH_EVENTSUB_REDIRECT_URI } from '../../shared/config';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { clearAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
-import { clearClipScopeMissing } from '../../twitch/clipScopeFlag';
 import { logAndRedirectError } from './errorHandling';
 import { oauthStateMatches } from '../csrf';
 
@@ -54,6 +53,16 @@ export function validateOAuthCallback(
  */
 export function isExpectedTwitchAccount(expectedName: string | null, actualLogin: string): boolean {
   return !!expectedName && expectedName.toLowerCase() === actualLogin.toLowerCase();
+}
+
+/**
+ * Picks the scopes to store with a freshly connected token.
+ * @param validated - Scopes the validate call reported, or null when it listed none.
+ * @param issued - Scopes the token response listed, if any.
+ * @returns The granted scopes, or null (never undefined) when neither lists any, so a reconnect can't inherit the old token's scopes.
+ */
+function grantedScopes(validated: string[] | null, issued: string[] | undefined): string[] | null {
+  return validated ?? issued ?? null;
 }
 
 // GET /auth/twitch/eventsub/callback
@@ -113,8 +122,13 @@ router.get('/twitch/eventsub/callback', async (req, res) => {
     }
 
     const expiryMs = tokens.expires_in != null ? Date.now() + tokens.expires_in * 1000 - 60_000 : null;
-    await saveStreamerToken(checked.streamerId, twitchUser.id, tokens.access_token, tokens.refresh_token, expiryMs);
-    clearClipScopeMissing(checked.streamerId);
+    await saveStreamerToken(checked.streamerId, {
+      twitchUserId: twitchUser.id,
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token,
+      expiryMs,
+      scopes: grantedScopes(twitchUser.scopes, tokens.scope),
+    });
     await initEventConfig(checked.streamerId);
     await initAlertConfigs(checked.streamerId);
     clearAuthFailedSubs(twitchUser.login.toLowerCase());

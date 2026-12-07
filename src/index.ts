@@ -14,6 +14,7 @@ import { registerTwitchGuildResolutionRuntime } from './twitch/twitchGuildResolu
 import { startTwitchMonitor, stopTwitchMonitor, getMultiTwitchDataForChannel } from './twitch/monitor/twitchMonitor';
 import { startEventSub, stopEventSub, reloadEventSubSubscriptions } from './twitch/eventsub/twitchEventSub';
 import { startEventSubReconciliation, stopEventSubReconciliation } from './twitch/eventsub/twitchEventSubReconciliation';
+import { backfillStreamerScopes } from './twitch/twitchScopeBackfill';
 import { startWebPanel, stopWebPanel } from './web/server';
 import { flushRateLimitedPaths } from './web/rateLimitedPaths';
 import { stopWebmTranscodes } from './web/routes/overlayVideoTranscode';
@@ -460,6 +461,8 @@ async function main(): Promise<void> {
   startTwitchMonitor().catch((err: unknown) => log.error('TwitchMonitor startup error:', err));
   startEventSub();
   startEventSubReconciliation();
+  // Fire-and-forget: learns the scopes of tokens saved before they were recorded (#1333). A Twitch outage must not delay startup.
+  backfillStreamerScopes().catch((err: unknown) => log.error('Twitch scope backfill failed:', err));
 
   // Never throws — waits for Discord via the owner-alert runtime's waitUntilReady, and logs and
   // skips the DM if it never becomes ready.

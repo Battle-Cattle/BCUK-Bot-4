@@ -160,6 +160,7 @@ Stores monitored Twitch streamers and their current Discord post state. Each row
 | `eventsub_access_token` | `TEXT` nullable | AES-256-GCM encrypted Twitch broadcaster OAuth access token |
 | `eventsub_refresh_token` | `TEXT` nullable | AES-256-GCM encrypted refresh token |
 | `eventsub_token_expiry` | `BIGINT` nullable | Token expiry as Unix milliseconds |
+| `eventsub_token_scopes` | `TEXT` nullable | OAuth scopes Twitch granted on the stored token, space-separated and sorted. `NULL` means not known yet (never "no scopes"); cleared with the token |
 
 Expected constraints:
 

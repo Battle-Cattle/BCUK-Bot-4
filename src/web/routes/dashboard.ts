@@ -5,8 +5,9 @@ import { getLiveAccessForRequest } from '../guildAccess';
 import { normalizeTwitchChannelName } from '../../twitch/twitchChannelName';
 import { csrfProtection } from '../csrf';
 import { getStreamerByDiscordId, getSfxTriggerCount, getCustomCommandCount, getCounterCount, getRecentStreamerEvents } from '../../db';
+import type { DbStreamerEventSub } from '../../db';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
-import { hasClipScopeMissing } from '../../twitch/clipScopeFlag';
+import { missingScopeLabels } from '../../twitch/twitchScopeBackfill';
 import { renderView } from './viewHelpers';
 import { renderOrError } from './errorHandling';
 import { RECENT_EVENTS_LIMIT, type DashboardEvent } from './dashboardEvents';
@@ -18,13 +19,13 @@ const router = Router();
  * Works out which reconnect notice the dashboard shows for the viewer's own Twitch connection.
  *
  * @param streamer - The viewer's streamer record, or null when they have none.
- * @returns `needsReconnect` when EventSub subscriptions failed authorisation; `clipScopeMissing` when only `!clip` lacks its scope (kept apart so rewards and notifications are not reported broken).
+ * @returns `needsReconnect` when EventSub subscriptions failed authorisation; `missingScopes` names what a stored token lacks the scopes for (kept apart so rewards and notifications are not reported broken). Empty when scopes are unknown.
  */
-function reconnectFlags(streamer: Awaited<ReturnType<typeof getStreamerByDiscordId>>): { needsReconnect: boolean; clipScopeMissing: boolean } {
-  const connected = !!streamer?.eventsub_access_token;
+async function reconnectState(streamer: DbStreamerEventSub | null): Promise<{ needsReconnect: boolean; missingScopes: string[] }> {
+  if (!streamer?.eventsub_access_token) return { needsReconnect: false, missingScopes: [] };
   return {
-    needsReconnect: connected && !!streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name),
-    clipScopeMissing: connected && hasClipScopeMissing(streamer.id),
+    needsReconnect: !!streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name),
+    missingScopes: await missingScopeLabels(streamer),
   };
 }
 
@@ -55,7 +56,7 @@ router.get('/', csrfProtection, async (req, res) => {
     ]);
     const ownChannel = access?.dbUser.twitch_name ? normalizeTwitchChannelName(access.dbUser.twitch_name) : null;
 
-    const { needsReconnect, clipScopeMissing } = reconnectFlags(streamer);
+    const { needsReconnect, missingScopes } = await reconnectState(streamer);
     const hasStreamer = !!streamer;
     let recentEvents: DashboardEvent[] = [];
     if (streamer) {
@@ -73,7 +74,7 @@ router.get('/', csrfProtection, async (req, res) => {
       hasStreamer,
       csrfToken: req.csrfToken(),
       needsReconnect,
-      clipScopeMissing,
+      missingScopes,
       ownChannel,
     });
   });

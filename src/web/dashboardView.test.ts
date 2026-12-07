@@ -19,7 +19,7 @@ function render(locals: Record<string, unknown> = {}): Promise<string> {
     usageStats: { sfxCount: 1, commandCount: 2, counterCount: 3 },
     csrfToken: 'tok',
     needsReconnect: false,
-    clipScopeMissing: false,
+    missingScopes: [],
     ownChannel: null,
     ...locals,
   });
@@ -348,26 +348,26 @@ describe('views/dashboard.ejs layout', () => {
     expect(fine).not.toContain('Reconnect your Twitch account');
   });
 
-  it('shows a clip-specific reconnect modal, and no channel-list link, when only the clips:edit scope is missing (#1276)', async () => {
-    const html = await render({ clipScopeMissing: true });
+  it('shows a missing-scope reconnect modal naming what is affected, and no channel-list link, when a required scope is missing (#1333)', async () => {
+    const html = await render({ missingScopes: ['the !clip command', 'follow alerts'] });
 
     expect(html).toContain('id="reconnect-modal"');
-    expect(html).toContain('!clip');
+    expect(html).toContain('the !clip command, follow alerts');
     expect(html).toContain('href="/user/settings/twitch-connect"');
     expect(html).not.toContain('some notifications are not working');
     expect(html).not.toContain('twitch-reconnect-link');
-    expect(html).toContain('data-reconnect-kind="clip"');
+    expect(html).toContain('data-reconnect-kind="scope"');
   });
 
-  it('keeps the notifications wording when the token has failed, even if the clip scope is also missing (#1276)', async () => {
-    const html = await render({ needsReconnect: true, clipScopeMissing: true });
+  it('keeps the notifications wording when the token has failed, even if a scope is also missing (#1333)', async () => {
+    const html = await render({ needsReconnect: true, missingScopes: ['the !clip command'] });
 
     expect(html).toContain('some notifications are not working');
-    expect(html).not.toContain('<code>!clip</code>');
+    expect(html).not.toContain('the !clip command');
     expect(html).toContain('data-reconnect-kind="token"');
   });
 
-  it('shows no reconnect modal when nothing needs reconnecting (#1276)', async () => {
+  it('shows no reconnect modal when nothing needs reconnecting (#1333)', async () => {
     expect(await render()).not.toContain('id="reconnect-modal"');
   });
 

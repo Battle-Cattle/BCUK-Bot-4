@@ -30,26 +30,26 @@ describe('dashboard-reconnect.js', () => {
     expect(store).toEqual({ twitch_reconnect_dismissed: '1' });
   });
 
-  it('remembers the clip notice under its own key', () => {
-    const { store, dismiss } = run('clip');
+  it('remembers the missing-scope notice under its own key', () => {
+    const { store, dismiss } = run('scope');
     dismiss();
-    expect(store).toEqual({ twitch_clip_reconnect_dismissed: '1' });
+    expect(store).toEqual({ twitch_scope_reconnect_dismissed: '1' });
   });
 
   it('keeps a dismissed notice hidden on load', () => {
-    expect(run('clip', { twitch_clip_reconnect_dismissed: '1' }).modal.style.display).toBe('none');
+    expect(run('scope', { twitch_scope_reconnect_dismissed: '1' }).modal.style.display).toBe('none');
     expect(run('token', { twitch_reconnect_dismissed: '1' }).modal.style.display).toBe('none');
   });
 
   it('still hides the modal, and keeps Dismiss working, when sessionStorage throws', () => {
-    const { modal, dismiss } = run('clip', {}, true);
+    const { modal, dismiss } = run('scope', {}, true);
     expect(modal.style.display).toBe('');
     dismiss();
     expect(modal.style.display).toBe('none');
   });
 
-  it('does not let dismissing the clip notice hide the token notice, or the reverse', () => {
-    expect(run('token', { twitch_clip_reconnect_dismissed: '1' }).modal.style.display).toBe('');
-    expect(run('clip', { twitch_reconnect_dismissed: '1' }).modal.style.display).toBe('');
+  it('does not let dismissing the missing-scope notice hide the token notice, or the reverse', () => {
+    expect(run('token', { twitch_scope_reconnect_dismissed: '1' }).modal.style.display).toBe('');
+    expect(run('scope', { twitch_reconnect_dismissed: '1' }).modal.style.display).toBe('');
   });
 });
