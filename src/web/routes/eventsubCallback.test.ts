@@ -240,6 +240,15 @@ describe('GET /twitch/eventsub/callback — Twitch account verification', () => 
     expect(hasClipScopeMissing(MOCK_STREAMER.id)).toBe(false);
   });
 
+  it('forgets the flag as soon as the token is saved, even if the later setup fails (#1276)', async () => {
+    vi.mocked(getUserFromToken).mockResolvedValue({ login: 'teststreamer', id: 'twitch123' } as any);
+    vi.mocked(initEventConfig).mockRejectedValueOnce(new Error('DB down'));
+    markClipScopeMissing(MOCK_STREAMER.id);
+
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(hasClipScopeMissing(MOCK_STREAMER.id)).toBe(false);
+  });
+
   it('keeps the flag when the token is rejected for the wrong account (#1276)', async () => {
     vi.mocked(getUserFromToken).mockResolvedValue({ login: 'someoneelse', id: 'twitch999' } as any);
     markClipScopeMissing(MOCK_STREAMER.id);

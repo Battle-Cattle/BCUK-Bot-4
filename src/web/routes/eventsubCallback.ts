@@ -114,10 +114,10 @@ router.get('/twitch/eventsub/callback', async (req, res) => {
 
     const expiryMs = tokens.expires_in != null ? Date.now() + tokens.expires_in * 1000 - 60_000 : null;
     await saveStreamerToken(checked.streamerId, twitchUser.id, tokens.access_token, tokens.refresh_token, expiryMs);
+    clearClipScopeMissing(checked.streamerId);
     await initEventConfig(checked.streamerId);
     await initAlertConfigs(checked.streamerId);
     clearAuthFailedSubs(twitchUser.login.toLowerCase());
-    clearClipScopeMissing(checked.streamerId);
     reloadEventSubSubscriptions();
     log.info(`EventSub OAuth connected for ${streamer.twitch_name}`);
     res.redirect('/user/settings?success=twitch_connected');

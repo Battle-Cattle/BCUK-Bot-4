@@ -73,8 +73,6 @@ function logClipFailure(channel: string, streamerId: number, err: unknown): void
   if (err instanceof ClipOfflineError) {
     log.info(`[Twitch] !clip in ${channel}: channel is offline, no clip made`);
   } else if (err instanceof ClipMissingScopeError) {
-    // Only a 401 means "reconnect": a 403 can be the channel restricting who may clip, which reconnecting won't fix.
-    if (err.status === 401) markClipScopeMissing(streamerId);
     log.warn(`[Twitch] !clip in ${channel}: Twitch refused the clip request (${err.status}); ${err.status === 401 ? 'the streamer needs to reconnect Twitch (missing clips:edit scope?)' : 'the channel may restrict who can clip'}`);
   } else if (err instanceof ClipRateLimitError) {
     log.warn(`[Twitch] !clip in ${channel}: Twitch rate limit hit`);
@@ -84,16 +82,35 @@ function logClipFailure(channel: string, streamerId: number, err: unknown): void
 }
 
 /**
+ * Calls Create Clip and, when Twitch answers 401 (the token needs reconnecting), flags the token's owner before rethrowing.
+ * A 403 is not flagged: it can mean the channel restricts who may clip, which reconnecting won't fix.
+ * @param broadcasterId - Twitch user ID of the channel to clip.
+ * @param token - The streamer's access token.
+ * @param ownerId - `streamer.id` of the token's owner.
+ * @returns The new clip's ID.
+ * @throws {ClipOfflineError} If the channel isn't live.
+ * @throws {ClipMissingScopeError} If Twitch refused the token.
+ * @throws {ClipRateLimitError} If Twitch rate-limited the request.
+ */
+async function createClipFlaggingRefusal(broadcasterId: string, token: string, ownerId: number): Promise<string> {
+  try {
+    return await createClip(broadcasterId, token);
+  } catch (err) {
+    if (err instanceof ClipMissingScopeError && err.status === 401) markClipScopeMissing(ownerId);
+    throw err;
+  }
+}
+
+/**
  * Creates a clip of the channel with the streamer's stored OAuth token and waits for it to be readable.
  * @param channel - Twitch channel login, used in log lines.
  * @param broadcasterId - Twitch user ID of the channel.
- * @param streamerId - The channel's `streamer.id`; its missing-scope flag is cleared once a clip is created.
  * @returns The clip's public URL, or null if the streamer has no usable token or the clip never appeared.
  * @throws {ClipOfflineError} If the channel isn't live.
  * @throws {ClipMissingScopeError} If Twitch refused the streamer's token.
  * @throws {ClipRateLimitError} If Twitch rate-limited the request.
  */
-async function makeClipUrl(channel: string, broadcasterId: string, streamerId: number): Promise<string | null> {
+async function makeClipUrl(channel: string, broadcasterId: string): Promise<string | null> {
   const streamer = await getStreamerByTwitchUserId(broadcasterId);
   const token = streamer ? await getValidToken(streamer) : null;
   if (!token) {
@@ -101,11 +118,26 @@ async function makeClipUrl(channel: string, broadcasterId: string, streamerId: n
     return null;
   }
 
-  const clipId = await createClip(broadcasterId, token);
-  clearClipScopeMissing(streamerId);
+  // The scope flag belongs to whoever owns the token that is used, not to the record dispatch resolved separately.
+  const ownerId = streamer!.id; // non-null: a token only exists when the lookup above found the streamer
+  const clipId = await createClipFlaggingRefusal(broadcasterId, token, ownerId);
+  clearClipScopeMissing(ownerId);
   const url = await waitForClip(clipId, token);
   if (!url) log.warn(`[Twitch] !clip in ${channel}: clip ${clipId} did not become readable in time`);
   return url;
+}
+
+/**
+ * Says which prerequisite a `!clip` request lacked, for the log line of a skipped request.
+ * @param hasRuntime - Whether a chat runtime is registered.
+ * @param broadcasterId - Twitch user ID of the channel, or null when unknown.
+ * @param streamerId - Internal streamer record ID, or null when the channel has none.
+ * @returns A short description of the first missing prerequisite.
+ */
+function describeMissingPrerequisite(hasRuntime: boolean, broadcasterId: string | null, streamerId: number | null): string {
+  if (!hasRuntime) return 'no chat runtime registered';
+  if (!broadcasterId) return 'unknown broadcaster ID';
+  return streamerId === null ? 'no linked streamer record' : 'unknown reason';
 }
 
 /**
@@ -141,14 +173,17 @@ export async function executeClipForTwitch(request: ClipRequest): Promise<void> 
   const { channel, rawMessage, broadcasterId, streamerId, caller, command } = request;
   if (resolveCommand(rawMessage, command) !== CLIP_COMMAND) return;
   const runtime = clipRuntime.get();
-  if (!runtime || !broadcasterId || streamerId === null) return;
+  if (!runtime || !broadcasterId || streamerId === null) {
+    log.warn(`[Twitch] !clip in ${channel} skipped: ${describeMissingPrerequisite(!!runtime, broadcasterId, streamerId)}`);
+    return;
+  }
 
   const key = `twitch:${channel}`;
   if (!claimClipSlot(key, streamerId, caller.id)) return;
 
   inFlightChannels.add(key);
   try {
-    const url = await makeClipUrl(channel, broadcasterId, streamerId);
+    const url = await makeClipUrl(channel, broadcasterId);
     if (!url) return;
     await runtime.send(channel, `@${caller.name} clip created: ${url}`);
     log.info(`[Twitch] Sent !clip in ${channel} for ${caller.name} — ${url}`);

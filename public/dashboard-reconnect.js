@@ -14,16 +14,41 @@ function hideReconnectModal() {
   if (modal) modal.style.display = 'none';
 }
 
+/**
+ * Reads whether this modal was dismissed earlier in the session; blocked or full storage counts as not dismissed.
+ * @param modal - The reconnect modal element.
+ * @returns True when a dismissal was remembered.
+ */
+function wasReconnectDismissed(modal) {
+  try {
+    return !!sessionStorage.getItem(reconnectDismissKey(modal));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remembers the dismissal for this session; blocked or full storage only means it is forgotten on reload.
+ * @param modal - The reconnect modal element.
+ */
+function rememberReconnectDismissed(modal) {
+  try {
+    sessionStorage.setItem(reconnectDismissKey(modal), '1');
+  } catch {
+    // Storage unavailable: the modal still hides for this page view.
+  }
+}
+
 const reconnectModal = document.getElementById('reconnect-modal');
 
 // Keep it hidden on load if the user already dismissed it earlier this session.
-if (reconnectModal && sessionStorage.getItem(reconnectDismissKey(reconnectModal))) hideReconnectModal();
+if (reconnectModal && wasReconnectDismissed(reconnectModal)) hideReconnectModal();
 
 const dismissReconnectBtn = document.getElementById('dismiss-reconnect-modal');
 if (dismissReconnectBtn && reconnectModal) {
   /** Persists the reconnect-modal dismissal for this session and hides the modal. */
   dismissReconnectBtn.addEventListener('click', function () {
-    sessionStorage.setItem(reconnectDismissKey(reconnectModal), '1');
+    rememberReconnectDismissed(reconnectModal);
     hideReconnectModal();
   });
 }

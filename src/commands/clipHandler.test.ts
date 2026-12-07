@@ -49,6 +49,7 @@ beforeEach(() => {
   vi.setSystemTime(mockNow);
   vi.clearAllMocks();
   clearClipScopeMissing(7);
+  clearClipScopeMissing(9);
   mockRuntime.send.mockResolvedValue(undefined);
   registerClipRuntime(mockRuntime);
   vi.mocked(getStreamerByTwitchUserId).mockResolvedValue(STREAMER);
@@ -198,6 +199,26 @@ describe('executeClipForTwitch — no-ops', () => {
     expect(createClip).not.toHaveBeenCalled();
   });
 
+  it('logs which prerequisite was missing, and stays silent in chat', async () => {
+    await executeClipForTwitch(req({ broadcasterId: null }));
+    expect(mockLog.warn).toHaveBeenLastCalledWith(expect.stringContaining('unknown broadcaster ID'));
+    await executeClipForTwitch(req({ streamerId: null }));
+    expect(mockLog.warn).toHaveBeenLastCalledWith(expect.stringContaining('no linked streamer record'));
+    expect(mockRuntime.send).not.toHaveBeenCalled();
+  });
+
+  it('flags and clears the scope status of the token owner, not of the streamer id dispatch passed in', async () => {
+    vi.mocked(createClip).mockRejectedValueOnce(new ClipMissingScopeError(401));
+    await executeClipForTwitch(req({ streamerId: 9 }));
+    expect(hasClipScopeMissing(7)).toBe(true);
+    expect(hasClipScopeMissing(9)).toBe(false);
+
+    mockNow += 2 * VIEWER_MS + CHANNEL_MS;
+    vi.setSystemTime(mockNow);
+    await executeClipForTwitch(req({ streamerId: 9 }));
+    expect(hasClipScopeMissing(7)).toBe(false);
+  });
+
   it('does nothing without a broadcaster id, and does not use a cooldown', async () => {
     await executeClipForTwitch(req({ broadcasterId: null }));
     expect(createClip).not.toHaveBeenCalled();
@@ -218,5 +239,6 @@ describe('executeClipForTwitch — no-ops', () => {
     const { createClip: freshCreate } = await import('../twitch/twitchClips.js');
     await fresh.executeClipForTwitch(req());
     expect(freshCreate).not.toHaveBeenCalled();
+    expect(mockLog.warn).toHaveBeenLastCalledWith(expect.stringContaining('no chat runtime registered'));
   });
 });
