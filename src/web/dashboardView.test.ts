@@ -356,6 +356,7 @@ describe('views/dashboard.ejs layout', () => {
     expect(html).toContain('href="/user/settings/twitch-connect"');
     expect(html).not.toContain('some notifications are not working');
     expect(html).not.toContain('twitch-reconnect-link');
+    expect(html).toContain('data-reconnect-kind="clip"');
   });
 
   it('keeps the notifications wording when the token has failed, even if the clip scope is also missing (#1276)', async () => {
@@ -363,6 +364,7 @@ describe('views/dashboard.ejs layout', () => {
 
     expect(html).toContain('some notifications are not working');
     expect(html).not.toContain('<code>!clip</code>');
+    expect(html).toContain('data-reconnect-kind="token"');
   });
 
   it('shows no reconnect modal when nothing needs reconnecting (#1276)', async () => {

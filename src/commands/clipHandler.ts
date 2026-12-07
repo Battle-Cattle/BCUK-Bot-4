@@ -37,7 +37,7 @@ type ClipRuntime = TwitchSendRuntime;
 const clipRuntime = createRuntimeRegistry<ClipRuntime>();
 
 /**
- * Stores the Twitch chat runtime used to send `!clip` replies. Call once from index.ts after the Twitch bot is ready.
+ * Stores the Twitch chat runtime used to send `!clip` replies. Call once from index.ts when the Twitch runtimes are registered.
  * @param runtime - Twitch runtime whose `send` posts chat messages.
  */
 export function registerClipRuntime(runtime: ClipRuntime): void {
@@ -73,8 +73,9 @@ function logClipFailure(channel: string, streamerId: number, err: unknown): void
   if (err instanceof ClipOfflineError) {
     log.info(`[Twitch] !clip in ${channel}: channel is offline, no clip made`);
   } else if (err instanceof ClipMissingScopeError) {
-    markClipScopeMissing(streamerId);
-    log.warn(`[Twitch] !clip in ${channel}: Twitch refused the streamer's token (missing clips:edit scope?); they need to reconnect Twitch`);
+    // Only a 401 means "reconnect": a 403 can be the channel restricting who may clip, which reconnecting won't fix.
+    if (err.status === 401) markClipScopeMissing(streamerId);
+    log.warn(`[Twitch] !clip in ${channel}: Twitch refused the clip request (${err.status}); ${err.status === 401 ? 'the streamer needs to reconnect Twitch (missing clips:edit scope?)' : 'the channel may restrict who can clip'}`);
   } else if (err instanceof ClipRateLimitError) {
     log.warn(`[Twitch] !clip in ${channel}: Twitch rate limit hit`);
   } else {

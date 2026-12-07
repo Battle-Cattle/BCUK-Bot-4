@@ -97,10 +97,17 @@ describe('executeClipForTwitch — failures stay silent in chat', () => {
     expect(mockLog[level]).toHaveBeenCalledTimes(1);
   });
 
-  it('flags the streamer for a Twitch reconnect when the token is refused', async () => {
-    vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(403));
+  it('flags the streamer for a Twitch reconnect when the token is refused with a 401', async () => {
+    vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(401));
     await executeClipForTwitch(req());
     expect(hasClipScopeMissing(7)).toBe(true);
+  });
+
+  it('does not flag the streamer on a 403, which reconnecting would not fix', async () => {
+    vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(403));
+    await executeClipForTwitch(req());
+    expect(hasClipScopeMissing(7)).toBe(false);
+    expect(mockLog.warn).toHaveBeenCalledTimes(1);
   });
 
   it('does not flag the streamer for other failures', async () => {

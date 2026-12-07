@@ -182,7 +182,7 @@ function htmlAttrJson(value) {
   <script src="/app.js"></script>
 
   <% if (needsReconnect || clipScopeMissing) { %>
-  <div id="reconnect-modal" class="reconnect-modal-overlay">
+  <div id="reconnect-modal" class="reconnect-modal-overlay" data-reconnect-kind="<%= needsReconnect ? 'token' : 'clip' %>">
     <div class="reconnect-modal-card">
       <div class="reconnect-modal-icon">⚠️</div>
       <h2 class="reconnect-modal-title">Twitch Reconnection Required</h2>
