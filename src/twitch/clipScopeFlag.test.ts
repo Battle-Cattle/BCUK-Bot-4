@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { markClipScopeMissing, hasClipScopeMissing, clearClipScopeMissing } from './clipScopeFlag';
+import { describe, it, expect, afterEach } from 'vitest';
+import { markClipScopeMissing, hasClipScopeMissing, clearClipScopeMissing, getClipScopeEpoch } from './clipScopeFlag';
 
 describe('clipScopeFlag', () => {
   it('is unset until marked', () => {
@@ -20,28 +20,25 @@ describe('clipScopeFlag', () => {
     expect(() => clearClipScopeMissing(1004)).not.toThrow();
   });
 
-  describe('a refusal that began before the record was cleared', () => {
-    afterEach(() => {
-      vi.useRealTimers();
-      clearClipScopeMissing(1005);
-    });
+  describe('a refusal that began before a clear', () => {
+    afterEach(() => clearClipScopeMissing(1005));
 
-    it('is ignored, because the refused token has since been replaced', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(10_000);
-      const startedAt = Date.now();
-      vi.setSystemTime(10_500);
-      clearClipScopeMissing(1005);
+    it('is ignored, even when both happen in the same millisecond', () => {
+      const epoch = getClipScopeEpoch();
+      clearClipScopeMissing(1006); // any record: the owner is not known when the epoch is noted
 
-      markClipScopeMissing(1005, startedAt);
+      markClipScopeMissing(1005, epoch);
       expect(hasClipScopeMissing(1005)).toBe(false);
     });
 
-    it('still marks when the request began after the clear', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(20_000);
-      clearClipScopeMissing(1005);
-      markClipScopeMissing(1005, 20_100);
+    it('still marks when the epoch was noted after the clear', () => {
+      clearClipScopeMissing(1006);
+      markClipScopeMissing(1005, getClipScopeEpoch());
+      expect(hasClipScopeMissing(1005)).toBe(true);
+    });
+
+    it('marks by default, with the current epoch', () => {
+      markClipScopeMissing(1005);
       expect(hasClipScopeMissing(1005)).toBe(true);
     });
   });

@@ -104,12 +104,21 @@ describe('executeClipForTwitch — failures stay silent in chat', () => {
     expect(hasClipScopeMissing(7)).toBe(true);
   });
 
-  it('ignores a 401 for a request that began before the streamer reconnected', async () => {
+  it('ignores a 401 when the streamer reconnects while the request is in flight', async () => {
     vi.mocked(createClip).mockImplementationOnce(async () => {
-      vi.setSystemTime(mockNow + 1_000);
-      clearClipScopeMissing(7); // the OAuth callback saves a replacement token while the request is in flight
+      clearClipScopeMissing(7); // the OAuth callback saves a replacement token mid-request
       throw new ClipMissingScopeError(401);
     });
+    await executeClipForTwitch(req());
+    expect(hasClipScopeMissing(7)).toBe(false);
+  });
+
+  it('ignores a 401 when the reconnect lands between the token lookup and the clip call', async () => {
+    vi.mocked(getValidToken).mockImplementationOnce(async () => {
+      clearClipScopeMissing(7); // the old token is already read; the replacement is saved right after
+      return 'old-token';
+    });
+    vi.mocked(createClip).mockRejectedValueOnce(new ClipMissingScopeError(401));
     await executeClipForTwitch(req());
     expect(hasClipScopeMissing(7)).toBe(false);
   });

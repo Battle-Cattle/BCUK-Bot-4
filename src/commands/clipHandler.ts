@@ -4,7 +4,7 @@ import { getValidToken } from '../twitch/twitchUserTokens';
 import {
   createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
-import { markClipScopeMissing, clearClipScopeMissing } from '../twitch/clipScopeFlag';
+import { markClipScopeMissing, clearClipScopeMissing, getClipScopeEpoch } from '../twitch/clipScopeFlag';
 import { resolveCommand } from './commandUtils';
 import { createRuntimeRegistry } from '../shared/runtimeRegistry';
 import type { TwitchSendRuntime } from './twitchRuntime';
@@ -87,18 +87,17 @@ function logClipFailure(channel: string, streamerId: number, err: unknown): void
  * @param broadcasterId - Twitch user ID of the channel to clip.
  * @param token - The streamer's access token.
  * @param ownerId - `streamer.id` of the token's owner.
+ * @param epoch - The scope-flag clear counter noted before the streamer and token were looked up, so a refusal that raced a reconnect is ignored.
  * @returns The new clip's ID.
  * @throws {ClipOfflineError} If the channel isn't live.
  * @throws {ClipMissingScopeError} If Twitch refused the token.
  * @throws {ClipRateLimitError} If Twitch rate-limited the request.
  */
-async function createClipFlaggingRefusal(broadcasterId: string, token: string, ownerId: number): Promise<string> {
-  const startedAt = Date.now();
+async function createClipFlaggingRefusal(broadcasterId: string, token: string, ownerId: number, epoch: number): Promise<string> {
   try {
     return await createClip(broadcasterId, token);
   } catch (err) {
-    // startedAt lets a refusal that raced a reconnect (old token, answered after the flag was cleared) be ignored.
-    if (err instanceof ClipMissingScopeError && err.status === 401) markClipScopeMissing(ownerId, startedAt);
+    if (err instanceof ClipMissingScopeError && err.status === 401) markClipScopeMissing(ownerId, epoch);
     throw err;
   }
 }
@@ -113,6 +112,7 @@ async function createClipFlaggingRefusal(broadcasterId: string, token: string, o
  * @throws {ClipRateLimitError} If Twitch rate-limited the request.
  */
 async function makeClipUrl(channel: string, broadcasterId: string): Promise<string | null> {
+  const epoch = getClipScopeEpoch(); // before the lookup: a reconnect after this point makes a later 401 stale
   const streamer = await getStreamerByTwitchUserId(broadcasterId);
   const token = streamer ? await getValidToken(streamer) : null;
   if (!token) {
@@ -122,7 +122,7 @@ async function makeClipUrl(channel: string, broadcasterId: string): Promise<stri
 
   // The scope flag belongs to whoever owns the token that is used, not to the record dispatch resolved separately.
   const ownerId = streamer!.id; // non-null: a token only exists when the lookup above found the streamer
-  const clipId = await createClipFlaggingRefusal(broadcasterId, token, ownerId);
+  const clipId = await createClipFlaggingRefusal(broadcasterId, token, ownerId, epoch);
   clearClipScopeMissing(ownerId);
   const url = await waitForClip(clipId, token);
   if (!url) log.warn(`[Twitch] !clip in ${channel}: clip ${clipId} did not become readable in time`);
