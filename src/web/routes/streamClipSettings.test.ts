@@ -5,6 +5,7 @@ import { ACCESS_LEVEL_MOCK } from '../../test-utils/accessLevelMock';
 const { middlewareCallOrder } = vi.hoisted(() => ({ middlewareCallOrder: [] as string[] }));
 vi.mock('../../db', () => ({
   upsertClipConfig: vi.fn(),
+  getClipConfigForGuild: vi.fn(),
   CLIP_ROLES: ['everyone', 'subscriber', 'moderator'],
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
@@ -26,7 +27,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 import supertest from 'supertest';
 import router from './streamClipSettings';
-import { upsertClipConfig } from '../../db';
+import { upsertClipConfig, getClipConfigForGuild } from '../../db';
 import { AccessLevel } from '../../db';
 import { checkGuildTextChannel } from './guildTextChannel';
 import { buildTestApp } from '../../test-utils/expressTestApp';
@@ -49,6 +50,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   middlewareCallOrder.length = 0;
   vi.mocked(upsertClipConfig).mockResolvedValue(undefined);
+  vi.mocked(getClipConfigForGuild).mockResolvedValue({ enabled: true, min_role: 'everyone', discord_channel_id: null });
   vi.mocked(checkGuildTextChannel).mockResolvedValue(null);
 });
 
@@ -66,6 +68,21 @@ describe('POST /streams/clip-settings', () => {
     });
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/admin/streams?success=clip_settings_saved');
+  });
+
+  it('does not ask Discord again about the channel that is already saved, so the command can still be switched off', async () => {
+    vi.mocked(getClipConfigForGuild).mockResolvedValue({ enabled: true, min_role: 'everyone', discord_channel_id: '800000000000000001' });
+    vi.mocked(checkGuildTextChannel).mockResolvedValue('discord_unavailable');
+    const res = await post({ min_role: 'moderator', discord_channel: '800000000000000001' });
+    expect(checkGuildTextChannel).not.toHaveBeenCalled();
+    expect(upsertClipConfig).toHaveBeenCalledWith(GUILD_ID, { enabled: false, min_role: 'moderator', discord_channel_id: '800000000000000001' });
+    expect(res.headers.location).toBe('/admin/streams?success=clip_settings_saved');
+  });
+
+  it('checks a channel that differs from the saved one', async () => {
+    vi.mocked(getClipConfigForGuild).mockResolvedValue({ enabled: true, min_role: 'everyone', discord_channel_id: '800000000000000001' });
+    await post({ min_role: 'everyone', discord_channel: '800000000000000002' });
+    expect(checkGuildTextChannel).toHaveBeenCalledWith(GUILD_ID, '800000000000000002');
   });
 
   it('saves an unchecked box as off and a blank channel as none, without checking the channel', async () => {

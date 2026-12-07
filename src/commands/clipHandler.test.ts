@@ -252,14 +252,16 @@ describe('executeClipForTwitch — guild settings', () => {
   });
 
   it.each([
-    ['subscriber', 'everyone', { ...NO_BADGES }, false],
-    ['subscriber', 'subscriber', { ...NO_BADGES }, false],
-    ['subscriber', 'subscriber', { ...NO_BADGES, isSubscriber: true }, true],
-    ['subscriber', 'subscriber', { ...NO_BADGES, isMod: true }, true],
-    ['moderator', 'moderator', { ...NO_BADGES, isSubscriber: true }, false],
-    ['moderator', 'moderator', { ...NO_BADGES, isMod: true }, true],
-    ['moderator', 'moderator', { ...NO_BADGES, isBroadcaster: true }, true],
-  ] as const)('with min role %s, a viewer with %j may clip: %s', async (minRole, _label, roles, allowed) => {
+    ['everyone', 'no badge', { ...NO_BADGES }, true],
+    ['subscriber', 'no badge', { ...NO_BADGES }, false],
+    ['subscriber', 'a subscriber badge', { ...NO_BADGES, isSubscriber: true }, true],
+    ['subscriber', 'a VIP badge only (VIPs rank above subscribers)', { ...NO_BADGES, isVip: true }, true],
+    ['subscriber', 'a mod badge', { ...NO_BADGES, isMod: true }, true],
+    ['moderator', 'a subscriber badge', { ...NO_BADGES, isSubscriber: true }, false],
+    ['moderator', 'a VIP badge only', { ...NO_BADGES, isVip: true }, false],
+    ['moderator', 'a mod badge', { ...NO_BADGES, isMod: true }, true],
+    ['moderator', 'the broadcaster badge', { ...NO_BADGES, isBroadcaster: true }, true],
+  ] as const)('with min role %s, a viewer with %s may clip: %s', async (minRole, _label, roles, allowed) => {
     vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG, min_role: minRole });
     await executeClipForTwitch(req({ roles }));
     expect(createClip).toHaveBeenCalledTimes(allowed ? 1 : 0);

@@ -1,6 +1,6 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { upsertClipConfig, CLIP_ROLES } from '../../db';
+import { upsertClipConfig, getClipConfigForGuild, CLIP_ROLES } from '../../db';
 import type { ClipRole } from '../../db';
 import { csrfProtection } from '../csrf';
 import { requireManager } from '../middleware';
@@ -24,7 +24,8 @@ function parseClipRole(value: unknown): ClipRole | null {
 /**
  * POST /streams/clip-settings — saves the session's current guild's `!clip` settings: whether the
  * command is on, the lowest chat role that may use it and the Discord channel each created clip is
- * posted to (blank for none). The guild always comes from the session, never from the form.
+ * posted to (blank for none). The guild always comes from the session, never from the form. A
+ * channel equal to the saved one is not checked against Discord again.
  * @param req - Express request; reads `enabled` (checkbox), `min_role` and `discord_channel`
  *   from `req.body`.
  * @param res - Express response; redirects to `/admin/streams?success=clip_settings_saved` on
@@ -40,7 +41,9 @@ router.post('/streams/clip-settings', requireManager, csrfProtection, async (req
 
   try {
     const guildId = getCurrentGuildId(req);
-    if (channelInput) {
+    // The form is pre-filled with the saved channel: only a new one is checked against Discord, so a
+    // manager can still switch !clip off or change the role while the bot is disconnected.
+    if (channelInput && channelInput !== (await getClipConfigForGuild(guildId)).discord_channel_id) {
       const channelError = await checkGuildTextChannel(guildId, channelInput);
       if (channelError) return redirectStreamsInvalid(res, channelError);
     }
