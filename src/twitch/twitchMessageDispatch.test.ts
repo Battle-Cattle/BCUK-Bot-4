@@ -51,6 +51,10 @@ vi.mock('../commands/followageHandler', () => ({
   executeFollowageForTwitch: vi.fn(),
 }));
 
+vi.mock('../commands/clipHandler', () => ({
+  executeClipForTwitch: vi.fn(),
+}));
+
 vi.mock('../commands/pointsEarnHandler', () => ({
   awardPointsForChatMessage: vi.fn(),
 }));
@@ -88,6 +92,7 @@ import { executeShoutoutForTwitch } from '../commands/shoutoutHandler';
 import { handleCommand } from '../commands/commandRouter';
 import { executeCountdownForTwitch } from '../commands/countdownHandler';
 import { executeFollowageForTwitch } from '../commands/followageHandler';
+import { executeClipForTwitch } from '../commands/clipHandler';
 import { awardPointsForChatMessage } from '../commands/pointsEarnHandler';
 import { executePointsCommandForTwitch } from '../commands/pointsHandler';
 import { executeGambleCommandForTwitch } from '../commands/gambleHandler';
@@ -146,7 +151,7 @@ beforeEach(() => {
   // reaches fireAndForget, which needs a promise. Defaulted here so each test passes run alone.
   for (const handler of [
     executeCustomCommandForTwitch, executeCounterCommandForTwitch, executeMultiCommandForTwitch,
-    executeShoutoutForTwitch, handleCommand, executeCountdownForTwitch, executeFollowageForTwitch,
+    executeShoutoutForTwitch, handleCommand, executeCountdownForTwitch, executeFollowageForTwitch, executeClipForTwitch,
     awardPointsForChatMessage, executePointsCommandForTwitch, executeGambleCommandForTwitch,
   ]) {
     vi.mocked(handler).mockResolvedValue(undefined);
@@ -261,6 +266,24 @@ describe('handleTwitchMessage', () => {
     await waitFor(() => expect(executeRaffleCommandForTwitch).toHaveBeenCalledExactlyOnceWith({
       channel: 'streamer', streamerId: 42, message: '!join', userLogin: 'alice', command: '!join', isBroadcaster: false,
     }));
+  });
+
+  it('dispatches !clip with the channel, broadcaster id, streamer id and the sender\'s id and display name', async () => {
+    sendMessage('#streamer', 'alice', '!clip', { displayName: 'Alice', userId: 'alice-id', channelId: 'streamer-id' });
+
+    await waitFor(() => expect(executeClipForTwitch).toHaveBeenCalledExactlyOnceWith({
+      channel: 'streamer', rawMessage: '!clip', broadcasterId: 'streamer-id', streamerId: 42,
+      caller: { id: 'alice-id', name: 'Alice' }, command: '!clip',
+    }));
+  });
+
+  it('dispatches !clip with a null streamer id when the channel has no linked streamer', async () => {
+    vi.mocked(resolveStreamerIdForDiscordId).mockResolvedValue(null);
+
+    sendMessage('#streamer', 'alice', '!clip');
+
+    await waitFor(() => expect(executeClipForTwitch).toHaveBeenCalledOnce());
+    expect(vi.mocked(executeClipForTwitch).mock.calls[0]?.[0]).toMatchObject({ streamerId: null });
   });
 
   it('does not award points when the channel has no linked streamer', async () => {

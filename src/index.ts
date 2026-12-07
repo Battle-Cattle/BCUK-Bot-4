@@ -28,6 +28,7 @@ import { registerMultiTwitchRuntime } from './commands/multiCommandHandler';
 import { registerShoutoutRuntime } from './commands/shoutoutHandler';
 import { registerCountdownTwitchRuntime } from './commands/countdownHandler';
 import { registerFollowageRuntime } from './commands/followageHandler';
+import { registerClipRuntime } from './commands/clipHandler';
 import { registerAdvancedCommandRuntime } from './commands/advancedCommands/advancedCommandRuntime';
 import { sweepPendingAdvancedCommandUsage } from './commands/advancedCommands/advancedCommandRefunds';
 import { sweepPendingRedemptionAcks } from './twitch/eventsub/twitchEventSubRedemptionAcks';
@@ -304,6 +305,7 @@ function registerTwitchRuntimes(): void {
   registerShoutoutRuntime({ send: sayInChannel });
   registerCountdownTwitchRuntime({ send: sayInChannel });
   registerFollowageRuntime({ send: sayInChannel });
+  registerClipRuntime({ send: sayInChannel });
   registerAdvancedCommandRuntime({ send: sayInChannel, hasCompanionConnection });
   registerEventSubOverlayRuntime({ pushOverlayEvent });
   registerEventSubCompanionRuntime({ pushCompanionEvent, hasCompanionConnection });

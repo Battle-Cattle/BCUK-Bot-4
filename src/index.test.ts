@@ -86,6 +86,7 @@ vi.mock('./commands/multiCommandHandler', () => ({ registerMultiTwitchRuntime: v
 vi.mock('./commands/shoutoutHandler', () => ({ registerShoutoutRuntime: vi.fn() }));
 vi.mock('./commands/countdownHandler', () => ({ registerCountdownTwitchRuntime: vi.fn() }));
 vi.mock('./commands/followageHandler', () => ({ registerFollowageRuntime: vi.fn() }));
+vi.mock('./commands/clipHandler', () => ({ registerClipRuntime: vi.fn() }));
 vi.mock('./commands/advancedCommands/advancedCommandRuntime', () => ({ registerAdvancedCommandRuntime: vi.fn() }));
 vi.mock('./commands/advancedCommands/advancedCommandRefunds', () => ({
   sweepPendingAdvancedCommandUsage: vi.fn().mockResolvedValue(0),

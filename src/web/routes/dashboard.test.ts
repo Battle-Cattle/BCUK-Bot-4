@@ -43,6 +43,7 @@ import {
   getStreamerByDiscordId, getSfxTriggerCount, getCustomCommandCount, getCounterCount, getRecentStreamerEvents,
 } from '../../db';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
+import { markClipScopeMissing, clearClipScopeMissing } from '../../twitch/clipScopeFlag';
 import { getLiveAccessForRequest } from '../guildAccess';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 
@@ -163,6 +164,28 @@ describe('GET /', () => {
 
     const res = await supertest(buildApp({ discordId: '100' })).get('/');
     expect(res.body.needsReconnect).toBe(false);
+  });
+
+  it('sets clipScopeMissing only for a connected streamer the clip flag is set for, leaving needsReconnect alone (#1276)', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 31, eventsub_access_token: 'token', twitch_name: 'streamer' } as any);
+    vi.mocked(hasAuthFailedSubs).mockReturnValue(false);
+    clearClipScopeMissing(31);
+
+    const before = await supertest(buildApp({ discordId: '100' })).get('/');
+    expect(before.body.clipScopeMissing).toBe(false);
+
+    markClipScopeMissing(31);
+    try {
+      const flagged = await supertest(buildApp({ discordId: '100' })).get('/');
+      expect(flagged.body.clipScopeMissing).toBe(true);
+      expect(flagged.body.needsReconnect).toBe(false);
+
+      vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 31, eventsub_access_token: null, twitch_name: 'streamer' } as any);
+      const disconnected = await supertest(buildApp({ discordId: '100' })).get('/');
+      expect(disconnected.body.clipScopeMissing).toBe(false);
+    } finally {
+      clearClipScopeMissing(31);
+    }
   });
 
   it('sets needsReconnect false when there is no streamer record', async () => {

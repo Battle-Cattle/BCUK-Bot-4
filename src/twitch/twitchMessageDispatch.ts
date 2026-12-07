@@ -11,6 +11,7 @@ import { executeMultiCommandForTwitch } from '../commands/multiCommandHandler';
 import { executeShoutoutForTwitch } from '../commands/shoutoutHandler';
 import { executeCountdownForTwitch } from '../commands/countdownHandler';
 import { executeFollowageForTwitch } from '../commands/followageHandler';
+import { executeClipForTwitch } from '../commands/clipHandler';
 import { awardPointsForChatMessage } from '../commands/pointsEarnHandler';
 import { executePointsCommandForTwitch } from '../commands/pointsHandler';
 import { executeGambleCommandForTwitch, GAMBLE_COMMAND } from '../commands/gambleHandler';
@@ -175,6 +176,15 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
     // Chat-earn needs the streamer ID on every message (not just commands); it comes from a
     // cache, so this is no per-message DB query.
     const streamerIdPromise = discordIdPromise.then(resolveStreamerIdForDiscordId);
+    fireAndForget(
+      streamerIdPromise.then((streamerId) =>
+        executeClipForTwitch({
+          channel: normalizedChannel, rawMessage: message, broadcasterId: msg.channelId, streamerId,
+          caller: { id: msg.userInfo.userId, name: displayName }, command,
+        })),
+      'Clip error',
+      log,
+    );
     dispatchPointsHandlers(normalizedChannel, user, message, command, streamerIdPromise);
     fireAndForget(
       streamerIdPromise.then((streamerId) =>

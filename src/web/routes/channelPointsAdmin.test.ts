@@ -58,6 +58,7 @@ import {
   listCompanionConfirmationRewardIds,
 } from '../../db';
 import { getCustomRewards } from '../../twitch/twitchRewardsApi';
+import { markClipScopeMissing, clearClipScopeMissing } from '../../twitch/clipScopeFlag';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
 import { buildTestApp } from '../../test-utils/expressTestApp';
@@ -237,6 +238,19 @@ describe('GET /', () => {
       expect(res.body.needsReconnect).toBe(true);
       expect(res.body.rewards).toEqual([]);
       expect(getCustomRewards).not.toHaveBeenCalled();
+    });
+
+    it('still loads rewards when only the clips:edit scope is missing (#1276)', async () => {
+      vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+      vi.mocked(getCustomRewards).mockResolvedValue([{ id: 'rwd1', title: 'Cool Reward', cost: 200, is_enabled: true } as any]);
+      markClipScopeMissing(MOCK_STREAMER.id);
+      try {
+        const res = await supertest(buildApp()).get('/');
+        expect(res.body.needsReconnect).toBe(false);
+        expect(getCustomRewards).toHaveBeenCalled();
+      } finally {
+        clearClipScopeMissing(MOCK_STREAMER.id);
+      }
     });
 
     it('fetches rewards normally when connected with no auth failures', async () => {

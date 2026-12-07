@@ -13,6 +13,7 @@ export const BUILT_IN_COMMANDS: Readonly<Record<string, BuiltInCommandMeta>> = {
   '!multi': { description: 'Posts a multitwitch.tv link for the active stream group' },
   '!so': { description: 'Posts a Twitch shoutout for a named streamer (mod/broadcaster only)' },
   '!321': { description: 'Starts a 3-2-1 countdown in Twitch chat' },
+  '!clip': { description: 'Clips the live Twitch stream and posts the clip link (silent when it fails)' },
   '!followage': { description: 'Posts how long a viewer (or a named user) has followed the Twitch channel' },
   '!points': { description: "Posts a viewer's loyalty-points balance, or the leaderboard" },
   '!gamble': { description: 'Bets loyalty points on a coin flip' },

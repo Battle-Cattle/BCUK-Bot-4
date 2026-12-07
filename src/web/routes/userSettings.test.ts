@@ -55,6 +55,7 @@ import supertest from 'supertest';
 import router, { buildEventSubConfig, findBotEnabledStreamer, hasOverlongMessage } from './userSettings';
 import { findUser, getStreamerByDiscordId, saveEventConfig, clearStreamerToken, listPasskeysForUser, bumpSessionGeneration } from '../../db';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
+import { markClipScopeMissing, hasClipScopeMissing, clearClipScopeMissing } from '../../twitch/clipScopeFlag';
 import { signOutOtherSessions } from '../loginSession';
 import { AccessLevel } from '../../db';
 import { createHungDestroyStore, fakeStatusStream } from '../../test-utils/hungDestroySession';
@@ -129,6 +130,32 @@ describe('GET / — passkeys', () => {
       const res = await supertest(buildApp()).get('/?error=' + code);
       expect(res.body.error).toBe(code);
     }
+  });
+});
+
+describe('GET / — clipScopeMissing (#1276)', () => {
+  const CONNECTED = { id: 21, discord_id: USER.discordId, twitch_name: 'Chan', eventsub_access_token: 'tok', eventsub_refresh_token: 'ref', config: null, is_twitch_bot_enabled: true };
+
+  it('is true only for a connected streamer whose clip flag is set, and does not set needsReconnect', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(CONNECTED as any);
+    markClipScopeMissing(21);
+    try {
+      const res = await supertest(buildApp()).get('/');
+      expect(res.body.clipScopeMissing).toBe(true);
+      expect(res.body.needsReconnect).toBe(false);
+
+      vi.mocked(getStreamerByDiscordId).mockResolvedValue({ ...CONNECTED, eventsub_access_token: null } as any);
+      const disconnected = await supertest(buildApp()).get('/');
+      expect(disconnected.body.clipScopeMissing).toBe(false);
+    } finally {
+      clearClipScopeMissing(21);
+    }
+  });
+
+  it('is false when the flag is not set', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(CONNECTED as any);
+    const res = await supertest(buildApp()).get('/');
+    expect(res.body.clipScopeMissing).toBe(false);
   });
 });
 
@@ -301,6 +328,27 @@ describe('POST /twitch-disconnect', () => {
     expect(res.headers.location).toBe('/user/settings');
     expect(clearStreamerToken).toHaveBeenCalledWith(7);
     expect(reloadEventSubSubscriptions).toHaveBeenCalledOnce();
+  });
+
+  it('forgets the missing clips:edit flag so a fresh connection starts clean (#1276)', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 7, twitch_name: 'streamer' } as any);
+    vi.mocked(clearStreamerToken).mockResolvedValue(true);
+    markClipScopeMissing(7);
+
+    await supertest(buildApp()).post('/twitch-disconnect');
+    expect(hasClipScopeMissing(7)).toBe(false);
+  });
+
+  it('keeps the clip flag when clearing the token fails (#1276)', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 8, twitch_name: 'streamer' } as any);
+    vi.mocked(clearStreamerToken).mockRejectedValue(new Error('DB down'));
+    markClipScopeMissing(8);
+    try {
+      await supertest(buildApp()).post('/twitch-disconnect');
+      expect(hasClipScopeMissing(8)).toBe(true);
+    } finally {
+      clearClipScopeMissing(8);
+    }
   });
 
   it('redirects with eventsub_disconnect_failed when clearing the token fails', async () => {

@@ -181,13 +181,18 @@ function htmlAttrJson(value) {
   <script src="/dashboard-events.js"></script>
   <script src="/app.js"></script>
 
-  <% if (needsReconnect) { %>
+  <% if (needsReconnect || clipScopeMissing) { %>
   <div id="reconnect-modal" class="reconnect-modal-overlay">
     <div class="reconnect-modal-card">
       <div class="reconnect-modal-icon">⚠️</div>
       <h2 class="reconnect-modal-title">Twitch Reconnection Required</h2>
+      <% if (needsReconnect) { %>
       <p class="reconnect-modal-text">Your Twitch connection is missing required permissions and some notifications are not working.</p>
       <p class="reconnect-modal-subtext">Please reconnect your Twitch account to restore full functionality.</p>
+      <% } else { %>
+      <p class="reconnect-modal-text">Twitch refused to create a clip for your channel, so <code>!clip</code> isn't working.</p>
+      <p class="reconnect-modal-subtext">Please reconnect your Twitch account to allow it.</p>
+      <% } %>
       <div class="reconnect-modal-actions">
         <a href="/user/settings/twitch-connect" class="btn">Reconnect Twitch</a>
         <button id="dismiss-reconnect-modal" class="btn btn-ghost">Dismiss</button>

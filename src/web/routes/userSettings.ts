@@ -11,6 +11,7 @@ import { renderError, renderView, getFriendlyErrorMessage } from './viewHelpers'
 import { logAndRedirectError } from './errorHandling';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
+import { hasClipScopeMissing, clearClipScopeMissing } from '../../twitch/clipScopeFlag';
 import { TWITCH_CLIENT_ID, TWITCH_EVENTSUB_REDIRECT_URI, EVENTSUB_TOKEN_SECRET } from '../../shared/config';
 
 const log = createLogger('Web');
@@ -104,6 +105,8 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       : null;
 
     const needsReconnect = isConnected && !!streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name);
+    // Separate from needsReconnect: a token that only lacks `clips:edit` still manages rewards and notifications.
+    const clipScopeMissing = isConnected && hasClipScopeMissing(streamer.id);
 
     renderView(res, 'userSettings', {
       user: req.session.user,
@@ -111,6 +114,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       streamer: safeStreamer,
       isConnected,
       needsReconnect,
+      clipScopeMissing,
       passkeys,
       csrfToken: req.csrfToken(),
       error: errorKey,
@@ -204,6 +208,7 @@ router.post('/twitch-disconnect', requireAuth, csrfProtection, async (req, res) 
     if (!streamer) return res.redirect('/user/settings?error=no_streamer_record');
 
     await clearStreamerToken(streamer.id);
+    clearClipScopeMissing(streamer.id);
     reloadEventSubSubscriptions();
     res.redirect('/user/settings');
   } catch (err) {

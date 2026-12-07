@@ -40,6 +40,7 @@ import { getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs }
 import { exchangeCode, getUserFromToken } from '../../twitch/twitchUserTokens';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { clearAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
+import { markClipScopeMissing, hasClipScopeMissing } from '../../twitch/clipScopeFlag';
 import { AccessLevel } from '../../db';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { makeSessionUser, type SessionUserFixture } from '../../test-utils/fixtures';
@@ -228,6 +229,23 @@ describe('GET /twitch/eventsub/callback — Twitch account verification', () => 
     const res = await supertest(buildApp()).get(CALLBACK_URL);
     expect(res.headers.location).toBe('/user/settings?success=twitch_connected');
     expect(vi.mocked(clearAuthFailedSubs)).toHaveBeenCalledWith('teststreamer');
+  });
+
+  it('forgets the missing clips:edit flag once a fresh token is saved (#1276)', async () => {
+    vi.mocked(getUserFromToken).mockResolvedValue({ login: 'teststreamer', id: 'twitch123' } as any);
+    markClipScopeMissing(MOCK_STREAMER.id);
+
+    const res = await supertest(buildApp()).get(CALLBACK_URL);
+    expect(res.headers.location).toBe('/user/settings?success=twitch_connected');
+    expect(hasClipScopeMissing(MOCK_STREAMER.id)).toBe(false);
+  });
+
+  it('keeps the flag when the token is rejected for the wrong account (#1276)', async () => {
+    vi.mocked(getUserFromToken).mockResolvedValue({ login: 'someoneelse', id: 'twitch999' } as any);
+    markClipScopeMissing(MOCK_STREAMER.id);
+
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(hasClipScopeMissing(MOCK_STREAMER.id)).toBe(true);
   });
 
   it('redirects with eventsub_token_invalid when the token does not resolve to a user', async () => {
