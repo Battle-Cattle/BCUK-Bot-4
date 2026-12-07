@@ -24,6 +24,8 @@ export interface DbStreamerEventSub {
   eventsub_access_token: string | null;
   eventsub_refresh_token: string | null;
   eventsub_token_expiry: string | null;
+  /** Scopes Twitch granted on the stored token, or null when not known yet (never read null as "none"). */
+  eventsub_token_scopes: string[] | null;
   config: EventSubConfig | null;
 }
 
@@ -76,6 +78,7 @@ function mapStreamerEventSub(r: mysql.RowDataPacket): DbStreamerEventSub {
     eventsub_access_token: maybeDecrypt(r.eventsub_access_token ?? null),
     eventsub_refresh_token: maybeDecrypt(r.eventsub_refresh_token ?? null),
     eventsub_token_expiry: r.eventsub_token_expiry != null ? String(r.eventsub_token_expiry) : null,
+    eventsub_token_scopes: r.eventsub_token_scopes != null ? parseStoredScopes(String(r.eventsub_token_scopes)) : null,
     config: r.follow_enabled != null ? mapConfig(r) : null,
   };
 }
@@ -83,7 +86,7 @@ function mapStreamerEventSub(r: mysql.RowDataPacket): DbStreamerEventSub {
 const EVENT_SUB_SELECT = `
   s.id, s.discord_id, u.twitch_name,
   s.twitch_user_id,
-  s.eventsub_access_token, s.eventsub_refresh_token, s.eventsub_token_expiry,
+  s.eventsub_access_token, s.eventsub_refresh_token, s.eventsub_token_expiry, s.eventsub_token_scopes,
   c.follow_enabled, c.follow_message,
   c.sub_enabled, c.sub_message, c.resub_message, c.giftsub_message,
   c.raid_enabled, c.raid_message, c.raid_shoutout_enabled`;
@@ -183,32 +186,87 @@ export async function getStreamerByTwitchUserId(twitchUserId: string): Promise<D
   return rows[0] ? mapStreamerEventSub(rows[0]) : null;
 }
 
+/** The OAuth token fields {@link saveStreamerToken} persists. */
+export interface StreamerTokenInput {
+  /** Twitch user ID the tokens belong to. */
+  twitchUserId: string;
+  /** OAuth access token (encrypted before storage). */
+  accessToken: string;
+  /** OAuth refresh token (encrypted before storage). */
+  refreshToken: string;
+  /** Token expiry as Unix epoch milliseconds, or null if unknown. */
+  expiryMs: number | null;
+  /** Scopes Twitch granted on this token. `undefined` leaves the stored scopes as they are (a refresh whose response lists none); null or a list replaces them (null: not known). */
+  scopes?: readonly string[] | null;
+}
+
+/**
+ * Turns a granted-scope list into the sorted, de-duplicated, space-separated form stored in `eventsub_token_scopes`.
+ * @param scopes - Scopes Twitch granted.
+ * @returns The stored text; an empty string for an empty list.
+ */
+export function formatStoredScopes(scopes: readonly string[]): string {
+  return [...new Set(scopes.filter((s) => s !== ''))].sort().join(' ');
+}
+
+/**
+ * Reads the stored `eventsub_token_scopes` text back into a list.
+ * @param stored - Text from the `eventsub_token_scopes` column.
+ * @returns The scopes it lists; an empty list for an empty string.
+ */
+function parseStoredScopes(stored: string): string[] {
+  return stored.split(' ').filter((s) => s !== '');
+}
+
 /**
  * Encrypt and persist a streamer's EventSub OAuth tokens. Throws if
  * `EVENTSUB_TOKEN_SECRET` is not configured, to prevent storing plaintext credentials.
  *
  * @param streamerId - DB row ID of the streamer to update.
- * @param twitchUserId - Twitch user ID associated with the tokens.
- * @param accessToken - OAuth access token (encrypted before storage).
- * @param refreshToken - OAuth refresh token (encrypted before storage).
- * @param expiryMs - Token expiry as Unix epoch milliseconds, or null if unknown.
+ * @param token - The tokens and the scopes Twitch granted on them; see {@link StreamerTokenInput}.
  */
-export async function saveStreamerToken(
-  streamerId: number,
-  twitchUserId: string,
-  accessToken: string,
-  refreshToken: string,
-  expiryMs: number | null,
-): Promise<void> {
+export async function saveStreamerToken(streamerId: number, token: StreamerTokenInput): Promise<void> {
   if (!EVENTSUB_TOKEN_SECRET) throw new Error('EVENTSUB_TOKEN_SECRET is not configured — refusing to persist plaintext OAuth tokens');
-  const storedAccess = encryptToken(accessToken, EVENTSUB_TOKEN_SECRET);
-  const storedRefresh = encryptToken(refreshToken, EVENTSUB_TOKEN_SECRET);
-  await getPool().execute(
-    `UPDATE streamer
-     SET twitch_user_id=?, eventsub_access_token=?, eventsub_refresh_token=?, eventsub_token_expiry=?
-     WHERE id=?`,
-    [twitchUserId, storedAccess, storedRefresh, expiryMs, streamerId],
+  const storedAccess = encryptToken(token.accessToken, EVENTSUB_TOKEN_SECRET);
+  const storedRefresh = encryptToken(token.refreshToken, EVENTSUB_TOKEN_SECRET);
+  const sets = ['twitch_user_id=?', 'eventsub_access_token=?', 'eventsub_refresh_token=?', 'eventsub_token_expiry=?'];
+  const params: (string | number | null)[] = [token.twitchUserId, storedAccess, storedRefresh, token.expiryMs];
+  if (token.scopes !== undefined) {
+    sets.push('eventsub_token_scopes=?');
+    params.push(token.scopes === null ? null : formatStoredScopes(token.scopes));
+  }
+  await getPool().execute(`UPDATE streamer SET ${sets.join(', ')} WHERE id=?`, [...params, streamerId]);
+}
+
+/**
+ * Saves a streamer's token scopes only while they are still unknown and a token is stored, so a late
+ * validation can't overwrite the scopes a newer connect just saved, or write onto a disconnected row.
+ * @param streamerId - DB row ID of the streamer.
+ * @param scopes - Scopes Twitch reported for the stored token.
+ * @returns True if the scopes were saved; false if they were already known or the token is gone.
+ */
+export async function saveStreamerScopesIfUnknown(streamerId: number, scopes: readonly string[]): Promise<boolean> {
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE streamer SET eventsub_token_scopes=?
+     WHERE id=? AND eventsub_access_token IS NOT NULL AND eventsub_token_scopes IS NULL`,
+    [formatStoredScopes(scopes), streamerId],
   );
+  return result.affectedRows > 0;
+}
+
+/**
+ * Return the streamers that hold a stored token whose scopes are not known yet, for the boot backfill.
+ * @returns Streamers with a token and `eventsub_token_scopes` NULL, with their event config.
+ */
+export async function getStreamersWithUnknownScopes(): Promise<DbStreamerEventSub[]> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT ${EVENT_SUB_SELECT}
+     FROM streamer s
+     JOIN \`user\` u ON u.discord_id = s.discord_id
+     LEFT JOIN streamer_event_config c ON c.streamer_id = s.id
+     WHERE s.eventsub_access_token IS NOT NULL AND s.eventsub_token_scopes IS NULL`,
+  );
+  return rows.map(mapStreamerEventSub);
 }
 
 /**
@@ -233,7 +291,7 @@ export async function clearStreamerToken(streamerId: number, guildId?: string): 
     const [result] = await getPool().execute<mysql.ResultSetHeader>(
       `UPDATE streamer s
        JOIN stream_group g ON s.group_id = g.id
-       SET s.twitch_user_id=NULL, s.eventsub_access_token=NULL, s.eventsub_refresh_token=NULL, s.eventsub_token_expiry=NULL
+       SET s.twitch_user_id=NULL, s.eventsub_access_token=NULL, s.eventsub_refresh_token=NULL, s.eventsub_token_expiry=NULL, s.eventsub_token_scopes=NULL
        WHERE s.id = ? AND g.guild_id = ?`,
       [streamerId, guildId],
     );
@@ -241,7 +299,7 @@ export async function clearStreamerToken(streamerId: number, guildId?: string): 
   }
   const [result] = await getPool().execute<mysql.ResultSetHeader>(
     `UPDATE streamer
-     SET twitch_user_id=NULL, eventsub_access_token=NULL, eventsub_refresh_token=NULL, eventsub_token_expiry=NULL
+     SET twitch_user_id=NULL, eventsub_access_token=NULL, eventsub_refresh_token=NULL, eventsub_token_expiry=NULL, eventsub_token_scopes=NULL
      WHERE id=?`,
     [streamerId],
   );

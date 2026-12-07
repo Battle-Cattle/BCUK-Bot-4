@@ -1,4 +1,5 @@
 import { createLogger } from '../../shared/logger';
+import { TWITCH_OAUTH_SCOPE } from '../../twitch/twitchScopes';
 import { Router } from 'express';
 import { randomBytes } from 'crypto';
 import { findUser, getStreamerByDiscordId, saveEventConfig, clearStreamerToken, listPasskeysForUser, EventSubConfig, DbStreamerEventSub } from '../../db';
@@ -17,7 +18,6 @@ import { TWITCH_CLIENT_ID, TWITCH_EVENTSUB_REDIRECT_URI, EVENTSUB_TOKEN_SECRET }
 const log = createLogger('Web');
 const router = Router();
 
-const TWITCH_OAUTH_SCOPE = 'moderator:read:followers channel:read:subscriptions channel:read:redemptions channel:manage:redemptions clips:edit';
 
 const KNOWN_ERRORS = new Set([
   'no_streamer_record',

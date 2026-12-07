@@ -46,6 +46,7 @@ function makeStreamer(overrides: Partial<DbStreamerEventSub> = {}): DbStreamerEv
     eventsub_access_token: 'valid-access-token',
     eventsub_refresh_token: 'valid-refresh-token',
     eventsub_token_expiry: String(Date.now() + 60 * 60 * 1000), // 1 hour from now
+    eventsub_token_scopes: null,
     config: null,
     ...overrides,
   };
@@ -102,7 +103,16 @@ describe('getValidToken', () => {
     );
     const token = await getValidToken(streamer);
     expect(token).toBe('new-token');
-    expect(saveStreamerToken).toHaveBeenCalledWith(1, 'u123', 'new-token', 'new-refresh', expect.any(Number));
+    expect(saveStreamerToken).toHaveBeenCalledWith(1, { twitchUserId: 'u123', accessToken: 'new-token', refreshToken: 'new-refresh', expiryMs: expect.any(Number), scopes: undefined });
+  });
+
+  it('saves the scopes the refresh response lists', async () => {
+    const streamer = makeStreamer({ eventsub_token_expiry: String(Date.now() + 2 * 60 * 1000) });
+    vi.mocked(twitchFetch).mockResolvedValue(
+      mockFetch(200, { access_token: 'n', refresh_token: 'r', expires_in: 3600, scope: ['clips:edit', 'channel:read:subscriptions'] }),
+    );
+    await getValidToken(streamer);
+    expect(saveStreamerToken).toHaveBeenCalledWith(1, expect.objectContaining({ scopes: ['clips:edit', 'channel:read:subscriptions'] }));
   });
 
   it('returns null and calls clearStreamerToken when refresh fails with TwitchAuthError', async () => {
@@ -134,7 +144,7 @@ describe('getValidToken', () => {
       mockFetch(200, { access_token: 'new-token', refresh_token: 'new-refresh' }),
     );
     await expect(getValidToken(streamer)).resolves.toBe('new-token');
-    expect(saveStreamerToken).toHaveBeenCalledWith(1, 'u123', 'new-token', 'new-refresh', null);
+    expect(saveStreamerToken).toHaveBeenCalledWith(1, { twitchUserId: 'u123', accessToken: 'new-token', refreshToken: 'new-refresh', expiryMs: null, scopes: undefined });
     expect(log.info).toHaveBeenCalledWith('Token refreshed for unknown');
   });
 
@@ -225,7 +235,14 @@ describe('getUserFromToken', () => {
       mockFetch(200, { user_id: 'u999', login: 'mystreamer' }),
     );
     const result = await getUserFromToken('tok');
-    expect(result).toEqual({ id: 'u999', login: 'mystreamer' });
+    expect(result).toEqual({ id: 'u999', login: 'mystreamer', scopes: null });
+  });
+
+  it('returns the granted scopes when the response lists them', async () => {
+    vi.mocked(twitchFetch).mockResolvedValue(
+      mockFetch(200, { user_id: 'u999', login: 'mystreamer', scopes: ['clips:edit', 'channel:read:subscriptions'] }),
+    );
+    expect(await getUserFromToken('tok')).toEqual({ id: 'u999', login: 'mystreamer', scopes: ['clips:edit', 'channel:read:subscriptions'] });
   });
 
   it('returns null for a 401 response', async () => {
