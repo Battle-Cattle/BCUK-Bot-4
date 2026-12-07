@@ -48,7 +48,12 @@ describe('ensureStreamerScopes', () => {
     const s = streamer();
     await expect(ensureStreamerScopes(s)).resolves.toEqual(['clips:edit']);
     expect(getUserFromToken).toHaveBeenCalledWith('access');
-    expect(saveStreamerScopesIfUnknown).toHaveBeenCalledWith(s.id, ['clips:edit']);
+    expect(saveStreamerScopesIfUnknown).toHaveBeenCalledWith(s.id, 'access', ['clips:edit']);
+  });
+
+  it('reports unknown scopes when the save is rejected because the token was replaced meanwhile', async () => {
+    vi.mocked(saveStreamerScopesIfUnknown).mockResolvedValue(false);
+    await expect(ensureStreamerScopes(streamer())).resolves.toBeNull();
   });
 
   it('leaves a token Twitch rejects alone: nothing saved, no error', async () => {

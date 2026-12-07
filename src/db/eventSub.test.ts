@@ -317,20 +317,44 @@ describe('formatStoredScopes', () => {
 });
 
 describe('saveStreamerScopesIfUnknown', () => {
-  it('only writes while the scopes are NULL and a token is stored, and reports whether it did', async () => {
-    const pool = { execute: vi.fn().mockResolvedValue([{ affectedRows: 1 }, []]) };
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await expect(saveStreamerScopesIfUnknown(4, ['b', 'a'])).resolves.toBe(true);
-    const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
+  it('only writes while the scopes are NULL and the stored token is the validated one, and reports whether it did', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_access_token: 'enc:tok' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['b', 'a'])).resolves.toBe(true);
+    const [sql, params] = execute.mock.calls[1] as [string, unknown[]];
     expect(sql).toContain('eventsub_token_scopes IS NULL');
-    expect(sql).toContain('eventsub_access_token IS NOT NULL');
-    expect(params).toEqual(['a b', 4]);
+    expect(sql).toContain('eventsub_access_token=?');
+    expect(params).toEqual(['a b', 4, 'enc:tok']);
   });
 
-  it('returns false when the scopes were already known or the token is gone', async () => {
-    const pool = { execute: vi.fn().mockResolvedValue([{ affectedRows: 0 }, []]) };
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await expect(saveStreamerScopesIfUnknown(4, ['a'])).resolves.toBe(false);
+  it('writes nothing when the stored token is no longer the one that was validated', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[{ eventsub_access_token: 'enc:newer' }], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['a'])).resolves.toBe(false);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing when the streamer has no stored token', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[{ eventsub_access_token: null }], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['a'])).resolves.toBe(false);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing when the streamer row is gone', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['a'])).resolves.toBe(false);
+  });
+
+  it('returns false when the scopes became known between the read and the write', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_access_token: 'enc:tok' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 0 }, []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['a'])).resolves.toBe(false);
   });
 });
 

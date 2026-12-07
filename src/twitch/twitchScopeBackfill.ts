@@ -40,7 +40,7 @@ function tokenToValidate(streamer: DbStreamerEventSub): string | null {
  * Asks Twitch which scopes the streamer's stored token holds and saves them if still unknown. The
  * retry window opens only once Twitch is actually called, so a token skipped as expired costs nothing.
  * @param streamer - Streamer row whose scopes are unknown.
- * @returns The scopes Twitch reported, or null when the token isn't checked, can't be, or Twitch lists none.
+ * @returns The scopes Twitch reported and the DB accepted, or null when the token isn't checked, can't be, Twitch lists none, or the save was rejected.
  */
 async function validateAndSave(streamer: DbStreamerEventSub): Promise<string[] | null> {
   const token = tokenToValidate(streamer);
@@ -49,8 +49,9 @@ async function validateAndSave(streamer: DbStreamerEventSub): Promise<string[] |
   try {
     const validated = await getUserFromToken(token);
     if (!validated?.scopes) return null;
-    await saveStreamerScopesIfUnknown(streamer.id, validated.scopes);
-    return validated.scopes;
+    // A rejected save means the token was replaced or its scopes were recorded meanwhile: the scopes
+    // Twitch just reported may belong to a superseded token, so report unknown; the next load reads the DB.
+    return (await saveStreamerScopesIfUnknown(streamer.id, token, validated.scopes)) ? validated.scopes : null;
   } catch (err) {
     log.warn(`Scope check failed for ${streamer.twitch_name ?? 'unknown'}:`, err);
     return null;

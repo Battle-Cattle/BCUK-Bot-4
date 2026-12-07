@@ -239,17 +239,30 @@ export async function saveStreamerToken(streamerId: number, token: StreamerToken
 }
 
 /**
- * Saves a streamer's token scopes only while they are still unknown and a token is stored, so a late
- * validation can't overwrite the scopes a newer connect just saved, or write onto a disconnected row.
+ * Saves a streamer's token scopes only while they are still unknown and the stored token is the one
+ * that was validated, so a late validation can't overwrite the scopes a newer connect or refresh just
+ * saved, apply one token's scopes to its replacement, or write onto a disconnected row. The write is
+ * tied to the stored ciphertext in the UPDATE itself: every token save re-encrypts with a fresh IV.
  * @param streamerId - DB row ID of the streamer.
- * @param scopes - Scopes Twitch reported for the stored token.
- * @returns True if the scopes were saved; false if they were already known or the token is gone.
+ * @param validatedToken - Plaintext access token Twitch was asked about.
+ * @param scopes - Scopes Twitch reported for that token.
+ * @returns True if the scopes were saved; false if they were already known, the token was replaced or the token is gone.
  */
-export async function saveStreamerScopesIfUnknown(streamerId: number, scopes: readonly string[]): Promise<boolean> {
+export async function saveStreamerScopesIfUnknown(
+  streamerId: number,
+  validatedToken: string,
+  scopes: readonly string[],
+): Promise<boolean> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    'SELECT eventsub_access_token FROM streamer WHERE id = ?',
+    [streamerId],
+  );
+  const stored: string | null = rows[0]?.eventsub_access_token ?? null;
+  if (!stored || maybeDecrypt(stored) !== validatedToken) return false;
   const [result] = await getPool().execute<mysql.ResultSetHeader>(
     `UPDATE streamer SET eventsub_token_scopes=?
-     WHERE id=? AND eventsub_access_token IS NOT NULL AND eventsub_token_scopes IS NULL`,
-    [formatStoredScopes(scopes), streamerId],
+     WHERE id=? AND eventsub_access_token=? AND eventsub_token_scopes IS NULL`,
+    [formatStoredScopes(scopes), streamerId, stored],
   );
   return result.affectedRows > 0;
 }
