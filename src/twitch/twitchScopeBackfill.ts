@@ -63,6 +63,16 @@ async function validateAndSave(streamer: DbStreamerEventSub, allowRefresh: boole
 }
 
 /**
+ * Tells whether Twitch was asked about this streamer's token within {@link RETRY_MS}.
+ * @param streamerId - `streamer.id` of the streamer.
+ * @returns True while the retry window is still open.
+ */
+function attemptedRecently(streamerId: number): boolean {
+  const last = lastAttempt.get(streamerId);
+  return last !== undefined && Date.now() - last < RETRY_MS;
+}
+
+/**
  * Returns a streamer's stored token scopes, asking Twitch once if they are not known yet. Never
  * throws. Concurrent calls for one streamer share a single request, and a streamer Twitch couldn't
  * answer for isn't asked again for {@link RETRY_MS}.
@@ -72,11 +82,9 @@ async function validateAndSave(streamer: DbStreamerEventSub, allowRefresh: boole
  */
 export function ensureStreamerScopes(streamer: DbStreamerEventSub, options: EnsureOptions): Promise<string[] | null> {
   if (streamer.eventsub_token_scopes !== null) return Promise.resolve(streamer.eventsub_token_scopes);
-  if (!streamer.eventsub_access_token) return Promise.resolve(null);
-  const pending = inFlight.get(streamer.id);
+  const pending = inFlight.get(streamer.id); // checked before the retry window: a running attempt opened it
   if (pending) return pending;
-  const last = lastAttempt.get(streamer.id);
-  if (last !== undefined && Date.now() - last < RETRY_MS) return Promise.resolve(null);
+  if (!streamer.eventsub_access_token || attemptedRecently(streamer.id)) return Promise.resolve(null);
 
   lastAttempt.set(streamer.id, Date.now());
   const attempt = validateAndSave(streamer, options.allowRefresh).finally(() => inFlight.delete(streamer.id));

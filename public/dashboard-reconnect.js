@@ -1,11 +1,11 @@
 /**
  * Names the sessionStorage key that remembers this modal was dismissed. The token notice keeps the original key;
- * the clip notice has its own, so dismissing the minor one never hides the more serious one.
+ * the missing-scope notice has its own, so dismissing the minor one never hides the more serious one.
  * @param modal - The reconnect modal element.
  * @returns The sessionStorage key for the modal's kind.
  */
 function reconnectDismissKey(modal) {
-  return modal.dataset.reconnectKind === 'clip' ? 'twitch_clip_reconnect_dismissed' : 'twitch_reconnect_dismissed';
+  return modal.dataset.reconnectKind === 'scope' ? 'twitch_scope_reconnect_dismissed' : 'twitch_reconnect_dismissed';
 }
 
 /** Hides the Twitch reconnect modal, if it's on the page. */

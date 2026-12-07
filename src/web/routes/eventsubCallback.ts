@@ -5,7 +5,6 @@ import { exchangeCode, getUserFromToken } from '../../twitch/twitchUserTokens';
 import { TWITCH_EVENTSUB_REDIRECT_URI } from '../../shared/config';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { clearAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
-import { clearClipScopeMissing } from '../../twitch/clipScopeFlag';
 import { logAndRedirectError } from './errorHandling';
 import { oauthStateMatches } from '../csrf';
 
@@ -130,7 +129,6 @@ router.get('/twitch/eventsub/callback', async (req, res) => {
       expiryMs,
       scopes: grantedScopes(twitchUser.scopes, tokens.scope),
     });
-    clearClipScopeMissing(checked.streamerId);
     await initEventConfig(checked.streamerId);
     await initAlertConfigs(checked.streamerId);
     clearAuthFailedSubs(twitchUser.login.toLowerCase());

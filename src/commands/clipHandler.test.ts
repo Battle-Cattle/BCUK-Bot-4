@@ -19,7 +19,6 @@ import { getStreamerByTwitchUserId } from '../db';
 import {
   createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
-import { hasClipScopeMissing, clearClipScopeMissing, markClipScopeMissing } from '../twitch/clipScopeFlag';
 
 const mockRuntime = { send: vi.fn() };
 const STREAMER = { id: 7, twitch_user_id: 'bc1' } as any;
@@ -48,8 +47,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(mockNow);
   vi.clearAllMocks();
-  clearClipScopeMissing(7);
-  clearClipScopeMissing(9);
   mockRuntime.send.mockResolvedValue(undefined);
   registerClipRuntime(mockRuntime);
   vi.mocked(getStreamerByTwitchUserId).mockResolvedValue(STREAMER);
@@ -73,12 +70,6 @@ describe('executeClipForTwitch — success', () => {
     await executeClipForTwitch(req({ rawMessage: 'no command here', command: '!clip' }));
     expect(mockRuntime.send).toHaveBeenCalledTimes(1);
   });
-
-  it('clears the missing-scope flag once a clip is created', async () => {
-    markClipScopeMissing(7);
-    await executeClipForTwitch(req());
-    expect(hasClipScopeMissing(7)).toBe(false);
-  });
 });
 
 describe('executeClipForTwitch — failures stay silent in chat', () => {
@@ -98,62 +89,16 @@ describe('executeClipForTwitch — failures stay silent in chat', () => {
     expect(mockLog[level]).toHaveBeenCalledTimes(1);
   });
 
-  it('flags the streamer for a Twitch reconnect when the token is refused with a 401', async () => {
+  it('says in the log that the streamer needs to reconnect when Twitch answers 401', async () => {
     vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(401));
     await executeClipForTwitch(req());
-    expect(hasClipScopeMissing(7)).toBe(true);
+    expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('needs to reconnect Twitch'));
   });
 
-  it('ignores a 401 when the streamer reconnects while the request is in flight', async () => {
-    vi.mocked(createClip).mockImplementationOnce(async () => {
-      clearClipScopeMissing(7); // the OAuth callback saves a replacement token mid-request
-      throw new ClipMissingScopeError(401);
-    });
-    await executeClipForTwitch(req());
-    expect(hasClipScopeMissing(7)).toBe(false);
-  });
-
-  it('ignores a 401 when the reconnect lands between the token lookup and the clip call', async () => {
-    vi.mocked(getValidToken).mockImplementationOnce(async () => {
-      clearClipScopeMissing(7); // the old token is already read; the replacement is saved right after
-      return 'old-token';
-    });
-    vi.mocked(createClip).mockRejectedValueOnce(new ClipMissingScopeError(401));
-    await executeClipForTwitch(req());
-    expect(hasClipScopeMissing(7)).toBe(false);
-  });
-
-  it('ignores a 401 for the token owner when the reconnect lands during the token lookup and dispatch passed another id', async () => {
-    vi.mocked(getValidToken).mockImplementationOnce(async () => {
-      clearClipScopeMissing(7); // owner 7 reconnects while its token is being read
-      return 'old-token';
-    });
-    vi.mocked(createClip).mockRejectedValueOnce(new ClipMissingScopeError(401));
-    await executeClipForTwitch(req({ streamerId: 9 }));
-    expect(hasClipScopeMissing(7)).toBe(false);
-  });
-
-  it('ignores a 401 when the reconnect lands during the streamer lookup, which already read the old token', async () => {
-    vi.mocked(getStreamerByTwitchUserId).mockImplementationOnce(async () => {
-      clearClipScopeMissing(7); // the reconnect saves a new token just after this row was read
-      return STREAMER;
-    });
-    vi.mocked(createClip).mockRejectedValueOnce(new ClipMissingScopeError(401));
-    await executeClipForTwitch(req());
-    expect(hasClipScopeMissing(7)).toBe(false);
-  });
-
-  it('does not flag the streamer on a 403, which reconnecting would not fix', async () => {
+  it('says in the log that the channel may restrict clipping when Twitch answers 403, which reconnecting would not fix', async () => {
     vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(403));
     await executeClipForTwitch(req());
-    expect(hasClipScopeMissing(7)).toBe(false);
-    expect(mockLog.warn).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not flag the streamer for other failures', async () => {
-    vi.mocked(createClip).mockRejectedValue(new ClipOfflineError());
-    await executeClipForTwitch(req());
-    expect(hasClipScopeMissing(7)).toBe(false);
+    expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('may restrict who can clip'));
   });
 });
 
@@ -244,18 +189,6 @@ describe('executeClipForTwitch — no-ops', () => {
     await executeClipForTwitch(req({ streamerId: null }));
     expect(mockLog.warn).toHaveBeenLastCalledWith(expect.stringContaining('no linked streamer record'));
     expect(mockRuntime.send).not.toHaveBeenCalled();
-  });
-
-  it('flags and clears the scope status of the token owner, not of the streamer id dispatch passed in', async () => {
-    vi.mocked(createClip).mockRejectedValueOnce(new ClipMissingScopeError(401));
-    await executeClipForTwitch(req({ streamerId: 9 }));
-    expect(hasClipScopeMissing(7)).toBe(true);
-    expect(hasClipScopeMissing(9)).toBe(false);
-
-    mockNow += 2 * VIEWER_MS + CHANNEL_MS;
-    vi.setSystemTime(mockNow);
-    await executeClipForTwitch(req({ streamerId: 9 }));
-    expect(hasClipScopeMissing(7)).toBe(false);
   });
 
   it('does nothing without a broadcaster id, and does not use a cooldown', async () => {

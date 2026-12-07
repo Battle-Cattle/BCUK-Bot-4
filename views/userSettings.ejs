@@ -129,9 +129,9 @@
         <a href="/user/settings/twitch-connect" class="btn btn-sm ml-1">Reconnect Twitch</a>
       </div>
       <% } %>
-      <% if (clipScopeMissing && !needsReconnect) { %>
+      <% if (missingScopes.length > 0 && !needsReconnect) { %>
       <div class="card card-alert-danger mb-075">
-        Twitch refused to create a clip for your channel, so <code>!clip</code> isn't working. Please reconnect your Twitch account to allow it.
+        Your Twitch connection doesn't have permission for: <%= missingScopes.join(', ') %>. Please reconnect your Twitch account to allow it.
         <a href="/user/settings/twitch-connect" class="btn btn-sm ml-1">Reconnect Twitch</a>
       </div>
       <% } %>
