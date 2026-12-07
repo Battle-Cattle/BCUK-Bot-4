@@ -25,6 +25,8 @@ export const STREAMS_ERROR_CODES = [
   'remove_streamer_failed',
   'move_streamer_failed',
   'eventsub_disconnect_failed',
+  'invalid_clip_role',
+  'update_clip_settings_failed',
 ] as const;
 
 export type StreamsErrorCode = (typeof STREAMS_ERROR_CODES)[number];
@@ -44,6 +46,8 @@ export const STREAMS_ERROR_MESSAGES: Record<StreamsErrorCode, string> = {
   remove_streamer_failed:     'Failed to remove streamer. Please try again.',
   move_streamer_failed:       'Failed to move streamer. Please try again.',
   eventsub_disconnect_failed: 'Failed to disconnect Twitch account. Please try again.',
+  invalid_clip_role:          'Choose who may use !clip from the list.',
+  update_clip_settings_failed: 'Failed to save the !clip settings. Please try again.',
 };
 
 /**

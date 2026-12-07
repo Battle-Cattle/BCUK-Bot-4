@@ -101,6 +101,11 @@ export {
 } from './db/eventSub';
 export type { DbStreamerEventSub, EventSubConfig } from './db/eventSub';
 
+// ─── Clip settings ───────────────────────────────────────────────────────────
+
+export { getClipConfigForStreamer, getClipConfigForGuild, upsertClipConfig, CLIP_ROLES, DEFAULT_CLIP_CONFIG } from './db/clipConfig';
+export type { DbClipConfig, ClipRole, StreamerClipConfig } from './db/clipConfig';
+
 // ─── Twitch bot chat OAuth token ────────────────────────────────────────────
 
 export {

@@ -5,12 +5,13 @@ vi.mock('../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('./discordClientStore', () => ({ getDiscordClient: vi.fn().mockReturnValue(null) }));
 
 import { getDiscordClient } from './discordClientStore';
-import { fetchMemberDisplayName, fetchAllMemberDisplayNames, fetchDiscordUserProfile, sendDiscordDirectMessage } from './discordApi';
+import { fetchMemberDisplayName, fetchAllMemberDisplayNames, fetchDiscordUserProfile, sendDiscordDirectMessage, sendDiscordChannelMessage } from './discordApi';
 
 let mockGuild: { members: { fetch: ReturnType<typeof vi.fn> } };
 let client: {
   rest: { get: ReturnType<typeof vi.fn> };
   users: { fetch: ReturnType<typeof vi.fn> };
+  channels: { fetch: ReturnType<typeof vi.fn> };
   guilds: { cache: { get: ReturnType<typeof vi.fn> }; fetch: ReturnType<typeof vi.fn> };
 };
 
@@ -20,6 +21,7 @@ beforeEach(() => {
   client = {
     rest: { get: vi.fn() },
     users: { fetch: vi.fn().mockResolvedValue({ username: 'alice', avatar: 'abc123' }) },
+    channels: { fetch: vi.fn() },
     guilds: { cache: { get: vi.fn().mockReturnValue(undefined) }, fetch: vi.fn().mockResolvedValue(mockGuild) },
   };
   vi.mocked(getDiscordClient).mockReturnValue(null);
@@ -171,5 +173,64 @@ describe('sendDiscordDirectMessage', () => {
     readyClient();
     client.users.fetch.mockResolvedValueOnce({ send: vi.fn().mockRejectedValue(new Error('Cannot send messages to this user')) });
     expect(await sendDiscordDirectMessage('user123', 'your code')).toBe(false);
+  });
+});
+
+describe('sendDiscordChannelMessage', () => {
+  /** Builds a fake text channel that belongs to `guildId`. */
+  function textChannel(guildId: string, send = vi.fn().mockResolvedValue({})) {
+    return { isSendable: () => true, guildId, send };
+  }
+
+  it('returns false without fetching when the client is not ready', async () => {
+    expect(await sendDiscordChannelMessage('g1', 'c1', 'hi')).toBe(false);
+    expect(client.channels.fetch).not.toHaveBeenCalled();
+  });
+
+  it('posts the text with every mention disabled', async () => {
+    readyClient();
+    const channel = textChannel('g1');
+    client.channels.fetch.mockResolvedValueOnce(channel);
+    expect(await sendDiscordChannelMessage('g1', 'c1', 'hello @everyone')).toBe(true);
+    expect(client.channels.fetch).toHaveBeenCalledWith('c1');
+    expect(channel.send).toHaveBeenCalledWith({ content: 'hello @everyone', allowedMentions: { parse: [] } });
+  });
+
+  it('does not post to a channel that belongs to another guild', async () => {
+    readyClient();
+    const channel = textChannel('other-guild');
+    client.channels.fetch.mockResolvedValueOnce(channel);
+    expect(await sendDiscordChannelMessage('g1', 'c1', 'hi')).toBe(false);
+    expect(channel.send).not.toHaveBeenCalled();
+  });
+
+  it('does not post to a channel the bot cannot send to', async () => {
+    readyClient();
+    const send = vi.fn();
+    client.channels.fetch.mockResolvedValueOnce({ isSendable: () => false, guildId: 'g1', send });
+    expect(await sendDiscordChannelMessage('g1', 'c1', 'hi')).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not post to a DM-style channel with no guild', async () => {
+    readyClient();
+    const send = vi.fn();
+    client.channels.fetch.mockResolvedValueOnce({ isSendable: () => true, send });
+    expect(await sendDiscordChannelMessage('g1', 'c1', 'hi')).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('returns false when the channel no longer exists', async () => {
+    readyClient();
+    client.channels.fetch.mockResolvedValueOnce(null);
+    expect(await sendDiscordChannelMessage('g1', 'c1', 'hi')).toBe(false);
+  });
+
+  it('returns false instead of throwing when the fetch or the send fails', async () => {
+    readyClient();
+    client.channels.fetch.mockRejectedValueOnce(new Error('Unknown Channel'));
+    expect(await sendDiscordChannelMessage('g1', 'c1', 'hi')).toBe(false);
+    client.channels.fetch.mockResolvedValueOnce(textChannel('g1', vi.fn().mockRejectedValue(new Error('Missing Permissions'))));
+    expect(await sendDiscordChannelMessage('g1', 'c1', 'hi')).toBe(false);
   });
 });

@@ -5,7 +5,8 @@ const { mockLog } = vi.hoisted(() => ({ mockLog: { info: vi.fn(), warn: vi.fn(),
 vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 vi.mock('../shared/config', () => ({ GLOBAL_COOLDOWN_MS: 3_000 }));
 vi.mock('../twitch/twitchUserTokens', () => ({ getValidToken: vi.fn() }));
-vi.mock('../db', () => ({ getStreamerByTwitchUserId: vi.fn() }));
+vi.mock('../db', () => ({ getStreamerByTwitchUserId: vi.fn(), getClipConfigForStreamer: vi.fn() }));
+vi.mock('../discord/discordApi', () => ({ sendDiscordChannelMessage: vi.fn() }));
 // Keep the real error classes (the handler classifies failures with instanceof) and stub the Helix calls.
 vi.mock('../twitch/twitchClips', async () => ({
   ...(await vi.importActual<typeof import('../twitch/twitchClips')>('../twitch/twitchClips')),
@@ -15,7 +16,8 @@ vi.mock('../twitch/twitchClips', async () => ({
 
 import { executeClipForTwitch, registerClipRuntime, type ClipRequest } from './clipHandler';
 import { getValidToken } from '../twitch/twitchUserTokens';
-import { getStreamerByTwitchUserId } from '../db';
+import { getStreamerByTwitchUserId, getClipConfigForStreamer } from '../db';
+import { sendDiscordChannelMessage } from '../discord/discordApi';
 import {
   createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
@@ -25,6 +27,8 @@ const STREAMER = { id: 7, twitch_user_id: 'bc1' } as any;
 const URL = 'https://clips.twitch.tv/AbC';
 const CHANNEL_MS = 30_000;
 const VIEWER_MS = 120_000;
+const NO_BADGES = { isBroadcaster: false, isMod: false, isVip: false, isSubscriber: false };
+const DEFAULT_CONFIG = { guild_id: 'g1', enabled: true, min_role: 'everyone', discord_channel_id: null } as const;
 
 // Advanced per test (further than any in-test jump) so a cooldown left over from a previous test has expired.
 let mockNow = Date.UTC(2026, 11, 7, 7, 0, 0);
@@ -38,7 +42,7 @@ function req(overrides: Partial<ClipRequest> & { viewer?: string } = {}): ClipRe
   const { viewer = 'v1', ...rest } = overrides;
   return {
     channel: 'chan', rawMessage: '!clip', broadcasterId: 'bc1', streamerId: 7,
-    caller: { id: viewer, name: `Name_${viewer}` }, ...rest,
+    caller: { id: viewer, name: `Name_${viewer}` }, roles: NO_BADGES, ...rest,
   };
 }
 
@@ -50,6 +54,8 @@ beforeEach(() => {
   mockRuntime.send.mockResolvedValue(undefined);
   registerClipRuntime(mockRuntime);
   vi.mocked(getStreamerByTwitchUserId).mockResolvedValue(STREAMER);
+  vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG });
+  vi.mocked(sendDiscordChannelMessage).mockResolvedValue(true);
   vi.mocked(getValidToken).mockResolvedValue('user-token');
   vi.mocked(createClip).mockResolvedValue('clip1');
   vi.mocked(waitForClip).mockResolvedValue(URL);
@@ -212,5 +218,145 @@ describe('executeClipForTwitch — no-ops', () => {
     await fresh.executeClipForTwitch(req());
     expect(freshCreate).not.toHaveBeenCalled();
     expect(mockLog.warn).toHaveBeenLastCalledWith(expect.stringContaining('no chat runtime registered'));
+  });
+});
+
+describe('executeClipForTwitch — guild settings', () => {
+  it('reads the settings of the channel\'s streamer', async () => {
+    await executeClipForTwitch(req());
+    expect(getClipConfigForStreamer).toHaveBeenCalledWith(7);
+  });
+
+  it('does nothing when the guild has switched !clip off, and uses no cooldown', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG, enabled: false });
+    await executeClipForTwitch(req());
+    expect(createClip).not.toHaveBeenCalled();
+    expect(mockRuntime.send).not.toHaveBeenCalled();
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG });
+    await executeClipForTwitch(req());
+    expect(createClip).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing when the streamer is not found', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue(null);
+    await executeClipForTwitch(req());
+    expect(createClip).not.toHaveBeenCalled();
+  });
+
+  it('fails closed, logging the error, when the settings cannot be read', async () => {
+    vi.mocked(getClipConfigForStreamer).mockRejectedValue(new Error('db down'));
+    await executeClipForTwitch(req());
+    expect(createClip).not.toHaveBeenCalled();
+    expect(mockRuntime.send).not.toHaveBeenCalled();
+    expect(mockLog.error).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['everyone', 'no badge', { ...NO_BADGES }, true],
+    ['subscriber', 'no badge', { ...NO_BADGES }, false],
+    ['subscriber', 'a subscriber badge', { ...NO_BADGES, isSubscriber: true }, true],
+    ['subscriber', 'a VIP badge only (VIPs rank above subscribers)', { ...NO_BADGES, isVip: true }, true],
+    ['subscriber', 'a mod badge', { ...NO_BADGES, isMod: true }, true],
+    ['moderator', 'a subscriber badge', { ...NO_BADGES, isSubscriber: true }, false],
+    ['moderator', 'a VIP badge only', { ...NO_BADGES, isVip: true }, false],
+    ['moderator', 'a mod badge', { ...NO_BADGES, isMod: true }, true],
+    ['moderator', 'the broadcaster badge', { ...NO_BADGES, isBroadcaster: true }, true],
+  ] as const)('with min role %s, a viewer with %s may clip: %s', async (minRole, _label, roles, allowed) => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG, min_role: minRole });
+    await executeClipForTwitch(req({ roles }));
+    expect(createClip).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  });
+
+  it('turns a viewer below the minimum role away silently, without using the channel cooldown', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG, min_role: 'moderator' });
+    await executeClipForTwitch(req({ viewer: 'a' }));
+    expect(mockRuntime.send).not.toHaveBeenCalled();
+    await executeClipForTwitch(req({ viewer: 'mod', roles: { ...NO_BADGES, isMod: true } }));
+    expect(createClip).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a turned-away viewer from reading the settings again within their own cooldown', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG, min_role: 'moderator' });
+    await executeClipForTwitch(req());
+    await executeClipForTwitch(req());
+    expect(getClipConfigForStreamer).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read the settings for a request the cooldowns already stop', async () => {
+    await executeClipForTwitch(req({ viewer: 'a' }));
+    await executeClipForTwitch(req({ viewer: 'b' }));
+    expect(getClipConfigForStreamer).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs only one clip when two requests overlap while the settings are being read', async () => {
+    const releases: Array<() => void> = [];
+    vi.mocked(getClipConfigForStreamer).mockImplementation(
+      () => new Promise((resolve) => { releases.push(() => resolve({ ...DEFAULT_CONFIG })); }),
+    );
+    const first = executeClipForTwitch(req({ viewer: 'a' }));
+    const second = executeClipForTwitch(req({ viewer: 'b' }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(releases).toHaveLength(2);
+    for (const release of releases) release();
+    await Promise.all([first, second]);
+    expect(createClip).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('executeClipForTwitch — Discord post', () => {
+  const WITH_CHANNEL = { ...DEFAULT_CONFIG, discord_channel_id: '555' };
+
+  it('posts nothing to Discord when the guild chose no channel', async () => {
+    await executeClipForTwitch(req());
+    expect(sendDiscordChannelMessage).not.toHaveBeenCalled();
+  });
+
+  it('posts the link, the channel and the requesting viewer to the chosen channel of the guild', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue(WITH_CHANNEL);
+    await executeClipForTwitch(req());
+    expect(sendDiscordChannelMessage).toHaveBeenCalledExactlyOnceWith(
+      'g1', '555', `New clip of chan, requested by Name\\_v1: ${URL}`,
+    );
+  });
+
+  it('escapes markdown in the names but not in the link', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue(WITH_CHANNEL);
+    vi.mocked(waitForClip).mockResolvedValue('https://clips.twitch.tv/Some_Slug_X');
+    await executeClipForTwitch(req({ caller: { id: 'v1', name: '**bold**' } }));
+    expect(sendDiscordChannelMessage).toHaveBeenCalledWith(
+      'g1', '555', 'New clip of chan, requested by \\*\\*bold\\*\\*: https://clips.twitch.tv/Some_Slug_X',
+    );
+  });
+
+  it('posts nothing when no clip was made', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue(WITH_CHANNEL);
+    vi.mocked(createClip).mockRejectedValue(new ClipOfflineError());
+    await executeClipForTwitch(req());
+    expect(sendDiscordChannelMessage).not.toHaveBeenCalled();
+  });
+
+  it('still replies in chat when the Discord post fails or throws', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue(WITH_CHANNEL);
+    vi.mocked(sendDiscordChannelMessage).mockResolvedValue(false);
+    await executeClipForTwitch(req({ viewer: 'a' }));
+    vi.setSystemTime(mockNow + VIEWER_MS + 1);
+    vi.mocked(sendDiscordChannelMessage).mockRejectedValue(new Error('boom'));
+    await executeClipForTwitch(req({ viewer: 'b' }));
+    expect(mockRuntime.send).toHaveBeenCalledTimes(2);
+    expect(mockLog.error).toHaveBeenCalledWith('Clip Discord post error:', expect.any(Error));
+  });
+
+  it('does not wait for a Discord post that never finishes', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue(WITH_CHANNEL);
+    vi.mocked(sendDiscordChannelMessage).mockReturnValue(new Promise(() => undefined));
+    await executeClipForTwitch(req());
+    expect(mockRuntime.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('still posts the clip when the chat reply fails to send', async () => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue(WITH_CHANNEL);
+    mockRuntime.send.mockRejectedValue(new Error('chat down'));
+    await executeClipForTwitch(req());
+    expect(sendDiscordChannelMessage).toHaveBeenCalledTimes(1);
   });
 });

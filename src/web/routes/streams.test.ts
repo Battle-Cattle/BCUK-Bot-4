@@ -15,6 +15,9 @@ vi.mock('../../db', () => ({
   removeStreamer: vi.fn(),
   findUser: vi.fn(),
   getMemberAccessLevel: vi.fn(),
+  getClipConfigForGuild: vi.fn(),
+  upsertClipConfig: vi.fn(),
+  CLIP_ROLES: ['everyone', 'subscriber', 'moderator'],
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 
@@ -49,7 +52,7 @@ import supertest from 'supertest';
 import router from './streams';
 import {
   getStreamGroupsForGuild, getStreamersForGuild, getGuildMemberUsers, getEventSubConnectionStatusForGuild,
-  addStreamGroup, addStreamer, findUser, getMemberAccessLevel,
+  addStreamGroup, addStreamer, findUser, getMemberAccessLevel, getClipConfigForGuild,
 } from '../../db';
 import { getLiveStates } from '../../twitch/monitor/twitchMonitor';
 import { AccessLevel, AccessLevelValue } from '../../db';
@@ -71,6 +74,7 @@ beforeEach(() => {
   vi.mocked(getStreamersForGuild).mockResolvedValue([]);
   vi.mocked(getGuildMemberUsers).mockResolvedValue([]);
   vi.mocked(getEventSubConnectionStatusForGuild).mockResolvedValue(new Map());
+  vi.mocked(getClipConfigForGuild).mockResolvedValue({ enabled: true, min_role: 'everyone', discord_channel_id: null });
   vi.mocked(getLiveStates).mockReturnValue([]);
   vi.mocked(addStreamGroup).mockResolvedValue(true);
   vi.mocked(addStreamer).mockResolvedValue(undefined);
@@ -91,10 +95,24 @@ describe('GET /streams — query param filtering', () => {
     expect(res.body.error).toBeNull();
   });
 
-  it('filters any success param to null (no known success codes defined)', async () => {
+  it('filters an unknown success param to null', async () => {
     const res = await supertest(buildApp()).get('/streams?success=arbitrary_injection');
     expect(res.status).toBe(200);
     expect(res.body.success).toBeNull();
+  });
+
+  it('passes the clip settings saved success code to the template', async () => {
+    const res = await supertest(buildApp()).get('/streams?success=clip_settings_saved');
+    expect(res.body.success).toBe('clip_settings_saved');
+    expect(res.body.successMessages.clip_settings_saved).toContain('!clip');
+  });
+
+  it('passes the session guild\'s clip settings and the role choices to the template', async () => {
+    vi.mocked(getClipConfigForGuild).mockResolvedValue({ enabled: false, min_role: 'moderator', discord_channel_id: '123' });
+    const res = await supertest(buildApp()).get('/streams');
+    expect(getClipConfigForGuild).toHaveBeenCalledWith(GUILD_ID);
+    expect(res.body.clipConfig).toEqual({ enabled: false, min_role: 'moderator', discord_channel_id: '123' });
+    expect(res.body.clipRoles).toEqual(['everyone', 'subscriber', 'moderator']);
   });
 
   it('returns 500 when getStreamGroupsForGuild throws', async () => {

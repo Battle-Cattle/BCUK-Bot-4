@@ -1,10 +1,15 @@
 import { createLogger } from '../shared/logger';
-import { getStreamerByTwitchUserId } from '../db';
+import { escapeMarkdown } from '@discordjs/formatters';
+import { getStreamerByTwitchUserId, getClipConfigForStreamer } from '../db';
+import type { StreamerClipConfig } from '../db';
+import { sendDiscordChannelMessage } from '../discord/discordApi';
 import { getValidToken } from '../twitch/twitchUserTokens';
 import {
   createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
-import { resolveCommand } from './commandUtils';
+import { resolveCommand, fireAndForget } from './commandUtils';
+import { hasRequiredRole } from './advancedCommands/advancedCommandGates';
+import type { ChatRoleInfo } from './advancedCommands/advancedCommandGates';
 import { createRuntimeRegistry } from '../shared/runtimeRegistry';
 import type { TwitchSendRuntime } from './twitchRuntime';
 import { createCooldownGate } from './cooldownGate';
@@ -57,6 +62,8 @@ export interface ClipRequest {
   streamerId: number | null;
   /** The command invoker's Twitch user ID (cooldown key) and display name (reply). */
   caller: { id: string; name: string };
+  /** The caller's chat badges, checked against the guild's minimum role for `!clip`. */
+  roles: ChatRoleInfo;
   /** Already-parsed command token from the caller's single `extractCommand` call, or omit to parse `rawMessage` here. */
   command?: string | null;
 }
@@ -115,6 +122,20 @@ function describeMissingPrerequisite(hasRuntime: boolean, broadcasterId: string 
 }
 
 /**
+ * Tells whether a request is blocked by the in-flight guard or either cooldown, without claiming anything.
+ *
+ * @param key - Channel cooldown and in-flight key (`twitch:<channel>`).
+ * @param streamerId - Internal streamer record ID the viewer cooldown is scoped to.
+ * @param viewerId - Twitch user ID of the viewer asking for the clip.
+ * @returns True when the request must be dropped.
+ */
+function isThrottled(key: string, streamerId: number, viewerId: string): boolean {
+  return inFlightChannels.has(key)
+    || channelCooldown.isCoolingDown(key)
+    || viewerCooldown.getRemainingSeconds(streamerId, viewerId, VIEWER_COOLDOWN_SECONDS) > 0;
+}
+
+/**
  * Checks the in-flight guard and both cooldowns, and only when all allow the attempt claims the
  * channel and viewer cooldowns, so a request one of them stops costs nothing.
  *
@@ -124,16 +145,85 @@ function describeMissingPrerequisite(hasRuntime: boolean, broadcasterId: string 
  * @returns True when the attempt may proceed (and the cooldowns are now claimed), false when it must be dropped.
  */
 function claimClipSlot(key: string, streamerId: number, viewerId: string): boolean {
-  if (inFlightChannels.has(key) || channelCooldown.isCoolingDown(key)) return false;
-  if (viewerCooldown.getRemainingSeconds(streamerId, viewerId, VIEWER_COOLDOWN_SECONDS) > 0) return false;
+  if (isThrottled(key, streamerId, viewerId)) return false;
   channelCooldown.tryClaim(key);
   viewerCooldown.tryClaim(streamerId, viewerId, VIEWER_COOLDOWN_SECONDS);
   return true;
 }
 
 /**
+ * Reads the guild's `!clip` settings and checks that the caller may use the command. A viewer the
+ * role setting turns away claims only their own cooldown, which keeps them from querying the
+ * settings on every message without touching the channel's cooldown.
+ *
+ * @param channel - Twitch channel the command was sent in, for log lines.
+ * @param streamerId - Internal streamer record ID of the channel.
+ * @param caller - The command invoker's Twitch user ID.
+ * @param roles - The caller's chat badges.
+ * @returns The guild's settings when the caller may proceed; null when `!clip` is disabled, the
+ *   caller's role is too low, or the settings couldn't be read (the command then fails closed).
+ */
+async function resolveClipAccess(
+  channel: string,
+  streamerId: number,
+  caller: { id: string },
+  roles: ChatRoleInfo,
+): Promise<StreamerClipConfig | null> {
+  let config: StreamerClipConfig | null;
+  try {
+    config = await getClipConfigForStreamer(streamerId);
+  } catch (err) {
+    log.error(`[Twitch] !clip in ${channel}: could not read the clip settings, ignoring the command:`, err);
+    return null;
+  }
+  if (!config?.enabled) return null;
+  if (!hasRequiredRole(config.min_role, roles)) {
+    viewerCooldown.tryClaim(streamerId, caller.id, VIEWER_COOLDOWN_SECONDS);
+    return null;
+  }
+  return config;
+}
+
+/**
+ * Posts a created clip to the guild's chosen Discord channel as plain text. Mentions are
+ * disabled by the sender, and the names are escaped so they can't format the message.
+ *
+ * @param config - The guild's settings; nothing is posted without a channel.
+ * @param post - The channel login, the requesting viewer's name and the clip URL.
+ * @returns Resolves once the post was tried; never rejects.
+ */
+async function postClipToDiscord(
+  config: StreamerClipConfig,
+  post: { channel: string; viewer: string; url: string },
+): Promise<void> {
+  if (!config.discord_channel_id) return;
+  const text = `New clip of ${escapeMarkdown(post.channel)}, requested by ${escapeMarkdown(post.viewer)}: ${post.url}`;
+  await sendDiscordChannelMessage(config.guild_id, config.discord_channel_id, text);
+}
+
+/**
+ * Decides whether a `!clip` request may run, and if so claims its slot. A request the in-memory
+ * guards already stop never reads the settings. The settings read awaits, so the slot is claimed
+ * again afterwards: a concurrent request may have taken it meanwhile.
+ *
+ * @param key - Channel cooldown and in-flight key (`twitch:<channel>`).
+ * @param request - The chat message and who sent it, with its streamer ID known.
+ * @param streamerId - Internal streamer record ID of the channel.
+ * @returns The guild's settings when the request may run (its cooldowns are now claimed); null when it must be dropped.
+ */
+async function admitClip(key: string, request: ClipRequest, streamerId: number): Promise<StreamerClipConfig | null> {
+  const { channel, caller, roles } = request;
+  if (isThrottled(key, streamerId, caller.id)) return null;
+  const config = await resolveClipAccess(channel, streamerId, caller, roles);
+  return config && claimClipSlot(key, streamerId, caller.id) ? config : null;
+}
+
+/**
  * Handle a `!clip` command in Twitch chat: clips the live stream with the streamer's token and
- * replies with the link. Any chat member may use it; throttled per channel (30s) and per viewer
+ * replies with the link. Which chat members may use it is the guild's setting (everyone unless a
+ * manager narrowed it; the broadcaster always may), and a guild can switch it off or have each
+ * created clip posted to a Discord channel too. A disabled command or a turned-away viewer gets
+ * no reply and costs the channel nothing. Throttled per channel (30s) and per viewer
  * (2 min), and only one clip runs per channel at a time. Only a success sends anything to chat:
  * every failure (offline, missing scope, rate limit, timeout, no token) is logged and the attempt
  * still counts against the cooldowns. No-ops for other commands, when no runtime is registered,
@@ -153,12 +243,16 @@ export async function executeClipForTwitch(request: ClipRequest): Promise<void> 
   }
 
   const key = `twitch:${channel}`;
-  if (!claimClipSlot(key, streamerId, caller.id)) return;
+  const config = await admitClip(key, request, streamerId);
+  if (!config) return;
 
+  // admitClip claimed the channel cooldown synchronously, so a request arriving before this mark is throttled.
   inFlightChannels.add(key);
   try {
     const url = await makeClipUrl(channel, broadcasterId);
     if (!url) return;
+    // Posted before the chat reply and not awaited: neither side waits on, or fails because of, the other.
+    fireAndForget(postClipToDiscord(config, { channel, viewer: caller.name, url }), 'Clip Discord post error', log);
     await runtime.send(channel, `@${caller.name} clip created: ${url}`);
     log.info(`[Twitch] Sent !clip in ${channel} for ${caller.name} — ${url}`);
   } catch (err) {
