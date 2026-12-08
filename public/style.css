@@ -768,6 +768,7 @@ details[open] > .disclosure-toggle::before { transform: rotate(90deg); }
 
 .visually-hidden { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .avatar-lg { width: 48px; height: 48px; border-radius: 50%; }
+.profile-server { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .token-display { font-size: .85rem; word-break: break-all; flex: 1; min-width: 0; }
 .event-feed-sample { font-size: .8rem; white-space: pre-wrap; }
 .overlay-url-display { display: block; margin-top: .4rem; user-select: all; word-break: break-all; overflow-wrap: anywhere; }

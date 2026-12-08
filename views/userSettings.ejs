@@ -43,6 +43,13 @@
               <strong><%= dbUser ? (dbUser.discord_name ?? user.discordName) : user.discordName %></strong>
               <span class="badge level-<%= user.accessLevel %>"><%= ['User','Mod','Manager','Admin'][user.accessLevel] || 'Unknown' %></span>
             </div>
+            <% const currentGuild = (user && user.guilds ? user.guilds : []).find(function (g) { return g.guildId === user.currentGuildId; }); %>
+            <% if (currentGuild) { %>
+            <div class="profile-server">
+              <p class="hint hint-compact">Server</p>
+              <strong><%= currentGuild.name %></strong>
+            </div>
+            <% } %>
             <% if (dbUser && dbUser.twitch_name) { %>
             <div>
               <p class="hint hint-compact">Twitch</p>

@@ -49,3 +49,24 @@ describe('user settings view: reconnect banners', () => {
     expect(html).not.toContain("doesn't have permission for");
   });
 });
+
+describe('user settings view: current server name', () => {
+  const guilds = [{ guildId: '900000000000000001', name: 'A Very Long Server Name That The Nav Would Truncate With An Ellipsis' }];
+
+  it('shows the current server name in full next to the Discord name', async () => {
+    const html = await render({ user: { ...USER, guilds } });
+    expect(html).toContain('<strong>A Very Long Server Name That The Nav Would Truncate With An Ellipsis</strong>');
+  });
+
+  it('escapes quotes and angle brackets in the server name', async () => {
+    const name = 'Bad "<b>Name</b>"';
+    const html = await render({ user: { ...USER, guilds: [{ guildId: USER.currentGuildId, name }] } });
+    expect(html).toContain('Bad &#34;&lt;b&gt;Name&lt;/b&gt;&#34;');
+    expect(html).not.toContain('<b>Name</b>');
+  });
+
+  it('shows no server when the user has no current server or no guild list', async () => {
+    expect(await render({ user: { ...USER, guilds, currentGuildId: null } })).not.toContain('profile-server');
+    expect(await render()).not.toContain('profile-server');
+  });
+});

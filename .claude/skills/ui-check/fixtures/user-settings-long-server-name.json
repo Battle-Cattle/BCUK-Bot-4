@@ -1,0 +1,24 @@
+{
+  "view": "userSettings",
+  "locals": {
+    "user": {
+      "discordId": "1",
+      "discordName": "Streamer",
+      "discordAvatar": null,
+      "accessLevel": 3,
+      "isOwner": false,
+      "currentGuildId": "900000000000000001",
+      "guilds": [{ "guildId": "900000000000000001", "name": "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM" }]
+    },
+    "dbUser": { "twitch_name": "streamer", "is_twitch_bot_enabled": true },
+    "streamer": { "twitch_name": "streamer", "config": {} },
+    "isConnected": true,
+    "needsReconnect": false,
+    "missingScopes": [],
+    "passkeys": [],
+    "csrfToken": "tok",
+    "error": null,
+    "success": null,
+    "successExpectedAccount": null
+  }
+}
