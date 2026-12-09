@@ -5,8 +5,9 @@ vi.mock('../shared/logger', () => ({ createLogger: () => logger }));
 
 const createPool = vi.fn();
 vi.mock('mysql2/promise', () => ({ default: { createPool: (...args: unknown[]) => createPool(...args) } }));
+const dbHost = vi.hoisted(() => ({ value: 'test-host' }));
 vi.mock('../shared/config', () => ({
-  DB_HOST: 'test-host',
+  get DB_HOST() { return dbHost.value; },
   DB_PORT: 1234,
   DB_USER: 'test-user',
   DB_PASSWORD: 'test-password',
@@ -34,6 +35,15 @@ describe('isLoopbackHost', () => {
 describe('connectionOptions', () => {
   it('does not allow public key retrieval for a remote host', () => {
     expect(connectionOptions().allowPublicKeyRetrieval).toBe(false);
+  });
+
+  it('allows public key retrieval for a loopback host', () => {
+    dbHost.value = '127.0.0.1';
+    try {
+      expect(connectionOptions().allowPublicKeyRetrieval).toBe(true);
+    } finally {
+      dbHost.value = 'test-host';
+    }
   });
 
   it('returns the configured settings with BIGINTs as strings', () => {
