@@ -41,9 +41,12 @@ case "$1" in
         bin="$(sed -n 's/^ExecStart=\\([^ ]*\\).*/\\1/p' "$STATE/bcuk-bot.service")"
         echo "{ path=$bin ; argv[]=$bin dist/index.js ; ignore_errors=no ; }" ;;
       MainPID) echo 4242 ;;
-      NRestarts) echo 0 ;;
+      NRestarts)
+        # A restart count that grows on every read, as a crash-looping service's would.
+        if [ -e "$STATE/restarts-grow" ]; then echo "$(( $(cat "$STATE/restarts-grow") + 1 ))" > "$STATE/restarts-grow"; cat "$STATE/restarts-grow"; else echo 0; fi ;;
     esac ;;
-  is-failed) exit 1 ;;
+  is-failed) [ -e "$STATE/failed" ] && exit 0; exit 1 ;;
+  restart) [ -e "$STATE/restart-fails" ] && exit 1 ;;
 esac
 exit 0
 `,
@@ -53,11 +56,20 @@ echo "$* node=$(command -v node)" >> "$STATE/npm.log"
 [ -e "$STATE/npm-fails" ] && exit 1
 mkdir node_modules && ln -s "$DOTENV_DIR" node_modules/dotenv
 `,
-  curl: '#!/usr/bin/env bash\n[ -e "$STATE/unhealthy" ] && exit 22\nexit 0\n',
-  ss: '#!/usr/bin/env bash\necho \'LISTEN 0 511 127.0.0.1:3000 0.0.0.0:* users:(("node",pid=4242,fd=19))\'\n',
+  // Logs the URL it is asked for; fails when the bot is "unhealthy", or after its first answer.
+  curl: `#!/usr/bin/env bash
+echo "$*" >> "$STATE/curl.log"
+[ -e "$STATE/unhealthy" ] && exit 22
+if [ -e "$STATE/dies-after-first-answer" ] && [ "$(wc -l < "$STATE/curl.log")" -gt 1 ]; then exit 22; fi
+exit 0
+`,
+  // The listener's PID is the unit's MainPID (4242) unless a test says another process holds the port.
+  ss: `#!/usr/bin/env bash
+echo "LISTEN 0 511 127.0.0.1:3000 0.0.0.0:* users:((\\"node\\",pid=$(cat "$STATE/listener-pid" 2>/dev/null || echo 4242),fd=19))"
+`,
   // The installer refuses to run as root, which a CI container may be.
-  id: '#!/usr/bin/env bash\necho botuser\n',
-  visudo: '#!/usr/bin/env bash\nexit 0\n',
+  id: '#!/usr/bin/env bash\n[ -e "$STATE/as-root" ] && echo root || echo botuser\n',
+  visudo: '#!/usr/bin/env bash\n[ -e "$STATE/visudo-fails" ] && exit 1\nexit 0\n',
 };
 
 let root: string;
@@ -217,13 +229,100 @@ describe.skipIf(!canRun)('update-node.sh', () => {
     expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
   });
 
-  it('refuses when a cut-off deploy left node_modules.old behind', () => {
-    fs.mkdirSync(path.join(repo, 'node_modules.old'));
+  it.each(['node_modules.old', 'dist.old'])('refuses when a cut-off deploy left %s behind', (leftover) => {
+    fs.mkdirSync(path.join(repo, leftover));
     const result = run();
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('npm run deploy');
     expect(fs.existsSync(path.join(state, 'nvm-install.log'))).toBe(false);
+  });
+
+  it('rolls back when the bot answers once and then stops answering inside the stability window', () => {
+    fs.writeFileSync(path.join(state, 'dies-after-first-answer'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('crashed, restarted or stopped answering');
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+    expect(fs.existsSync(path.join(repo, 'node_modules/built-for-old-node'))).toBe(true);
+    expect(restartCount()).toBe(2);
+  });
+
+  it('rolls back when the service restarts itself inside the stability window', () => {
+    fs.writeFileSync(path.join(state, 'restarts-grow'), '0');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('crashed, restarted or stopped answering');
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+  });
+
+  it('does not count another process answering on the port as the bot being up', () => {
+    fs.writeFileSync(path.join(state, 'listener-pid'), '999');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("didn't answer");
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+  });
+
+  it('stops waiting and rolls back as soon as systemd reports the service failed', () => {
+    fs.writeFileSync(path.join(state, 'unhealthy'), '');
+    fs.writeFileSync(path.join(state, 'failed'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('reports bcuk-bot as failed');
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+  });
+
+  it('rolls back, without restarting, when the systemd installer fails', () => {
+    fs.writeFileSync(path.join(state, 'visudo-fails'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('the systemd installer failed');
+    expect(fs.existsSync(path.join(repo, 'node_modules/built-for-old-node'))).toBe(true);
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+    expect(restartCount()).toBe(0);
+  });
+
+  it('rolls back when the restart command itself fails', () => {
+    fs.writeFileSync(path.join(state, 'restart-fails'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('the restart command failed');
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+    expect(fs.existsSync(path.join(repo, 'node_modules/built-for-old-node'))).toBe(true);
+  });
+
+  it.each([
+    ['0.0.0.0', '4567', 'http://127.0.0.1:4567/healthz'],
+    ['::', '4567', 'http://[::1]:4567/healthz'],
+    ['10.1.2.3', '3000', 'http://10.1.2.3:3000/healthz'],
+    ['', '', 'http://127.0.0.1:3000/healthz'],
+  ])('probes the health URL the bot listens on (WEB_HOST=%j, WEB_PORT=%j)', (host, port, url) => {
+    fs.writeFileSync(path.join(repo, '.env'), `WEB_HOST=${host}\nWEB_PORT=${port}\n`, { mode: 0o600 });
+    expect(run().status).toBe(0);
+    expect(fs.readFileSync(path.join(state, 'curl.log'), 'utf8')).toContain(url);
+  });
+
+  it('refuses to run as root, and with more than one argument', () => {
+    fs.writeFileSync(path.join(state, 'as-root'), '');
+    expect(run().stderr).toContain('not root');
+    fs.unlinkSync(path.join(state, 'as-root'));
+    expect(run(['24', '26']).stderr).toContain('Usage');
+    expect(fs.existsSync(path.join(state, 'nvm-install.log'))).toBe(false);
+  });
+
+  it('stops when nvm is not installed', () => {
+    fs.rmSync(path.join(root, 'nvm/nvm.sh'));
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('nvm not found');
   });
 
   it('refuses a version nvm would not understand, and a node older than engines', () => {
