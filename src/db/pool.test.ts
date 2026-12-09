@@ -13,7 +13,7 @@ vi.mock('../shared/config', () => ({
   DB_NAME: 'test-db',
 }));
 
-import { getPool, getSessionPool, closePool, connectionOptions, withTransaction, withTransactionOrNotFound, runInTransaction } from './pool';
+import { getPool, getSessionPool, closePool, connectionOptions, isLoopbackHost, withTransaction, withTransactionOrNotFound, runInTransaction } from './pool';
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -22,7 +22,20 @@ beforeEach(async () => {
   await closePool();
 });
 
+describe('isLoopbackHost', () => {
+  it.each(['localhost', 'LOCALHOST', '127.0.0.1', '127.1.2.3', '::1', '[::1]'])('accepts %s', (h) => {
+    expect(isLoopbackHost(h)).toBe(true);
+  });
+  it.each(['db.example.com', '10.0.0.5', '127.0.0.1.evil.com', ''])('rejects %j', (h) => {
+    expect(isLoopbackHost(h)).toBe(false);
+  });
+});
+
 describe('connectionOptions', () => {
+  it('does not allow public key retrieval for a remote host', () => {
+    expect(connectionOptions().allowPublicKeyRetrieval).toBe(false);
+  });
+
   it('returns the configured settings with BIGINTs as strings', () => {
     expect(connectionOptions()).toEqual(expect.objectContaining({
       host: 'test-host', port: 1234, user: 'test-user', password: 'test-password', database: 'test-db',
