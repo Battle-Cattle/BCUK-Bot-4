@@ -34,7 +34,11 @@ describe('isPageLoad', () => {
   it.each([
     ['a top-level navigation', NAVIGATE, true],
     ['a navigation without Sec-Fetch-Dest', { 'sec-fetch-mode': 'navigate' }, true],
+    ['a navigation through the service worker (#1349)', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'empty' }, true],
     ['an iframe navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' }, false],
+    ['a frame navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'frame' }, false],
+    ['an embed navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'embed' }, false],
+    ['an object navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'object' }, false],
     ['a fetch()', FETCH, false],
     ['an EventSource', { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' }, false],
     ['a browser without fetch metadata', {}, false],
