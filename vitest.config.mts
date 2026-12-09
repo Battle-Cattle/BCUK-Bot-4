@@ -26,6 +26,7 @@ export const SCRIPT_TESTS = [
   'src/restoreDb.test.ts',
   'src/backupDb.test.ts',
   'src/systemdInstaller.test.ts',
+  'src/updateNode.test.ts',
   'src/shellEnvSettings.test.ts',
   'src/test-utils/deploySandbox.test.ts',
 ];
