@@ -468,8 +468,9 @@ a:hover { text-decoration: underline; }
 .btn-xs      { padding: .18rem .5rem; font-size: .75rem; }
 .btn-ghost   { background: transparent; border: 1px solid var(--border); color: var(--muted); }
 .btn-ghost:hover { background: var(--bg-hover); color: var(--text); }
-.btn-danger  { background: var(--danger); }
-.btn-danger:hover { background: #c53030; }
+/* White text on --danger is only 3.8:1; --danger-solid is 5.7:1 and the hover --danger-deep 8.3:1, a visible step darker. */
+.btn-danger  { background: var(--danger-solid); }
+.btn-danger:hover { background: var(--danger-deep); }
 .btn-discord { background: var(--discord); font-size: 1rem; padding: .65rem 1.5rem; width: 100%; justify-content: center; }
 .btn-discord:hover { background: var(--primary-h); }
 .btn-passkey { font-size: 1rem; padding: .65rem 1.5rem; width: 100%; justify-content: center; margin-top: .75rem; }
