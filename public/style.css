@@ -16,9 +16,9 @@
   --warning:   #f59e0b;
   /* Red text on a red-tinted badge (--danger alone is 4.0:1 there; this is 5.0:1 even on --bg-hover). */
   --danger-text:  #f87171;
-  /* Solid red fill behind white text, e.g. the LIVE badge (white on --danger is only 3.8:1; this is 5.7:1). */
+  /* Solid red fill behind white text, e.g. the LIVE badge and .btn-danger (white on --danger is only 3.8:1; this is 5.7:1). */
   --danger-solid: #c81e1e;
-  /* Darker end of the LIVE badge's pulse: white on it is 8.3:1. */
+  /* Darker end of the LIVE badge's pulse, and the .btn-danger hover: white on it is 8.3:1. */
   --danger-deep:  #991b1b;
   /* Keyboard focus ring: brand indigo, at least 8:1 against every background (3:1 needed). */
   --focus-ring:   #a5b4fc;
@@ -474,8 +474,9 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 .btn-xs      { padding: .18rem .5rem; font-size: .75rem; }
 .btn-ghost   { background: transparent; border: 1px solid var(--border); color: var(--muted); }
 .btn-ghost:hover { background: var(--bg-hover); color: var(--text); }
-.btn-danger  { background: var(--danger); }
-.btn-danger:hover { background: #c53030; }
+/* White text on --danger is only 3.8:1; --danger-solid is 5.7:1 and the hover --danger-deep 8.3:1, a visible step darker. */
+.btn-danger  { background: var(--danger-solid); }
+.btn-danger:hover { background: var(--danger-deep); }
 .btn-discord { background: var(--discord); font-size: 1rem; padding: .65rem 1.5rem; width: 100%; justify-content: center; }
 .btn-discord:hover { background: var(--primary-h); }
 .btn-passkey { font-size: 1rem; padding: .65rem 1.5rem; width: 100%; justify-content: center; margin-top: .75rem; }
@@ -486,7 +487,8 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 .table th { color: var(--muted); text-align: left; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; padding: .6rem 1rem; border-bottom: 2px solid var(--border); }
 .table td { padding: .6rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .table tr:last-child td { border-bottom: none; }
-.table tr.row-hidden td { opacity: .5; }
+/* Hidden rows are dimmed, but not a cell holding a danger button: opacity on the cell would take its white text from 5.7:1 to about 3.3:1. */
+.table tr.row-hidden td:not(:has(.btn-danger)) { opacity: .5; }
 .th-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .th-sortable:hover { color: var(--text); }
 .sort-icon { font-size: .7em; margin-left: .3em; opacity: .6; }
