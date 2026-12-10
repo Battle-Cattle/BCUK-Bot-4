@@ -53,6 +53,7 @@ case "$1" in
           [ "$(wc -l < "$STATE/mainpid-calls")" -le 1 ] && echo 4242 || echo 0
         else echo 4242; fi ;;
       NRestarts)
+        [ -e "$STATE/nrestarts-unreadable" ] && exit 1
         # A restart count that grows on every read, as a crash-looping service's would.
         if [ -e "$STATE/restarts-grow" ]; then echo "$(( $(cat "$STATE/restarts-grow") + 1 ))" > "$STATE/restarts-grow"; cat "$STATE/restarts-grow"; else echo 0; fi ;;
     esac ;;
@@ -314,6 +315,15 @@ describe.skipIf(!canRun)('update-node.sh', () => {
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('crashed, restarted or stopped answering');
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+  });
+
+  it('does not take unreadable systemd state for a service that stayed up', () => {
+    fs.writeFileSync(path.join(state, 'nrestarts-unreadable'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("couldn't read bcuk-bot's state from systemd");
     expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
   });
 

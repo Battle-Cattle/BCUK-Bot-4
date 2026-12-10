@@ -213,10 +213,19 @@ healthy() {
     [ "${main_pid:-0}" != "0" ] && port_listener_pids | grep -qx "$main_pid"
 }
 
+# Prints the service's systemd property $1 (MainPID, NRestarts). Fails when systemd can't be asked or
+# answers with nothing, so an unreadable state is never mistaken for an unchanged one.
+unit_property() {
+    local value
+    value="$("$SYSTEMCTL_BIN" show -p "$1" --value "$SERVICE_NAME")" || return 1
+    [ -n "$value" ] || return 1
+    printf '%s' "$value"
+}
+
 # Waits up to HEALTH_TIMEOUT_SECONDS for healthy, then STABILITY_SECONDS for the same process to
 # stay up and answering. Returns 1 with HEALTH_PROBLEM set to why when it doesn't.
 wait_healthy() {
-    local deadline main_pid restarts
+    local deadline main_pid restarts now_pid now_restarts
     deadline=$((SECONDS + HEALTH_TIMEOUT_SECONDS))
     until healthy; do
         if "$SYSTEMCTL_BIN" is-failed --quiet "$SERVICE_NAME"; then
@@ -229,8 +238,10 @@ wait_healthy() {
         fi
         sleep "$POLL_INTERVAL_SECONDS"
     done
-    main_pid="$("$SYSTEMCTL_BIN" show -p MainPID --value "$SERVICE_NAME")"
-    restarts="$("$SYSTEMCTL_BIN" show -p NRestarts --value "$SERVICE_NAME")"
+    if ! main_pid="$(unit_property MainPID)" || ! restarts="$(unit_property NRestarts)"; then
+        HEALTH_PROBLEM="couldn't read $SERVICE_NAME's state from systemd"
+        return 1
+    fi
     # The service can stop cleanly right after answering (MainPID 0, and Restart=on-failure leaves it
     # stopped): that is no baseline to hold steady, or another process answering would pass for it.
     if [ "${main_pid:-0}" = "0" ]; then
@@ -240,8 +251,8 @@ wait_healthy() {
     deadline=$((SECONDS + STABILITY_SECONDS))
     while [ "$SECONDS" -lt "$deadline" ]; do
         sleep "$POLL_INTERVAL_SECONDS"
-        if [ "$("$SYSTEMCTL_BIN" show -p MainPID --value "$SERVICE_NAME")" != "$main_pid" ] \
-            || [ "$("$SYSTEMCTL_BIN" show -p NRestarts --value "$SERVICE_NAME")" != "$restarts" ] \
+        if ! now_pid="$(unit_property MainPID)" || [ "$now_pid" != "$main_pid" ] \
+            || ! now_restarts="$(unit_property NRestarts)" || [ "$now_restarts" != "$restarts" ] \
             || ! healthy; then
             HEALTH_PROBLEM="$SERVICE_NAME came up but crashed, restarted or stopped answering within ${STABILITY_SECONDS}s"
             return 1
