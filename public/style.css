@@ -27,6 +27,9 @@
   --accent-indigo: #a5b4fc;
   --accent-violet: #d8b4fe;
   --discord:   #5865f2;
+  /* Link and accent text on the dark surfaces: --primary is only 4.2:1 on --bg and 3.8:1 on --bg-card, so it stays for
+     fills, borders and buttons. Same indigo as --accent-indigo (at least 6.4:1 on every background). */
+  --link:      #a5b4fc;
   /* The widest viewport at which the nav collapses behind the menu toggle. public/navbar.js reads this property to build
      its media query; a media query can't use a variable, so the `@media (max-width: …)` in the Navbar section below
      repeats it, and navView.test.ts fails if the two differ. Keep it above the width the full nav needs for the longest
@@ -41,7 +44,7 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 html { overflow-x: clip; }
 body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.5; min-height: 100vh; overflow-x: clip; }
-a { color: var(--primary); text-decoration: none; }
+a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
 /* Visible keyboard focus on every interactive element (links, buttons, selects, focusable scroll regions).
    :focus-visible keeps it off mouse clicks. Inner scroll regions draw it inset so a card's overflow:hidden can't clip it. */
@@ -323,7 +326,7 @@ a:hover { text-decoration: underline; }
 .stream-channel { margin: .4rem 0 0; font-family: var(--mono); font-size: .88rem; overflow-wrap: anywhere; }
 .stream-note { margin: .35rem 0 0; color: var(--muted); font-size: .82rem; }
 /* The light brand indigo: the default link blue is only 3.8:1 on the card, below AA. */
-.stream-link { display: inline-block; margin-top: .3rem; font-size: .82rem; color: var(--accent-indigo); }
+.stream-link { display: inline-block; margin-top: .3rem; font-size: .82rem; color: var(--link); }
 .stream-link[hidden], .stream-note[hidden], .stream-channel[hidden] { display: none; }
 
 /* Live stats for the user's own channel (#1184): a two-column grid for the numbers, then the category and title across the
@@ -554,7 +557,7 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
 .text-danger { color: var(--danger); }
 .text-success { color: var(--success); }
 .text-warning { color: var(--warning); }
-.text-primary { color: var(--primary); }
+.text-primary { color: var(--link); }
 .text-muted-sm { color: var(--muted); font-size: .85rem; }
 .live-updated-meta { margin-left: auto; font-size: .75rem; color: var(--muted); }
 .form-row-wrap { display: flex; flex-wrap: wrap; gap: .6rem; }
@@ -700,7 +703,7 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
   background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px;
   padding: .35rem .6rem; font-size: .78rem; color: var(--text); white-space: nowrap;
 }
-.price-history-tooltip strong { color: var(--primary); }
+.price-history-tooltip strong { color: var(--link); }
 .price-history-tooltip span { color: var(--muted); }
 
 /* ── Disclosure toggles (<details><summary>) ─────────────
