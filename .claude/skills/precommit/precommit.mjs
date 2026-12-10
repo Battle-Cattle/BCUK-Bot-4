@@ -42,7 +42,7 @@ const FULL_SUITE_PATHS = /^(src\/db\.ts|migrations\/|DATABASE-SCHEMA\.md|src\/sh
  * themselves. `npm test` leaves those tests out, and `vitest --changed` can't link them to what they
  * spawn, so a change here runs them in full. A full run (FULL_SUITE_PATHS or `--full`) always does.
  */
-const SCRIPT_TEST_PATHS = /^(deploy\.sh|deploy\/|scripts\/|\.claude\/settings\.json|src\/(workflowGuard|deploy\.[^/]+|restoreDb|backupDb|systemdInstaller|shellEnvSettings)\.test\.ts)/;
+const SCRIPT_TEST_PATHS = /^(deploy\.sh|deploy\/|scripts\/|\.claude\/settings\.json|src\/(workflowGuard|deploy\.[^/]+|restoreDb|backupDb|systemdInstaller|updateNode|shellEnvSettings)\.test\.ts)/;
 
 const LINTED = /\.(ts|js|mjs|mts)$/;
 

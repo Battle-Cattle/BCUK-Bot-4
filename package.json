@@ -23,7 +23,8 @@
     "lint": "eslint .",
     "check:circular": "node scripts/checkCircularDeps.js",
     "check:unused": "knip",
-    "deploy": "bash deploy.sh"
+    "deploy": "bash deploy.sh",
+    "update-node": "bash scripts/update-node.sh"
   },
   "dependencies": {
     "@discordjs/builders": "^1.15.0",
