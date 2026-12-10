@@ -28,7 +28,12 @@ const STUBS: Record<string, string> = {
   // `sudo [-n] install -m MODE SRC DEST` keeps SRC for the test; any other command runs as is.
   sudo: `#!/usr/bin/env bash
 [ "$1" = -n ] && shift
-if [ "$1" = install ]; then cp "$4" "$STATE/$(basename "$5")"; exit 0; fi
+if [ "$1" = install ]; then
+  cp "$4" "$STATE/$(basename "$5")"
+  # Once the installer has put the new unit in place, make .env unreadable (a directory).
+  if [ -e "$STATE/break-env-after-install" ] && grep -q "$NEW_NODE_BIN" "$STATE/bcuk-bot.service"; then rm -f .env; mkdir .env; fi
+  exit 0
+fi
 exec "$@"
 `,
   // The unit's ExecStart is read back from the installed unit, as the real systemctl would show it.
@@ -37,6 +42,7 @@ echo "$*" >> "$STATE/systemctl.log"
 case "$1" in
   show)
     case "$3" in
+      FragmentPath) echo "$STATE/bcuk-bot.service" ;;
       ExecStart)
         bin="$(sed -n 's/^ExecStart=\\([^ ]*\\).*/\\1/p' "$STATE/bcuk-bot.service")"
         echo "{ path=$bin ; argv[]=$bin dist/index.js ; ignore_errors=no ; }" ;;
@@ -60,6 +66,8 @@ mkdir node_modules && ln -s "$DOTENV_DIR" node_modules/dotenv
   curl: `#!/usr/bin/env bash
 echo "$*" >> "$STATE/curl.log"
 [ -e "$STATE/unhealthy" ] && exit 22
+# Healthy on the old node, not on the new one: the unit names which node the service "runs".
+if [ -e "$STATE/unhealthy-on-new-node" ] && grep -q "$NEW_NODE_BIN" "$STATE/bcuk-bot.service"; then exit 22; fi
 if [ -e "$STATE/dies-after-first-answer" ] && [ "$(wc -l < "$STATE/curl.log")" -gt 1 ]; then exit 22; fi
 exit 0
 `,
@@ -215,8 +223,45 @@ describe.skipIf(!canRun)('update-node.sh', () => {
     expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
     expect(fs.existsSync(path.join(repo, 'node_modules/built-for-old-node'))).toBe(true);
     expect(fs.existsSync(path.join(repo, 'node_modules.old'))).toBe(false);
-    // Once onto the new node, once back onto the old one.
+    // Once onto the new node, once back onto the old one. The bot never answers here, so the
+    // rollback can't claim to have recovered it.
     expect(restartCount()).toBe(2);
+    expect(result.stderr).toContain("didn't come back healthy on");
+    expect(result.stderr).toContain('did not recover');
+  });
+
+  it('says the service is back only when it answers again on the old node', () => {
+    fs.writeFileSync(path.join(state, 'unhealthy-on-new-node'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('is back on');
+    expect(result.stderr).not.toContain('did not recover');
+    expect(restartCount()).toBe(2);
+  });
+
+  it('restores the unit that was installed, not one regenerated for the old node', () => {
+    // The installer refuses an old node once `engines` has moved past it, so rollback can't rerun it:
+    // a line it would never write shows the saved copy came back.
+    const unitPath = path.join(state, 'bcuk-bot.service');
+    const original = `${fs.readFileSync(unitPath, 'utf8')}# edited by hand\n`;
+    fs.writeFileSync(unitPath, original);
+    fs.writeFileSync(path.join(state, 'unhealthy-on-new-node'), '');
+    run();
+
+    expect(fs.readFileSync(unitPath, 'utf8')).toBe(original);
+  });
+
+  it('rolls back on a failure nothing handles itself, such as .env becoming unreadable', () => {
+    fs.writeFileSync(path.join(state, 'break-env-after-install'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('unexpected failure');
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+    expect(fs.existsSync(path.join(repo, 'node_modules/built-for-old-node'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'node_modules.old'))).toBe(false);
+    expect(restartCount()).toBe(0);
   });
 
   it('stops before changing anything when nvm cannot install the version', () => {
@@ -294,6 +339,9 @@ describe.skipIf(!canRun)('update-node.sh', () => {
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('the restart command failed');
+    // The rollback's own restart fails too, and says so.
+    expect(result.stderr).toContain('restarting bcuk-bot on');
+    expect(result.stderr).toContain('did not recover');
     expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
     expect(fs.existsSync(path.join(repo, 'node_modules/built-for-old-node'))).toBe(true);
   });

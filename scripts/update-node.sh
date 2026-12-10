@@ -8,8 +8,8 @@
 #   version  what to give `nvm install`: a major (24), a full version (24.24.0), `node` or `lts/*`.
 #            Defaults to the major of `engines` in package.json, which installs that major's latest.
 #
-# Run it for a new Node release, after `git pull` and `npm run deploy` if the release raised `engines`.
-# The unit pins the exact node binary, so a new nvm version isn't used until this (or the installer)
+# Run it for a new Node release: `git pull`, then this, then `npm run deploy` when the release raised
+# `engines` (deploy.sh refuses while the service's node is too old). The unit pins the exact node binary, so a new nvm version isn't used until this (or the installer)
 # runs. Leave the old nvm version installed until this finishes: a rollback needs it.
 set -euo pipefail
 
@@ -105,30 +105,56 @@ OLD_VERSION="$("$OLD_NODE" -v 2> /dev/null || echo "unknown version")"
 echo "==> Moving $SERVICE_NAME from $OLD_NODE ($OLD_VERSION) to $NEW_NODE ($("$NEW_NODE" -v))"
 
 # ── Rollback ─────────────────────────────────────────────────────────────────
+# What rollback undoes: set as each step is reached.
 MOVED_NODE_MODULES=0
 UNIT_CHANGED=0
 RESTARTED=0
+# Scratch files made now, before anything changes, so a failure to make one can't leave a half-done
+# update behind: a copy of the installed unit (the way back for the unit, since the installer
+# refuses an old node once `engines` has moved past it), and the installer's output.
+UNIT_FILE="$("$SYSTEMCTL_BIN" show -p FragmentPath --value "$SERVICE_NAME")"
+if [ -z "$UNIT_FILE" ] || [ ! -r "$UNIT_FILE" ]; then
+    echo "ERROR: can't read $SERVICE_NAME's unit file (${UNIT_FILE:-no path}) to save it for a rollback." >&2
+    exit 1
+fi
+SAVED_UNIT="$(mktemp)"
+INSTALL_LOG="$(mktemp)"
+trap 'rm -f "$SAVED_UNIT" "$INSTALL_LOG"' EXIT
+cp "$UNIT_FILE" "$SAVED_UNIT"
 
 # Puts the previous node_modules and unit back, restarts if the service had been restarted, and
-# exits 1. $1 is why.
+# exits 1. $1 is why. Safe to reach twice (an error inside a rollback step is ignored, not retried).
 rollback() {
-    trap - INT TERM
+    trap - ERR INT TERM
     set +e
+    local recovered=1
     echo "ERROR: $1" >&2
     echo "==> Rolling back to $OLD_NODE ($OLD_VERSION)..." >&2
-    if [ "$MOVED_NODE_MODULES" -eq 1 ]; then
+    if [ "$MOVED_NODE_MODULES" -eq 1 ] && [ -d node_modules.old ]; then
         rm -rf node_modules
         mv node_modules.old node_modules
     fi
     if [ "$UNIT_CHANGED" -eq 1 ]; then
-        PATH="$(dirname "$OLD_NODE"):$PATH" bash scripts/install-systemd-service.sh > /dev/null
+        sudo install -m 644 "$SAVED_UNIT" "$UNIT_FILE" && sudo "$SYSTEMCTL_BIN" daemon-reload || recovered=0
     fi
     if [ "$RESTARTED" -eq 1 ]; then
-        sudo -n "$SYSTEMCTL_BIN" restart "$SERVICE_NAME"
+        if ! sudo -n "$SYSTEMCTL_BIN" restart "$SERVICE_NAME"; then
+            echo "ERROR: restarting $SERVICE_NAME on $OLD_NODE failed." >&2
+            recovered=0
+        elif ! wait_healthy; then
+            echo "ERROR: $SERVICE_NAME didn't come back healthy on $OLD_NODE: $HEALTH_PROBLEM" >&2
+            recovered=0
+        fi
     fi
-    echo "ERROR: $SERVICE_NAME is back on $OLD_NODE. Check it with: systemctl status $SERVICE_NAME" >&2
+    if [ "$recovered" -eq 1 ]; then
+        echo "ERROR: $SERVICE_NAME is back on $OLD_NODE. Check it with: systemctl status $SERVICE_NAME" >&2
+    else
+        echo "ERROR: the rollback did not recover $SERVICE_NAME. Check: systemctl status $SERVICE_NAME; journalctl -u $SERVICE_NAME -e" >&2
+    fi
     exit 1
 }
+# Any command that fails from here on (and isn't already handled) rolls back rather than just exiting.
+trap 'rollback "unexpected failure (line $LINENO)"' ERR
 trap 'rollback "interrupted"' INT TERM
 
 # The new node first on PATH, so npm and the installer use it, not whichever one the shell had.
@@ -149,8 +175,6 @@ npm ci --omit=dev --no-audit --no-fund || rollback "npm ci failed under $NEW_NOD
 # ── Unit ─────────────────────────────────────────────────────────────────────
 echo "==> Pointing the systemd unit at the new node..."
 UNIT_CHANGED=1
-INSTALL_LOG="$(mktemp)"
-trap 'rm -f "$INSTALL_LOG"' EXIT
 if ! bash scripts/install-systemd-service.sh > "$INSTALL_LOG" 2>&1; then
     cat "$INSTALL_LOG" >&2
     rollback "the systemd installer failed (see its output above)"
@@ -189,33 +213,42 @@ healthy() {
     [ "${main_pid:-0}" != "0" ] && port_listener_pids | grep -qx "$main_pid"
 }
 
+# Waits up to HEALTH_TIMEOUT_SECONDS for healthy, then STABILITY_SECONDS for the same process to
+# stay up and answering. Returns 1 with HEALTH_PROBLEM set to why when it doesn't.
+wait_healthy() {
+    local deadline main_pid restarts
+    deadline=$((SECONDS + HEALTH_TIMEOUT_SECONDS))
+    until healthy; do
+        if "$SYSTEMCTL_BIN" is-failed --quiet "$SERVICE_NAME"; then
+            HEALTH_PROBLEM="systemd reports $SERVICE_NAME as failed"
+            return 1
+        fi
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            HEALTH_PROBLEM="$SERVICE_NAME didn't answer $HEALTH_URL within ${HEALTH_TIMEOUT_SECONDS}s as the unit's own process"
+            return 1
+        fi
+        sleep "$POLL_INTERVAL_SECONDS"
+    done
+    main_pid="$("$SYSTEMCTL_BIN" show -p MainPID --value "$SERVICE_NAME")"
+    restarts="$("$SYSTEMCTL_BIN" show -p NRestarts --value "$SERVICE_NAME")"
+    deadline=$((SECONDS + STABILITY_SECONDS))
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        sleep "$POLL_INTERVAL_SECONDS"
+        if [ "$("$SYSTEMCTL_BIN" show -p MainPID --value "$SERVICE_NAME")" != "$main_pid" ] \
+            || [ "$("$SYSTEMCTL_BIN" show -p NRestarts --value "$SERVICE_NAME")" != "$restarts" ] \
+            || ! curl -fsS --noproxy '*' --max-time 2 "$HEALTH_URL" > /dev/null 2>&1; then
+            HEALTH_PROBLEM="$SERVICE_NAME came up but crashed, restarted or stopped answering within ${STABILITY_SECONDS}s"
+            return 1
+        fi
+    done
+}
+
 echo "==> Restarting $SERVICE_NAME..."
 RESTARTED=1
 sudo -n "$SYSTEMCTL_BIN" restart "$SERVICE_NAME" || rollback "the restart command failed"
 
 echo "==> Waiting up to ${HEALTH_TIMEOUT_SECONDS}s for $HEALTH_URL, then ${STABILITY_SECONDS}s to check it stays up..."
-deadline=$((SECONDS + HEALTH_TIMEOUT_SECONDS))
-until healthy; do
-    if "$SYSTEMCTL_BIN" is-failed --quiet "$SERVICE_NAME"; then
-        rollback "systemd reports $SERVICE_NAME as failed"
-    fi
-    if [ "$SECONDS" -ge "$deadline" ]; then
-        rollback "$SERVICE_NAME didn't answer $HEALTH_URL within ${HEALTH_TIMEOUT_SECONDS}s as the unit's own process"
-    fi
-    sleep "$POLL_INTERVAL_SECONDS"
-done
-
-main_pid="$("$SYSTEMCTL_BIN" show -p MainPID --value "$SERVICE_NAME")"
-restarts="$("$SYSTEMCTL_BIN" show -p NRestarts --value "$SERVICE_NAME")"
-deadline=$((SECONDS + STABILITY_SECONDS))
-while [ "$SECONDS" -lt "$deadline" ]; do
-    sleep "$POLL_INTERVAL_SECONDS"
-    if [ "$("$SYSTEMCTL_BIN" show -p MainPID --value "$SERVICE_NAME")" != "$main_pid" ] \
-        || [ "$("$SYSTEMCTL_BIN" show -p NRestarts --value "$SERVICE_NAME")" != "$restarts" ] \
-        || ! curl -fsS --noproxy '*' --max-time 2 "$HEALTH_URL" > /dev/null 2>&1; then
-        rollback "$SERVICE_NAME came up but crashed, restarted or stopped answering within ${STABILITY_SECONDS}s"
-    fi
-done
+wait_healthy || rollback "$HEALTH_PROBLEM"
 
 trap - INT TERM
 rm -rf node_modules.old
