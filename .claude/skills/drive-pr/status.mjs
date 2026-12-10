@@ -5,8 +5,10 @@
 // Prints the head sha, each check's state, unresolved review threads, the findings in CodeRabbit's
 // latest review body (Outside diff, Nitpick, Duplicate and the like have no thread, so the thread
 // list never shows them), CodeRabbit's Merge Risk line and the commit it covers, and the commit
-// Qlty's latest report is for, marking any comment that covers an older commit as STALE. Reads through `gh api` (REST); `summarize` and `render` are pure
-// so selftest.mjs runs them on recorded fixtures with no network.
+// Qlty's latest report is for, marking any comment that covers an older commit as STALE. A clean
+// re-review posts no review object, only a walkthrough edit, so that is read too. Reads through
+// `gh api` (REST); `summarize` and `render` are pure so selftest.mjs runs them on recorded fixtures
+// with no network.
 
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -21,8 +23,18 @@ const QLTY = 'qltysh[bot]';
  * @returns the level and short commit sha, or null when the comment has no Merge Risk line
  */
 export function parseMergeRisk(body) {
-  const m = /\*\*Merge Risk:\*\*\s*\*{0,2}\s*(?:\S+\s+)?(Low|Moderate|High|Critical)\*{0,2}\s*·\s*up to\s*`([0-9a-f]{5,40})`/i.exec(body);
+  const m = /\*\*Merge Risk:\*\*\s*\*{0,2}\s*(?:\S+\s+)?(Minimal|Low|Moderate|High|Critical)\*{0,2}\s*·\s*up to\s*`([0-9a-f]{5,40})`/i.exec(body);
   return m ? { level: m[1], sha: m[2] } : null;
+}
+
+/**
+ * Reads which commit a CodeRabbit walkthrough's latest review covered, and whether it found nothing to act on.
+ * @param body the walkthrough comment text
+ * @returns the covered commit sha and whether the review had no actionable comments, or null when the comment has no coverage marker
+ */
+export function parseReviewCoverage(body) {
+  const m = /final_review_risk_coverage:\s*(?:&#123;|\{)"sourceCommitId":"[0-9a-f]+","coveredCommitId":"([0-9a-f]{40})"/.exec(body);
+  return m ? { sha: m[1], clean: /No actionable comments were generated/i.test(body) } : null;
 }
 
 /**
@@ -70,15 +82,20 @@ function isStale(named, head) {
 export function summarize({ head, checkRuns, threads, comments, reviews = [] }) {
   const coderabbit = comments.filter((c) => c.user?.login === CODERABBIT);
   const risk = coderabbit.map((c) => parseMergeRisk(c.body)).findLast(Boolean) ?? null;
-  const limited = coderabbit.some((c) => /Review limit reached/i.test(c.body));
+  const coverage = coderabbit.map((c) => parseReviewCoverage(c.body)).findLast(Boolean) ?? null;
+  const cleanAtHead = Boolean(coverage?.clean) && !isStale(coverage.sha, head);
+  const at = (t) => Date.parse(t ?? '') || 0;
+  const lastLimit = Math.max(0, ...coderabbit.filter((c) => /Review limit reached/i.test(c.body)).map((c) => at(c.updated_at ?? c.created_at)));
+  const lastReview = Math.max(0, ...reviews.filter((r) => r.user?.login === CODERABBIT).map((r) => at(r.submitted_at)));
+  const limited = lastLimit > lastReview && !(coverage && !isStale(coverage.sha, head));
   const qltyCommit = comments.filter((c) => c.user?.login === QLTY).map((c) => parseQltyCommit(c.body)).findLast(Boolean) ?? null;
   const review = reviews.filter((r) => r.user?.login === CODERABBIT).at(-1);
   return {
     head,
-    review: review && { sha: review.commit_id, stale: isStale(review.commit_id, head), findings: parseReviewFindings(review.body ?? '') },
+    review: review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? '') },
     checks: checkRuns.map((r) => ({ name: r.name, state: r.status === 'completed' ? (r.conclusion ?? 'unknown') : r.status })),
     threads: threads.filter((t) => !t.resolved).map((t) => ({ path: t.path, line: t.line, outdated: t.outdated })),
-    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, limited },
+    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, limited, cleanAtHead },
     qlty: { sha: qltyCommit, stale: isStale(qltyCommit, head) },
   };
 }
@@ -90,8 +107,9 @@ export function summarize({ head, checkRuns, threads, comments, reviews = [] }) 
  */
 function renderReview(review) {
   if (!review) return ['CodeRabbit review body: none yet'];
+  const named = review.sha ? review.sha.slice(0, 7) : 'unknown commit';
   const { findings } = review;
-  const head = `CodeRabbit review body (${review.sha.slice(0, 7)}${review.stale ? ' STALE (covers an older commit)' : ''}): ${findings.length ? findings.map((g) => `${g.label} ${g.count}`).join(', ') : 'no findings'}`;
+  const head = `CodeRabbit review body (${named}${review.stale ? ' STALE (covers an older commit)' : ''}): ${findings.length ? findings.map((g) => `${g.label} ${g.count}`).join(', ') : 'no findings'}`;
   const detail = findings.flatMap((g) => g.titles.map((t) => `  ${g.label}${g.inThread ? ' (inline thread)' : ' (BODY ONLY: no thread, read the review body)'}: ${t}`));
   return [head, ...detail];
 }
@@ -107,8 +125,9 @@ export function render(s) {
   out.push(failing.length ? `Checks: ${failing.map((c) => `${c.name} ${c.state.toUpperCase()}`).join('; ')} (${s.checks.length - failing.length} ok)` : `Checks: all ${s.checks.length} green`);
   out.push(`Unresolved threads: ${s.threads.length}`);
   for (const t of s.threads) out.push(`  ${t.path}:${t.line ?? '?'}${t.outdated ? ' (outdated)' : ''}`);
-  out.push(...renderReview(s.review));
-  const { risk, limited } = s.coderabbit;
+  const { risk, limited, cleanAtHead } = s.coderabbit;
+  const reviewCoversHead = s.review && !s.review.stale;
+  out.push(...(cleanAtHead && !reviewCoversHead ? ['CodeRabbit review: clean at head (no actionable comments, no review body to read)'] : renderReview(s.review)));
   out.push(`CodeRabbit Merge Risk: ${risk ? `${risk.level} up to ${risk.sha}${risk.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}${limited ? '; review limit reached' : ''}`);
   out.push(`Qlty report: ${s.qlty.sha ? `${s.qlty.sha.slice(0, 7)}${s.qlty.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}`);
   return out.join('\n');
