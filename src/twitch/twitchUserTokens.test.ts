@@ -10,7 +10,8 @@ vi.mock('../shared/config', () => ({
 }));
 vi.mock('../db', () => ({
   saveStreamerToken: vi.fn(),
-  clearStreamerToken: vi.fn(),
+  clearStreamerTokenIfRefreshToken: vi.fn(),
+  getStreamerById: vi.fn(),
 }));
 vi.mock('./twitchApi', () => ({
   twitchFetch: vi.fn(),
@@ -18,7 +19,7 @@ vi.mock('./twitchApi', () => ({
 }));
 
 import { twitchFetch } from './twitchApi';
-import { saveStreamerToken, clearStreamerToken } from '../db';
+import { saveStreamerToken, clearStreamerTokenIfRefreshToken as clearStreamerToken, getStreamerById } from '../db';
 import {
   TwitchAuthError,
   getValidToken,
@@ -74,6 +75,8 @@ describe('TwitchAuthError', () => {
 describe('getValidToken', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getStreamerById).mockReset();
+    vi.mocked(saveStreamerToken).mockReset();
   });
 
   it('returns null when eventsub_access_token is null', async () => {
@@ -124,14 +127,76 @@ describe('getValidToken', () => {
     expect(saveStreamerToken).toHaveBeenCalledWith(1, expect.objectContaining({ accessToken: 'n', scopes: undefined }));
   });
 
-  it('returns null and calls clearStreamerToken when refresh fails with TwitchAuthError', async () => {
+  it('returns null and clears the token (conditioned on the failed refresh token) when refresh fails with TwitchAuthError', async () => {
     const streamer = makeStreamer({
       eventsub_token_expiry: String(Date.now() + 1 * 60 * 1000),
     });
     vi.mocked(twitchFetch).mockResolvedValue(mockFetch(401, {}));
+    vi.mocked(clearStreamerToken).mockResolvedValue(true);
     const token = await getValidToken(streamer);
     expect(token).toBeNull();
-    expect(clearStreamerToken).toHaveBeenCalledWith(1);
+    expect(clearStreamerToken).toHaveBeenCalledWith(1, 'valid-refresh-token');
+    expect(log.error).toHaveBeenCalled();
+  });
+
+  it('refreshes once when two callers overlap, and the second uses the saved token', async () => {
+    const expiring = String(Date.now() + 60 * 1000);
+    const snapshot = makeStreamer({ eventsub_token_expiry: expiring });
+    let stored = snapshot;
+    vi.mocked(getStreamerById).mockImplementation(async () => stored);
+    vi.mocked(saveStreamerToken).mockImplementation(async (_id, t) => {
+      stored = makeStreamer({ eventsub_access_token: t.accessToken, eventsub_refresh_token: t.refreshToken, eventsub_token_expiry: String(t.expiryMs) });
+    });
+    vi.mocked(twitchFetch).mockResolvedValue(
+      mockFetch(200, { access_token: 'new-token', refresh_token: 'new-refresh', expires_in: 3600 }),
+    );
+    const results = await Promise.all([getValidToken(snapshot), getValidToken(snapshot)]);
+    expect(results).toEqual(['new-token', 'new-token']);
+    expect(twitchFetch).toHaveBeenCalledTimes(1);
+    expect(clearStreamerToken).not.toHaveBeenCalled();
+  });
+
+  it('does not report a clear when the refresh is rejected but a newer refresh token is stored', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockResolvedValue(snapshot);
+    vi.mocked(twitchFetch).mockResolvedValue(mockFetch(400, {}));
+    vi.mocked(clearStreamerToken).mockResolvedValue(false); // the conditional clear matched nothing: a newer token is stored
+    expect(await getValidToken(snapshot)).toBeNull();
+    expect(clearStreamerToken).toHaveBeenCalledWith(1, 'valid-refresh-token');
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('newer token is stored'), expect.anything());
+  });
+
+  it('falls back to the caller snapshot when the row cannot be re-read', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockResolvedValue(null);
+    vi.mocked(twitchFetch).mockResolvedValue(
+      mockFetch(200, { access_token: 'new-token', refresh_token: 'new-refresh', expires_in: 3600 }),
+    );
+    expect(await getValidToken(snapshot)).toBe('new-token');
+  });
+
+  it('returns null without refreshing, and does not reject, when the re-read fails', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockRejectedValue(new Error('db down'));
+    await expect(getValidToken(snapshot)).resolves.toBeNull();
+    expect(twitchFetch).not.toHaveBeenCalled();
+    expect(saveStreamerToken).not.toHaveBeenCalled();
+    expect(log.error).toHaveBeenCalled();
+  });
+
+  it('returns null without refreshing when the re-read row now holds a different Twitch account', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockResolvedValue(makeStreamer({ twitch_user_id: 'other-account', eventsub_access_token: 'their-token' }));
+    await expect(getValidToken(snapshot)).resolves.toBeNull();
+    expect(twitchFetch).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('account changed'));
+  });
+
+  it('returns null without refreshing when the re-read row has no access token', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockResolvedValue(makeStreamer({ eventsub_access_token: null }));
+    expect(await getValidToken(snapshot)).toBeNull();
+    expect(twitchFetch).not.toHaveBeenCalled();
   });
 
   it('returns null (no clearStreamerToken) on transient refresh error', async () => {

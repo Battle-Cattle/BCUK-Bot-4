@@ -26,6 +26,7 @@ import {
   getStreamersWithUnknownScopes,
   formatStoredScopes,
   clearStreamerToken,
+  clearStreamerTokenIfRefreshToken,
   initEventConfig,
   saveEventConfig,
 } from './eventSub';
@@ -313,6 +314,43 @@ describe('formatStoredScopes', () => {
   it('sorts, de-duplicates and drops empty entries', () => {
     expect(formatStoredScopes(['z', '', 'a', 'z'])).toBe('a z');
     expect(formatStoredScopes([])).toBe('');
+  });
+});
+
+describe('clearStreamerTokenIfRefreshToken', () => {
+  it('clears the token with one UPDATE tied to the stored refresh-token ciphertext', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_refresh_token: 'enc:rt' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(true);
+    const [sql, params] = execute.mock.calls[1] as [string, unknown[]];
+    expect(sql).toContain('eventsub_refresh_token=?');
+    expect(params).toEqual([4, 'enc:rt']);
+  });
+
+  it('clears nothing when the stored refresh token is no longer the failed one', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[{ eventsub_refresh_token: 'enc:newer' }], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(false);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears nothing when the token is already gone or the row is missing', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_refresh_token: null }], []])
+      .mockResolvedValueOnce([[], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(false);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(false);
+  });
+
+  it('returns false when the token was replaced between the read and the write', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_refresh_token: 'enc:rt' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 0 }, []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(false);
   });
 });
 

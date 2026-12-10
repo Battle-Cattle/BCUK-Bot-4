@@ -6,10 +6,24 @@ import { TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET } from '../shared/config';
 import { twitchFetch } from './twitchApi';
 import { assertHelixOk } from './helixErrors';
 import type { DbStreamerEventSub } from '../db';
-import { saveStreamerToken, clearStreamerToken } from '../db';
+import { saveStreamerToken, clearStreamerTokenIfRefreshToken, getStreamerById } from '../db';
+import { createMutationQueue } from '../shared/mutationQueue';
 
 const log = createLogger('TwitchToken');
 const TOKEN_BUFFER_MS = 5 * 60 * 1000;
+/** Serialises token refreshes per streamer id: Twitch rotates refresh tokens, so a second concurrent refresh with the same token fails. */
+const refreshQueue = createMutationQueue();
+
+/**
+ * Whether a streamer's access token is expired or within {@link TOKEN_BUFFER_MS} of expiring.
+ * @param streamer - The streamer row.
+ * @returns True when the token should be refreshed before use.
+ */
+function tokenNeedsRefresh(streamer: DbStreamerEventSub): boolean {
+  // eventsub_token_expiry is BIGINT epoch ms — safe to coerce, won't exceed MAX_SAFE_INTEGER until year 275760.
+  return streamer.eventsub_token_expiry != null
+    && Date.now() > Number(streamer.eventsub_token_expiry) - TOKEN_BUFFER_MS;
+}
 
 /**
  * Names a streamer in a log line.
@@ -29,10 +43,33 @@ function streamerLabel(streamer: DbStreamerEventSub): string {
  */
 export async function getValidToken(streamer: DbStreamerEventSub): Promise<string | null> {
   if (!streamer.eventsub_access_token) return null;
-  // eventsub_token_expiry is BIGINT epoch ms — safe to coerce, won't exceed MAX_SAFE_INTEGER until year 275760.
-  const needsRefresh = streamer.eventsub_token_expiry != null
-    && Date.now() > Number(streamer.eventsub_token_expiry) - TOKEN_BUFFER_MS;
-  if (!needsRefresh) return streamer.eventsub_access_token;
+  if (!tokenNeedsRefresh(streamer)) return streamer.eventsub_access_token;
+  return refreshQueue.run(String(streamer.id), () => refreshLocked(streamer));
+}
+
+/**
+ * Refreshes a streamer's token while holding that streamer's refresh slot. Re-reads the row first,
+ * so a caller that waited behind another refresh (or holds a stale snapshot) uses the token the
+ * first one saved instead of replaying an already-rotated refresh token.
+ * @param snapshot - The caller's (possibly stale) streamer row; used if the row no longer exists.
+ * @returns A valid access token, or null if none is available, the row could not be re-read or it now holds a different Twitch account.
+ */
+async function refreshLocked(snapshot: DbStreamerEventSub): Promise<string | null> {
+  let streamer: DbStreamerEventSub;
+  try {
+    streamer = (await getStreamerById(snapshot.id)) ?? snapshot;
+  } catch (err) {
+    // Don't refresh from a possibly stale snapshot (its refresh token may already be rotated), and
+    // don't reject: callers like the EventSub bulk setup treat a rejection as failing every streamer.
+    log.error(`Could not re-read ${streamerLabel(snapshot)} before refreshing the token — transient error, will retry on next reload:`, err);
+    return null;
+  }
+  // The row now belongs to a different Twitch account (an admin switched it and the new one connected):
+  // callers pair the returned token with the snapshot's identity, so don't hand them another account's token.
+  const identityChanged = streamer.twitch_user_id !== snapshot.twitch_user_id;
+  if (identityChanged) log.warn(`Twitch account changed for ${streamerLabel(snapshot)} since the caller read it — not returning the new account's token.`);
+  if (!streamer.eventsub_access_token || identityChanged) return null;
+  if (!tokenNeedsRefresh(streamer)) return streamer.eventsub_access_token;
 
   if (!streamer.eventsub_refresh_token || !streamer.twitch_user_id) {
     if (!streamer.eventsub_refresh_token) {
@@ -77,13 +114,28 @@ async function refreshAndSaveToken(
     return tokens.access_token;
   } catch (err) {
     if (err instanceof TwitchAuthError) {
-      await clearStreamerToken(streamer.id);
-      log.error(`Token refresh failed for ${streamerLabel(streamer)} — re-authorization required:`, err);
+      await clearIfStillCurrent(streamer, refreshToken, err);
     } else {
       log.error(`Token refresh failed for ${streamerLabel(streamer)} — transient error, will retry on next reload:`, err);
     }
     return null;
   }
+}
+
+/**
+ * Clears a streamer's token after an unrecoverable refresh failure, unless the stored refresh
+ * token has changed since the failed attempt (a reconnect or another refresh saved a newer one).
+ * The check and the clear are one atomic DB statement, so a save landing in between is kept.
+ * @param streamer - Streamer row whose refresh failed.
+ * @param failedRefreshToken - The refresh token Twitch rejected.
+ * @param err - The auth error Twitch returned.
+ */
+async function clearIfStillCurrent(streamer: DbStreamerEventSub, failedRefreshToken: string, err: TwitchAuthError): Promise<void> {
+  if (!(await clearStreamerTokenIfRefreshToken(streamer.id, failedRefreshToken))) {
+    log.warn(`Token refresh failed for ${streamerLabel(streamer)}, but a newer token is stored (or none) — keeping it:`, err);
+    return;
+  }
+  log.error(`Token refresh failed for ${streamerLabel(streamer)} — re-authorization required:`, err);
 }
 
 /** Thrown when Twitch returns 400/401 — indicates invalid or expired credentials that require re-authorization. */
