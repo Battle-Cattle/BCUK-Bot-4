@@ -96,7 +96,7 @@ export type {
 
 export {
   getAllEventSubStreamers, getEventSubConnectionStatusForGuild, getStreamerByDiscordId, getStreamerById, getStreamerByTwitchUserId,
-  saveStreamerToken, saveStreamerScopesIfUnknown, getStreamersWithUnknownScopes, clearStreamerToken, initEventConfig, saveEventConfig,
+  saveStreamerToken, saveStreamerScopesIfUnknown, getStreamersWithUnknownScopes, clearStreamerToken, clearStreamerTokenIfRefreshToken, initEventConfig, saveEventConfig,
   DEFAULT_EVENT_CONFIG,
 } from './db/eventSub';
 export type { DbStreamerEventSub, EventSubConfig } from './db/eventSub';

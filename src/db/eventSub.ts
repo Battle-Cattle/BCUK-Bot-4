@@ -320,6 +320,31 @@ export async function clearStreamerToken(streamerId: number, guildId?: string): 
 }
 
 /**
+ * Clears a streamer's token fields only while the stored refresh token is still `failedRefreshToken`,
+ * so a refresh Twitch rejected can't wipe credentials a reconnect or another refresh saved meanwhile.
+ * The write is tied to the stored ciphertext in the UPDATE itself, making check and clear one atomic
+ * statement: every token save re-encrypts with a fresh IV, so a newer save never matches.
+ * @param streamerId - DB row ID of the streamer.
+ * @param failedRefreshToken - Plaintext refresh token Twitch rejected.
+ * @returns True if the token was cleared; false if it was already gone or has been replaced.
+ */
+export async function clearStreamerTokenIfRefreshToken(streamerId: number, failedRefreshToken: string): Promise<boolean> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    'SELECT eventsub_refresh_token FROM streamer WHERE id = ?',
+    [streamerId],
+  );
+  const stored: string | null = rows[0]?.eventsub_refresh_token ?? null;
+  if (!stored || maybeDecrypt(stored) !== failedRefreshToken) return false;
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE streamer
+     SET twitch_user_id=NULL, eventsub_access_token=NULL, eventsub_refresh_token=NULL, eventsub_token_expiry=NULL, eventsub_token_scopes=NULL
+     WHERE id=? AND eventsub_refresh_token=?`,
+    [streamerId, stored],
+  );
+  return result.affectedRows > 0;
+}
+
+/**
  * Extracts the 9 event-config column values (everything but `streamer_id`) from a config, in SQL parameter order, coercing booleans to 0/1 for BIT(1) columns.
  * @param config - The streamer's event config.
  * @returns The 9 column values in SQL parameter order.

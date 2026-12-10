@@ -6,7 +6,7 @@ import { TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET } from '../shared/config';
 import { twitchFetch } from './twitchApi';
 import { assertHelixOk } from './helixErrors';
 import type { DbStreamerEventSub } from '../db';
-import { saveStreamerToken, clearStreamerToken, getStreamerById } from '../db';
+import { saveStreamerToken, clearStreamerTokenIfRefreshToken, getStreamerById } from '../db';
 import { createMutationQueue } from '../shared/mutationQueue';
 
 const log = createLogger('TwitchToken');
@@ -113,17 +113,16 @@ async function refreshAndSaveToken(
 /**
  * Clears a streamer's token after an unrecoverable refresh failure, unless the stored refresh
  * token has changed since the failed attempt (a reconnect or another refresh saved a newer one).
+ * The check and the clear are one atomic DB statement, so a save landing in between is kept.
  * @param streamer - Streamer row whose refresh failed.
  * @param failedRefreshToken - The refresh token Twitch rejected.
  * @param err - The auth error Twitch returned.
  */
 async function clearIfStillCurrent(streamer: DbStreamerEventSub, failedRefreshToken: string, err: TwitchAuthError): Promise<void> {
-  const current = await getStreamerById(streamer.id);
-  if (current && current.eventsub_refresh_token !== failedRefreshToken) {
-    log.warn(`Token refresh failed for ${streamerLabel(streamer)}, but a newer token is stored — keeping it:`, err);
+  if (!(await clearStreamerTokenIfRefreshToken(streamer.id, failedRefreshToken))) {
+    log.warn(`Token refresh failed for ${streamerLabel(streamer)}, but a newer token is stored (or none) — keeping it:`, err);
     return;
   }
-  await clearStreamerToken(streamer.id);
   log.error(`Token refresh failed for ${streamerLabel(streamer)} — re-authorization required:`, err);
 }
 
