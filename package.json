@@ -80,7 +80,7 @@
     "@vitest/eslint-plugin": "^1.6.28",
     "acorn": "^8.19.0",
     "eslint": "^10.16.0",
-    "eslint-plugin-jsdoc": "^65.7.2",
+    "eslint-plugin-jsdoc": "^65.7.3",
     "eslint-plugin-sonarjs": "^4.2.3",
     "globals": "^17.15.0",
     "knip": "6.52.0",
