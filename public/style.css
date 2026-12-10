@@ -46,6 +46,9 @@ html { overflow-x: clip; }
 body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.5; min-height: 100vh; overflow-x: clip; }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; }
+/* --link is only about 1.6:1 against the surrounding --text, so colour alone doesn't mark a link inside running text (WCAG 1.4.1):
+   underline those persistently. Buttons, nav items and chips aren't inside a p or li, and .btn is excluded in case one is. */
+p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offset: .15em; }
 /* Visible keyboard focus on every interactive element (links, buttons, selects, focusable scroll regions).
    :focus-visible keeps it off mouse clicks. Inner scroll regions draw it inset so a card's overflow:hidden can't clip it. */
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
