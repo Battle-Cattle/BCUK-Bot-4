@@ -164,6 +164,22 @@ describe('getValidToken', () => {
     expect(clearStreamerToken).not.toHaveBeenCalled();
   });
 
+  it('falls back to the caller snapshot when the row cannot be re-read', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockResolvedValue(null);
+    vi.mocked(twitchFetch).mockResolvedValue(
+      mockFetch(200, { access_token: 'new-token', refresh_token: 'new-refresh', expires_in: 3600 }),
+    );
+    expect(await getValidToken(snapshot)).toBe('new-token');
+  });
+
+  it('returns null without refreshing when the re-read row has no access token', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockResolvedValue(makeStreamer({ eventsub_access_token: null }));
+    expect(await getValidToken(snapshot)).toBeNull();
+    expect(twitchFetch).not.toHaveBeenCalled();
+  });
+
   it('returns null (no clearStreamerToken) on transient refresh error', async () => {
     const streamer = makeStreamer({
       eventsub_token_expiry: String(Date.now() + 1 * 60 * 1000),
