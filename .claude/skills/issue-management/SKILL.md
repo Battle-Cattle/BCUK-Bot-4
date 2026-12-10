@@ -27,6 +27,15 @@ The three can differ (e.g. a low-impact fix that's wanted soon, a high-impact fe
 
 **Keeping issues up to date:** an issue says which commit it was checked against (``checked against `main` @ `<sha>` ``). When you recheck one, add a dated note with the new sha rather than silently rewriting it. Mark finished items as done (strike through or tick them, saying when and in which PR) instead of deleting them. When an issue's premise has changed (e.g. the code it describes was rewritten), re-scope it and keep the original description in a collapsed `<details>` block at the bottom. Before starting on an issue, check its file paths, line counts and defaults against current `main`.
 
+## Out-of-scope findings
+
+A failure or gap found while working on something else (a `ui-check` run, the `acceptance-checker`, CI, a review) that the current PR shouldn't fix is never left only in the PR text or the chat. Each one gets an issue, in this order:
+
+1. **Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue covers it, comment there with the new evidence (page, fixture, ratio, PR) instead of opening a duplicate. If a closed one covers it, say so in a new issue that links it.
+2. **Otherwise open one**: a title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label and a `severity:*` label. Don't fix it in the PR that found it unless the user says to.
+3. **Have `issue-gardener` set Priority and Effort** on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
+4. Name each issue, and each comment added to an existing one, in the PR description's out-of-scope list and in the reply to the user.
+
 ## Delegating
 
-Bulk issue work (relabelling, adding Priority or Effort to many issues, rechecking several issues against `main`) can go to the `issue-gardener` subagent (Sonnet). Splitting a large issue into a sub-issue plan is a design decision: ask the `advisor` subagent for the split first, then have `issue-gardener` create and link the sub-issues.
+Setting Priority and Effort on any issue you create always goes to `issue-gardener`, even for one issue: give it the numbers and the values you judge. If its tools can't write the fields in that session it reports back, and you then set them through the repo-scoped REST route in `.claude/agents/issue-gardener.md`. Bulk issue work (relabelling, adding Priority or Effort to many issues, rechecking several issues against `main`) can go to the `issue-gardener` subagent (Haiku). Splitting a large issue into a sub-issue plan is a design decision: ask the `advisor` subagent for the split first, then have `issue-gardener` create and link the sub-issues.

@@ -29,6 +29,7 @@ One sub-issue, one branch, one PR. The parent issue holds the full design; the s
 ## 3. Before the PR leaves draft
 - Run the `precommit` skill.
 - Run the `acceptance-checker` agent with the issue number. Every row must be **proven**, or listed in the PR description as out of scope with the sub-issue that covers it. Then run `node .claude/hooks/workflow-state.mjs record acceptance`; the PR can't leave draft until you do.
+- File the out-of-scope findings (the checker's list, plus anything `ui-check`, CI or review turned up) under "Out-of-scope findings" in the `issue-management` skill: search for an existing issue, comment or open a new one, then have `issue-gardener` set Priority and Effort. List each in the PR description.
 - PR title: the sub-issue's title. Body: what changed, the acceptance table, `ui-check` screenshots (before and after) for visible changes, and `Closes #<sub-issue>`.
 - Then follow the `drive-pr` skill until it's green.
 
