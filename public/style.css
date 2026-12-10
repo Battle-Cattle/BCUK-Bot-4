@@ -481,7 +481,8 @@ a:hover { text-decoration: underline; }
 .table th { color: var(--muted); text-align: left; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; padding: .6rem 1rem; border-bottom: 2px solid var(--border); }
 .table td { padding: .6rem 1rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .table tr:last-child td { border-bottom: none; }
-.table tr.row-hidden td { opacity: .5; }
+/* Hidden rows are dimmed, but not a cell holding a danger button: opacity on the cell would take its white text from 5.7:1 to about 3.3:1. */
+.table tr.row-hidden td:not(:has(.btn-danger)) { opacity: .5; }
 .th-sortable { cursor: pointer; user-select: none; white-space: nowrap; }
 .th-sortable:hover { color: var(--text); }
 .sort-icon { font-size: .7em; margin-left: .3em; opacity: .6; }
