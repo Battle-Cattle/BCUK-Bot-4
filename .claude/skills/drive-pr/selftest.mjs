@@ -90,4 +90,15 @@ describe('CodeRabbit review-body findings', () => {
     assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [] })), /CodeRabbit review body: none yet/);
     assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [], reviews: [review('No actionable comments.', HEAD)] })), /: no findings/);
   });
+
+  it('reads a Nitpick group whose items have no bold title or link as untitled and body-only', () => {
+    const nit = `${badge('Nitpick', 2)}<li>plain text item</li>\n<li><code>a.ts</code>: another</li>\n</ol>\n</dd></dl>\n</details>\n`;
+    assert.deepEqual(parseReviewFindings(nit), [{ label: 'Nitpick', count: 2, titles: ['(untitled)', '(untitled)'], inThread: false }]);
+  });
+
+  it('judges the latest review alone: a later clean review replaces an earlier one\'s findings', () => {
+    const text = render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [], reviews: [review(OUTSIDE, OLD), review('No actionable comments.', HEAD)] }));
+    assert.match(text, /: no findings/);
+    assert.doesNotMatch(text, /BODY ONLY: no thread/);
+  });
 });
