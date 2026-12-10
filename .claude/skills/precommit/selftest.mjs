@@ -114,7 +114,9 @@ describe('complexity', () => {
     assert.deepEqual(complexityReport([{ name: 'src/a.ts', source: small }]), []);
     const big = `function f(x: number) { ${'if (x) { x += 1; }\n'.repeat(FILE_COMPLEXITY_THRESHOLD)} }`;
     assert.deepEqual(complexityReport([{ name: 'src/big.ts', source: big }]), [`  src/big.ts: total complexity ${FILE_COMPLEXITY_THRESHOLD + 1} (threshold ${FILE_COMPLEXITY_THRESHOLD})`]);
-    const returns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; return 5; }';
-    assert.match(complexityReport([{ name: 'src/r.ts', source: returns }])[0] ?? '', /src\/r\.ts:1 g: 5 returns/);
+    const fiveReturns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; return 5; }';
+    assert.deepEqual(complexityReport([{ name: 'src/r.ts', source: fiveReturns }]), []);
+    const sixReturns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; if (x > 4) return 5; return 6; }';
+    assert.match(complexityReport([{ name: 'src/r.ts', source: sixReturns }])[0] ?? '', /src\/r\.ts:1 g: 6 returns \(threshold 5\)/);
   });
 });

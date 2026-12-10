@@ -10,8 +10,11 @@ import { createRequire } from 'node:module';
  */
 export const FILE_COMPLEXITY_THRESHOLD = 55;
 
-/** Return statements per function above which a function is listed (Qlty's default). */
-export const RETURNS_THRESHOLD = 4;
+/**
+ * Return statements per function above which a function is listed. Qlty only flags a function with
+ * 6 or more returns, so a function with 5 is not listed.
+ */
+export const RETURNS_THRESHOLD = 5;
 
 /** TypeScript's compiler API, loaded on first use so a missing install only affects this advice. */
 let tsApi;
