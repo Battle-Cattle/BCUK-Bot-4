@@ -46,7 +46,12 @@ case "$1" in
       ExecStart)
         bin="$(sed -n 's/^ExecStart=\\([^ ]*\\).*/\\1/p' "$STATE/bcuk-bot.service")"
         echo "{ path=$bin ; argv[]=$bin dist/index.js ; ignore_errors=no ; }" ;;
-      MainPID) echo 4242 ;;
+      MainPID)
+        # 4242, or 4242 once and then 0 (the service stopped cleanly after answering).
+        if [ -e "$STATE/mainpid-drops" ]; then
+          echo x >> "$STATE/mainpid-calls"
+          [ "$(wc -l < "$STATE/mainpid-calls")" -le 1 ] && echo 4242 || echo 0
+        else echo 4242; fi ;;
       NRestarts)
         # A restart count that grows on every read, as a crash-looping service's would.
         if [ -e "$STATE/restarts-grow" ]; then echo "$(( $(cat "$STATE/restarts-grow") + 1 ))" > "$STATE/restarts-grow"; cat "$STATE/restarts-grow"; else echo 0; fi ;;
@@ -63,6 +68,11 @@ echo "$* node=$(command -v node)" >> "$STATE/npm.log"
 mkdir node_modules && ln -s "$DOTENV_DIR" node_modules/dotenv
 `,
   // Logs the URL it is asked for; fails when the bot is "unhealthy", or after its first answer.
+  // Fails to remove node_modules.old when told to (the cleanup after a good update).
+  rm: `#!/usr/bin/env bash
+if [ -e "$STATE/rm-fails" ] && [[ "$*" == *node_modules.old* ]]; then exit 1; fi
+exec /bin/rm "$@"
+`,
   curl: `#!/usr/bin/env bash
 echo "$*" >> "$STATE/curl.log"
 [ -e "$STATE/unhealthy" ] && exit 22
@@ -73,6 +83,10 @@ exit 0
 `,
   // The listener's PID is the unit's MainPID (4242) unless a test says another process holds the port.
   ss: `#!/usr/bin/env bash
+if [ -e "$STATE/listener-changes" ]; then
+  echo x >> "$STATE/ss-calls"
+  [ "$(wc -l < "$STATE/ss-calls")" -gt 1 ] && echo 999 > "$STATE/listener-pid"
+fi
 echo "LISTEN 0 511 127.0.0.1:3000 0.0.0.0:* users:((\\"node\\",pid=$(cat "$STATE/listener-pid" 2>/dev/null || echo 4242),fd=19))"
 `,
   // The installer refuses to run as root, which a CI container may be.
@@ -292,6 +306,37 @@ describe.skipIf(!canRun)('update-node.sh', () => {
     expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
     expect(fs.existsSync(path.join(repo, 'node_modules/built-for-old-node'))).toBe(true);
     expect(restartCount()).toBe(2);
+  });
+
+  it('rolls back when the unit stops being the process that holds the port during the stability window', () => {
+    fs.writeFileSync(path.join(state, 'listener-changes'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('crashed, restarted or stopped answering');
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+  });
+
+  it('rolls back when the service has no main process right after it answered', () => {
+    fs.writeFileSync(path.join(state, 'mainpid-drops'), '');
+    const result = run();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('stopped right after it answered');
+    expect(unitNode()).toBe(path.join(oldPrefix, 'bin/node'));
+  });
+
+  it('keeps the new dependencies, and only warns, when the old ones cannot be fully removed', () => {
+    fs.writeFileSync(path.join(state, 'rm-fails'), '');
+    const result = run();
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("couldn't remove node_modules.old");
+    expect(unitNode()).toBe(path.join(newPrefix, 'bin/node'));
+    // The new dependencies stay in place and nothing was rolled back.
+    expect(fs.existsSync(path.join(repo, 'node_modules/dotenv'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'node_modules/built-for-old-node'))).toBe(false);
+    expect(restartCount()).toBe(1);
   });
 
   it('rolls back when the service restarts itself inside the stability window', () => {

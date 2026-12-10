@@ -231,12 +231,18 @@ wait_healthy() {
     done
     main_pid="$("$SYSTEMCTL_BIN" show -p MainPID --value "$SERVICE_NAME")"
     restarts="$("$SYSTEMCTL_BIN" show -p NRestarts --value "$SERVICE_NAME")"
+    # The service can stop cleanly right after answering (MainPID 0, and Restart=on-failure leaves it
+    # stopped): that is no baseline to hold steady, or another process answering would pass for it.
+    if [ "${main_pid:-0}" = "0" ]; then
+        HEALTH_PROBLEM="$SERVICE_NAME stopped right after it answered (no main process)"
+        return 1
+    fi
     deadline=$((SECONDS + STABILITY_SECONDS))
     while [ "$SECONDS" -lt "$deadline" ]; do
         sleep "$POLL_INTERVAL_SECONDS"
         if [ "$("$SYSTEMCTL_BIN" show -p MainPID --value "$SERVICE_NAME")" != "$main_pid" ] \
             || [ "$("$SYSTEMCTL_BIN" show -p NRestarts --value "$SERVICE_NAME")" != "$restarts" ] \
-            || ! curl -fsS --noproxy '*' --max-time 2 "$HEALTH_URL" > /dev/null 2>&1; then
+            || ! healthy; then
             HEALTH_PROBLEM="$SERVICE_NAME came up but crashed, restarted or stopped answering within ${STABILITY_SECONDS}s"
             return 1
         fi
@@ -250,8 +256,10 @@ sudo -n "$SYSTEMCTL_BIN" restart "$SERVICE_NAME" || rollback "the restart comman
 echo "==> Waiting up to ${HEALTH_TIMEOUT_SECONDS}s for $HEALTH_URL, then ${STABILITY_SECONDS}s to check it stays up..."
 wait_healthy || rollback "$HEALTH_PROBLEM"
 
-trap - INT TERM
-rm -rf node_modules.old
+# The new node is up and stayed up: nothing left to roll back to. Disarmed before the backup is
+# deleted, so a cleanup that fails halfway can't swap the healthy dependencies for a partial copy.
+trap - ERR INT TERM
+rm -rf node_modules.old || echo "WARNING: couldn't remove node_modules.old; delete it by hand (the next update refuses while it exists)." >&2
 echo "==> $SERVICE_NAME is up on $NEW_NODE (Node $("$NEW_NODE" -v))."
 echo "    The previous node ($OLD_NODE, $OLD_VERSION) is no longer used. If it was an nvm version,"
 echo "    remove it with: nvm uninstall ${OLD_VERSION#v}"
