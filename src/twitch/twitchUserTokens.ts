@@ -51,11 +51,19 @@ export async function getValidToken(streamer: DbStreamerEventSub): Promise<strin
  * Refreshes a streamer's token while holding that streamer's refresh slot. Re-reads the row first,
  * so a caller that waited behind another refresh (or holds a stale snapshot) uses the token the
  * first one saved instead of replaying an already-rotated refresh token.
- * @param snapshot - The caller's (possibly stale) streamer row; used if the row can't be re-read.
- * @returns A valid access token, or null if none is available.
+ * @param snapshot - The caller's (possibly stale) streamer row; used if the row no longer exists.
+ * @returns A valid access token, or null if none is available or the row could not be re-read.
  */
 async function refreshLocked(snapshot: DbStreamerEventSub): Promise<string | null> {
-  const streamer = (await getStreamerById(snapshot.id)) ?? snapshot;
+  let streamer: DbStreamerEventSub;
+  try {
+    streamer = (await getStreamerById(snapshot.id)) ?? snapshot;
+  } catch (err) {
+    // Don't refresh from a possibly stale snapshot (its refresh token may already be rotated), and
+    // don't reject: callers like the EventSub bulk setup treat a rejection as failing every streamer.
+    log.error(`Could not re-read ${streamerLabel(snapshot)} before refreshing the token — transient error, will retry on next reload:`, err);
+    return null;
+  }
   if (!streamer.eventsub_access_token) return null;
   if (!tokenNeedsRefresh(streamer)) return streamer.eventsub_access_token;
 

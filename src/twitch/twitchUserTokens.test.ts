@@ -175,6 +175,15 @@ describe('getValidToken', () => {
     expect(await getValidToken(snapshot)).toBe('new-token');
   });
 
+  it('returns null without refreshing, and does not reject, when the re-read fails', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockRejectedValue(new Error('db down'));
+    await expect(getValidToken(snapshot)).resolves.toBeNull();
+    expect(twitchFetch).not.toHaveBeenCalled();
+    expect(saveStreamerToken).not.toHaveBeenCalled();
+    expect(log.error).toHaveBeenCalled();
+  });
+
   it('returns null without refreshing when the re-read row has no access token', async () => {
     const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
     vi.mocked(getStreamerById).mockResolvedValue(makeStreamer({ eventsub_access_token: null }));
