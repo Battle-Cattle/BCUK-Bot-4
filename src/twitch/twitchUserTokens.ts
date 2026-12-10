@@ -52,7 +52,7 @@ export async function getValidToken(streamer: DbStreamerEventSub): Promise<strin
  * so a caller that waited behind another refresh (or holds a stale snapshot) uses the token the
  * first one saved instead of replaying an already-rotated refresh token.
  * @param snapshot - The caller's (possibly stale) streamer row; used if the row no longer exists.
- * @returns A valid access token, or null if none is available or the row could not be re-read.
+ * @returns A valid access token, or null if none is available, the row could not be re-read or it now holds a different Twitch account.
  */
 async function refreshLocked(snapshot: DbStreamerEventSub): Promise<string | null> {
   let streamer: DbStreamerEventSub;
@@ -64,7 +64,11 @@ async function refreshLocked(snapshot: DbStreamerEventSub): Promise<string | nul
     log.error(`Could not re-read ${streamerLabel(snapshot)} before refreshing the token — transient error, will retry on next reload:`, err);
     return null;
   }
-  if (!streamer.eventsub_access_token) return null;
+  // The row now belongs to a different Twitch account (an admin switched it and the new one connected):
+  // callers pair the returned token with the snapshot's identity, so don't hand them another account's token.
+  const identityChanged = streamer.twitch_user_id !== snapshot.twitch_user_id;
+  if (identityChanged) log.warn(`Twitch account changed for ${streamerLabel(snapshot)} since the caller read it — not returning the new account's token.`);
+  if (!streamer.eventsub_access_token || identityChanged) return null;
   if (!tokenNeedsRefresh(streamer)) return streamer.eventsub_access_token;
 
   if (!streamer.eventsub_refresh_token || !streamer.twitch_user_id) {

@@ -184,6 +184,14 @@ describe('getValidToken', () => {
     expect(log.error).toHaveBeenCalled();
   });
 
+  it('returns null without refreshing when the re-read row now holds a different Twitch account', async () => {
+    const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
+    vi.mocked(getStreamerById).mockResolvedValue(makeStreamer({ twitch_user_id: 'other-account', eventsub_access_token: 'their-token' }));
+    await expect(getValidToken(snapshot)).resolves.toBeNull();
+    expect(twitchFetch).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('account changed'));
+  });
+
   it('returns null without refreshing when the re-read row has no access token', async () => {
     const snapshot = makeStreamer({ eventsub_token_expiry: String(Date.now() + 60 * 1000) });
     vi.mocked(getStreamerById).mockResolvedValue(makeStreamer({ eventsub_access_token: null }));
