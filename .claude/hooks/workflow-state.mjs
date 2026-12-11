@@ -10,7 +10,7 @@
 //
 // The precommit and verified (full run, required to push) markers are written only by .claude/skills/precommit/precommit.mjs, after its checks
 // pass. Markers live in <git dir>/claude-workflow/, so they are never committed. The advisor and
-// acceptance markers keep their last few records (keys, heads), so a record made on one branch
+// acceptance markers keep their last 20 records (keys, heads), so a record made on one branch
 // doesn't cancel another branch's in the same checkout. Like
 // agent-guard.mjs, this guards against a step being forgotten, not against a deliberate bypass.
 

@@ -292,6 +292,19 @@ describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
     git('checkout', '-q', 'feature');
     await markPrecommitPassed();
     expect(bash('git push').status).toBe(0);
+    expect(runScript(STATE, 'status').stdout).toContain('advisor:    current');
+  });
+
+  it('still accepts an advisor marker written before keys were kept in a list, and status reads it', async () => {
+    write('src/index.ts', 'export const x = 1;\n');
+    commitAll('one');
+    runScript(STATE, 'record', 'advisor');
+    const dir = path.join(repo, '.git', 'claude-workflow');
+    const { key } = JSON.parse(fs.readFileSync(path.join(dir, 'advisor.json'), 'utf8')) as { key: string };
+    fs.writeFileSync(path.join(dir, 'advisor.json'), JSON.stringify({ key, files: ['src/index.ts'] }));
+    await markPrecommitPassed();
+    expect(bash('git push').status).toBe(0);
+    expect(runScript(STATE, 'status').stdout).toContain('advisor:    current');
   });
 
   it('keeps the consult when only non-sensitive files change afterwards', async () => {
