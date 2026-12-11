@@ -16,6 +16,7 @@ Subscribe to its activity (`subscribe_pr_activity`) and end the turn. Never poll
 2. **If a CodeRabbit review is in progress, push nothing.** Fix locally and wait for the next event. A rate limit alone doesn't hold pushes.
 3. **Fix**, with each finding where the Qlty rules below put it (same PR, or a named follow-up):
    - CI failure: reproduce the failing check locally first, then fix.
+   - CI failure that isn't this PR's (red on `main` too, or a flaky test in code the diff doesn't touch): re-run the job once, then raise it as an issue under "Out-of-scope findings" in `issue-management` (search first) instead of fixing it here, and say which issue covers it in the PR.
    - Lint/JSDoc findings in several files: `lint-docs-fixer`.
    - Uncovered lines: `coverage-filler`, with the file and line ranges.
    - "High total complexity" without a file name: ask the user which file. Once known, ask `advisor` how to split it along the code's own seams before restructuring.

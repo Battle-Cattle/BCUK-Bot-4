@@ -108,7 +108,7 @@ A PreToolUse hook (`.claude/hooks/agent-guard.mjs`) enforces those scopes and st
 
 ## PR reviews and issues
 
-Qlty's findings are this repo's standards: **never dismiss or resolve one without fixing it**. CodeRabbit's **Merge Risk** must be resolved or explicitly accepted before a PR counts as mergeable. The full rules are in the `drive-pr` skill; the issue rules (severity, Priority and Effort, sub-issues) are in `issue-management`.
+Qlty's findings are this repo's standards: **never dismiss or resolve one without fixing it**. CodeRabbit's **Merge Risk** must be resolved or explicitly accepted before a PR counts as mergeable. **Raise out-of-scope, process and tooling problems as issues; don't fix them straight away.** Anything found mid-task that the current PR doesn't need (a flaky test, a misbehaving hook or skill, a missing or wrong instruction, a neighbouring bug) gets an issue (search first, comment on an existing one, otherwise open one), with Priority and Effort set by `issue-gardener`, so the owner can prioritise it. Fix it only when it is inside the PR's own scope or the owner asks. The full rules are in the `drive-pr` skill; the issue rules (severity, Priority and Effort, sub-issues, out-of-scope findings) are in `issue-management`.
 
 ## Related repos
 
