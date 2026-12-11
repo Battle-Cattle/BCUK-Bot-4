@@ -269,4 +269,16 @@ describe('ownerAlertWatcher down-DM retry', () => {
     await advance(600_000);
     expect(send).toHaveBeenCalledOnce();
   });
+
+  it('cancels a pending retry when the watcher is reset', async () => {
+    failDownDms();
+    healthStore.recordDbPing(false, 'boom');
+    await advance(DOWN_ALERT_GRACE_MS);
+    __resetOwnerAlertWatcherForTests();
+    expect(vi.getTimerCount()).toBe(0);
+    send.mockClear();
+
+    await advance(600_000);
+    expect(send).not.toHaveBeenCalled();
+  });
 });
