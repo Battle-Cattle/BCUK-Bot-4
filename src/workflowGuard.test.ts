@@ -440,6 +440,30 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     expect(result.stderr).toBe('');
   });
 
+  const withBody = (kind: string, author: string, body: string) =>
+    `<event source="github" kind="${kind}" from="system">{"author":"${author}","comment":"${body}"}</event>`;
+
+  it('says nothing for CodeRabbit\'s skip notices, Qlty\'s no-change comment or a finished check suite', () => {
+    const skipped = withBody('issue_comment.created', 'coderabbitai[bot]', '<!-- skip review by coderabbit.ai --> Draft PR not reviewed');
+    const pathFiltered = withBody('issue_comment.edited', 'coderabbitai[bot]', 'skip review by coderabbit.ai Review skipped due to path filters');
+    const noChange = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will not change total coverage.');
+    for (const batch of [skipped, pathFiltered, noChange, event('check_suite.completed'), `${skipped}\n${noChange}\n${event('check_suite.completed')}`]) {
+      const result = asSession(batch);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toBe('');
+    }
+  });
+
+  it('still reminds for a CodeRabbit review or rate limit, a Qlty coverage drop or a third party using the same words', () => {
+    const review = withBody('issue_comment.created', 'coderabbitai[bot]', 'Actionable comments posted: 2');
+    const rateLimited = withBody('issue_comment.created', 'coderabbitai[bot]', 'rate limited by coderabbit.ai Review limit reached');
+    const drop = withBody('issue_comment.created', 'qltysh[bot]', 'Coverage Impact: this PR decreases total coverage');
+    const imitation = withBody('issue_comment.created', 'someone', 'skip review by coderabbit.ai will not change total coverage');
+    for (const batch of [review, rateLimited, drop, imitation, `${withBody('issue_comment.created', 'qltysh[bot]', 'will not change total coverage')}\n${review}`]) {
+      expect(asSession(batch).stdout).toContain('pr-triage');
+    }
+  });
+
   it('still reminds when the batch has a review, CI result or third-party comment next to own echoes', () => {
     const own = authored('issue_comment.created', 'me');
     expect(asSession(`${own}\n${event('check_run.completed')}`).stdout).toContain('(check_run.completed)');
