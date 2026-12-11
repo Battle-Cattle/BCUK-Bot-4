@@ -1,3 +1,4 @@
+// Run it with `npm run test:scripts -- <this file>`: the default vitest config excludes it, so `npx vitest run <file>` finds no tests.
 import { describe, it, expect } from 'vitest';
 import { spawnSync, type SpawnSyncReturns } from 'child_process';
 import fs from 'fs';

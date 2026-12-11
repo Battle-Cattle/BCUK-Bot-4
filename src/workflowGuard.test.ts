@@ -1,3 +1,4 @@
+// Run it with `npm run test:scripts -- <this file>`: the default vitest config excludes it, so `npx vitest run <file>` finds no tests.
 // Tests for the main session's workflow hooks: .claude/hooks/workflow-guard.mjs (blocks a commit,
 // push or ready-for-review that skipped a required step), .claude/hooks/workflow-state.mjs (the
 // markers those steps leave) and .claude/skills/precommit/precommit.mjs (the checks that write

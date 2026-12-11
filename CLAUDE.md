@@ -31,7 +31,7 @@ Run the `precommit` skill, which runs `node .claude/skills/precommit/precommit.m
 ```bash
 npm run dev             # ts-node src/index.ts
 npm test                # Vitest (everything except the ts-node toolchain smoke test and the shell-script tests)
-npm run test:scripts    # the tests that spawn deploy.sh, backup/restore, the systemd installer and the .claude hooks (~25s of CPU); CI and precommit run it
+npm run test:scripts    # the tests that spawn deploy.sh, backup/restore, the systemd installer and the .claude hooks (~25s of CPU); CI and precommit run it; add `-- <file>` to run one (`npx vitest run <file>` finds none of them)
 npm run test:toolchain  # ts-node smoke test only — slow; CI runs it
 npm run test:db         # *.db.test.ts against a real MySQL (see src/db/CLAUDE.md); CI runs it
 npm run lint / check:circular (madge) / check:unused (knip)
