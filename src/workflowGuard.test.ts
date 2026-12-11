@@ -706,6 +706,11 @@ describe('precommit path rules for the shell-script tests', () => {
     return { full: mod.FULL_SUITE_PATHS, scripts: mod.SCRIPT_TEST_PATHS };
   }
 
+  /** Picks the files that neither precommit path rule selects, so editing only one of them would skip test:scripts. */
+  function unselectedFiles(files: string[], full: RegExp, scripts: RegExp): string[] {
+    return files.filter((f) => !full.test(f) && !scripts.test(f));
+  }
+
   /** Lists the repository files each SCRIPT_TESTS pattern in vitest.config.mts matches. */
   async function scriptTestFiles(): Promise<{ patterns: string[]; files: string[] }> {
     const { SCRIPT_TESTS } = (await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'vitest.config.mts')).href)) as { SCRIPT_TESTS: string[] };
@@ -717,7 +722,11 @@ describe('precommit path rules for the shell-script tests', () => {
     const { full, scripts } = await pathRules();
     const { patterns, files } = await scriptTestFiles();
     expect(files.length).toBeGreaterThanOrEqual(patterns.length);
-    const unselected = files.filter((f) => !full.test(f) && !scripts.test(f));
-    expect(unselected, 'add these to SCRIPT_TEST_PATHS in .claude/skills/precommit/precommit.mjs').toEqual([]);
+    expect(unselectedFiles(files, full, scripts), 'add these to SCRIPT_TEST_PATHS in .claude/skills/precommit/precommit.mjs').toEqual([]);
+  });
+
+  it('flags a script test file that neither path rule selects', async () => {
+    const { full, scripts } = await pathRules();
+    expect(unselectedFiles(['src/workflowGuard.test.ts', 'src/newScript.test.ts'], full, scripts)).toEqual(['src/newScript.test.ts']);
   });
 });
