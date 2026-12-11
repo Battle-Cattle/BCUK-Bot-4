@@ -281,6 +281,19 @@ describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
     expect(bash('git push').status).toBe(2);
   });
 
+  it('keeps each branch\'s advisor consult when another branch records its own', async () => {
+    write('src/index.ts', 'export const x = 1;\n');
+    commitAll('one');
+    runScript(STATE, 'record', 'advisor');
+    git('checkout', '-q', '-b', 'other', 'main');
+    write('src/index.ts', 'export const y = 2;\n');
+    commitAll('other');
+    runScript(STATE, 'record', 'advisor');
+    git('checkout', '-q', 'feature');
+    await markPrecommitPassed();
+    expect(bash('git push').status).toBe(0);
+  });
+
   it('keeps the consult when only non-sensitive files change afterwards', async () => {
     write('src/index.ts', 'export const x = 1;\n');
     commitAll('one');
@@ -331,6 +344,31 @@ describe.skipIf(isWindows)('workflow-guard pre: acceptance before leaving draft'
     write('src/feature.ts', 'export const a = 2;\n');
     commitAll('more');
     expect(hook('pre', { tool_name: 'mcp__github__update_pull_request', tool_input: { draft: false } }).status).toBe(2);
+  });
+
+  it('keeps each branch\'s acceptance check when another branch records its own', () => {
+    const ready = { tool_name: 'mcp__github__update_pull_request', tool_input: { draft: false } };
+    runScript(STATE, 'record', 'acceptance');
+    const first = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-b', 'other', 'main');
+    write('notes.md', 'two\n');
+    commitAll('other branch');
+    expect(hook('pre', ready).status).toBe(2);
+    runScript(STATE, 'record', 'acceptance');
+    expect(hook('pre', ready).status).toBe(0);
+
+    git('checkout', '-q', 'feature');
+    expect(git('rev-parse', 'HEAD')).toBe(first);
+    expect(hook('pre', ready).status).toBe(0);
+    expect(runScript(STATE, 'status').stdout).toContain('acceptance: current');
+  });
+
+  it('still accepts an acceptance marker written before heads were kept in a list', () => {
+    const head = git('rev-parse', 'HEAD');
+    const dir = path.join(repo, '.git', 'claude-workflow');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'acceptance.json'), JSON.stringify({ head }));
+    expect(hook('pre', { tool_name: 'mcp__github__update_pull_request', tool_input: { draft: false } }).status).toBe(0);
   });
 
   it('leaves other PR updates alone', () => {

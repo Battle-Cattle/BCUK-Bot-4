@@ -25,7 +25,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { advisorScope, git, readMarker, worktreeTree } from './workflow-state.mjs';
+import { advisorScope, git, markerCovers, readMarker, worktreeTree } from './workflow-state.mjs';
 
 const PRECOMMIT = 'node .claude/skills/precommit/precommit.mjs';
 const RECORD = 'node .claude/hooks/workflow-state.mjs record';
@@ -140,7 +140,7 @@ function requireVerified(dir) {
  */
 function requireAdvisor(dir) {
   const { files, key } = advisorScope(dir);
-  if (!key || readMarker(dir, 'advisor')?.key === key) return;
+  if (!key || markerCovers(dir, 'advisor', 'keys', 'key', key)) return;
   block(
     `this branch changes ${files.join(', ')}, which CLAUDE.md says to take to the advisor subagent before pushing ` +
     `(a migration, startup, auth middleware or token crypto). Consult it about the change, act on what it raises, then run \`${RECORD} advisor\`. ` +
@@ -154,7 +154,7 @@ function requireAdvisor(dir) {
  */
 function requireAcceptance(dir) {
   const head = git(['rev-parse', 'HEAD'], { cwd: dir });
-  if (readMarker(dir, 'acceptance')?.head === head) return;
+  if (markerCovers(dir, 'acceptance', 'heads', 'head', head)) return;
   block(
     'a PR leaves draft only after the acceptance-checker subagent has checked the current commit against the issue it closes ' +
     `(or, with no issue, the PR's stated scope). Run it, fix or report anything missing, then run \`${RECORD} acceptance\`.`,
