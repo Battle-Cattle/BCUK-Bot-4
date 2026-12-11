@@ -1,8 +1,9 @@
-// Tests for the main session's workflow hooks (and the subagent guard, .claude/hooks/agent-guard.mjs): .claude/hooks/workflow-guard.mjs (blocks a commit,
+// Tests for the main session's workflow hooks: .claude/hooks/workflow-guard.mjs (blocks a commit,
 // push or ready-for-review that skipped a required step), .claude/hooks/workflow-state.mjs (the
 // markers those steps leave) and .claude/skills/precommit/precommit.mjs (the checks that write
 // the precommit marker). Each test drives the real scripts as Claude Code does, through stdin
-// and exit codes, against a throwaway git repository with its own origin.
+// and exit codes, against a throwaway git repository with its own origin. The last block covers
+// .claude/hooks/agent-guard.mjs, the subagent guard, the same way.
 import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -880,6 +881,51 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     ]) {
       expect(bashCall('issue-gardener', command).status, command).toBe(2);
     }
+  });
+
+  it.each([
+    'git -c core.editor=true checkout abc',
+    'git --no-pager checkout abc',
+    'git -C /x -c a=b switch y',
+    'git --git-dir=.git --work-tree=. reset --hard',
+    'git -c "a=b" checkout abc',
+    'cd /x && git --no-pager -c a=b stash',
+    'git stash push -m x',
+    'git worktree add ../w',
+  ])('blocks %s (a global option before the git subcommand)', (command) => {
+    expect(bashCall('acceptance-checker', command).status).toBe(2);
+  });
+
+  it('allows read-only git commands, including with global options', () => {
+    for (const command of [
+      'git --no-pager log -3', 'git -c color.ui=never diff origin/main...HEAD', 'git -C /x status -sb', 'git branch -a',
+      'git fetch -q origin main', 'git log --grep=checkout', 'git stash list', 'git stash show -p', 'git worktree list', 'git show abc:src/x.ts',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+  });
+
+  it.each([
+    'gh api repos/a/b/issues -X post',
+    'gh api repos/a/b/issues -XPOST',
+    'gh api repos/a/b/issues -X DELETE',
+    'gh api repos/a/b/issues --method POST',
+    'gh api repos/a/b/issues --method "POST"',
+    'gh api repos/a/b/issues -X $METHOD',
+    'gh api repos/a/b/issues -fa=b',
+    'gh api repos/a/b/issues -Fa=@file',
+    'gh api repos/a/b/issues --field a=b',
+    'gh api repos/a/b/issues --raw-field a=b',
+    'gh api -X GET repos/a/b/issues -X POST',
+    'gh api repos/a/b/issues -f a=b -X GET --method POST',
+    'git log && gh issue close 1',
+    'command gh issue close 1',
+    'echo 1 | xargs gh issue close',
+    '/usr/bin/gh issue close 1',
+    'gh -R a/b issue close 1',
+    'gh api graphql -f query=x',
+  ])('blocks %s', (command) => {
+    expect(bashCall('issue-gardener', command).status).toBe(2);
   });
 
   it('keeps coverage-filler to *.test.ts files and lint-docs-fixer out of config, CI and silencers', () => {

@@ -33,9 +33,15 @@ const LINT_FIX_PROTECTED = [
 
 const SILENCERS = /eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck/;
 
+// `git` and any global options before the subcommand (-C <path>, -c <k=v>, --no-pager, --git-dir=...).
+const GIT = String.raw`\bgit(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--[\w-]+(?:=\S+)?|-[pP]))*\s+`;
+
+// Subcommands that change the repository; `stash list|show` and `worktree list` only read.
+const GIT_MUTATING = String.raw`commit|push|checkout|switch|reset|rebase|merge|cherry-pick|revert|clean|add|rm|mv|apply|am|tag|restore|stash(?:\s+(?:push|pop|drop|apply|save|clear|branch|create|store))?(?!\s+(?:list|show))|worktree\s+(?:add|remove|move|prune|lock|unlock|repair)`;
+
 const BASH_RULES = [
-  [/\bgit\s+(?:-C\s+\S+\s+)?(?:commit|push|checkout|switch|reset|stash|restore|rebase|merge|cherry-pick|revert|clean|add|rm|mv|apply|am|tag|worktree)\b/, 'changes git state'],
-  [/\bgit\s+(?:-C\s+\S+\s+)?branch\s+-[dDmMfc]/, 'changes git state'],
+  [new RegExp(`${GIT}(?:${GIT_MUTATING})\\b`), 'changes git state'],
+  [new RegExp(`${GIT}branch\\s+-[dDmMfc]`), 'changes git state'],
   [/\bnpm\s+(?:install|i|ci|uninstall|update|add)\b/, 'changes node_modules'],
   [/\bsed\s+(?:-\S+\s+)*-[a-zA-Z]*i/, 'edits a file in place'],
   [/(?:^|[\s;&|(])(?:rm|mv|tee)\s/, 'deletes, moves or writes files'],
@@ -127,7 +133,9 @@ function checkBash(command) {
 
 /**
  * Checks any `gh` use in a Bash command: only read-only `gh api` calls are allowed, because the
- * main session does the GitHub writes. A GET may carry -f/-F fields (they become the query).
+ * main session does the GitHub writes. gh takes the last method flag it is given and sends a POST
+ * when a field or input is present without one, so those are what is checked; a GET may carry
+ * -f/-F fields (they become the query).
  * @param bare the Bash command line with quoted strings removed
  */
 function checkGh(bare) {
@@ -135,9 +143,13 @@ function checkGh(bare) {
     if (match[1] !== 'api') block('this command calls GitHub through gh. Only read-only `gh api` calls are allowed; the main session does the rest.');
   }
   if (!/\bgh\s+api\b/.test(bare)) return;
-  const method = /(?:\s-X\s*|\s--method[\s=])(\w+)/.exec(bare)?.[1]?.toUpperCase();
-  if (method && method !== 'GET') block(`gh api -X ${method} writes to GitHub. Report what needs changing to the caller instead.`);
-  if (!method && /\s(?:-f|-F|--field|--raw-field|--input)\b/.test(bare)) {
+  const methods = [...bare.matchAll(/(?:\s-X\s*|\s--method[\s=])(\S+)/g)].map((m) => m[1] ?? '');
+  const method = methods.at(-1);
+  if (method !== undefined && !/^[A-Za-z]+$/.test(method)) {
+    block('gh api needs a literal method (`-X GET`): a quoted or variable method can\'t be checked.');
+  }
+  if (method !== undefined && method.toUpperCase() !== 'GET') block(`gh api -X ${method.toUpperCase()} writes to GitHub. Report what needs changing to the caller instead.`);
+  if (method === undefined && /\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(bare)) {
     block('gh api with -f, -F or --input is a POST (add `-X GET` for a query). Writes to GitHub are for the main session.');
   }
 }
