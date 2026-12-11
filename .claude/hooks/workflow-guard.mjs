@@ -15,7 +15,8 @@
 //                                  without draft: true, or update_pull_request with draft: false)
 //   resolving a review thread      always: the reviewer (CodeRabbit, Qlty or a person) closes its own thread
 // notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks. It skips echoes of the
-// session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user) and bots' in-place comment edits.
+// session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user), bots' in-place comment edits, CodeRabbit's
+// skip notices, Qlty's no-coverage-change comment and check_suite.completed (sent only when nothing failed).
 //
 // A git or filesystem error lets the call through: the guard must never wedge a session over a
 // broken check. The person running the session can turn it off with CLAUDE_WORKFLOW_GUARD=off in
@@ -193,10 +194,22 @@ function checkPre(toolName, input, cwd) {
 }
 
 /**
- * PR events with nothing for pr-triage to find: the notice that a subscription started, and the
- * PR being merged or closed (the session is unsubscribed at that point).
+ * PR events with nothing for pr-triage to find: the notice that a subscription started, the PR
+ * being merged or closed (the session is unsubscribed at that point), and a check suite
+ * completing (GitHub sends that only when no check on the head is still running or failed).
  */
-const NO_TRIAGE_KINDS = new Set(['subscription.created', 'pull_request.closed']);
+const NO_TRIAGE_KINDS = new Set(['subscription.created', 'pull_request.closed', 'check_suite.completed']);
+
+/**
+ * Bot comments that report nothing to fix: CodeRabbit saying it skipped the PR (a draft, or only
+ * path-filtered files changed) and Qlty saying the PR leaves total coverage unchanged. Each is
+ * matched on the bot's login and a phrase from its body; anything else from those bots (a review,
+ * a rate limit, a coverage drop) still gets the reminder.
+ */
+const NO_FINDING_COMMENTS = [
+  { author: 'coderabbitai[bot]', marker: 'skip review by coderabbit.ai' },
+  { author: 'qltysh[bot]', marker: 'will not change total coverage' },
+];
 
 /** Comment events the session's own replies come back as. */
 const COMMENT_KINDS = new Set(['issue_comment.created', 'issue_comment.edited', 'pull_request_review_comment.created', 'pull_request_review_comment.edited']);
@@ -218,19 +231,20 @@ function sessionLogin() {
 /**
  * Splits a ReadNotifications result into its GitHub events.
  * @param text the tool_response as text (plain or JSON-escaped)
- * @returns each event's kind and the author it carries, if any (lowercased)
+ * @returns each event's kind, the author it carries (lowercased, or null) and its raw text
  */
 function parseEvents(text) {
   const heads = [...text.matchAll(/source=\\?"github\\?"\s+kind=\\?"([\w.]+)\\?"/g)];
   return heads.map((m, i) => {
     const chunk = text.slice(m.index, heads[i + 1]?.index ?? text.length);
     const author = /\bauthor=\\?"([^"\\]+)/.exec(chunk) ?? /\\?"author\\?"\s*:\s*\\?"([^"\\]+)/.exec(chunk);
-    return { kind: m[1], author: author?.[1]?.toLowerCase() ?? null };
+    return { kind: m[1], author: author?.[1]?.toLowerCase() ?? null, chunk };
   });
 }
 
 /**
- * Whether an event is only an echo: a comment the session itself wrote, or a bot's in-place comment edit.
+ * Whether an event is only an echo: a comment the session itself wrote, a bot's in-place comment edit, or a
+ * bot comment that reports nothing to fix (a CodeRabbit skip, a Qlty no-change).
  * @param event the parsed event
  * @param self the session's own GitHub login, or null when unknown
  * @returns true when there is nothing new for pr-triage to find in it
@@ -238,6 +252,7 @@ function parseEvents(text) {
 function isEcho(event, self) {
   if (!COMMENT_KINDS.has(event.kind) || !event.author) return false;
   if (self && event.author === self) return true;
+  if (NO_FINDING_COMMENTS.some((c) => c.author === event.author && event.chunk.includes(c.marker))) return true;
   return event.kind === 'issue_comment.edited' && event.author.endsWith('[bot]');
 }
 
