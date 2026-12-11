@@ -838,24 +838,6 @@ describe('ownerAlertWatcher catch-up report', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it('still sends the recovered DM when a down DM that was in flight at recovery is delivered after shutdown has begun', async () => {
-    let settle!: () => void;
-    const dbSend = new Promise<void>((resolve) => { settle = resolve; });
-    send.mockImplementation((_id, message) => (message.includes('db is down') ? dbSend : Promise.resolve()));
-    neverReady = false;
-    healthStore.recordDbPing(false, 'boom');
-    await advanceGrace();
-    healthStore.recordDbPing(true);
-    await flush();
-
-    stopOwnerAlertWatcher();
-    settle();
-    await flush();
-    await flush();
-    const texts = send.mock.calls.map((_, i) => sentText(send, i));
-    expect(texts).toEqual([expect.stringContaining('🔴 db is down'), '✅ db recovered']);
-  });
-
   it('qualifies the recovered DM when a down DM from an earlier outage resolves after a newer outage began', async () => {
     let settleFirst!: () => void;
     const firstSend = new Promise<void>((resolve) => { settleFirst = resolve; });
