@@ -8,7 +8,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const ROOT = path.resolve(__dirname, '..');
 const GUARD = path.join(ROOT, '.claude/hooks/workflow-guard.mjs');
@@ -94,22 +94,35 @@ function fakeScripts(typecheck: number, test: number, scripts = 0): void {
   }));
 }
 
-/** Records a full precommit pass on the current tree (fake npx), which a push requires. */
-function verify(): void {
-  expect(runPrecommitWithFakeNpx(0).status).toBe(0);
+/**
+ * Leaves the markers a passing precommit leaves for the current tree, without running it: the
+ * guard tests only need the marker, and the `precommit.mjs` tests below cover that a real run
+ * writes one the guard accepts. A quick pass lets a commit through but not a push.
+ */
+async function markPrecommitPassed(scope: 'full' | 'quick' = 'full'): Promise<void> {
+  const state = (await import(/* @vite-ignore */ pathToFileURL(STATE).href)) as {
+    worktreeTree: (cwd: string) => string;
+    writeMarker: (cwd: string, name: string, record: Record<string, string>) => void;
+  };
+  const record = { tree: state.worktreeTree(repo), scope: scope === 'full' ? 'full suite' : 'quick' };
+  state.writeMarker(repo, 'precommit', record);
+  if (scope === 'full') state.writeMarker(repo, 'verified', record);
 }
 
-beforeEach(() => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-guard-'));
-  origin = path.join(tmp, 'origin.git');
-  repo = path.join(tmp, 'repo');
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+/** Folder holding the fixture repository and its origin, built once and copied for each test. */
+let template: string;
+
+beforeAll(() => {
+  template = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-guard-template-'));
+  const originDir = path.join(template, 'origin.git');
+  repo = path.join(template, 'repo');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', originDir]);
   fs.mkdirSync(repo);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
   git('config', 'commit.gpgsign', 'false');
-  git('remote', 'add', 'origin', origin);
+  git('remote', 'add', 'origin', originDir);
   write('package.json', '{"name":"fixture"}');
   write('notes.md', 'one\n');
   write('src/index.ts', 'export {};\n');
@@ -117,6 +130,19 @@ beforeEach(() => {
   commitAll('initial');
   git('push', '-q', 'origin', 'main');
   git('checkout', '-q', '-b', 'feature');
+});
+
+afterAll(() => {
+  fs.rmSync(template, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-guard-'));
+  origin = path.join(tmp, 'origin.git');
+  repo = path.join(tmp, 'repo');
+  fs.cpSync(path.join(template, 'origin.git'), origin, { recursive: true });
+  fs.cpSync(path.join(template, 'repo'), repo, { recursive: true });
+  git('remote', 'set-url', 'origin', origin);
   // An uncommitted package.json change keeps precommit on its full-suite path, which runs these
   // fake scripts; the tests change only files ESLint doesn't check, so no real tool runs here.
   fakeScripts(0, 0);
@@ -145,18 +171,18 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     expect(bash('git add -A && git commit -m "change"').status).toBe(0);
   });
 
-  it('blocks the commit again once a file changes after precommit passed', () => {
+  it('blocks the commit again once a file changes after precommit passed', async () => {
     write('notes.md', 'two\n');
-    expect(runScript(PRECOMMIT).status).toBe(0);
+    await markPrecommitPassed();
     write('notes.md', 'three\n');
     const result = bash('git commit -am "change"');
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('files changed since precommit last passed');
   });
 
-  it('blocks a commit that shares its command line with something that could change the files', () => {
+  it('blocks a commit that shares its command line with something that could change the files', async () => {
     write('notes.md', 'two\n');
-    expect(runScript(PRECOMMIT).status).toBe(0);
+    await markPrecommitPassed();
     const result = bash("sed -i 's/two/three/' notes.md && git add -A && git commit -m x");
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('in its own Bash call');
@@ -164,8 +190,8 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     expect(bash(`cd ${repo} && git status && git add -A && git commit -m x`).status).toBe(0);
   });
 
-  it('counts a new untracked file as a change', () => {
-    expect(runScript(PRECOMMIT).status).toBe(0);
+  it('counts a new untracked file as a change', async () => {
+    await markPrecommitPassed();
     write('src/new.ts', 'export const b = 1;\n');
     expect(bash('git add -A && git commit -m "add"').status).toBe(2);
   });
@@ -205,22 +231,23 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
 });
 
 describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
-  it('allows a push that changes no advisor-sensitive file', () => {
+  it('allows a push that changes no advisor-sensitive file, after a real full precommit run', () => {
     write('src/feature.ts', 'export const a = 2;\n');
     commitAll('feature');
-    verify();
+    // The one push test that runs precommit itself, so the marker it writes is proven to be one the guard accepts.
+    expect(runPrecommitWithFakeNpx(0).status).toBe(0);
     expect(bash('git push -u origin feature').status).toBe(0);
   });
 
-  it('blocks a push when only a --quick precommit passed, or when files changed after the full one', () => {
+  it('blocks a push when only a --quick precommit passed, or when files changed after the full one', async () => {
     write('src/feature.ts', 'export const a = 2;\n');
-    expect(runPrecommitWithFakeNpx(0, '--quick').stdout).toContain('but not pushed');
+    await markPrecommitPassed('quick');
     commitAll('feature');
     const quick = bash('git push -u origin feature');
     expect(quick.status).toBe(2);
     expect(quick.stderr).toContain('no full precommit run is recorded');
     expect(quick.stderr).toContain('without --quick and push once it passes');
-    verify();
+    await markPrecommitPassed();
     expect(bash('git push -u origin feature').status).toBe(0);
     write('src/feature.ts', 'export const a = 3;\n');
     commitAll('more');
@@ -231,10 +258,10 @@ describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
 
   it.each(['src/index.ts', 'migrations/099_x.sql', 'src/web/middleware.ts', 'src/web/server.ts', 'src/shared/crypto.ts'])(
     'blocks a push that changes %s until the advisor consult is recorded',
-    (file) => {
+    async (file) => {
       write(file, '// changed\n');
       commitAll('sensitive');
-      verify();
+      await markPrecommitPassed();
       const blocked = bash('git push -u origin feature');
       expect(blocked.status).toBe(2);
       expect(blocked.stderr).toContain(file);
@@ -244,28 +271,28 @@ describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
     },
   );
 
-  it('needs a new consult when the sensitive diff changes after one was recorded', () => {
+  it('needs a new consult when the sensitive diff changes after one was recorded', async () => {
     write('src/index.ts', 'export const x = 1;\n');
     commitAll('one');
     runScript(STATE, 'record', 'advisor');
     write('src/index.ts', 'export const x = 2;\n');
     commitAll('two');
-    verify();
+    await markPrecommitPassed();
     expect(bash('git push').status).toBe(2);
   });
 
-  it('keeps the consult when only non-sensitive files change afterwards', () => {
+  it('keeps the consult when only non-sensitive files change afterwards', async () => {
     write('src/index.ts', 'export const x = 1;\n');
     commitAll('one');
     runScript(STATE, 'record', 'advisor');
     write('src/feature.ts', 'export const a = 9;\n');
     commitAll('two');
-    verify();
+    await markPrecommitPassed();
     expect(bash('git push').status).toBe(0);
   });
 
-  it('blocks a push that shares its command line with a commit, since the hook sees HEAD from before it', () => {
-    expect(runScript(PRECOMMIT).status).toBe(0); // the commit itself would be allowed
+  it('blocks a push that shares its command line with a commit, since the hook sees HEAD from before it', async () => {
+    await markPrecommitPassed();  // the commit itself would be allowed
     const result = bash('git commit -qm x && git push');
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('`git push` in its own Bash call');
