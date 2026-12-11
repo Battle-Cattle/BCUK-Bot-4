@@ -35,7 +35,7 @@ export interface ComponentAlertState {
    */
   generation: number;
   /**
-   * Handle for the pending {@link DOWN_ALERT_GRACE_MS} grace-period timer started on an ok→fail
+   * Handle for the pending `DOWN_ALERT_GRACE_MS` (in `ownerAlertWatcher.ts`) grace-period timer started on an ok→fail
    * transition, or null once it has fired or been cancelled by a recovery within the window. Kept
    * so a fail→ok transition during the grace window can cancel it — suppressing the "down" DM
    * entirely for a quick reconnect.
@@ -196,7 +196,7 @@ function getStillDownUndelivered(): StillDownEpisode[] {
 
 /**
  * Tries to send the catch-up report for undelivered outages. After a deliberate shutdown there is
- * nothing left to report (see {@link stopOwnerAlertWatcher}), so this sends nothing.
+ * nothing left to report (see `stopOwnerAlertWatcher` in `ownerAlertWatcher.ts`), so this sends nothing.
  * @returns void — the send happens asynchronously.
  */
 export function triggerCatchUpReport(): void {
