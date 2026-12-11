@@ -9,7 +9,9 @@
 //   node .claude/hooks/workflow-state.mjs status              what each marker covers and whether it is current
 //
 // The precommit and verified (full run, required to push) markers are written only by .claude/skills/precommit/precommit.mjs, after its checks
-// pass. Markers live in <git dir>/claude-workflow/, so they are never committed. Like
+// pass. Markers live in <git dir>/claude-workflow/, so they are never committed. The advisor and
+// acceptance markers keep their last 20 records (keys, heads), so a record made on one branch
+// doesn't cancel another branch's in the same checkout. Like
 // agent-guard.mjs, this guards against a step being forgotten, not against a deliberate bypass.
 
 import { execFileSync } from 'node:child_process';
@@ -135,6 +137,41 @@ export function writeMarker(cwd, name, record) {
   return stamped;
 }
 
+/** How many recorded heads (acceptance) or diff keys (advisor) a marker keeps, newest last. */
+const MARKER_HISTORY = 20;
+
+/**
+ * Adds a value to a marker's list of covered values, so a record made on one branch survives
+ * a record made on another in the same checkout (the guard looks the current branch's value up
+ * in the list instead of comparing it with the single latest record).
+ * @param cwd the repository folder
+ * @param name the marker name: advisor or acceptance
+ * @param field the list's field name in the marker: keys or heads
+ * @param value the diff key or commit to add
+ * @param extra other fields to store with the latest record
+ * @returns the marker as written
+ */
+function appendToMarker(cwd, name, field, value, extra) {
+  const earlier = readMarker(cwd, name)?.[field];
+  const kept = Array.isArray(earlier) ? earlier.filter((v) => v !== value) : [];
+  return writeMarker(cwd, name, { ...extra, [field]: [...kept, value].slice(-MARKER_HISTORY) });
+}
+
+/**
+ * Says whether a marker covers a value: the latest record's value, or any in its history.
+ * @param cwd the repository folder
+ * @param name the marker name: advisor or acceptance
+ * @param field the list's field name in the marker: keys or heads
+ * @param latest the single-value field older markers used: key or head
+ * @param value the diff key or commit the branch has now
+ * @returns whether that value has been recorded
+ */
+export function markerCovers(cwd, name, field, latest, value) {
+  const marker = readMarker(cwd, name);
+  if (!marker) return false;
+  return marker[latest] === value || (Array.isArray(marker[field]) && marker[field].includes(value));
+}
+
 /**
  * Records the current branch state for the advisor or acceptance step.
  * @param cwd the repository folder
@@ -145,12 +182,12 @@ function record(cwd, name) {
   if (name === 'advisor') {
     const { files, key } = advisorScope(cwd);
     if (!key) return 'This branch changes no advisor-sensitive file; nothing to record.';
-    writeMarker(cwd, 'advisor', { key, files });
+    appendToMarker(cwd, 'advisor', 'keys', key, { key, files });
     return `Recorded the advisor consult for ${files.join(', ')}.`;
   }
   if (name === 'acceptance') {
     const head = git(['rev-parse', 'HEAD'], { cwd });
-    writeMarker(cwd, 'acceptance', { head });
+    appendToMarker(cwd, 'acceptance', 'heads', head, { head });
     return `Recorded the acceptance check for ${head.slice(0, 7)}.`;
   }
   throw new Error(`Unknown marker "${name}": use advisor or acceptance (precommit.mjs writes the precommit marker).`);
@@ -164,15 +201,14 @@ function record(cwd, name) {
 function status(cwd) {
   const precommit = readMarker(cwd, 'precommit');
   const verified = readMarker(cwd, 'verified');
-  const advisor = readMarker(cwd, 'advisor');
   const acceptance = readMarker(cwd, 'acceptance');
   const scope = advisorScope(cwd);
   const head = git(['rev-parse', 'HEAD'], { cwd });
   return [
     `precommit:  ${precommit ? (precommit.tree === worktreeTree(cwd) ? 'current' : 'stale') : 'none'}`,
     `verified:   ${verified ? (verified.tree === worktreeTree(cwd) ? 'current' : 'stale') : 'none'}`,
-    `advisor:    ${scope.key ? (advisor?.key === scope.key ? 'current' : 'needed') : 'not needed'}`,
-    `acceptance: ${acceptance ? (acceptance.head === head ? 'current' : 'stale') : 'none'}`,
+    `advisor:    ${scope.key ? (markerCovers(cwd, 'advisor', 'keys', 'key', scope.key) ? 'current' : 'needed') : 'not needed'}`,
+    `acceptance: ${acceptance ? (markerCovers(cwd, 'acceptance', 'heads', 'head', head) ? 'current' : 'stale') : 'none'}`,
   ].join('\n');
 }
 

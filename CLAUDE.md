@@ -94,7 +94,7 @@ Subagents in `.claude/agents/` take reading-heavy or mechanical work. Models: Ha
 - `acceptance-checker` (read-only): before an issue's PR leaves draft.
 - `issue-gardener`: bulk issue labels, Priority and Effort (always, for any issue you create), sub-issue links and recheck notes.
 
-**Enforced steps.** `.claude/hooks/workflow-guard.mjs` blocks the main session from skipping three steps. Each step leaves a marker in `.git/claude-workflow/` that covers only the content it checked, so a later change needs the step again. `node .claude/hooks/workflow-state.mjs status` shows which markers are current.
+**Enforced steps.** `.claude/hooks/workflow-guard.mjs` blocks the main session from skipping three steps. Each step leaves a marker in `.git/claude-workflow/` that covers only the content it checked, so a later change needs the step again. The advisor and acceptance markers keep their last 20 records, so recording on one branch doesn't cancel another branch's. `node .claude/hooks/workflow-state.mjs status` shows which markers are current.
 
 - `git commit`: needs a precommit pass on exactly the working tree being committed (above). Run `git commit` and `git push` each in their own Bash call: the hook sees the state from before the command line runs, so only `cd` and `git add`/`status`/`diff`/`log`/`fetch` may come before them.
 - `git push` or opening a PR: when the branch changes `migrations/`, `src/index.ts`, `src/web/middleware.ts`, `src/web/server.ts` or `src/shared/crypto.ts`, consult `advisor` about the change first, then run `node .claude/hooks/workflow-state.mjs record advisor`. Any later change to those files needs a new consult.
