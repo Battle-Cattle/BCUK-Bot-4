@@ -20,6 +20,6 @@ The caller gives you the issue number and the branch. Read the issue and, if it 
 3. Mark it **proven** (a test or check that would fail without the change), **partly** (code exists but no test pins it, or only some states are covered) or **missing**.
 4. Check the issue's constraints too: no placeholder or invented values, no change to payloads or routes the issue says to keep, no work belonging to another sub-issue.
 
-Also keep a separate list of **out-of-scope findings**: problems you saw in the code, the diff's renders or the issue's neighbours that this issue doesn't ask for (an unrelated contrast failure, a duplicated token, a missing guard test). Give each a one-line description and the file:line or check that shows it. You don't search for or open issues; the caller does that under `issue-management`.
+Also keep a separate list of **out-of-scope findings**: problems you saw in the code, the diff's renders or the issue's neighbours that this issue doesn't ask for (an unrelated contrast failure, a duplicated token, a missing guard test, or a process, tooling or flaky-CI problem). Give each a one-line description and the file:line or check that shows it. You don't search for or open issues; the caller does that under `issue-management`.
 
 Reply with a table (`criterion | status | evidence`), then a short list of what to add for each partly/missing row, then the out-of-scope list (or "none"). Keep it to what the issue asks; don't review code style.

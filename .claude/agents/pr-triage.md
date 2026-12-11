@@ -32,6 +32,7 @@ CodeRabbit: Merge Risk <level>; <caveat or "none">; <in progress | rate-limited 
 Qlty:
 - <file:line or "file unnamed"> <smell and metric> [same PR | follow-up: pre-existing file]
 - <file:lines> uncovered
+Not this PR's (a CI failure red on `main` too, or a flaky test the diff doesn't touch; the caller raises it per `issue-management`; list it here only, not in the CI rows): <one line each, or "none">
 Needs the user: <anything that isn't a code fix, or "nothing">
 ```
 
