@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const ROOT = path.resolve(__dirname, '..');
@@ -695,5 +696,28 @@ describe.skipIf(isWindows)('workflow-state.mjs', () => {
   it('rejects an unknown marker or command', () => {
     expect(runScript(STATE, 'record', 'precommit').status).toBe(1);
     expect(runScript(STATE, 'bogus').status).toBe(1);
+  });
+});
+
+describe('precommit path rules for the shell-script tests', () => {
+  /** Reads the two path regexes precommit.mjs uses to decide which tests a change needs. */
+  async function pathRules(): Promise<{ full: RegExp; scripts: RegExp }> {
+    const mod = (await import(/* @vite-ignore */ pathToFileURL(PRECOMMIT).href)) as { FULL_SUITE_PATHS: RegExp; SCRIPT_TEST_PATHS: RegExp };
+    return { full: mod.FULL_SUITE_PATHS, scripts: mod.SCRIPT_TEST_PATHS };
+  }
+
+  /** Lists the repository files each SCRIPT_TESTS pattern in vitest.config.mts matches. */
+  async function scriptTestFiles(): Promise<{ patterns: string[]; files: string[] }> {
+    const { SCRIPT_TESTS } = (await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'vitest.config.mts')).href)) as { SCRIPT_TESTS: string[] };
+    const files = SCRIPT_TESTS.flatMap((pattern) => fs.globSync(pattern, { cwd: ROOT }).map((f) => f.split(path.sep).join('/')));
+    return { patterns: SCRIPT_TESTS, files };
+  }
+
+  it('selects every shell-script test file, so editing one alone runs test:scripts', async () => {
+    const { full, scripts } = await pathRules();
+    const { patterns, files } = await scriptTestFiles();
+    expect(files.length).toBeGreaterThanOrEqual(patterns.length);
+    const unselected = files.filter((f) => !full.test(f) && !scripts.test(f));
+    expect(unselected, 'add these to SCRIPT_TEST_PATHS in .claude/skills/precommit/precommit.mjs').toEqual([]);
   });
 });
