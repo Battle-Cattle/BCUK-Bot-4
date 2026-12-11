@@ -1,3 +1,4 @@
+// Run it with `npm run test:scripts -- <this file>`: the default vitest config excludes it, so `npx vitest run <file>` finds no tests.
 import { describe, it, expect } from 'vitest';
 import path from 'path';
 import { SCRIPT_TEST_TIMEOUT_MS, commitVersion, deploy, failureReport, notLinux, pushV2, read, restarts, run, sandbox, useSandbox, workHead, write } from './test-utils/deploySandbox';
