@@ -255,6 +255,19 @@ describe('ownerAlertWatcher down-DM retry', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it('schedules no retry when a down DM that was in flight at shutdown then fails', async () => {
+    let fail!: () => void;
+    const held = new Promise<void>((_resolve, reject) => { fail = () => reject(new Error('DMs closed')); });
+    send.mockImplementation((_id, message) => (message.includes('db is down') ? held : Promise.resolve()));
+    healthStore.recordDbPing(false, 'boom');
+    await advance(DOWN_ALERT_GRACE_MS); // the down DM is inside runtime.send
+
+    stopOwnerAlertWatcher();
+    fail();
+    await advance(600_000);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels a pending retry when the component is removed from health', async () => {
     send.mockImplementation((_id, message) => (message.includes('eventsub:retrystreamer is down') ? Promise.reject(new Error('DMs closed')) : Promise.resolve()));
     healthStore.recordEventSubConnected('retrystreamer', false, 'socket closed');
