@@ -34,7 +34,7 @@ const LINT_FIX_PROTECTED = [
 const SILENCERS = /eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck/;
 
 // `git` and any global options before the subcommand (-C <path>, -c <k=v>, --no-pager, --git-dir=...).
-const GIT = String.raw`\bgit(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--[\w-]+(?:=\S+)?|-[pP]))*\s+`;
+const GIT = String.raw`\bgit(?:\s+(?:-[Cc]\s*\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--[\w-]+(?:=\S+)?|-[pP]))*\s+`;
 
 // Subcommands that change the repository; `stash list|show` and `worktree list` only read.
 const GIT_MUTATING = String.raw`commit|push|checkout|switch|reset|rebase|merge|cherry-pick|revert|clean|add|rm|mv|apply|am|tag|restore|stash(?:\s+(?:push|pop|drop|apply|save|clear|branch|create|store))?(?!\s+(?:list|show))|worktree\s+(?:add|remove|move|prune|lock|unlock|repair)`;

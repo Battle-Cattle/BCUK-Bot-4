@@ -889,6 +889,8 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     'git -C /x -c a=b switch y',
     'git --git-dir=.git --work-tree=. reset --hard',
     'git -c "a=b" checkout abc',
+    'git -ccore.editor=true checkout abc',
+    'git -Cx checkout main',
     'cd /x && git --no-pager -c a=b stash',
     'git stash push -m x',
     'git worktree add ../w',
@@ -898,7 +900,7 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
 
   it('allows read-only git commands, including with global options', () => {
     for (const command of [
-      'git --no-pager log -3', 'git -c color.ui=never diff origin/main...HEAD', 'git -C /x status -sb', 'git branch -a',
+      'git --no-pager log -3', 'git -c color.ui=never diff origin/main...HEAD', 'git -C /x status -sb', 'git -Cx status', 'git -ccolor.ui=never diff', 'git branch -a',
       'git fetch -q origin main', 'git log --grep=checkout', 'git stash list', 'git stash show -p', 'git worktree list', 'git show abc:src/x.ts',
     ]) {
       expect(bashCall('acceptance-checker', command).status, command).toBe(0);
