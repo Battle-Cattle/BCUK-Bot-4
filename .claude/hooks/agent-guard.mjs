@@ -142,14 +142,23 @@ function checkGh(bare) {
   for (const match of bare.matchAll(/\bgh\s+(\S+)/g)) {
     if (match[1] !== 'api') block('this command calls GitHub through gh. Only read-only `gh api` calls are allowed; the main session does the rest.');
   }
-  if (!/\bgh\s+api\b/.test(bare)) return;
-  const methods = [...bare.matchAll(/(?:\s-X\s*|\s--method[\s=])(\S+)/g)].map((m) => m[1] ?? '');
+  for (const segment of bare.split(/[;&|\n]/)) checkGhApi(segment);
+}
+
+/**
+ * Checks one `gh api` invocation. Its method comes only from the flags in the same segment, so a
+ * later `gh api -X GET` can't vouch for an earlier write in the same command line.
+ * @param segment one command between shell separators (; && || | & or a newline)
+ */
+function checkGhApi(segment) {
+  if (!/\bgh\s+api\b/.test(segment)) return;
+  const methods = [...segment.matchAll(/(?:\s-X\s*|\s--method[\s=])(\S+)/g)].map((m) => m[1] ?? '');
   const method = methods.at(-1);
   if (method !== undefined && !/^[A-Za-z]+$/.test(method)) {
     block('gh api needs a literal method (`-X GET`): a quoted or variable method can\'t be checked.');
   }
   if (method !== undefined && method.toUpperCase() !== 'GET') block(`gh api -X ${method.toUpperCase()} writes to GitHub. Report what needs changing to the caller instead.`);
-  if (method === undefined && /\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(bare)) {
+  if (method === undefined && /\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(segment)) {
     block('gh api with -f, -F or --input is a POST (add `-X GET` for a query). Writes to GitHub are for the main session.');
   }
 }

@@ -870,6 +870,7 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
   it('allows read-only gh api calls and blocks every other gh use', () => {
     expect(bashCall('acceptance-checker', 'gh api repos/Battle-Cattle/BCUK-Bot-4/issues/1393 --jq .body').status).toBe(0);
     expect(bashCall('pr-triage', 'gh api -X GET search/issues -f q="repo:a/b is:issue x" --jq .total_count').status).toBe(0);
+    expect(bashCall('pr-triage', 'gh api repos/a/b/pulls/1 --jq .title && gh api -X GET search/issues -f q=x').status).toBe(0);
     for (const command of [
       'gh issue view 1393',
       'gh pr merge 1',
@@ -920,6 +921,9 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     'gh api repos/a/b/issues --raw-field a=b',
     'gh api -X GET repos/a/b/issues -X POST',
     'gh api repos/a/b/issues -f a=b -X GET --method POST',
+    'gh api repos/o/r/issues -f title=x && gh api -X GET repos/o/r',
+    'gh api -X POST repos/o/r/issues -f title=x; gh api -X GET repos/o/r',
+    'gh api -X GET repos/o/r | gh api repos/o/r/issues --input body.json',
     'git log && gh issue close 1',
     'command gh issue close 1',
     'echo 1 | xargs gh issue close',
