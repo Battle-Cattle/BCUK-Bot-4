@@ -3,7 +3,8 @@
 // push or ready-for-review that skipped a required step), .claude/hooks/workflow-state.mjs (the
 // markers those steps leave) and .claude/skills/precommit/precommit.mjs (the checks that write
 // the precommit marker). Each test drives the real scripts as Claude Code does, through stdin
-// and exit codes, against a throwaway git repository with its own origin.
+// and exit codes, against a throwaway git repository with its own origin. The last block covers
+// .claude/hooks/agent-guard.mjs, the subagent guard, the same way.
 import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -14,6 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 const ROOT = path.resolve(__dirname, '..');
 const GUARD = path.join(ROOT, '.claude/hooks/workflow-guard.mjs');
 const STATE = path.join(ROOT, '.claude/hooks/workflow-state.mjs');
+const AGENT_GUARD = path.join(ROOT, '.claude/hooks/agent-guard.mjs');
 const PRECOMMIT = path.join(ROOT, '.claude/skills/precommit/precommit.mjs');
 // The hooks run in Linux cloud sessions and on developers' Unix machines; the fake npm scripts
 // and shell quoting below assume a POSIX shell.
@@ -831,5 +833,122 @@ describe('precommit path rules for the shell-script tests', () => {
   it('flags a script test file that neither path rule selects', async () => {
     const { full, scripts } = await pathRules();
     expect(unselectedFiles(['src/workflowGuard.test.ts', 'src/newScript.test.ts'], full, scripts)).toEqual(['src/newScript.test.ts']);
+  });
+});
+
+/** Runs agent-guard in auto mode as the settings.json hook does, with the call's tool and agent. */
+function agentGuard(agentType: string | undefined, toolName: string, toolInput: Record<string, unknown>) {
+  const input = { tool_name: toolName, tool_input: toolInput, ...(agentType ? { agent_id: 'a1', agent_type: agentType } : {}) };
+  const result = spawnSync('node', [AGENT_GUARD, 'auto'], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT } });
+  return { status: result.status, stderr: result.stderr };
+}
+
+describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that scopes subagents)', () => {
+  const bashCall = (agent: string | undefined, command: string) => agentGuard(agent, 'Bash', { command });
+
+  it('lets the main session and unscoped agents do anything', () => {
+    expect(bashCall(undefined, 'git checkout main').status).toBe(0);
+    expect(bashCall('general-purpose', 'git checkout main').status).toBe(0);
+    expect(agentGuard(undefined, 'Edit', { file_path: 'migrations/001_x.sql' }).status).toBe(0);
+  });
+
+  it.each(['acceptance-checker', 'advisor', 'issue-gardener', 'pr-triage', 'coverage-filler', 'lint-docs-fixer'])(
+    'blocks %s from changing git state, like the case where a checker left a detached HEAD (#1400)',
+    (agent) => {
+      const result = bashCall(agent, 'git checkout -q 26a287e 2>&1 | tail -1; git status -sb');
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('changes git state');
+    },
+  );
+
+  it('blocks installs, in-place edits and redirects into the project, and allows read-only commands', () => {
+    expect(bashCall('advisor', 'npm install left-pad').status).toBe(2);
+    expect(bashCall('advisor', 'sed -i s/a/b/ src/x.ts').status).toBe(2);
+    expect(bashCall('advisor', 'echo x > src/x.ts').status).toBe(2);
+    expect(bashCall('advisor', 'git diff origin/main...HEAD | head; git show abc:src/x.ts; echo hi > /tmp/out').status).toBe(0);
+  });
+
+  it('allows read-only gh api calls and blocks every other gh use', () => {
+    expect(bashCall('acceptance-checker', 'gh api repos/Battle-Cattle/BCUK-Bot-4/issues/1393 --jq .body').status).toBe(0);
+    expect(bashCall('pr-triage', 'gh api -X GET search/issues -f q="repo:a/b is:issue x" --jq .total_count').status).toBe(0);
+    expect(bashCall('pr-triage', 'gh api repos/a/b/pulls/1 --jq .title && gh api -X GET search/issues -f q=x').status).toBe(0);
+    for (const command of [
+      'gh issue view 1393',
+      'gh pr merge 1',
+      'gh api -X POST repos/a/b/issues -f title=x',
+      'gh api -X PUT repos/a/b/pulls/1/merge',
+      'gh api repos/a/b/issues -f title=x',
+      'gh api repos/a/b/issues --input body.json',
+      'gh api repos/a/b/issues/1 --method=PATCH',
+    ]) {
+      expect(bashCall('issue-gardener', command).status, command).toBe(2);
+    }
+  });
+
+  it.each([
+    'git -c core.editor=true checkout abc',
+    'git --no-pager checkout abc',
+    'git -C /x -c a=b switch y',
+    'git --git-dir=.git --work-tree=. reset --hard',
+    'git -c "a=b" checkout abc',
+    'git -ccore.editor=true checkout abc',
+    'git -Cx checkout main',
+    'cd /x && git --no-pager -c a=b stash',
+    'git stash push -m x',
+    'git worktree add ../w',
+  ])('blocks %s (a global option before the git subcommand)', (command) => {
+    expect(bashCall('acceptance-checker', command).status).toBe(2);
+  });
+
+  it('allows read-only git commands, including with global options', () => {
+    for (const command of [
+      'git --no-pager log -3', 'git -c color.ui=never diff origin/main...HEAD', 'git -C /x status -sb', 'git -Cx status', 'git -ccolor.ui=never diff', 'git branch -a',
+      'git fetch -q origin main', 'git log --grep=checkout', 'git stash list', 'git stash show -p', 'git worktree list', 'git show abc:src/x.ts',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+  });
+
+  it.each([
+    'gh api repos/a/b/issues -X post',
+    'gh api repos/a/b/issues -XPOST',
+    'gh api repos/a/b/issues -X DELETE',
+    'gh api repos/a/b/issues --method POST',
+    'gh api repos/a/b/issues --method "POST"',
+    'gh api repos/a/b/issues -X $METHOD',
+    'gh api repos/a/b/issues -fa=b',
+    'gh api repos/a/b/issues -Fa=@file',
+    'gh api repos/a/b/issues --field a=b',
+    'gh api repos/a/b/issues --raw-field a=b',
+    'gh api -X GET repos/a/b/issues -X POST',
+    'gh api repos/a/b/issues -f a=b -X GET --method POST',
+    'gh api repos/o/r/issues -f title=x && gh api -X GET repos/o/r',
+    'gh api -X POST repos/o/r/issues -f title=x; gh api -X GET repos/o/r',
+    'gh api -X GET repos/o/r | gh api repos/o/r/issues --input body.json',
+    'git log && gh issue close 1',
+    'command gh issue close 1',
+    'echo 1 | xargs gh issue close',
+    '/usr/bin/gh issue close 1',
+    'gh -R a/b issue close 1',
+    'gh api graphql -f query=x',
+  ])('blocks %s', (command) => {
+    expect(bashCall('issue-gardener', command).status).toBe(2);
+  });
+
+  it('keeps coverage-filler to *.test.ts files and lint-docs-fixer out of config, CI and silencers', () => {
+    expect(agentGuard('coverage-filler', 'Edit', { file_path: 'src/web/x.test.ts' }).status).toBe(0);
+    expect(agentGuard('coverage-filler', 'Edit', { file_path: 'src/web/x.ts' }).status).toBe(2);
+    expect(agentGuard('lint-docs-fixer', 'Edit', { file_path: 'src/web/x.ts', new_string: '/** Doc. */' }).status).toBe(0);
+    expect(agentGuard('lint-docs-fixer', 'Edit', { file_path: 'migrations/001_x.sql' }).status).toBe(2);
+    expect(agentGuard('lint-docs-fixer', 'Edit', { file_path: 'src/x.ts', new_string: '// eslint-disable-next-line' }).status).toBe(2);
+    expect(agentGuard('acceptance-checker', 'Edit', { file_path: 'src/x.ts' }).status).toBe(0);
+  });
+
+  it('is wired in settings.json for Bash and file edits', () => {
+    const settings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8')) as {
+      hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
+    };
+    const entry = settings.hooks.PreToolUse.find((e) => e.hooks.some((h) => h.command.includes('agent-guard.mjs" auto')));
+    expect(entry?.matcher.split('|')).toEqual(expect.arrayContaining(['Bash', 'Edit', 'Write', 'MultiEdit']));
   });
 });
