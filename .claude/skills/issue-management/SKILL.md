@@ -30,10 +30,10 @@ The three can differ (e.g. a low-impact fix that's wanted soon, a high-impact fe
 
 ## Out-of-scope findings
 
-A failure or gap found while working on something else (a `ui-check` run, the `acceptance-checker`, CI, a review) that the current PR shouldn't fix is never left only in the PR text or the chat. Each one gets an issue, in this order:
+A failure or gap found while working on something else (a `ui-check` run, the `acceptance-checker`, CI, a review) that the current PR shouldn't fix is never left only in the PR text or the chat. That includes process, tooling and CI problems: a flaky test, a hook or skill that misbehaves, an instruction that is missing or wrong. The owner prioritises these against other issues, so **raise them, don't fix them straight away**. The exceptions are a fix inside the current PR's own scope and one the owner explicitly asks for. Each one gets an issue, in this order:
 
 1. **Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue covers it, comment there with the new evidence (page, fixture, ratio, PR) instead of opening a duplicate. If a closed one covers it, say so in a new issue that links it.
-2. **Otherwise open one**: a title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label and a `severity:*` label. Don't fix it in the PR that found it unless the user says to.
+2. **Otherwise open one**: a title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label and a `severity:*` label. Don't fix it in the PR that found it, or in a PR of its own, until the user prioritises it or asks for the fix.
 3. **Have `issue-gardener` set Priority and Effort** on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
 4. Name each issue, and each comment added to an existing one, in the PR description's out-of-scope list and in the reply to the user.
 
