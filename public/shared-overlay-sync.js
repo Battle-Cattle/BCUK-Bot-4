@@ -1,4 +1,4 @@
-/* global storeCompletedVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global storeCompletedVideo, dropInvalidatedVideo, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
@@ -64,10 +64,13 @@ async function downloadSyncChunk(s, entry, count, generation, known) {
  * @returns {Promise<void>} Resolves once stored, abandoned or found already stored.
  */
 async function downloadSyncVideo(s, entry) {
+  await dropInvalidatedVideo(s, entry.url); // a copy checked against stale metadata is not "stored"
   if ((await s.deps.storage.listVideos()).indexOf(entry.url) !== -1) {
     // Stored already; chunks left over from a cleanup that failed after the store (or a page that
-    // closed before it) go now, and a failure here is retried like any other.
+    // closed before it) go now, and a failure here is retried like any other. A video that failed
+    // after its store (the cleanup) still owes the page its recovery event.
     await s.deps.storage.clearChunks(entry.url);
+    if ((s.failures.get(entry.url) || 0) > 0) emitStoredVideo(s, entry);
     return;
   }
   const generation = s.removals.get(entry.url) || 0;
@@ -85,10 +88,9 @@ async function downloadSyncVideo(s, entry) {
     emitSyncEvent(s, { type: 'progress', url: entry.url, percent: Math.min(100, Math.round((count * s.chunkBytes / total) * 100)) });
     if (await pauseAfterSyncChunk(s, entry, count * s.chunkBytes < total)) return;
   }
-  const recovered = (s.failures.get(entry.url) || 0) > 0;
   const stored = await storeCompletedVideo(s, entry, generation);
   if (stored === null) return restartSyncDownload(s, entry);
-  if (stored) emitSyncEvent(s, recovered ? { type: 'stored', url: entry.url, recovered: true } : { type: 'stored', url: entry.url });
+  if (stored) emitStoredVideo(s, entry);
 }
 
 /**
@@ -246,6 +248,7 @@ function createSharedSyncer(deps) {
     chunkBytes: deps.chunkBytes || SHARED_SYNC_CHUNK_BYTES,
     chunkPauseMs: deps.chunkPauseMs === undefined ? SHARED_SYNC_CHUNK_PAUSE_MS : deps.chunkPauseMs,
     wanted: new Set(),
+    invalid: new Set(), // URLs whose cached copy was checked against stale metadata and must be deleted
     listed: new Map(), // URL -> the size and SHA-256 the latest list gave (null when unknown)
     removals: new Map(), // URL -> times it left the list, so a download can tell it was invalidated
     queue: [],

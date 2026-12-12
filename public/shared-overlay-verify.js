@@ -147,6 +147,31 @@ function listedMetaChanged(s, url, checked) {
 }
 
 /**
+ * Deletes a cached copy whose check no longer holds (the list changed its size or digest while it
+ * was being stored), so the download starts over. A failed delete leaves it marked for the retry.
+ * @param {object} s - The syncer's state.
+ * @param {string} url - The video's URL path.
+ * @returns {Promise<void>} Resolves once nothing invalidated is left cached for this video.
+ * @throws {Error} Whatever the delete threw (the copy stays marked invalid).
+ */
+async function dropInvalidatedVideo(s, url) {
+  if (!s.invalid.has(url)) return;
+  await s.deps.storage.deleteVideo(url);
+  s.invalid.delete(url);
+}
+
+/**
+ * Tells the page a video is stored, flagging it as recovered when it had failed before.
+ * @param {object} s - The syncer's state.
+ * @param {{url: string}} entry - The video that is now stored.
+ * @returns {void}
+ */
+function emitStoredVideo(s, entry) {
+  const recovered = (s.failures.get(entry.url) || 0) > 0;
+  emitSyncEvent(s, recovered ? { type: 'stored', url: entry.url, recovered: true } : { type: 'stored', url: entry.url });
+}
+
+/**
  * Checks a video's finished chunks and stores them as the cached copy, then clears the chunks.
  * Removal is checked again after the check and after the store, because a video taken off the
  * list meanwhile must not stay stored. Nothing reaches the cache unless it passed every check.
@@ -165,7 +190,10 @@ async function storeCompletedVideo(s, entry, generation) {
     if (checked === null || listedMetaChanged(s, entry.url, checked)) return null;
     await putCheckedVideo(s, entry, checked);
     if (listedMetaChanged(s, entry.url, checked)) {
-      await storage.deleteVideo(entry.url); // checked against metadata the list no longer gives: check it again
+      // Checked against metadata the list no longer gives: delete it and check again. Until the
+      // delete succeeds the copy stays marked, so a retry cannot take it as stored.
+      s.invalid.add(entry.url);
+      await dropInvalidatedVideo(s, entry.url);
       return null;
     }
   }

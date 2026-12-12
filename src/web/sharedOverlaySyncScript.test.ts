@@ -410,6 +410,22 @@ describe('createSharedSyncer', () => {
     expect(fetchRange).toHaveBeenCalledTimes(3); // the retry only cleaned up; it did not download again
   });
 
+  it('reports a recovered store when only the chunk cleanup after it failed and its retry succeeded', async () => {
+    const storage = memoryStorage();
+    const { timing } = fakeClock();
+    const baseClear = storage.clearChunks;
+    let failOnce = true;
+    storage.clearChunks = async (u: string) => {
+      if (failOnce) { failOnce = false; throw new Error('quota'); }
+      await baseClear(u);
+    };
+    const events: any[] = [];
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { ...timing, log: () => {}, onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([v('/a')]);
+    await syncer.idle();
+    expect(events.filter((e) => e.type === 'stored')).toEqual([{ type: 'stored', url: '/a', recovered: true }]);
+  });
+
   it('logs a failed download and carries on with the next video straight away', async () => {
     const storage = memoryStorage();
     const log = vi.fn();
@@ -1290,6 +1306,39 @@ describe('verifying the joined video before it is stored', () => {
     await syncer.idle();
     expect(fetchRange).toHaveBeenCalledTimes(6); // the unchecked copy was dropped and downloaded again
     expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+  });
+
+  it('does not accept a stale cached copy as stored when deleting it failed, and checks the chunks again', async () => {
+    const storage = memoryStorage();
+    const { timing } = fakeClock();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let storing: () => void = () => {};
+    const storeStarted = new Promise<void>((resolve) => { storing = resolve; });
+    const basePut = storage.putVideo;
+    let first = true;
+    storage.putVideo = async (u: string, b: Uint8Array, m: { sha256: string | null }) => {
+      if (first) { first = false; storing(); await gate; }
+      await basePut(u, b, m);
+    };
+    const baseDelete = storage.deleteVideo;
+    let failDelete = true;
+    storage.deleteVideo = async (u: string) => {
+      if (failDelete) { failDelete = false; throw new Error('quota'); }
+      await baseDelete(u);
+    };
+    const events: any[] = [];
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { ...timing, log: () => {}, onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await storeStarted;
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    release();
+    await syncer.idle();
+    expect(fetchRange).toHaveBeenCalledTimes(3); // the kept chunks were checked again, not downloaded again
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) }); // the retry replaced the stale copy instead of accepting it
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+    expect(events.filter((e) => e.type === 'stored')).toEqual([{ type: 'stored', url: '/a', recovered: true }]);
   });
 
   it('does not store bytes checked against a digest the list changed while they were being checked', async () => {
