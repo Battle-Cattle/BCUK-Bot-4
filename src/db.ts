@@ -161,9 +161,12 @@ export {
   getVideosForReward,
 } from './db/overlayVideos';
 export type { OverlayLibraryVideo, AddVideoToLibraryResult } from './db/overlayVideoLibrary';
-export type { SharedOverlayVideo, SharedOverlayVideoWithUploader, SharedVideoContent } from './db/sharedOverlayVideos';
+export type {
+  SharedOverlayVideo, SharedOverlayVideoWithUploader, SharedVideoContent, SharedVideoWithoutDigest,
+} from './db/sharedOverlayVideos';
 export {
   listSharedVideos, listEnabledSharedVideos, getSharedVideo, getRecordedSharedVideoFilenames, addSharedVideo,
+  listSharedVideosWithoutDigest, setSharedVideoDigestIfMissing,
   renameSharedVideo, setSharedVideoEnabled, removeSharedVideo,
 } from './db/sharedOverlayVideos';
 export {

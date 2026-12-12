@@ -16,12 +16,14 @@ vi.mock('../../shared/config', async () => {
   };
 });
 
+vi.mock('./sharedOverlayBackfill', () => ({ backfillSharedVideoDigests: vi.fn() }));
 vi.mock('../../db', () => ({
   getRecordedVideoFilenames: vi.fn(),
   getRecordedLibraryFilenames: vi.fn(),
   getRecordedSharedVideoFilenames: vi.fn(),
 }));
 
+import { backfillSharedVideoDigests } from './sharedOverlayBackfill';
 import { getRecordedLibraryFilenames, getRecordedSharedVideoFilenames, getRecordedVideoFilenames } from '../../db';
 import { OVERLAY_FOLDER as overlayFolder } from '../../shared/config';
 import { withInFlightVideoFile } from './overlayInFlightFiles';
@@ -70,6 +72,7 @@ beforeEach(() => {
   fs.mkdirSync(overlayFolder, { recursive: true });
   outside = fs.mkdtempSync(path.join(os.tmpdir(), 'overlay-orphan-outside-'));
   recordRows({});
+  vi.mocked(backfillSharedVideoDigests).mockResolvedValue(0);
 });
 
 afterEach(() => {
@@ -390,5 +393,61 @@ describe('startOverlayOrphanSweep', () => {
     fail(new Error('db down'));
     await waitFor(() => expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('stopped without finishing'), expect.any(Error)));
     expect(exists('5', 'orphan.webm')).toBe(true);
+  });
+
+  it('runs the hash back-fill only after the sweep has finished, and logs how many it filled', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const order: string[] = [];
+    vi.mocked(getRecordedSharedVideoFilenames).mockImplementation(async () => { order.push('sweep lookup'); return new Set(); });
+    vi.mocked(backfillSharedVideoDigests).mockImplementation(async () => {
+      order.push(mockLog.info.mock.calls.some(([m]) => String(m).includes('removed 1 file(s)')) ? 'backfill after sweep log' : 'backfill too early');
+      return 3;
+    });
+    write('shared', 'orphan.webm');
+    const realNow = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + ORPHAN_MIN_AGE_MS + 60_000);
+
+    startOverlayOrphanSweep();
+    await waitFor(() => expect(mockLog.info).toHaveBeenCalledWith(expect.stringContaining('Recorded the hash and size of 3 shared overlay video(s)')));
+
+    expect(order).toEqual(['sweep lookup', 'backfill after sweep log']);
+    expect(exists('shared', 'orphan.webm')).toBe(false);
+  });
+
+  it('still logs the sweep result unchanged when the back-fill fails, and does not call it a failed sweep', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    write('shared', 'orphan.webm');
+    vi.mocked(backfillSharedVideoDigests).mockRejectedValue(new Error('db down'));
+    const realNow = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + ORPHAN_MIN_AGE_MS + 60_000);
+
+    startOverlayOrphanSweep();
+    await waitFor(() => expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('hash back-fill stopped without finishing'), expect.any(Error)));
+
+    expect(mockLog.info).toHaveBeenCalledWith('Overlay video sweep removed 1 file(s) no database row refers to');
+    expect(mockLog.warn).not.toHaveBeenCalledWith(expect.stringContaining('Overlay video sweep stopped'), expect.anything());
+    expect(exists('shared', 'orphan.webm')).toBe(false);
+  });
+
+  it('runs the back-fill even when the sweep itself failed, and skips a tick while the back-fill is still running', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.mocked(getRecordedVideoFilenames).mockRejectedValue(new Error('db down'));
+    write('5', 'orphan.webm');
+    let finish!: (n: number) => void;
+    vi.mocked(backfillSharedVideoDigests).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const realNow = Date.now;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + ORPHAN_MIN_AGE_MS + 60_000);
+
+    startOverlayOrphanSweep();
+    await waitFor(() => expect(backfillSharedVideoDigests).toHaveBeenCalledOnce());
+    expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('Overlay video sweep stopped'), expect.any(Error));
+
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000); // the next tick, while the back-fill runs
+    expect(backfillSharedVideoDigests).toHaveBeenCalledOnce();
+    expect(getRecordedVideoFilenames).toHaveBeenCalledOnce();
+
+    finish(0);
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
+    await waitFor(() => expect(backfillSharedVideoDigests).toHaveBeenCalledTimes(2));
   });
 });

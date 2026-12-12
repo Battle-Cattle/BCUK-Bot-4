@@ -130,6 +130,42 @@ export async function addSharedVideo(
   return result.insertId;
 }
 
+/** A shared video whose hash and size were never recorded, as the back-fill reads it. */
+export interface SharedVideoWithoutDigest {
+  id: number;
+  /** Stored filename inside the shared folder. */
+  filename: string;
+  /** Size already recorded for the row (without a hash), or null. */
+  size_bytes: number | null;
+}
+
+/**
+ * Lists the shared videos with no recorded hash, oldest first, for the back-fill (#1160).
+ * @returns The rows whose `content_sha256` is NULL.
+ */
+export async function listSharedVideosWithoutDigest(): Promise<SharedVideoWithoutDigest[]> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT id, filename, size_bytes FROM shared_overlay_video WHERE content_sha256 IS NULL ORDER BY id`,
+  );
+  return rows.map((r) => ({ id: r.id, filename: r.filename, size_bytes: r.size_bytes ?? null }));
+}
+
+/**
+ * Records a shared video's hash and size only while it has none, so a row filled meanwhile (or
+ * removed) is left alone and a second back-fill run changes nothing.
+ * @param id - Primary key of the row.
+ * @param content - SHA-256 and byte size of the row's stored file.
+ * @returns True if the row was still unhashed and is now filled; false if it was filled or removed meanwhile.
+ */
+export async function setSharedVideoDigestIfMissing(id: number, content: SharedVideoContent): Promise<boolean> {
+  // affectedRows counts matched rows here (the pool sets FOUND_ROWS), and the WHERE only matches an unhashed row.
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE shared_overlay_video SET content_sha256 = ?, size_bytes = ? WHERE id = ? AND content_sha256 IS NULL`,
+    [content.sha256, content.size, id],
+  );
+  return result.affectedRows > 0;
+}
+
 /**
  * Renames a shared video.
  * @param id - Primary key of the row.
