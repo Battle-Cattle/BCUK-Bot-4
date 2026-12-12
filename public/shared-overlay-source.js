@@ -8,6 +8,18 @@
 const SHARED_SOURCE_LOOKUP_MS = 1500;
 
 /**
+ * Reads a video's stored copy, giving up (as if there were none) when the read fails or takes too long.
+ * @param {string} url - The video's URL path.
+ * @param {object} deps - The layers `resolveSharedSource` was given.
+ * @returns {Promise<{blob: Blob, sha256: string|null, size: number}|null>} The stored copy, or null.
+ */
+async function lookUpStoredCopy(url, deps) {
+  const lookup = deps.storage.getVideo(url).catch(function () { return null; });
+  const timeout = deps.sleep(deps.lookupMs === undefined ? SHARED_SOURCE_LOOKUP_MS : deps.lookupMs).then(function () { return null; });
+  return Promise.race([lookup, timeout]);
+}
+
+/**
  * Picks what to play a video from: its stored copy as an object URL, or the normal route when
  * there is none, it disagrees with the current list, or the lookup doesn't answer in time (a
  * stalled storage read must not delay playback past its window). The list check keeps a copy the
@@ -25,9 +37,7 @@ const SHARED_SOURCE_LOOKUP_MS = 1500;
 async function resolveSharedSource(url, deps) {
   const route = { src: url, release: function () {} };
   if (!deps.storage) return route;
-  const lookup = deps.storage.getVideo(url).catch(function () { return null; });
-  const timeout = deps.sleep(deps.lookupMs === undefined ? SHARED_SOURCE_LOOKUP_MS : deps.lookupMs).then(function () { return null; });
-  const found = await Promise.race([lookup, timeout]);
+  const found = await lookUpStoredCopy(url, deps);
   if (!found) return route;
   const listed = deps.listed ? deps.listed(url) : null;
   if (listed && cachedCopyProblem(listed, found) !== null) return route;

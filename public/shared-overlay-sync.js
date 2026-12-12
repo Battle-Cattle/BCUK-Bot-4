@@ -1,4 +1,4 @@
-/* global withLegacySizes, replaceDisagreeingVideos, forgetCachedCopy, listedMeta, storeCompletedVideo, dropInvalidatedVideo, withInvalidatedVideos, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global findStoredCopy, withLegacySizes, replaceDisagreeingVideos, forgetCachedCopy, listedMeta, storeCompletedVideo, dropInvalidatedVideo, withInvalidatedVideos, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
@@ -65,7 +65,7 @@ async function downloadSyncChunk(s, entry, count, generation, known) {
  */
 async function downloadSyncVideo(s, entry) {
   await dropInvalidatedVideo(s, entry.url); // a copy checked against stale metadata is not "stored"
-  if ((await s.deps.storage.listVideos()).some(function (e) { return e.url === entry.url; })) {
+  if (await findStoredCopy(s, entry.url)) {
     // Stored already; chunks left over from a cleanup that failed after the store (or a page that
     // closed before it) go now, and a failure here is retried like any other. A video that failed
     // after its store (the cleanup) still owes the page its recovery event.
