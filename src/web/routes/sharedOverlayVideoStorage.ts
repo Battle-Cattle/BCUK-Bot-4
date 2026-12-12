@@ -8,6 +8,7 @@ import { storeMovAsWebm } from './overlayMovConversion';
 import type { ProgressListener } from './overlayVideoTranscode';
 import { SHARED_FOLDER, resolveSharedVideoPath } from './sharedOverlayVideoFiles';
 import { withInFlightVideoFile } from './overlayInFlightFiles';
+import { digestFile } from './overlayFileDigest';
 
 // Writing shared overlay videos (#917) to disk and the DB. Kept apart from sharedOverlayVideoFiles.ts
 // so the routes that only resolve a path don't load the ffmpeg conversion code.
@@ -50,18 +51,26 @@ export async function removeSharedVideoFile(filename: string): Promise<void> {
   }
 }
 
+/** Largest size the `size_bytes` column (`INT UNSIGNED`) holds; a bigger file would be clamped or rejected. */
+const MAX_RECORDED_SIZE = 0xffffffff;
+
 /**
- * Records a stored shared video in the DB, deleting the file again if the insert fails so no file
- * is left without a row.
+ * Records a stored shared video in the DB with the SHA-256 and size of the final file on disk,
+ * deleting the file again if hashing or the insert fails so no file is left without a row. A row
+ * is never written without its hash by this path (NULL is only for legacy rows).
  * @param name - Display name.
  * @param filename - The stored file's name within the shared folder.
  * @param uploadedBy - Discord snowflake of the Manager who added it.
  * @returns The new row's id.
- * @throws The DB error, after removing the file.
+ * @throws The hashing, size or DB error, after removing the file.
  */
 async function recordSharedVideo(name: string, filename: string, uploadedBy: string): Promise<number> {
   try {
-    return await addSharedVideo(name, filename, uploadedBy);
+    const filePath = resolveSharedVideoPath(filename);
+    if (!filePath) throw new Error(`Unsafe shared overlay video filename: ${filename}`);
+    const content = await digestFile(filePath);
+    if (content.size > MAX_RECORDED_SIZE) throw new Error(`Shared overlay video is too large to record: ${content.size} bytes`);
+    return await addSharedVideo(name, filename, uploadedBy, { sha256: content.sha256, size: content.size });
   } catch (err) {
     await removeSharedVideoFile(filename);
     throw err;
@@ -70,8 +79,8 @@ async function recordSharedVideo(name: string, filename: string, uploadedBy: str
 
 /**
  * Stores a new shared video and records it in the DB: converts it into the shared folder (see
- * {@link storeSharedVideo}), then inserts its row, removing the file again if the insert fails
- * (see {@link recordSharedVideo}). The file is marked in flight (`overlayInFlightFiles.ts`) from
+ * {@link storeSharedVideo}), then hashes the stored file and inserts its row, removing the file again
+ * if either fails (see {@link recordSharedVideo}). The file is marked in flight (`overlayInFlightFiles.ts`) from
  * before it's created until the insert and any removal have settled, so the sweep of files no row
  * refers to can't remove it while the conversion or the insert is still running.
  * @param video - The video's display name and the Discord snowflake of the Manager adding it.
@@ -79,7 +88,8 @@ async function recordSharedVideo(name: string, filename: string, uploadedBy: str
  * @param onProgress - Told the conversion's stage and percentage as it goes (optional).
  * @returns The stored WebM's filename within the shared folder.
  * @throws With `code: 'transcode_busy'` or `'transcode_failed'` if the video can't be converted,
- *   the error from `placeSource` or from creating the folder, or the DB error (after removing the file).
+ *   the error from `placeSource` or from creating the folder, or the hashing or DB error (after
+ *   removing the file).
  */
 export async function storeAndRecordSharedVideo(
   video: { name: string; uploadedBy: string },

@@ -491,6 +491,8 @@ Videos for the shared video overlay (#917): one list for every streamer who has 
 | `id` | `INT` PK auto-increment | |
 | `name` | `VARCHAR(255)` | Display name |
 | `filename` | `VARCHAR(255)` | Stored file name, new for every upload and never reused, so a URL always means the same file |
+| `content_sha256` | `CHAR(64)`, `ascii_bin`, nullable | Lowercase hex SHA-256 of the stored WebM after transcoding (#1158). `NULL` means unknown: rows from before the column existed stay `NULL` until the back-fill (#1160) records them |
+| `size_bytes` | `INT UNSIGNED` nullable | Byte size of that same file (at most 4294967295, just under 4 GiB; not a BIGINT, so mysql2 returns a number). `NULL` means unknown, as for `content_sha256` |
 | `uploaded_by` | `BIGINT` nullable | FK to `user.discord_id` ON DELETE SET NULL; provenance only |
 | `enabled` | `BOOLEAN` | Defaults to true; only enabled videos are offered to overlays and the Stream Deck |
 | `created_at` | `TIMESTAMP` | Defaults to `CURRENT_TIMESTAMP` |

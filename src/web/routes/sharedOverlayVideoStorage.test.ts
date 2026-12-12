@@ -4,12 +4,15 @@ import { mockLogger } from '../../test-utils/loggerMock';
 
 vi.mock('../../shared/config', () => ({ OVERLAY_FOLDER: '/data/overlay' }));
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
-const { mkdir, rm, storeMov, addVideo } = vi.hoisted(() => ({
-  mkdir: vi.fn(async () => {}), rm: vi.fn(async () => {}), storeMov: vi.fn(), addVideo: vi.fn(),
+const { mkdir, rm, storeMov, addVideo, digest } = vi.hoisted(() => ({
+  mkdir: vi.fn(async () => {}), rm: vi.fn(async () => {}), storeMov: vi.fn(), addVideo: vi.fn(), digest: vi.fn(),
 }));
 vi.mock('fs', () => ({ default: { promises: { mkdir, rm } } }));
 vi.mock('./overlayMovConversion', () => ({ storeMovAsWebm: storeMov }));
+vi.mock('./overlayFileDigest', () => ({ digestFile: digest }));
 vi.mock('../../db', () => ({ addSharedVideo: addVideo }));
+
+const content = { sha256: 'ab'.repeat(32), size: 4321 };
 
 import { storeAndRecordSharedVideo, removeSharedVideoFile } from './sharedOverlayVideoStorage';
 import { isVideoFileInFlight } from './overlayInFlightFiles';
@@ -31,6 +34,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   storeAsWebm();
   addVideo.mockResolvedValue(4);
+  digest.mockResolvedValue(content);
 });
 
 describe('shared video storage', () => {
@@ -38,11 +42,13 @@ describe('shared video storage', () => {
     const order: string[] = [];
     mkdir.mockImplementation(async () => { order.push('mkdir'); });
     storeMov.mockImplementation(async (dir: string, baseName: string) => { order.push(`store:${dir}`); return `${baseName}.webm`; });
+    digest.mockImplementation(async () => { order.push('digest'); return content; });
     addVideo.mockImplementation(async () => { order.push('insert'); return 4; });
     const filename = await storeAndRecordSharedVideo(video, async () => {});
     expect(filename).toMatch(/^[\w-]+\.webm$/);
-    expect(order).toEqual(['mkdir', `store:${sharedDir}`, 'insert']);
-    expect(addVideo).toHaveBeenCalledWith('Clap', filename, 'u1');
+    expect(order).toEqual(['mkdir', `store:${sharedDir}`, 'digest', 'insert']);
+    expect(digest).toHaveBeenCalledWith(path.resolve('/data/overlay', 'shared', filename));
+    expect(addVideo).toHaveBeenCalledWith('Clap', filename, 'u1', content);
     expect(rm).not.toHaveBeenCalled();
   });
 
@@ -77,6 +83,32 @@ describe('shared video storage', () => {
     expect(rm).toHaveBeenCalledWith(path.resolve('/data/overlay', 'shared', stored), { force: true });
     expect(removedWhileInFlight).toBe(true);
     expect(isVideoFileInFlight({ folder: 'shared', filename: stored })).toBe(false);
+  });
+
+  it('removes the file and records nothing when hashing fails, while it is still in flight', async () => {
+    let stored = '';
+    storeMov.mockImplementation(async (_dir: string, baseName: string) => { stored = `${baseName}.webm`; return stored; });
+    digest.mockRejectedValue(Object.assign(new Error('read'), { code: 'EIO' }));
+    let removedWhileInFlight = false;
+    rm.mockImplementation(async () => { removedWhileInFlight = isVideoFileInFlight({ folder: 'shared', filename: stored }); });
+    await expect(storeAndRecordSharedVideo(video, async () => {})).rejects.toMatchObject({ code: 'EIO' });
+    expect(addVideo).not.toHaveBeenCalled();
+    expect(rm).toHaveBeenCalledWith(path.resolve('/data/overlay', 'shared', stored), { force: true });
+    expect(removedWhileInFlight).toBe(true);
+    expect(isVideoFileInFlight({ folder: 'shared', filename: stored })).toBe(false);
+  });
+
+  it('removes the file instead of recording one too big for the size column', async () => {
+    digest.mockResolvedValue({ sha256: content.sha256, size: 0x100000000 });
+    await expect(storeAndRecordSharedVideo(video, async () => {})).rejects.toThrow(/too large to record/);
+    expect(addVideo).not.toHaveBeenCalled();
+    expect(rm).toHaveBeenCalledTimes(1);
+  });
+
+  it('records the largest size the column holds', async () => {
+    digest.mockResolvedValue({ sha256: content.sha256, size: 0xffffffff });
+    await storeAndRecordSharedVideo(video, async () => {});
+    expect(addVideo).toHaveBeenCalledWith('Clap', expect.any(String), 'u1', { sha256: content.sha256, size: 0xffffffff });
   });
 
   it('records nothing and clears the in-flight mark when the conversion fails', async () => {

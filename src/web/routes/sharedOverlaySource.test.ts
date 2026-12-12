@@ -82,7 +82,9 @@ beforeEach(() => {
   sharedConnections.clear();
   resetReadiness();
   vi.clearAllMocks();
-  listEnabledSharedVideos.mockResolvedValue([{ id: 1, name: 'Clap', filename: 'a b.webm' }]);
+  listEnabledSharedVideos.mockResolvedValue([
+    { id: 1, name: 'Clap', filename: 'a b.webm', content_sha256: null, size_bytes: null },
+  ]);
 });
 
 describe('page', () => {
@@ -103,7 +105,7 @@ describe('events', () => {
     const [init] = frames(res);
     expect(init).toMatchObject({
       type: 'init', maxLateMs: 3000,
-      videos: [{ id: 1, name: 'Clap', url: '/overlay/shared/videos/a%20b.webm' }],
+      videos: [{ id: 1, name: 'Clap', url: '/overlay/shared/videos/a%20b.webm', sha256: null, size: null }],
     });
     expect(typeof init.serverTime).toBe('number');
     expect(getSharedOverlayConnectionCount()).toBe(1);
@@ -162,9 +164,18 @@ describe('broadcast', () => {
   it('sends the current enabled list to every overlay when a Manager changes it', async () => {
     const a = fake('alice');
     await handler('/:login/events')(a.req, a.res, vi.fn());
-    listEnabledSharedVideos.mockResolvedValue([{ id: 2, name: 'Boo', filename: 'b.webm' }]);
+    listEnabledSharedVideos.mockResolvedValue([
+      { id: 2, name: 'Boo', filename: 'b.webm', content_sha256: 'ab'.repeat(32), size_bytes: 77 },
+      { id: 1, name: 'Clap', filename: 'a.webm', content_sha256: null, size_bytes: null },
+    ]);
     await expect(broadcastSharedVideoList()).resolves.toBe(1);
-    expect(frames(a.res).at(-1)).toEqual({ type: 'videos', videos: [{ id: 2, name: 'Boo', url: '/overlay/shared/videos/b.webm' }] });
+    expect(frames(a.res).at(-1)).toEqual({
+      type: 'videos',
+      videos: [
+        { id: 2, name: 'Boo', url: '/overlay/shared/videos/b.webm', sha256: 'ab'.repeat(32), size: 77 },
+        { id: 1, name: 'Clap', url: '/overlay/shared/videos/a.webm', sha256: null, size: null },
+      ],
+    });
   });
 
   it('sends overlapping list changes in order, so a slow earlier read cannot overwrite a newer list', async () => {
