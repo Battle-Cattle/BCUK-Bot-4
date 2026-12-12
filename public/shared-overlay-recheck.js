@@ -1,10 +1,10 @@
-/* global dropInvalidatedVideo, emitSyncEvent, findStoredCopy */
+/* global dropInvalidatedVideo, emitSyncEvent */
 /**
  * Re-checking the cached copies of shared overlay videos against the current list (#1163): which
  * copies disagree with it, and how the syncer drops and refetches them. The server is the source of
  * truth, so a copy that disagrees is disposable. Plain functions over the syncer's state (see
  * createSharedSyncer in shared-overlay-sync.js) and the pure comparison used by the plan, the
- * readiness report and playback.
+ * readiness report and playback. Copies stored without a size are measured in shared-overlay-measure.js.
  */
 
 /**
@@ -33,43 +33,6 @@ function cachedCopyProblem(listed, cached) {
     return { reason: 'sha256', expected: listed.sha256, actual: cached.sha256 };
   }
   return null;
-}
-
-/**
- * Fills in the size of cached copies stored without a length header, so they get the same size
- * check as the rest. Each copy's body is measured at most once per page load (the size is
- * remembered), one at a time, and only when the list gives its video a size to compare with.
- * @param {object} s - The syncer's state.
- * @param {Array<{url: string, size?: number|null}>} list - The video list being applied.
- * @param {Array<{url: string, sha256: string|null, size: number|null}>} entries - The cached copies.
- * @returns {Promise<Array<{url: string, sha256: string|null, size: number|null}>>} The copies, legacy ones with their size.
- */
-async function withLegacySizes(s, list, entries) {
-  const listedSizes = new Map(list.map(function (v) { return [v.url, listedMeta(v).size]; }));
-  const out = [];
-  for (const entry of entries) {
-    out.push(entry.size === null && listedSizes.get(entry.url) != null ? { url: entry.url, sha256: entry.sha256, size: await measureLegacyCopy(s, entry.url) } : entry);
-  }
-  return out;
-}
-
-/**
- * Measures a legacy cached copy's body, once; a failed read leaves the size unknown (and is not
- * remembered), so the copy is left alone this time.
- * @param {object} s - The syncer's state.
- * @param {string} url - The video's URL path.
- * @returns {Promise<number|null>} The copy's size in bytes, or null when it can't be read.
- */
-async function measureLegacyCopy(s, url) {
-  if (s.legacySizes.has(url)) return s.legacySizes.get(url);
-  try {
-    const size = await s.deps.storage.videoSize(url);
-    if (typeof size === 'number') s.legacySizes.set(url, size);
-    return typeof size === 'number' ? size : null;
-  } catch (err) {
-    if (s.deps.log) s.deps.log('Shared video size check failed: ' + url, err);
-    return null;
-  }
 }
 
 /**
@@ -128,43 +91,6 @@ function forgetCachedCopy(s, url) {
 }
 
 /**
- * Whether a stored copy still agrees with the latest list, for a Manager push: a push for a video
- * that is stored but disagrees with the list fetches it again instead of being ignored.
- * @param {object} s - The syncer's state.
- * @param {{url: string, sha256: string|null, size: number|null}} stored - The cached copy.
- * @returns {Promise<boolean>} True when the copy agrees (or nothing can be compared); false when it
- *   was marked invalid, so the caller queues the download.
- */
-async function storedCopyAgrees(s, stored) {
-  if (s.invalid.has(stored.url)) return false;
-  const listed = s.listed.get(stored.url);
-  if (!listed) return true;
-  const copy = stored.size === null && listed.size !== null ? await measuredCopy(s, stored) : stored;
-  if (copy === null) return false; // deleted while it was measured: nothing is stored any more
-  const current = s.listed.get(stored.url); // a newer list may have arrived while the copy was measured
-  if (!current) return true;
-  const problem = cachedCopyProblem(current, copy);
-  if (problem) invalidateCachedCopy(s, stored.url, problem);
-  return problem === null;
-}
-
-/**
- * Measures a legacy copy and returns it as it is stored after the read: a copy replaced meanwhile
- * (by a checked one, which carries its own size) is judged as it is now, never by a measurement of
- * the copy it replaced.
- * @param {object} s - The syncer's state.
- * @param {{url: string, sha256: string|null, size: number|null}} stored - The legacy cached copy.
- * @returns {Promise<{url: string, sha256: string|null, size: number|null}|null>} The copy with its
- *   measured size, the replacement as stored now, or null when the copy was deleted meanwhile.
- */
-async function measuredCopy(s, stored) {
-  const measured = await measureLegacyCopy(s, stored.url);
-  const fresh = await findStoredCopy(s, stored.url);
-  if (fresh === undefined) return null;
-  return fresh.size === null ? { url: fresh.url, sha256: fresh.sha256, size: measured } : fresh;
-}
-
-/**
  * Clears the leftover chunks of the videos a plan names, except the one being downloaded (which
  * clears its own). A clear that fails is logged and remembered, so one video's failure doesn't stop
  * the rest of the list: its download clears the chunks again, and retries like any failure, before
@@ -198,17 +124,4 @@ async function finishChunkCleanup(s, url) {
   if (!s.staleChunks.has(url)) return;
   await s.deps.storage.clearChunks(url);
   s.staleChunks.delete(url);
-}
-
-/**
- * The cached copies readiness may count: those not known to be invalid, with the size measured for
- * a legacy copy filled in so the report compares it with the list like the sync does.
- * @param {object} s - The syncer's state.
- * @param {Array<{url: string, sha256: string|null, size: number|null}>} entries - The cached copies.
- * @returns {Array<{url: string, sha256: string|null, size: number|null}>} The copies to report from.
- */
-function reportableCopies(s, entries) {
-  return entries.filter(function (e) { return !s.invalid.has(e.url); }).map(function (e) {
-    return e.size === null && s.legacySizes.has(e.url) ? { url: e.url, sha256: e.sha256, size: s.legacySizes.get(e.url) } : e;
-  });
 }
