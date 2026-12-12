@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
+import { createHash, webcrypto } from 'crypto';
 import { waitFor } from '../test-utils/waitFor';
 
 // The syncer's script is split over six files that share one global scope on the page.
@@ -9,7 +10,7 @@ const source = ['shared-overlay-plan.js', 'shared-overlay-retry.js', 'shared-ove
   .map((name) => fs.readFileSync(path.join(__dirname, '../../public', name), 'utf8'))
   .join('\n');
 // Top-level const/function declarations aren't properties of a vm context, so export them explicitly.
-const context: Record<string, any> = { setTimeout, clearTimeout, AbortController };
+const context: Record<string, any> = { setTimeout, clearTimeout, AbortController, crypto: webcrypto };
 vm.createContext(context);
 vm.runInContext(`${source}\nthis.api = { planSharedSync, nextSharedChunkRange, createSharedSyncer, resolveSharedSource, checkedRangeTotal, fetchSharedRange, holdSyncOwnership, fallBackToRoute, playSource, buildReadinessReport, chunkPauseFor };`, context);
 const { planSharedSync, nextSharedChunkRange, createSharedSyncer, resolveSharedSource, checkedRangeTotal, fetchSharedRange, holdSyncOwnership, fallBackToRoute, playSource, buildReadinessReport, chunkPauseFor } = context.api;
@@ -52,25 +53,41 @@ describe('nextSharedChunkRange', () => {
   });
 });
 
+/** A chunk's fake bytes: `min(100, total - start)` bytes, each holding the chunk's number (1-based). */
+function fakeBuf(start: number, total: number): Uint8Array {
+  return new Uint8Array(Math.min(100, total - start)).fill(start / 100 + 1);
+}
+
+/** The fake chunks of a video of `total` bytes, as a chunk list. */
+function fakeChunks(total: number, count = Math.ceil(total / 100)): Uint8Array[] {
+  return Array.from({ length: count }, (_, i) => fakeBuf(i * 100, total));
+}
+
+/** The video bytes a fake storage was given, as the run of chunk numbers they hold (e.g. [1, 2, 3]). */
+function marks(bytes: Uint8Array | undefined): number[] | undefined {
+  return bytes && [...new Set(bytes)];
+}
+
 /** An in-memory storage layer with the syncer's interface. */
 function memoryStorage(initial: { videos?: string[]; chunks?: Record<string, string[]>; totals?: Record<string, number> } = {}) {
-  const videos = new Map<string, string[]>((initial.videos ?? []).map((u) => [u, []]));
-  const chunks = new Map<string, string[]>(Object.entries(initial.chunks ?? {}));
+  const videos = new Map<string, Uint8Array>((initial.videos ?? []).map((u) => [u, new Uint8Array(0)]));
+  const metas = new Map<string, { sha256: string | null }>();
   const totals = new Map<string, number>(Object.entries(initial.totals ?? {}));
+  const chunks = new Map<string, Uint8Array[]>(Object.entries(initial.chunks ?? {}).map(([u, list]) => [u, list.map((_, i) => fakeBuf(i * 100, totals.get(u) ?? Infinity))]));
   return {
-    videos, chunks, totals,
+    videos, metas, chunks, totals,
     listVideos: async () => [...videos.keys()],
     listPartial: async () => [...chunks.keys()].filter((u) => (chunks.get(u) ?? []).length > 0),
     countChunks: async (u: string) => (chunks.get(u) ?? []).length,
-    getChunks: async (u: string) => chunks.get(u) ?? [],
+    getChunk: async (u: string, i: number) => chunks.get(u)?.[i]?.buffer ?? null,
     chunkTotal: async (u: string) => totals.get(u) ?? null,
-    putChunk: async (u: string, i: number, b: string, total?: number) => {
+    putChunk: async (u: string, i: number, b: Uint8Array, total?: number) => {
       const a = chunks.get(u) ?? [];
       a[i] = b;
       chunks.set(u, a);
       if (total !== undefined) totals.set(u, total);
     },
-    putVideo: async (u: string, c: string[]) => { videos.set(u, c); },
+    putVideo: async (u: string, bytes: Uint8Array, meta: { sha256: string | null }) => { videos.set(u, bytes); metas.set(u, meta); },
     deleteVideo: async (u: string) => { videos.delete(u); },
     clearChunks: async (u: string) => { chunks.delete(u); totals.delete(u); },
   };
@@ -78,7 +95,7 @@ function memoryStorage(initial: { videos?: string[]; chunks?: Record<string, str
 
 /** A fake server: each chunk's "buffer" is `<url>:<start>`; total is `size`. */
 function fakeFetch(size: number) {
-  return vi.fn(async (url: string, start: number, _end: number) => ({ buffer: `${url}:${start}`, total: size }));
+  return vi.fn(async (url: string, start: number, _end: number) => ({ buffer: fakeBuf(start, size), total: size }));
 }
 
 describe('chunkPauseFor', () => {
@@ -124,7 +141,7 @@ describe('createSharedSyncer', () => {
     await syncer.sync([v('/a')]);
     await syncer.idle();
     expect(fetchRange.mock.calls.map((c) => [c[1], c[2]])).toEqual([[0, 99], [100, 199], [200, 299]]);
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
     expect(storage.chunks.has('/a')).toBe(false);
   });
 
@@ -135,13 +152,13 @@ describe('createSharedSyncer', () => {
     await syncer.sync([v('/a')]);
     await syncer.idle();
     expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([200]);
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
   });
 
   it('stores newest first, one video at a time', async () => {
     const storage = memoryStorage();
     const order: string[] = [];
-    const fetchRange = vi.fn(async (url: string) => { order.push(url); return { buffer: 'x', total: 50 }; });
+    const fetchRange = vi.fn(async (url: string) => { order.push(url); return { buffer: fakeBuf(0, 50), total: 50 }; });
     const syncer = createSharedSyncer(deps(storage, fetchRange));
     await syncer.sync([v('/new'), v('/old')]);
     await syncer.idle();
@@ -178,7 +195,7 @@ describe('createSharedSyncer', () => {
     const holder: { syncer?: any } = {};
     const fetchRange = vi.fn(async (url: string, start: number) => {
       if (start === 0) void holder.syncer.sync([]); // the list changes while the first chunk is in flight
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     holder.syncer = createSharedSyncer(deps(storage, fetchRange));
     await holder.syncer.sync([v('/a')]);
@@ -191,7 +208,7 @@ describe('createSharedSyncer', () => {
   it('takes the pause between chunks from a function, so a live-state change applies mid-download', async () => {
     const sleeps: number[] = [];
     let pause = 900;
-    const fetchRange = vi.fn(async (url: string) => { pause = 120; return { buffer: url, total: 300 }; });
+    const fetchRange = vi.fn(async (_url: string, start: number) => { pause = 120; return { buffer: fakeBuf(start, 300), total: 300 }; });
     const syncer = createSharedSyncer(deps(memoryStorage(), fetchRange, {
       chunkPauseMs: () => pause, sleep: async (ms: number) => { sleeps.push(ms); },
     }));
@@ -210,12 +227,12 @@ describe('createSharedSyncer', () => {
         await holder.syncer.sync([]); // the removal's cleanup clears the stored chunks
         await holder.syncer.sync([v('/a')]); // then it is back on the list before the chunk lands
       }
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     holder.syncer = createSharedSyncer(deps(storage, fetchRange));
     await holder.syncer.sync([v('/a')]);
     await holder.syncer.idle();
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
   });
 
   it('does not clear a re-added video\'s new chunks when the removal cleanup finishes late', async () => {
@@ -242,12 +259,12 @@ describe('createSharedSyncer', () => {
           await removal; // the cleanup has finished before this chunk is returned
         }
       }
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     holder.syncer = createSharedSyncer(deps(storage, fetchRange));
     await holder.syncer.sync([v('/a')]);
     await holder.syncer.idle();
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
   });
 
   it('clears the chunks of a video that was removed while its download failed', async () => {
@@ -258,7 +275,7 @@ describe('createSharedSyncer', () => {
         void holder.syncer.sync([]);
         throw new Error('network down');
       }
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     holder.syncer = createSharedSyncer(deps(storage, fetchRange, { log: () => {} }));
     await holder.syncer.sync([v('/a')]);
@@ -287,7 +304,7 @@ describe('createSharedSyncer', () => {
         void holder.syncer.sync([]); // removed, then the fetch fails
         throw new Error('network down');
       }
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     holder.syncer = createSharedSyncer(deps(storage, fetchRange, { log: () => {} }));
     await holder.syncer.sync([v('/a')]);
@@ -295,7 +312,7 @@ describe('createSharedSyncer', () => {
     await holder.syncer.sync([v('/a')]); // back on the list while the cleanup is stalled
     release();
     await holder.syncer.idle();
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
   });
 
   it('queues a video again when it is put back while the cleanup after abandoning its download runs', async () => {
@@ -319,7 +336,7 @@ describe('createSharedSyncer', () => {
     };
     const fetchRange = vi.fn(async (url: string, start: number) => {
       if (start === 100) paused = true; // the next chunk waits behind a playing video
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     holder.syncer = createSharedSyncer(deps(storage, fetchRange, { isPaused }));
     await holder.syncer.sync([v('/a')]);
@@ -327,19 +344,19 @@ describe('createSharedSyncer', () => {
     await holder.syncer.sync([v('/a')]); // back on the list while the cleanup is stalled
     release();
     await holder.syncer.idle();
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
   });
 
   it('clears the leftover chunks of a video that is already stored', async () => {
     const storage = memoryStorage();
-    storage.videos.set('/a', ['/a:0', '/a:100', '/a:200']);
-    storage.chunks.set('/a', ['/a:0', '/a:100', '/a:200']);
+    storage.videos.set('/a', new Uint8Array(250).fill(9));
+    storage.chunks.set('/a', fakeChunks(250));
     const fetchRange = fakeFetch(250);
     const syncer = createSharedSyncer(deps(storage, fetchRange));
     await syncer.sync([v('/a')]);
     await syncer.idle();
     expect(storage.chunks.has('/a')).toBe(false);
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([9]);
     expect(fetchRange).not.toHaveBeenCalled();
   });
 
@@ -350,8 +367,8 @@ describe('createSharedSyncer', () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const basePut = storage.putVideo;
-    storage.putVideo = async (u: string, c: string[]) => {
-      await basePut(u, c);
+    storage.putVideo = async (u: string, c: Uint8Array, m: { sha256: string | null }) => {
+      await basePut(u, c, m);
       storing();
       await gate; // /a is stored but its chunks are not cleared yet
     };
@@ -362,15 +379,15 @@ describe('createSharedSyncer', () => {
     await syncer.sync([v('/a')]);
     await storeStarted;
     // /b is stored with leftover chunks only now, so the second list's plan clears both /a and /b.
-    storage.videos.set('/b', ['/b:0']);
-    storage.chunks.set('/b', ['/b:0']);
+    storage.videos.set('/b', new Uint8Array(50).fill(9));
+    storage.chunks.set('/b', fakeChunks(50));
     cleared.length = 0;
     await syncer.sync([v('/a'), v('/b')]);
     expect(cleared).toEqual(['/b']);
     expect(storage.chunks.has('/a')).toBe(true);
     release();
     await syncer.idle();
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
     expect(cleared).toContain('/a'); // the store clears its own chunks once it is done
     expect(storage.chunks.has('/a')).toBe(false);
   });
@@ -388,7 +405,7 @@ describe('createSharedSyncer', () => {
     const syncer = createSharedSyncer(deps(storage, fetchRange, { ...timing, log: () => {} }));
     await syncer.sync([v('/a')]);
     await syncer.idle();
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
     expect(storage.chunks.has('/a')).toBe(false);
     expect(fetchRange).toHaveBeenCalledTimes(3); // the retry only cleaned up; it did not download again
   });
@@ -400,7 +417,7 @@ describe('createSharedSyncer', () => {
     let failures = 1;
     const fetchRange = vi.fn(async (url: string) => {
       if (url === '/bad' && failures-- > 0) throw new Error('offline');
-      return { buffer: 'x', total: 50 };
+      return { buffer: fakeBuf(0, 50), total: 50 };
     });
     const syncer = createSharedSyncer(deps(storage, fetchRange, { log, ...timing }));
     await syncer.sync([v('/bad'), v('/good')]);
@@ -441,7 +458,7 @@ describe('createSharedSyncer', () => {
       const fetchRange = vi.fn(async (url: string, start: number) => {
         order.push(`${url}:${start}`);
         if (url === '/a' && start === 0) holder.result = await holder.syncer.fetchNow(v('/c'));
-        return { buffer: `${url}:${start}`, total: 150 };
+        return { buffer: fakeBuf(start, 150), total: 150 };
       });
       holder.syncer = createSharedSyncer(deps(storage, fetchRange));
       await holder.syncer.sync([v('/a'), v('/b')]);
@@ -450,7 +467,7 @@ describe('createSharedSyncer', () => {
       // /c jumps in after /a's first chunk, keeps going to the end, then /a resumes (its chunk is kept), then /b.
       expect(order).toEqual(['/a:0', '/c:0', '/c:100', '/a:100', '/b:0', '/b:100']);
       expect([...storage.videos.keys()].sort()).toEqual(['/a', '/b', '/c']);
-      expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100']);
+      expect(marks(storage.videos.get('/a'))).toEqual([1, 2]);
     });
 
     it('finishes a video already downloading in the background at full speed, keeping its chunks', async () => {
@@ -459,7 +476,7 @@ describe('createSharedSyncer', () => {
       const holder: { syncer?: any; result?: string } = {};
       const fetchRange = vi.fn(async (url: string, start: number) => {
         if (start === 0) holder.result = await holder.syncer.fetchNow(v(url));
-        return { buffer: `${url}:${start}`, total: 300 };
+        return { buffer: fakeBuf(start, 300), total: 300 };
       });
       holder.syncer = createSharedSyncer(deps(storage, fetchRange, { chunkPauseMs: 7, sleep: async (ms: number) => { sleeps.push(ms); } }));
       await holder.syncer.sync([v('/a')]);
@@ -467,7 +484,7 @@ describe('createSharedSyncer', () => {
       expect(holder.result).toBe('finishing');
       expect(fetchRange).toHaveBeenCalledTimes(3);
       expect(sleeps).not.toContain(7);
-      expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+      expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
     });
 
     it('asks for the preload route for background downloads and full speed only for a pushed video', async () => {
@@ -476,7 +493,7 @@ describe('createSharedSyncer', () => {
       const fetchRange = vi.fn(async (url: string, start: number, _end: number, fullSpeed: boolean) => {
         fullSpeedFlags.push([`${url}:${start}`, fullSpeed]);
         if (url === '/a' && start === 0) await holder.syncer.fetchNow(v('/c'));
-        return { buffer: 'x', total: 150 };
+        return { buffer: fakeBuf(start, 150), total: 150 };
       });
       holder.syncer = createSharedSyncer(deps(memoryStorage(), fetchRange));
       await holder.syncer.sync([v('/a')]);
@@ -495,7 +512,7 @@ describe('createSharedSyncer', () => {
       const fetchRange = vi.fn(async (url: string, start: number) => {
         if (failures-- > 0) throw new Error('offline');
         fetchedAt = clock.time;
-        return { buffer: `${url}:${start}`, total: 50 };
+        return { buffer: fakeBuf(start, 50), total: 50 };
       });
       let pushed = false;
       const sleep = async (ms: number) => {
@@ -521,7 +538,7 @@ describe('createSharedSyncer', () => {
       const fetchRange = vi.fn(async (url: string, start: number) => {
         fetched.push(url);
         if (url === '/b') await bBlocked;
-        return { buffer: `${url}:${start}`, total: 50 };
+        return { buffer: fakeBuf(start, 50), total: 50 };
       });
       const syncer = createSharedSyncer(deps(storage, fetchRange));
       await syncer.sync([v('/b'), v('/a')]); // /b downloads (blocked); /a waits behind it
@@ -545,7 +562,7 @@ describe('createSharedSyncer', () => {
       const fetchRange = vi.fn(async (url: string, start: number) => {
         order.push(`${url}:${start}`);
         if (url === '/a' && start === 0) await aBlocked;
-        return { buffer: `${url}:${start}`, total: 200 };
+        return { buffer: fakeBuf(start, 200), total: 200 };
       });
       const syncer = createSharedSyncer(deps(storage, fetchRange));
       await syncer.sync([v('/a'), v('/b'), v('/c')]); // /a downloads (blocked on its first chunk)
@@ -565,7 +582,7 @@ describe('createSharedSyncer', () => {
       const fetchRange = vi.fn(async (url: string, start: number) => {
         order.push(`${url}:${start}`);
         if (url === '/a' && start === 0) await aBlocked;
-        return { buffer: `${url}:${start}`, total: 200 };
+        return { buffer: fakeBuf(start, 200), total: 200 };
       });
       const syncer = createSharedSyncer(deps(storage, fetchRange));
       await syncer.sync([v('/a')]); // /a downloads (blocked on its first chunk)
@@ -609,7 +626,7 @@ describe('createSharedSyncer', () => {
     await syncer.sync([v('/a')]);
     await syncer.idle();
     expect(fetchRange).not.toHaveBeenCalled();
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
     expect(storage.chunks.has('/a')).toBe(false);
   });
 
@@ -628,7 +645,7 @@ describe('createSharedSyncer', () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const fetchRange = vi.fn(async (url: string, start: number) => {
       if (start === 100) await gate;
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     const syncer = createSharedSyncer(deps(storage, fetchRange));
     await syncer.sync([v('/a')]);
@@ -637,7 +654,7 @@ describe('createSharedSyncer', () => {
     release();
     await syncer.idle();
     expect(fetchRange).toHaveBeenCalledTimes(3);
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
   });
 
   it('does not download a video again when a stale plan queues it after it has finished', async () => {
@@ -648,7 +665,7 @@ describe('createSharedSyncer', () => {
     const slowPartial = new Promise<string[]>((resolve) => { releasePartial = () => resolve([]); });
     const fetchRange = vi.fn(async (url: string, start: number) => {
       if (start === 100) await gate;
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     const syncer = createSharedSyncer(deps(storage, fetchRange));
     await syncer.sync([v('/a')]);
@@ -663,7 +680,7 @@ describe('createSharedSyncer', () => {
     await refresh;
     await syncer.idle();
     expect(fetchRange).toHaveBeenCalledTimes(3); // not downloaded a second time
-    expect(storage.videos.get('/a')).toEqual(['/a:0', '/a:100', '/a:200']);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
   });
 
   it('ignores an older list that a newer one overtook while storage was being read', async () => {
@@ -688,7 +705,7 @@ describe('createSharedSyncer', () => {
     const holder: { syncer?: any } = {};
     const fetchRange = vi.fn(async (url: string, start: number) => {
       if (start === 200) void holder.syncer.sync([]); // removed while the final range is being fetched
-      return { buffer: `${url}:${start}`, total: 250 };
+      return { buffer: fakeBuf(start, 250), total: 250 };
     });
     holder.syncer = createSharedSyncer(deps(storage, fetchRange));
     await holder.syncer.sync([v('/a')]);
@@ -702,9 +719,9 @@ describe('createSharedSyncer', () => {
     const storage = memoryStorage();
     const holder: { syncer?: any } = {};
     const putVideo = storage.putVideo;
-    storage.putVideo = async (u: string, c: string[]) => {
+    storage.putVideo = async (u: string, c: Uint8Array, m: { sha256: string | null }) => {
       void holder.syncer.sync([]); // removed while the join is being stored
-      await putVideo(u, c);
+      await putVideo(u, c, m);
     };
     holder.syncer = createSharedSyncer(deps(storage, fakeFetch(50)));
     await holder.syncer.sync([v('/a')]);
@@ -718,7 +735,7 @@ describe('createSharedSyncer', () => {
     let failures = 1;
     const fetchRange = vi.fn(async (url: string, start: number) => {
       if (failures-- > 0) throw new Error('offline');
-      return { buffer: `${url}:${start}`, total: 50 };
+      return { buffer: fakeBuf(start, 50), total: 50 };
     });
     const syncer = createSharedSyncer(deps(storage, fetchRange, timing));
     await syncer.sync([v('/a')]);
@@ -736,7 +753,7 @@ describe('createSharedSyncer', () => {
     const fetchRange = vi.fn(async (url: string, start: number) => {
       order.push([url, clock.time]);
       if (url === '/a' && failures-- > 0) throw new Error('offline');
-      return { buffer: `${url}:${start}`, total: 50 };
+      return { buffer: fakeBuf(start, 50), total: 50 };
     });
     const syncer = createSharedSyncer(deps(storage, fetchRange, timing));
     await syncer.sync([v('/a'), v('/b')]);
@@ -752,7 +769,7 @@ describe('createSharedSyncer', () => {
     let failures = 9;
     const fetchRange = vi.fn(async (url: string, start: number) => {
       if (failures-- > 0) throw new Error('offline');
-      return { buffer: `${url}:${start}`, total: 50 };
+      return { buffer: fakeBuf(start, 50), total: 50 };
     });
     const syncer = createSharedSyncer(deps(storage, fetchRange, timing));
     await syncer.sync([v('/a')]);
@@ -772,7 +789,7 @@ describe('createSharedSyncer', () => {
     const fetchRange = vi.fn(async (url: string, start: number) => {
       if (failures-- > 0) throw new Error('offline');
       fetchedAt = clock.time;
-      return { buffer: `${url}:${start}`, total: 50 };
+      return { buffer: fakeBuf(start, 50), total: 50 };
     });
     let relisted = false;
     const sleep = async (ms: number) => {
@@ -1061,5 +1078,256 @@ describe('shared overlay page', () => {
       .map((name) => view.indexOf(`/${name}`));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+});
+
+describe('verifying the joined video before it is stored', () => {
+  const deps = (storage: any, fetchRange: any, extra: object = {}) => ({
+    storage, fetchRange, chunkBytes: 100, chunkPauseMs: 0, isPaused: () => false, sleep: async () => {}, ...extra,
+  });
+  const fakeClock = () => {
+    const clock = { time: 0, sleeps: [] as number[] };
+    return { clock, timing: { now: () => clock.time, sleep: async (ms: number) => { clock.sleeps.push(ms); clock.time += ms; } } };
+  };
+  /** The SHA-256 (hex) of the video `fakeFetch(size)` serves. */
+  const goodHash = (size: number) => {
+    const bytes = new Uint8Array(size);
+    fakeChunks(size).reduce((at, c) => { bytes.set(c, at); return at + c.byteLength; }, 0);
+    return createHash('sha256').update(bytes).digest('hex');
+  };
+  const listed = (url: string, size: number | null, sha256: string | null) => ({ url, size, sha256 });
+
+  it('stores a video whose size and hash match, with the checked hash', async () => {
+    const storage = memoryStorage();
+    const events: any[] = [];
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    await syncer.idle();
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+    expect(events.filter((e) => e.type === 'stored')).toEqual([{ type: 'stored', url: '/a' }]);
+  });
+
+  it('accepts a listed hash in upper case', async () => {
+    const storage = memoryStorage();
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    await syncer.sync([listed('/a', 250, goodHash(250).toUpperCase())]);
+    await syncer.idle();
+    expect(storage.videos.has('/a')).toBe(true);
+  });
+
+  it('with only a size listed, checks the size and stores without a hash', async () => {
+    const storage = memoryStorage();
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.idle();
+    expect(storage.metas.get('/a')).toEqual({ sha256: null });
+  });
+
+  it('with nothing listed, checks against the Content-Range total only', async () => {
+    const storage = memoryStorage();
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    await syncer.sync([v('/a')]);
+    await syncer.idle();
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+  });
+
+  it('rejects a video whose length differs from the listed size, and never stores it', async () => {
+    const storage = memoryStorage();
+    const putVideo = vi.spyOn(storage, 'putVideo');
+    const events: any[] = [];
+    const logs: string[] = [];
+    const holder: { syncer?: any } = {};
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), {
+      log: (m: string) => logs.push(m),
+      onEvent: (e: any) => { events.push(e); if (e.type === 'corrupt') void holder.syncer.sync([]); },
+    }));
+    holder.syncer = syncer;
+    await syncer.sync([listed('/a', 251, null)]);
+    await syncer.idle();
+    expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'size' });
+    expect(logs.some((m) => m.includes('size check') && m.includes('expected 251') && m.includes('got 250'))).toBe(true);
+    expect(putVideo).not.toHaveBeenCalled();
+    expect(storage.videos.has('/a')).toBe(false);
+    expect(storage.chunks.has('/a')).toBe(false);
+  });
+
+  it('rejects a video shorter than the Content-Range total when no size is listed', async () => {
+    const storage = memoryStorage();
+    const putVideo = vi.spyOn(storage, 'putVideo');
+    const events: any[] = [];
+    const holder: { syncer?: any } = {};
+    const fetchRange = vi.fn(async (_u: string, start: number) => ({ buffer: fakeBuf(start, start === 200 ? 240 : 250), total: 250 }));
+    holder.syncer = createSharedSyncer(deps(storage, fetchRange, {
+      onEvent: (e: any) => { events.push(e); if (e.type === 'corrupt') void holder.syncer.sync([]); },
+    }));
+    await holder.syncer.sync([v('/a')]);
+    await holder.syncer.idle();
+    expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'size' });
+    expect(putVideo).not.toHaveBeenCalled();
+  });
+
+  it('rejects a hash mismatch, retries from scratch with a doubling wait, and reports the recovery', async () => {
+    const storage = memoryStorage();
+    const { clock, timing } = fakeClock();
+    const events: any[] = [];
+    const logs: string[] = [];
+    let bad = 2;
+    const attempts: number[] = [];
+    const fetchRange = vi.fn(async (_u: string, start: number) => {
+      const buffer = fakeBuf(start, 250);
+      if (start === 0) attempts.push(clock.time);
+      if (bad > 0 && start === 0) { bad--; buffer[0] = 99; }
+      return { buffer, total: 250 };
+    });
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { ...timing, log: (m: string) => logs.push(m), onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    await syncer.idle();
+    expect(attempts).toEqual([0, 10000, 30000]); // each failure waits twice as long
+    expect(events.filter((e) => e.type === 'corrupt')).toEqual([{ type: 'corrupt', url: '/a', reason: 'sha256' }, { type: 'corrupt', url: '/a', reason: 'sha256' }]);
+    expect(events.filter((e) => e.type === 'stored')).toEqual([{ type: 'stored', url: '/a', recovered: true }]);
+    expect(logs.filter((m) => m.includes('SHA-256') || m.includes('sha256')).length).toBeGreaterThan(0);
+    expect(fetchRange).toHaveBeenCalledTimes(9); // three chunks, three times: each retry starts over
+    expect(storage.videos.get('/a')?.[0]).toBe(1);
+  });
+
+  it('never puts a mismatching video in Cache Storage', async () => {
+    const storage = memoryStorage();
+    const holder: { syncer?: any } = {};
+    const fetchRange = vi.fn(async (_u: string, start: number) => {
+      const buffer = fakeBuf(start, 250);
+      buffer[1] = 77;
+      return { buffer, total: 250 };
+    });
+    holder.syncer = createSharedSyncer(deps(storage, fetchRange, { onEvent: (e: any) => { if (e.type === 'corrupt') void holder.syncer.sync([]); } }));
+    await holder.syncer.sync([listed('/a', 250, goodHash(250))]);
+    await holder.syncer.idle();
+    expect(storage.videos.size).toBe(0);
+  });
+
+  it('uses the latest list for a video pushed without a size or hash', async () => {
+    const storage = memoryStorage();
+    const holder: { syncer?: any } = {};
+    const events: any[] = [];
+    holder.syncer = createSharedSyncer(deps(storage, fakeFetch(250), { onEvent: (e: any) => { events.push(e); if (e.type === 'corrupt') void holder.syncer.sync([]); } }));
+    await holder.syncer.sync([listed('/a', 250, 'f'.repeat(64))]);
+    await holder.syncer.idle();
+    await holder.syncer.sync([listed('/b', 250, 'f'.repeat(64))]);
+    await holder.syncer.idle();
+    await holder.syncer.fetchNow(v('/b')); // the push carries only a URL
+    expect(events.filter((e) => e.type === 'corrupt').map((e) => e.url)).toContain('/b');
+  });
+
+  it('logs a failed cache write under its own message, keeps the chunks and retries without refetching', async () => {
+    const storage = memoryStorage();
+    const { timing } = fakeClock();
+    const logs: string[] = [];
+    const basePut = storage.putVideo;
+    let failing = true;
+    storage.putVideo = async (u: string, b: Uint8Array, m: { sha256: string | null }) => {
+      if (failing) { failing = false; throw new Error('quota'); }
+      await basePut(u, b, m);
+    };
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { ...timing, log: (m: string) => logs.push(m) }));
+    await syncer.sync([v('/a')]);
+    await syncer.idle();
+    expect(logs.some((m) => m.startsWith('Shared video cache write failed: /a'))).toBe(true);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+    expect(fetchRange).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not store a video that left the list while its hash was being computed', async () => {
+    const storage = memoryStorage();
+    const events: any[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let hashing: () => void = () => {};
+    const hashStarted = new Promise<void>((resolve) => { hashing = resolve; });
+    const realCrypto = context.crypto;
+    context.crypto = { subtle: { digest: async (...args: any[]) => { hashing(); await gate; return realCrypto.subtle.digest(...args); } } };
+    try {
+      const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { onEvent: (e: any) => events.push(e) }));
+      await syncer.sync([listed('/a', 250, goodHash(250))]);
+      await hashStarted;
+      await syncer.sync([v('/b')]);
+      release();
+      await syncer.idle();
+      expect(storage.videos.has('/a')).toBe(false);
+      expect(storage.chunks.has('/a')).toBe(false);
+      expect(events.some((e) => e.type === 'corrupt' || (e.type === 'stored' && e.url === '/a'))).toBe(false);
+    } finally {
+      context.crypto = realCrypto;
+    }
+  });
+
+  it('keeps the active download\'s chunks when a list update arrives while the chunks are being joined', async () => {
+    const storage = memoryStorage({ videos: ['/b'], chunks: { '/b': ['x'] } });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let joining: () => void = () => {};
+    const joinStarted = new Promise<void>((resolve) => { joining = resolve; });
+    const baseGet = storage.getChunk;
+    storage.getChunk = async (u: string, i: number) => { if (u === '/a' && i === 1) { joining(); await gate; } return baseGet(u, i); };
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    await syncer.sync([v('/a')]);
+    await joinStarted;
+    await syncer.sync([v('/a'), v('/b')]); // /b is stored with leftover chunks: they go, /a's must not
+    expect(storage.chunks.has('/b')).toBe(false);
+    release();
+    await syncer.idle();
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+  });
+
+  it('does not report a removal during the join as a corrupt video', async () => {
+    const storage = memoryStorage();
+    const events: any[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let joining: () => void = () => {};
+    const joinStarted = new Promise<void>((resolve) => { joining = resolve; });
+    const baseGet = storage.getChunk;
+    storage.getChunk = async (u: string, i: number) => { if (i === 1) { joining(); await gate; } return baseGet(u, i); };
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await joinStarted;
+    await syncer.sync([]);
+    await storage.clearChunks('/a'); // what the removal's cleanup does under the join
+    release();
+    await syncer.idle();
+    expect(events.some((e) => e.type === 'corrupt')).toBe(false);
+    expect(storage.videos.has('/a')).toBe(false);
+  });
+
+  it('joins a 64 MiB video into exactly one full-size buffer, reading the chunks one at a time', async () => {
+    const MIB = 1024 * 1024;
+    const total = 64 * MIB;
+    const big = vm.createContext({ setTimeout, clearTimeout, AbortController, crypto: webcrypto, allocations: [] as number[] });
+    vm.runInContext(`const Real = Uint8Array; const Counting = class extends Real { constructor(a, ...r) { super(a, ...r); if (typeof a === 'number' && a >= 32 * 1048576) allocations.push(a); } }; globalThis.Uint8Array = Counting;\n${source}\nthis.api = { createSharedSyncer };`, big);
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const puts: Array<{ bytes: Uint8Array; meta: any }> = [];
+    const chunkCount = 8;
+    const storage = {
+      listVideos: async () => [], listPartial: async () => [], clearChunks: async () => {}, deleteVideo: async () => {},
+      countChunks: async () => chunkCount, chunkTotal: async () => total, putChunk: async () => {},
+      getChunk: async (_u: string, i: number) => {
+        inFlight++; peakInFlight = Math.max(peakInFlight, inFlight);
+        const chunk = new Uint8Array(8 * MIB).fill(i + 1);
+        await Promise.resolve();
+        inFlight--;
+        return chunk.buffer;
+      },
+      putVideo: async (_u: string, bytes: Uint8Array, meta: any) => { puts.push({ bytes, meta }); },
+    };
+    const syncer = big.api.createSharedSyncer({ storage, fetchRange: async () => { throw new Error('no fetch'); }, chunkBytes: 8 * MIB, chunkPauseMs: 0, isPaused: () => false, sleep: async () => {} });
+    await syncer.sync([{ url: '/big', size: total, sha256: null }]);
+    await syncer.idle();
+    expect(puts).toHaveLength(1);
+    expect(puts[0]?.bytes.byteLength).toBe(total);
+    expect(puts[0]?.bytes[0]).toBe(1);
+    expect(puts[0]?.bytes[total - 1]).toBe(chunkCount);
+    expect(big.allocations).toEqual([total]);
+    expect(peakInFlight).toBe(1);
   });
 });
