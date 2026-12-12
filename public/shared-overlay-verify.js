@@ -56,7 +56,7 @@ async function findVideoProblem(entry, expected, assembled) {
 
 /**
  * Throws away a video that failed its check: logs what differed, clears its chunks so the retry
- * downloads it afresh, tells the page, and throws so the drain schedules the retry.
+ * downloads it afresh (a failed cleanup is only logged), tells the page, and throws so the drain schedules the retry.
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The video that failed.
  * @param {{reason: string, expected: *, actual: *}} problem - What failed.
@@ -66,8 +66,11 @@ async function findVideoProblem(entry, expected, assembled) {
 async function rejectCorruptVideo(s, entry, problem) {
   const message = 'Shared video failed its ' + problem.reason + ' check: ' + entry.url + ' (expected ' + problem.expected + ', got ' + problem.actual + ')';
   if (s.deps.log) s.deps.log(message);
-  await s.deps.storage.clearChunks(entry.url);
   emitSyncEvent(s, { type: 'corrupt', url: entry.url, reason: problem.reason });
+  // A failed cleanup is logged, not thrown: the corruption is what the retry must report.
+  await s.deps.storage.clearChunks(entry.url).catch(function (err) {
+    if (s.deps.log) s.deps.log('Shared video chunk cleanup failed: ' + entry.url, err);
+  });
   throw new Error(message);
 }
 
@@ -78,7 +81,8 @@ async function rejectCorruptVideo(s, entry, problem) {
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The video.
  * @param {number} generation - The video's removal count when this download started.
- * @returns {Promise<Uint8Array|null>} The checked bytes, or null when the video left the list
+ * @returns {Promise<{bytes: Uint8Array, sha256: string|null}|null>} The checked bytes with the digest
+ *   they were checked against (null when none was listed), or null when the video left the list
  *   meanwhile (its chunks may have been cleared, so nothing is judged).
  * @throws {Error} When the size or hash differs (the chunks are cleared first).
  */
@@ -93,20 +97,21 @@ async function readCheckedVideo(s, entry, generation) {
   // A removal clears the chunks under the join, which would look like a size error: judge only a live download.
   if (!s.wanted.has(entry.url) || (s.removals.get(entry.url) || 0) !== generation) return null;
   if (problem) await rejectCorruptVideo(s, entry, problem);
-  return assembled.bytes;
+  return { bytes: assembled.bytes, sha256: meta.sha256 };
 }
 
 /**
  * Writes a checked video to the cache, logging a failed write under its own message.
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The video.
- * @param {Uint8Array} bytes - The checked bytes.
+ * @param {{bytes: Uint8Array, sha256: string|null}} checked - The checked bytes and the digest they
+ *   were checked against, which is the one stored with them even if the list changed meanwhile.
  * @returns {Promise<void>} Resolves once stored.
  * @throws {Error} Whatever the cache write threw (the chunks are kept, so the retry only re-checks them).
  */
-async function putCheckedVideo(s, entry, bytes) {
+async function putCheckedVideo(s, entry, checked) {
   try {
-    await s.deps.storage.putVideo(entry.url, bytes, { sha256: (s.listed.get(entry.url) || {}).sha256 || null });
+    await s.deps.storage.putVideo(entry.url, checked.bytes, { sha256: checked.sha256 });
   } catch (err) {
     if (s.deps.log) s.deps.log('Shared video cache write failed: ' + entry.url, err);
     throw err;
@@ -128,9 +133,9 @@ async function putCheckedVideo(s, entry, bytes) {
 async function storeCompletedVideo(s, entry, generation) {
   const storage = s.deps.storage;
   if (s.wanted.has(entry.url)) {
-    const bytes = await readCheckedVideo(s, entry, generation);
-    if (bytes === null) return null;
-    await putCheckedVideo(s, entry, bytes);
+    const checked = await readCheckedVideo(s, entry, generation);
+    if (checked === null) return null;
+    await putCheckedVideo(s, entry, checked);
   }
   const kept = s.wanted.has(entry.url);
   if (!kept) await storage.deleteVideo(entry.url);

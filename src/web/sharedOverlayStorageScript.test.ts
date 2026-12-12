@@ -74,7 +74,9 @@ describe('putVideo', () => {
     context.indexedDB = { open: () => ({}) };
     const bytes = new Uint8Array([1, 2, 3, 4, 5]);
     await context.createSharedStorage().putVideo('/v.webm', bytes, meta);
-    return stored[0]!;
+    const first = stored[0];
+    if (stored.length !== 1 || !first) throw new Error('putVideo should have written exactly one cache entry');
+    return first;
   }
 
   it('keeps the checked length and hash with the cached copy', async () => {

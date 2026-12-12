@@ -1221,17 +1221,61 @@ describe('verifying the joined video before it is stored', () => {
     expect(storage.videos.size).toBe(0);
   });
 
-  it('uses the latest list for a video pushed without a size or hash', async () => {
+  it('checks a video pushed with only a URL against the latest list, at once rather than at the retry', async () => {
     const storage = memoryStorage();
+    const { clock, timing } = fakeClock();
+    const corruptAt: number[] = [];
+    let pushed = false;
     const holder: { syncer?: any } = {};
+    holder.syncer = createSharedSyncer(deps(storage, fakeFetch(250), {
+      ...timing,
+      onEvent: (e: any) => {
+        // /b fails first and waits for its retry; once /c is downloading, the Manager pushes /b.
+        if (e.type === 'progress' && e.url === '/c' && !pushed) { pushed = true; void holder.syncer.fetchNow(v('/b')); }
+        if (e.type !== 'corrupt') return;
+        corruptAt.push(clock.time);
+        if (corruptAt.length === 2) void holder.syncer.sync([]);
+      },
+    }));
+    await holder.syncer.sync([listed('/b', 250, 'f'.repeat(64)), listed('/c', 250, null)]);
+    await holder.syncer.idle();
+    // The first corruption is the background download; the second, before its 10 s retry was due, is the push.
+    expect(corruptAt).toHaveLength(2);
+    expect(corruptAt[1]).toBeLessThan(10000);
+    expect(storage.videos.has('/b')).toBe(false);
+  });
+
+  it('keeps the digest the bytes were checked against when the list adds one while they are stored', async () => {
+    const storage = memoryStorage();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let storing: () => void = () => {};
+    const storeStarted = new Promise<void>((resolve) => { storing = resolve; });
+    const basePut = storage.putVideo;
+    storage.putVideo = async (u: string, b: Uint8Array, m: { sha256: string | null }) => { storing(); await gate; await basePut(u, b, m); };
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    await syncer.sync([listed('/a', 250, null)]);
+    await storeStarted;
+    await syncer.sync([listed('/a', 250, 'f'.repeat(64))]); // a digest the stored bytes were never checked against
+    release();
+    await syncer.idle();
+    expect(storage.metas.get('/a')).toEqual({ sha256: null });
+  });
+
+  it('still reports the corruption when clearing the bad chunks fails', async () => {
+    const storage = memoryStorage();
     const events: any[] = [];
-    holder.syncer = createSharedSyncer(deps(storage, fakeFetch(250), { onEvent: (e: any) => { events.push(e); if (e.type === 'corrupt') void holder.syncer.sync([]); } }));
-    await holder.syncer.sync([listed('/a', 250, 'f'.repeat(64))]);
+    const logs: string[] = [];
+    const holder: { syncer?: any } = {};
+    storage.clearChunks = async () => { throw new Error('idb gone'); };
+    holder.syncer = createSharedSyncer(deps(storage, fakeFetch(250), {
+      log: (m: string) => logs.push(m),
+      onEvent: (e: any) => { events.push(e); if (e.type === 'corrupt') void holder.syncer.sync([]); },
+    }));
+    await holder.syncer.sync([listed('/a', 251, null)]);
     await holder.syncer.idle();
-    await holder.syncer.sync([listed('/b', 250, 'f'.repeat(64))]);
-    await holder.syncer.idle();
-    await holder.syncer.fetchNow(v('/b')); // the push carries only a URL
-    expect(events.filter((e) => e.type === 'corrupt').map((e) => e.url)).toContain('/b');
+    expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'size' });
+    expect(logs.some((m) => m.startsWith('Shared video chunk cleanup failed: /a'))).toBe(true);
   });
 
   it('logs a failed cache write under its own message, keeps the chunks and retries without refetching', async () => {
