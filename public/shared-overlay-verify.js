@@ -75,6 +75,21 @@ async function rejectCorruptVideo(s, entry, problem) {
 }
 
 /**
+ * Rejects a download whose chunk reports a different total size than the chunks before it, which
+ * means the file changed under the download. Does nothing for the first chunk (`known` is
+ * Infinity) or while the totals agree.
+ * @param {object} s - The syncer's state.
+ * @param {{url: string}} entry - The video being downloaded.
+ * @param {number} known - The total the earlier chunks reported, or Infinity before the first.
+ * @param {number} reported - The total this chunk's response reported.
+ * @returns {Promise<void>} Resolves when the totals agree.
+ * @throws {Error} When they differ (the chunks are cleared first).
+ */
+async function rejectChangedTotal(s, entry, known, reported) {
+  if (known !== Infinity && reported !== known) await rejectCorruptVideo(s, entry, { reason: 'size', expected: known, actual: reported });
+}
+
+/**
  * Joins a finished video's chunks and checks them against the size (and SHA-256) the latest list
  * gave for it, or else the total the server reported in `Content-Range`. The list is read, not the
  * queue entry, because a Manager-pushed entry carries only a URL.

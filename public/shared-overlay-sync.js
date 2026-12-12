@@ -1,4 +1,4 @@
-/* global storeCompletedVideo, rejectCorruptVideo, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global storeCompletedVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
@@ -40,14 +40,16 @@ async function waitWhileSyncPaused(s) {
  * @param {{url: string}} entry - The video being stored.
  * @param {number} count - Number of chunks stored so far.
  * @param {number} generation - The video's removal count when this download started.
+ * @param {number} known - The total size the earlier chunks reported (Infinity before the first).
  * @returns {Promise<number|null>} The video's total size in bytes, as the server reports it, or
  *   null when the video was taken off the list (and maybe put back) while the chunk was in flight,
  *   so the chunk was dropped rather than stored beside chunks of a different download.
  */
-async function downloadSyncChunk(s, entry, count, generation) {
+async function downloadSyncChunk(s, entry, count, generation, known) {
   const range = nextSharedChunkRange(count, s.chunkBytes);
   const part = await s.deps.fetchRange(entry.url, range.start, range.end, s.fast.has(entry.url));
   if ((s.removals.get(entry.url) || 0) !== generation) return null;
+  await rejectChangedTotal(s, entry, known, part.total);
   await s.deps.storage.putChunk(entry.url, count, part.buffer, part.total);
   return part.total;
 }
@@ -77,11 +79,8 @@ async function downloadSyncVideo(s, entry) {
   while (count * s.chunkBytes < total) {
     await waitWhileSyncPaused(s);
     if (!s.wanted.has(entry.url)) { await cleanUpRemovedDownload(s, entry); return; }
-    const before = total;
-    total = await downloadSyncChunk(s, entry, count, generation);
+    total = await downloadSyncChunk(s, entry, count, generation, total);
     if (total === null) return restartSyncDownload(s, entry);
-    // The server reporting a different total mid-download means the file changed under it.
-    if (before !== Infinity && total !== before) await rejectCorruptVideo(s, entry, { reason: 'size', expected: before, actual: total });
     count++;
     emitSyncEvent(s, { type: 'progress', url: entry.url, percent: Math.min(100, Math.round((count * s.chunkBytes / total) * 100)) });
     if (await pauseAfterSyncChunk(s, entry, count * s.chunkBytes < total)) return;
