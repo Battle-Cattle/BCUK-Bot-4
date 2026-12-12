@@ -96,8 +96,8 @@ async function rejectChangedTotal(s, entry, known, reported) {
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The video.
  * @param {number} generation - The video's removal count when this download started.
- * @returns {Promise<{bytes: Uint8Array, sha256: string|null}|null>} The checked bytes with the digest
- *   they were checked against (null when none was listed), or null when the video left the list
+ * @returns {Promise<{bytes: Uint8Array, sha256: string|null, size: number|null}|null>} The checked bytes
+ *   with the digest and size they were checked against (null when none was listed), or null when the video left the list
  *   meanwhile (its chunks may have been cleared, so nothing is judged).
  * @throws {Error} When the size or hash differs (the chunks are cleared first).
  */
@@ -112,7 +112,7 @@ async function readCheckedVideo(s, entry, generation) {
   // A removal clears the chunks under the join, which would look like a size error: judge only a live download.
   if (!s.wanted.has(entry.url) || (s.removals.get(entry.url) || 0) !== generation) return null;
   if (problem) await rejectCorruptVideo(s, entry, problem);
-  return { bytes: assembled.bytes, sha256: meta.sha256 };
+  return { bytes: assembled.bytes, sha256: meta.sha256, size: meta.size };
 }
 
 /**
@@ -120,7 +120,7 @@ async function readCheckedVideo(s, entry, generation) {
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The video.
  * @param {{bytes: Uint8Array, sha256: string|null}} checked - The checked bytes and the digest they
- *   were checked against, which is the one stored with them even if the list changed meanwhile.
+ *   were checked against, which is the one stored with them.
  * @returns {Promise<void>} Resolves once stored.
  * @throws {Error} Whatever the cache write threw (the chunks are kept, so the retry only re-checks them).
  */
@@ -134,6 +134,19 @@ async function putCheckedVideo(s, entry, checked) {
 }
 
 /**
+ * Whether the list now gives a wanted video a different size or digest than the one its bytes
+ * were checked against, so those bytes must not stay cached unchecked.
+ * @param {object} s - The syncer's state.
+ * @param {string} url - The video's URL path.
+ * @param {{sha256: string|null, size: number|null}} checked - The metadata the bytes were checked against.
+ * @returns {boolean} True when the video is still wanted but its listed metadata changed.
+ */
+function listedMetaChanged(s, url, checked) {
+  const now = s.listed.get(url) || { size: null, sha256: null };
+  return s.wanted.has(url) && (now.size !== checked.size || now.sha256 !== checked.sha256);
+}
+
+/**
  * Checks a video's finished chunks and stores them as the cached copy, then clears the chunks.
  * Removal is checked again after the check and after the store, because a video taken off the
  * list meanwhile must not stay stored. Nothing reaches the cache unless it passed every check.
@@ -141,16 +154,20 @@ async function putCheckedVideo(s, entry, checked) {
  * @param {{url: string}} entry - The video.
  * @param {number} generation - The video's removal count when this download started.
  * @returns {Promise<boolean|null>} True when stored and still wanted; false when removed meanwhile
- *   (anything stored is deleted); null when it left the list during the check, so its chunks are
- *   stale.
+ *   (anything stored is deleted); null when it left the list during the check, or the list changed its
+ *   size or digest meanwhile (anything stored is deleted), so the download starts over.
  * @throws {Error} When the video failed its size or hash check, or the cache write failed.
  */
 async function storeCompletedVideo(s, entry, generation) {
   const storage = s.deps.storage;
   if (s.wanted.has(entry.url)) {
     const checked = await readCheckedVideo(s, entry, generation);
-    if (checked === null) return null;
+    if (checked === null || listedMetaChanged(s, entry.url, checked)) return null;
     await putCheckedVideo(s, entry, checked);
+    if (listedMetaChanged(s, entry.url, checked)) {
+      await storage.deleteVideo(entry.url); // checked against metadata the list no longer gives: check it again
+      return null;
+    }
   }
   const kept = s.wanted.has(entry.url);
   if (!kept) await storage.deleteVideo(entry.url);

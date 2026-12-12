@@ -1243,8 +1243,10 @@ describe('verifying the joined video before it is stored', () => {
 
   it('checks a video pushed with only a URL against the latest list, at once rather than at the retry', async () => {
     const storage = memoryStorage();
+    const putVideo = vi.spyOn(storage, 'putVideo');
     const { clock, timing } = fakeClock();
     const corruptAt: number[] = [];
+    const corrupt: any[] = [];
     let pushed = false;
     const holder: { syncer?: any } = {};
     holder.syncer = createSharedSyncer(deps(storage, fakeFetch(250), {
@@ -1254,6 +1256,7 @@ describe('verifying the joined video before it is stored', () => {
         if (e.type === 'progress' && e.url === '/c' && !pushed) { pushed = true; void holder.syncer.fetchNow(v('/b')); }
         if (e.type !== 'corrupt') return;
         corruptAt.push(clock.time);
+        corrupt.push(e);
         if (corruptAt.length === 2) void holder.syncer.sync([]);
       },
     }));
@@ -1262,24 +1265,57 @@ describe('verifying the joined video before it is stored', () => {
     // The first corruption is the background download; the second, before its 10 s retry was due, is the push.
     expect(corruptAt).toHaveLength(2);
     expect(corruptAt[1]).toBeLessThan(10000);
-    expect(storage.videos.has('/b')).toBe(false);
+    expect(corrupt[1]).toEqual({ type: 'corrupt', url: '/b', reason: 'sha256' });
+    expect(putVideo.mock.calls.filter(([u]) => u === '/b')).toEqual([]); // checked before any write, so sync([]) deleted nothing
   });
 
-  it('keeps the digest the bytes were checked against when the list adds one while they are stored', async () => {
+  it('does not keep bytes cached when the list changes their digest while they are stored, and checks them again', async () => {
     const storage = memoryStorage();
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => { release = resolve; });
     let storing: () => void = () => {};
     const storeStarted = new Promise<void>((resolve) => { storing = resolve; });
     const basePut = storage.putVideo;
-    storage.putVideo = async (u: string, b: Uint8Array, m: { sha256: string | null }) => { storing(); await gate; await basePut(u, b, m); };
-    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    let first = true;
+    storage.putVideo = async (u: string, b: Uint8Array, m: { sha256: string | null }) => {
+      if (first) { first = false; storing(); await gate; }
+      await basePut(u, b, m);
+    };
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange));
     await syncer.sync([listed('/a', 250, null)]);
     await storeStarted;
-    await syncer.sync([listed('/a', 250, 'f'.repeat(64))]); // a digest the stored bytes were never checked against
+    await syncer.sync([listed('/a', 250, goodHash(250))]); // a digest the first copy was never checked against
     release();
     await syncer.idle();
-    expect(storage.metas.get('/a')).toEqual({ sha256: null });
+    expect(fetchRange).toHaveBeenCalledTimes(6); // the unchecked copy was dropped and downloaded again
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+  });
+
+  it('does not store bytes checked against a digest the list changed while they were being checked', async () => {
+    const storage = memoryStorage();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let hashing: () => void = () => {};
+    const hashStarted = new Promise<void>((resolve) => { hashing = resolve; });
+    const realCrypto = context.crypto;
+    let first = true;
+    context.crypto = { subtle: { digest: async (...args: any[]) => { if (first) { first = false; hashing(); await gate; } return realCrypto.subtle.digest(...args); } } };
+    try {
+      const putVideo = vi.spyOn(storage, 'putVideo');
+      const { timing } = fakeClock();
+      const holder: { syncer?: any } = {};
+      holder.syncer = createSharedSyncer(deps(storage, fakeFetch(250), { ...timing, onEvent: (e: any) => { if (e.type === 'corrupt') void holder.syncer.sync([]); } }));
+      const syncer = holder.syncer;
+      await syncer.sync([listed('/a', 250, goodHash(250))]);
+      await hashStarted;
+      await syncer.sync([listed('/a', 250, goodHash(250).replace(/^./, (c) => (c === '0' ? '1' : '0')))]);
+      release();
+      await syncer.idle();
+      expect(putVideo).not.toHaveBeenCalled(); // the first copy was never stored, and the download that replaced it failed its new digest
+    } finally {
+      context.crypto = realCrypto;
+    }
   });
 
   it('still reports the corruption when clearing the bad chunks fails', async () => {
