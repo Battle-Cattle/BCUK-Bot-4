@@ -104,12 +104,12 @@
 
   /**
    * Sets up the background syncer, or leaves it off (videos then stream at trigger time) when the
-   * page can't store files — Cache Storage needs an HTTPS or localhost overlay URL.
+   * page can't store and check files — Cache Storage and `crypto.subtle` need an HTTPS or localhost overlay URL.
    * @returns {void}
    */
   function setUpSync() {
     if (!sharedStorageAvailable()) {
-      console.warn('Shared overlay: Cache Storage is unavailable (use an https:// browser source URL); videos will stream when triggered.');
+      console.warn('Shared overlay: Cache Storage, IndexedDB or crypto.subtle is unavailable (use a secure https:// browser source URL); videos will stream when triggered.');
       return;
     }
     try {

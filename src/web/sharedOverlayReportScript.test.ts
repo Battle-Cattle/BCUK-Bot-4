@@ -113,6 +113,13 @@ describe('nextDownloadState', () => {
     expect(nextDownloadState(running, { type: 'stored', url: '/b' })).toBe(running);
   });
 
+  it('clears when the downloading video turned out corrupt or was discarded, and ignores other videos', () => {
+    expect(nextDownloadState(running, { type: 'corrupt', url: '/a', reason: 'sha256' })).toBeNull();
+    expect(nextDownloadState(running, { type: 'discarded', url: '/a' })).toBeNull();
+    expect(nextDownloadState(running, { type: 'corrupt', url: '/b', reason: 'size' })).toBe(running);
+    expect(nextDownloadState(running, { type: 'discarded', url: '/b' })).toBe(running);
+  });
+
   it('stays empty when nothing was downloading', () => {
     expect(nextDownloadState(null, { type: 'removed', url: '/b' })).toBeNull();
   });

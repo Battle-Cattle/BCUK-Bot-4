@@ -9,11 +9,13 @@ const SHARED_DB_NAME = 'shared-overlay-chunks';
 const SHARED_CHUNK_STORE = 'chunks';
 
 /**
- * Whether the browser can store shared videos (Cache Storage and IndexedDB, HTTPS or localhost).
+ * Whether the browser can store shared videos (Cache Storage, IndexedDB and `crypto.subtle` for the
+ * integrity check, all HTTPS or localhost only).
  * @returns {boolean} True when the storage layers are available.
  */
 function sharedStorageAvailable() {
-  return typeof caches !== 'undefined' && typeof indexedDB !== 'undefined';
+  return typeof caches !== 'undefined' && typeof indexedDB !== 'undefined'
+    && typeof crypto !== 'undefined' && typeof crypto.subtle !== 'undefined';
 }
 
 /**
@@ -57,7 +59,7 @@ function openChunkDb() {
 
 /**
  * Creates the storage layer the syncer uses.
- * @returns {object} `listVideos`, `listPartial`, `countChunks`, `chunkTotal`, `getChunks`, `putChunk`,
+ * @returns {object} `listVideos`, `listPartial`, `countChunks`, `chunkTotal`, `getChunk`, `putChunk`,
  *   `putVideo`, `deleteVideo`, `clearChunks` and `getVideoBlob`, all promise-returning.
  * @throws {Error} When IndexedDB can't be opened (it can throw at once, e.g. a SecurityError).
  */
@@ -75,16 +77,6 @@ function createSharedStorage() {
   async function chunkRequest(mode, make) {
     const db = await dbPromise;
     return idbResult(make(db.transaction(SHARED_CHUNK_STORE, mode).objectStore(SHARED_CHUNK_STORE)));
-  }
-
-  /**
-   * Reads every chunk record of one video, in order.
-   * @param {string} url - The video's URL.
-   * @returns {Promise<Array<{index: number, buffer: ArrayBuffer}>>} The records sorted by index.
-   */
-  async function chunkRecords(url) {
-    const records = await chunkRequest('readonly', function (s) { return s.index('url').getAll(url); });
-    return records.sort(function (a, b) { return a.index - b.index; });
   }
 
   return {
@@ -111,8 +103,9 @@ function createSharedStorage() {
       const record = await chunkRequest('readonly', function (s) { return s.get([url, 0]); });
       return record && typeof record.total === 'number' ? record.total : null;
     },
-    getChunks: async function (url) {
-      return (await chunkRecords(url)).map(function (r) { return r.buffer; });
+    getChunk: async function (url, index) {
+      const record = await chunkRequest('readonly', function (s) { return s.get([url, index]); });
+      return record ? record.buffer : null;
     },
     putChunk: async function (url, index, buffer, total) {
       const db = await dbPromise;
@@ -120,9 +113,12 @@ function createSharedStorage() {
       tx.objectStore(SHARED_CHUNK_STORE).put({ url: url, index: index, buffer: buffer, total: total });
       await idbTransactionDone(tx);
     },
-    putVideo: async function (url, chunks) {
+    putVideo: async function (url, bytes, meta) {
+      // The headers keep the checked length and digest with the copy, for a later re-check.
+      const headers = { 'Content-Type': 'video/webm', 'Content-Length': String(bytes.byteLength) };
+      if (meta && meta.sha256) headers['X-Shared-Sha256'] = meta.sha256;
       const cache = await caches.open(SHARED_CACHE_NAME);
-      await cache.put(url, new Response(new Blob(chunks, { type: 'video/webm' })));
+      await cache.put(url, new Response(new Blob([bytes], { type: 'video/webm' }), { headers: headers }));
     },
     deleteVideo: async function (url) {
       const cache = await caches.open(SHARED_CACHE_NAME);
