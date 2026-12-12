@@ -1172,10 +1172,12 @@ describe('verifying the joined video before it is stored', () => {
     const putVideo = vi.spyOn(storage, 'putVideo');
     const events: any[] = [];
     const holder: { syncer?: any } = {};
-    holder.syncer = createSharedSyncer(deps(storage, fakeFetch(250), {
+    // The bytes served add up to the listed 250, but the server's Content-Range says 260.
+    const fetchRange = vi.fn(async (_u: string, start: number) => ({ buffer: fakeBuf(start, 250), total: 260 }));
+    holder.syncer = createSharedSyncer(deps(storage, fetchRange, {
       onEvent: (e: any) => { events.push(e); if (e.type === 'corrupt') void holder.syncer.sync([]); },
     }));
-    await holder.syncer.sync([listed('/a', 240, null)]);
+    await holder.syncer.sync([listed('/a', 250, null)]);
     await holder.syncer.idle();
     expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'size' });
     expect(putVideo).not.toHaveBeenCalled();
