@@ -23,7 +23,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { getPool } from './pool';
 import {
   listSharedVideos, listEnabledSharedVideos, getSharedVideo, getRecordedSharedVideoFilenames, addSharedVideo,
-  renameSharedVideo, setSharedVideoEnabled, removeSharedVideo,
+  renameSharedVideo, setSharedVideoEnabled, removeSharedVideo, listSharedVideosWithoutDigest, setSharedVideoDigestIfMissing,
 } from './sharedOverlayVideos';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 import { schemaFromMigrations } from '../test-utils/migrationSchema';
@@ -110,6 +110,29 @@ describe('shared overlay video queries', () => {
     await expect(getSharedVideo(2)).resolves.toMatchObject({ content_sha256: 'cd'.repeat(32), size_bytes: 99 });
     for (const call of pool.execute.mock.calls) expect(call[0]).toContain('content_sha256, ');
     for (const call of pool.execute.mock.calls) expect(call[0]).toContain('size_bytes');
+  });
+
+  it('lists the videos with no hash, with a null size when none is recorded', async () => {
+    const pool = makeMockPool();
+    pool.execute.mockResolvedValueOnce([[{ id: 1, filename: 'a.webm', size_bytes: null }, { id: 2, filename: 'b.webm', size_bytes: 9 }, { id: 3, filename: 'c.webm' }], []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await expect(listSharedVideosWithoutDigest()).resolves.toEqual([
+      { id: 1, filename: 'a.webm', size_bytes: null }, { id: 2, filename: 'b.webm', size_bytes: 9 }, { id: 3, filename: 'c.webm', size_bytes: null },
+    ]);
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('WHERE content_sha256 IS NULL'));
+  });
+
+  it('records a hash and size only while the row has none, and says whether it did', async () => {
+    const pool = makeMockPool();
+    pool.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([{ affectedRows: 0 }, []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    const content = { sha256: 'ab'.repeat(32), size: 12 };
+    await expect(setSharedVideoDigestIfMissing(4, content)).resolves.toBe(true);
+    await expect(setSharedVideoDigestIfMissing(4, content)).resolves.toBe(false);
+    expect(pool.execute).toHaveBeenCalledWith(
+      expect.stringContaining('SET content_sha256 = ?, size_bytes = ? WHERE id = ? AND content_sha256 IS NULL'),
+      ['ab'.repeat(32), 12, 4],
+    );
   });
 
   it('rename and enable report not found for a missing id', async () => {
