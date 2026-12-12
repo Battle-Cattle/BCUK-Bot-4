@@ -1,4 +1,4 @@
-/* global storeCompletedVideo, dropInvalidatedVideo, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global storeCompletedVideo, dropInvalidatedVideo, withInvalidatedVideos, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
@@ -189,7 +189,7 @@ async function applyVideoList(s, list, seq) {
     // Leftover chunks of a stored video; the one being stored right now clears its own.
     if (url !== s.current) await s.deps.storage.clearChunks(url);
   }
-  s.queue = rebuildSyncQueue(s, plan.download);
+  s.queue = rebuildSyncQueue(s, withInvalidatedVideos(s, list, plan.download));
   if (!s.running && s.queue.length > 0) s.running = drainSyncQueue(s);
 }
 

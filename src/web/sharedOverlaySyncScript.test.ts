@@ -1341,6 +1341,41 @@ describe('verifying the joined video before it is stored', () => {
     expect(events.filter((e) => e.type === 'stored')).toEqual([{ type: 'stored', url: '/a', recovered: true }]);
   });
 
+  it('keeps retrying the delete of a stale cached copy when a list refresh arrives before the retry', async () => {
+    const storage = memoryStorage();
+    const { timing } = fakeClock();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let storing: () => void = () => {};
+    const storeStarted = new Promise<void>((resolve) => { storing = resolve; });
+    const basePut = storage.putVideo;
+    let first = true;
+    storage.putVideo = async (u: string, b: Uint8Array, m: { sha256: string | null }) => {
+      if (first) { first = false; storing(); await gate; }
+      await basePut(u, b, m);
+    };
+    const baseDelete = storage.deleteVideo;
+    let deletes = 0;
+    storage.deleteVideo = async (u: string) => {
+      if (deletes++ === 0) throw new Error('quota');
+      await baseDelete(u);
+    };
+    const holder: { syncer?: any } = {};
+    const list = [listed('/a', 250, goodHash(250))];
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), {
+      ...timing,
+      log: (m: string) => { if (m.startsWith('Shared video download failed')) void holder.syncer.sync(list); }, // the refresh lands before the retry
+    }));
+    holder.syncer = syncer;
+    await syncer.sync([listed('/a', 250, null)]);
+    await storeStarted;
+    await syncer.sync(list);
+    release();
+    await syncer.idle();
+    expect(deletes).toBeGreaterThanOrEqual(2); // the failed delete was retried despite the refresh
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+  });
+
   it('does not store bytes checked against a digest the list changed while they were being checked', async () => {
     const storage = memoryStorage();
     let release: () => void = () => {};
@@ -1468,7 +1503,7 @@ describe('verifying the joined video before it is stored', () => {
     const MIB = 1024 * 1024;
     const total = 64 * MIB;
     const big = vm.createContext({ setTimeout, clearTimeout, AbortController, crypto: webcrypto, allocations: [] as number[] });
-    vm.runInContext(`const Real = Uint8Array; const Counting = class extends Real { constructor(a, ...r) { super(a, ...r); if (typeof a === 'number' && a >= 32 * 1048576) allocations.push(a); } }; globalThis.Uint8Array = Counting;\n${source}\nthis.api = { createSharedSyncer };`, big);
+    vm.runInContext(`const Real = Uint8Array; const Counting = class extends Real { constructor(a, ...r) { super(a, ...r); const copies = typeof a === 'number' || (a && a.buffer !== undefined); if (copies && this.byteLength >= 32 * 1048576) allocations.push(this.byteLength); } }; globalThis.Uint8Array = Counting;\n${source}\nthis.api = { createSharedSyncer };`, big);
     let inFlight = 0;
     let peakInFlight = 0;
     const puts: Array<{ bytes: Uint8Array; meta: any }> = [];

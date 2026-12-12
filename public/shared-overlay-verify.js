@@ -161,6 +161,20 @@ async function dropInvalidatedVideo(s, url) {
 }
 
 /**
+ * Adds the wanted videos whose invalidated cached copy still has to be deleted to the videos a
+ * list update plans to download. Planning counts that copy as stored, so without this a list
+ * refresh would drop the queued retry and leave the stale copy playable.
+ * @param {object} s - The syncer's state.
+ * @param {Array<{url: string}>} list - The video list being applied.
+ * @param {Array<{url: string}>} download - The videos the plan says to download.
+ * @returns {Array<{url: string}>} The planned downloads plus the wanted videos with a pending invalidation.
+ */
+function withInvalidatedVideos(s, list, download) {
+  const planned = new Set(download.map(function (v) { return v.url; }));
+  return download.concat(list.filter(function (v) { return s.invalid.has(v.url) && !planned.has(v.url); }));
+}
+
+/**
  * Tells the page a video is stored, flagging it as recovered when it had failed before.
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The video that is now stored.
