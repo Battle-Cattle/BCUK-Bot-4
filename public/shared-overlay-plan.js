@@ -20,23 +20,59 @@
  *   the stored copies that disagree with the list (also in `download`).
  */
 function planSharedSync(list, storedEntries, partialUrls) {
-  const wanted = new Set(list.map(function (v) { return v.url; }));
-  const storedBy = new Map(storedEntries.map(function (e) { return [e.url, e]; }));
-  const remove = Array.from(storedBy.keys()).concat(partialUrls).filter(function (url, i, all) {
-    return !wanted.has(url) && all.indexOf(url) === i;
-  });
-  const clear = partialUrls.filter(function (url) { return wanted.has(url) && storedBy.has(url); });
-  const replace = [];
-  list.forEach(function (v) {
-    const cached = storedBy.get(v.url);
-    const problem = cached ? cachedCopyProblem(listedMeta(v), cached) : null;
-    if (problem) replace.push({ url: v.url, reason: problem.reason, expected: problem.expected, actual: problem.actual });
-  });
-  const replaced = new Set(replace.map(function (r) { return r.url; }));
+  const wanted = urlSet(list);
+  const storedBy = indexByUrl(storedEntries);
+  const replace = findDisagreeingCopies(list, storedBy);
+  const replaced = urlSet(replace);
   return {
     download: list.filter(function (v) { return !storedBy.has(v.url) || replaced.has(v.url); }),
-    remove: remove, clear: clear, replace: replace,
+    remove: unlistedUrls(Array.from(storedBy.keys()).concat(partialUrls), wanted),
+    clear: partialUrls.filter(function (url) { return wanted.has(url) && storedBy.has(url); }),
+    replace: replace,
   };
+}
+
+/**
+ * The set of URLs of some entries.
+ * @param {Array<{url: string}>} items - Entries with a `url`.
+ * @returns {Set<string>} Their URLs.
+ */
+function urlSet(items) {
+  return new Set(items.map(function (e) { return e.url; }));
+}
+
+/**
+ * Indexes entries by their URL.
+ * @param {Array<{url: string}>} items - Entries with a `url`.
+ * @returns {Map<string, object>} Each entry under its URL.
+ */
+function indexByUrl(items) {
+  return new Map(items.map(function (e) { return [e.url, e]; }));
+}
+
+/**
+ * The URLs that are not wanted, each once, in first-seen order.
+ * @param {string[]} urls - Stored and half-stored URLs (may repeat).
+ * @param {Set<string>} wanted - The URLs on the current list.
+ * @returns {string[]} The URLs to delete.
+ */
+function unlistedUrls(urls, wanted) {
+  return Array.from(new Set(urls)).filter(function (url) { return !wanted.has(url); });
+}
+
+/**
+ * Finds the stored copies that disagree with what the list says about their videos.
+ * @param {Array<{url: string}>} list - The current enabled video list.
+ * @param {Map<string, {url: string, sha256: string|null, size: number|null}>} storedBy - The stored copies by URL.
+ * @returns {Array<{url: string, reason: string, expected: *, actual: *}>} The disagreeing copies, in list order.
+ */
+function findDisagreeingCopies(list, storedBy) {
+  const found = [];
+  list.forEach(function (v) {
+    const problem = storedBy.has(v.url) ? cachedCopyProblem(listedMeta(v), storedBy.get(v.url)) : null;
+    if (problem) found.push({ url: v.url, reason: problem.reason, expected: problem.expected, actual: problem.actual });
+  });
+  return found;
 }
 
 /**
