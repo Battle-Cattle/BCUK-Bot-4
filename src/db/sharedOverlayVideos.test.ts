@@ -87,8 +87,10 @@ describe('shared overlay video queries', () => {
     vi.mocked(getPool).mockReturnValue(pool as any);
     const content = { sha256: 'ab'.repeat(32), size: 1234 };
     await expect(addSharedVideo('Clap', 'a.webm', '123', content)).resolves.toBe(4);
-    expect(pool.execute.mock.calls[0]![0]).toContain('(name, filename, content_sha256, size_bytes, uploaded_by)');
-    expect(pool.execute.mock.calls[0]![1]).toEqual(['Clap', 'a.webm', 'ab'.repeat(32), 1234, '123']);
+    expect(pool.execute).toHaveBeenCalledWith(
+      expect.stringContaining('(name, filename, content_sha256, size_bytes, uploaded_by)'),
+      ['Clap', 'a.webm', 'ab'.repeat(32), 1234, '123'],
+    );
   });
 
   it('reads the hash and size back, and null for a legacy row or a row missing them', async () => {
@@ -105,7 +107,7 @@ describe('shared overlay video queries', () => {
     const picks = (v: { content_sha256: string | null; size_bytes: number | null }) => [v.content_sha256, v.size_bytes];
     expect((await listSharedVideos()).map(picks)).toEqual([['cd'.repeat(32), 99], [null, null], [null, null]]);
     expect((await listEnabledSharedVideos()).map(picks)).toEqual([['cd'.repeat(32), 99], [null, null]]);
-    expect(picks((await getSharedVideo(2))!)).toEqual(['cd'.repeat(32), 99]);
+    await expect(getSharedVideo(2)).resolves.toMatchObject({ content_sha256: 'cd'.repeat(32), size_bytes: 99 });
     for (const call of pool.execute.mock.calls) expect(call[0]).toContain('content_sha256, ');
     for (const call of pool.execute.mock.calls) expect(call[0]).toContain('size_bytes');
   });

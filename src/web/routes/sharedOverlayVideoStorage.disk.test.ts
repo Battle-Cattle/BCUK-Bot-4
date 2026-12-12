@@ -58,11 +58,9 @@ afterAll(() => { fs.rmSync(OVERLAY_FOLDER, { recursive: true, force: true }); })
 describe('shared video storage on disk', () => {
   it('records the hash and size of the final transcoded file, not of the input', async () => {
     const filename = await storeAndRecordSharedVideo(video, async (p) => { fs.writeFileSync(p, input); });
-    expect(addVideo).toHaveBeenCalledWith('Clap', filename, 'u1', {
-      sha256: createHash('sha256').update(output).digest('hex'),
-      size: output.length,
-    });
-    expect(createHash('sha256').update(input).digest('hex')).not.toBe(addVideo.mock.calls[0]![3].sha256);
+    const outputHash = createHash('sha256').update(output).digest('hex');
+    expect(addVideo).toHaveBeenCalledWith('Clap', filename, 'u1', { sha256: outputHash, size: output.length });
+    expect(createHash('sha256').update(input).digest('hex')).not.toBe(outputHash);
     expect(fs.existsSync(path.join(sharedDir, filename))).toBe(true);
   });
 
