@@ -1973,6 +1973,61 @@ describe('re-checking cached copies against the list', () => {
     expect(storage.videos.get('/a')?.byteLength).toBe(100); // not deleted and fetched again
   });
 
+  it('does not apply a legacy measurement to a copy that replaced it while it was being read', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    storage.videos.set('/a', new Uint8Array(100));
+    let measuring = false;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started: () => void = () => {};
+    const reading = new Promise<void>((resolve) => { started = resolve; });
+    storage.videoSize = vi.fn(async (u: string) => {
+      if (!measuring) throw new Error('unreadable');
+      const size = storage.videos.get(u)?.byteLength ?? null; // the read of the old copy, which finishes later
+      started();
+      await gate;
+      return size;
+    });
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { log: () => {} }));
+    await syncer.sync([listed('/a', 200, null)]);
+    measuring = true;
+    const pushed = syncer.fetchNow({ url: '/a' });
+    await reading;
+    storage.videos.set('/a', new Uint8Array(250).fill(9)); // a checked copy replaces it meanwhile
+    storage.metas.set('/a', { sha256: goodHash(250) });
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    release();
+    expect(await pushed).toBe('ignored');
+    await syncer.idle();
+    expect(storage.videos.get('/a')?.byteLength).toBe(250);
+  });
+
+  it('fetches a pushed video when its legacy copy is deleted while it is being measured', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    storage.videos.set('/a', new Uint8Array(100));
+    let measuring = false;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started: () => void = () => {};
+    const reading = new Promise<void>((resolve) => { started = resolve; });
+    storage.videoSize = vi.fn(async () => {
+      if (!measuring) throw new Error('unreadable');
+      started();
+      await gate;
+      return 100;
+    });
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { log: () => {} }));
+    await syncer.sync([listed('/a', 250, null)]);
+    measuring = true;
+    const pushed = syncer.fetchNow({ url: '/a' });
+    await reading;
+    storage.videos.delete('/a');
+    release();
+    expect(await pushed).toBe('fetching');
+    await syncer.idle();
+    expect(storage.videos.get('/a')?.byteLength).toBe(250);
+  });
+
   it('fetches a pushed video again when its stored copy disagrees with the list', async () => {
     const storage = withCopy(250, 'ff'.repeat(32));
     const fetchRange = fakeFetch(250);

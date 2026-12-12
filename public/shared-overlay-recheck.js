@@ -1,4 +1,4 @@
-/* global dropInvalidatedVideo, emitSyncEvent */
+/* global dropInvalidatedVideo, emitSyncEvent, findStoredCopy */
 /**
  * Re-checking the cached copies of shared overlay videos against the current list (#1163): which
  * copies disagree with it, and how the syncer drops and refetches them. The server is the source of
@@ -139,12 +139,29 @@ async function storedCopyAgrees(s, stored) {
   if (s.invalid.has(stored.url)) return false;
   const listed = s.listed.get(stored.url);
   if (!listed) return true;
-  const size = stored.size === null && listed.size !== null ? await measureLegacyCopy(s, stored.url) : stored.size;
+  const copy = stored.size === null && listed.size !== null ? await measuredCopy(s, stored) : stored;
+  if (copy === null) return false; // deleted while it was measured: nothing is stored any more
   const current = s.listed.get(stored.url); // a newer list may have arrived while the copy was measured
   if (!current) return true;
-  const problem = cachedCopyProblem(current, { size: size, sha256: stored.sha256 });
+  const problem = cachedCopyProblem(current, copy);
   if (problem) invalidateCachedCopy(s, stored.url, problem);
   return problem === null;
+}
+
+/**
+ * Measures a legacy copy and returns it as it is stored after the read: a copy replaced meanwhile
+ * (by a checked one, which carries its own size) is judged as it is now, never by a measurement of
+ * the copy it replaced.
+ * @param {object} s - The syncer's state.
+ * @param {{url: string, sha256: string|null, size: number|null}} stored - The legacy cached copy.
+ * @returns {Promise<{url: string, sha256: string|null, size: number|null}|null>} The copy with its
+ *   measured size, the replacement as stored now, or null when the copy was deleted meanwhile.
+ */
+async function measuredCopy(s, stored) {
+  const measured = await measureLegacyCopy(s, stored.url);
+  const fresh = await findStoredCopy(s, stored.url);
+  if (fresh === undefined) return null;
+  return fresh.size === null ? { url: fresh.url, sha256: fresh.sha256, size: measured } : fresh;
 }
 
 /**
