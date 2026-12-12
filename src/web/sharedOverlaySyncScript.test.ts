@@ -1167,6 +1167,20 @@ describe('verifying the joined video before it is stored', () => {
     expect(putVideo).not.toHaveBeenCalled();
   });
 
+  it('rejects a video whose Content-Range total differs from the listed size', async () => {
+    const storage = memoryStorage();
+    const putVideo = vi.spyOn(storage, 'putVideo');
+    const events: any[] = [];
+    const holder: { syncer?: any } = {};
+    holder.syncer = createSharedSyncer(deps(storage, fakeFetch(250), {
+      onEvent: (e: any) => { events.push(e); if (e.type === 'corrupt') void holder.syncer.sync([]); },
+    }));
+    await holder.syncer.sync([listed('/a', 240, null)]);
+    await holder.syncer.idle();
+    expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'size' });
+    expect(putVideo).not.toHaveBeenCalled();
+  });
+
   it('rejects a hash mismatch, retries from scratch with a doubling wait, and reports the recovery', async () => {
     const storage = memoryStorage();
     const { clock, timing } = fakeClock();

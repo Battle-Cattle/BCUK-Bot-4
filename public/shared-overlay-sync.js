@@ -130,9 +130,12 @@ async function rejectCorruptVideo(s, entry, problem) {
  */
 async function readCheckedVideo(s, entry, generation) {
   const meta = s.listed.get(entry.url) || { size: null, sha256: null };
-  const expected = meta.size !== null ? meta.size : await s.deps.storage.chunkTotal(entry.url);
-  const assembled = await assembleSyncChunks(s, entry.url, expected);
-  const problem = await findVideoProblem(meta, expected, assembled);
+  const reported = await s.deps.storage.chunkTotal(entry.url);
+  // The listed size wins, but a server reporting a different total means the file changed under the download.
+  const mismatch = meta.size !== null && reported !== null && reported !== meta.size;
+  const expected = meta.size !== null ? meta.size : reported;
+  const assembled = await assembleSyncChunks(s, entry.url, mismatch ? reported : expected);
+  const problem = mismatch ? { reason: 'size', expected: meta.size, actual: reported } : await findVideoProblem(meta, expected, assembled);
   // A removal clears the chunks under the join, which would look like a size error: judge only a live download.
   if (!s.wanted.has(entry.url) || (s.removals.get(entry.url) || 0) !== generation) return null;
   if (problem) await rejectCorruptVideo(s, entry, problem);
