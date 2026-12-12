@@ -1,4 +1,4 @@
-/* global connectSse, createReadinessReporter, nextDownloadState, planSharedPlayback, buildReadinessReport, chunkPauseFor, createSharedSyncer, resolveSharedSource, fetchSharedRange, holdSyncOwnership, fallBackToRoute, playSource, createSharedStorage, sharedStorageAvailable */
+/* global listedMeta, connectSse, createReadinessReporter, nextDownloadState, planSharedPlayback, buildReadinessReport, chunkPauseFor, createSharedSyncer, resolveSharedSource, fetchSharedRange, holdSyncOwnership, fallBackToRoute, playSource, createSharedStorage, sharedStorageAvailable */
 (function () {
   const script = document.currentScript;
   const login = script ? script.dataset.login : '';
@@ -63,8 +63,8 @@
   async function postReadiness() {
     if (!reportNonce) return undefined; // no init yet: the server would refuse it
     try {
-      const storedUrls = storage ? await storage.listVideos() : [];
-      const body = buildReadinessReport(currentList, storedUrls, downloading);
+      const storedEntries = storage ? await storage.listVideos() : [];
+      const body = buildReadinessReport(currentList, storedEntries, downloading);
       const res = await fetch('/overlay/shared/' + login + '/report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shared-Overlay-Nonce': reportNonce },
@@ -181,6 +181,10 @@
   function resolveSource(url) {
     return resolveSharedSource(url, {
       storage: storage,
+      listed: function (videoUrl) {
+        const video = currentList.find(function (v) { return v.url === videoUrl; });
+        return video ? listedMeta(video) : null;
+      },
       createObjectUrl: function (blob) { return URL.createObjectURL(blob); },
       revokeObjectUrl: function (objectUrl) { URL.revokeObjectURL(objectUrl); },
       sleep: function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); },

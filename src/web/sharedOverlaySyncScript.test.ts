@@ -5,8 +5,8 @@ import vm from 'vm';
 import { createHash, webcrypto } from 'crypto';
 import { waitFor } from '../test-utils/waitFor';
 
-// The syncer's script is split over seven files that share one global scope on the page.
-const source = ['shared-overlay-plan.js', 'shared-overlay-retry.js', 'shared-overlay-source.js', 'shared-overlay-push.js', 'shared-overlay-pacing.js', 'shared-overlay-verify.js', 'shared-overlay-sync.js']
+// The syncer's script is split over eight files that share one global scope on the page.
+const source = ['shared-overlay-recheck.js', 'shared-overlay-plan.js', 'shared-overlay-retry.js', 'shared-overlay-source.js', 'shared-overlay-push.js', 'shared-overlay-pacing.js', 'shared-overlay-verify.js', 'shared-overlay-sync.js']
   .map((name) => fs.readFileSync(path.join(__dirname, '../../public', name), 'utf8'))
   .join('\n');
 // Top-level const/function declarations aren't properties of a vm context, so export them explicitly.
@@ -16,16 +16,18 @@ vm.runInContext(`${source}\nthis.api = { planSharedSync, nextSharedChunkRange, c
 const { planSharedSync, nextSharedChunkRange, createSharedSyncer, resolveSharedSource, checkedRangeTotal, fetchSharedRange, holdSyncOwnership, fallBackToRoute, playSource, buildReadinessReport, chunkPauseFor } = context.api;
 
 const v = (url: string) => ({ url });
+/** A stored copy as `listVideos` reports it: no size or digest means a copy stored before they were recorded. */
+const st = (url: string, size: number | null = null, sha256: string | null = null) => ({ url, size, sha256 });
 
 describe('planSharedSync', () => {
   it('queues missing videos in list order (newest first) and skips stored ones', () => {
-    const plan = planSharedSync([v('/c'), v('/b'), v('/a')], ['/b'], []);
+    const plan = planSharedSync([v('/c'), v('/b'), v('/a')], [st('/b')], []);
     expect(plan.download.map((e: any) => e.url)).toEqual(['/c', '/a']);
     expect(plan.remove).toEqual([]);
   });
 
   it('removes stored and partial videos that left the list, once each', () => {
-    const plan = planSharedSync([v('/a')], ['/a', '/old'], ['/old', '/half']);
+    const plan = planSharedSync([v('/a')], [st('/a'), st('/old')], ['/old', '/half']);
     expect(plan.remove).toEqual(['/old', '/half']);
     expect(plan.download).toEqual([]);
   });
@@ -35,7 +37,7 @@ describe('planSharedSync', () => {
   });
 
   it('clears the leftover chunks of a wanted video that is already stored, and keeps the video', () => {
-    const plan = planSharedSync([v('/a'), v('/b')], ['/a', '/b'], ['/a']);
+    const plan = planSharedSync([v('/a'), v('/b')], [st('/a'), st('/b')], ['/a']);
     expect(plan.clear).toEqual(['/a']);
     expect(plan.remove).toEqual([]);
     expect(plan.download).toEqual([]);
@@ -43,6 +45,50 @@ describe('planSharedSync', () => {
 
   it('leaves the chunks of a video that is not stored yet alone', () => {
     expect(planSharedSync([v('/a')], [], ['/a']).clear).toEqual([]);
+  });
+
+  describe('cached copies that disagree with the list', () => {
+    const listed = (url: string, size: number | null, sha256: string | null) => ({ url, size, sha256 });
+    const plan = (video: any, copy: any, partial: string[] = []) => planSharedSync([video], [copy], partial);
+
+    it('replaces a copy whose digest differs, keeping it in the download list', () => {
+      const p = plan(listed('/a', 100, 'aa'), st('/a', 100, 'bb'));
+      expect(p.replace).toEqual([{ url: '/a', reason: 'sha256', expected: 'aa', actual: 'bb' }]);
+      expect(p.download.map((e: any) => e.url)).toEqual(['/a']);
+      expect(p.remove).toEqual([]);
+    });
+
+    it('replaces a copy whose size differs', () => {
+      const p = plan(listed('/a', 100, null), st('/a', 90, null));
+      expect(p.replace).toEqual([{ url: '/a', reason: 'size', expected: 100, actual: 90 }]);
+      expect(p.download).toHaveLength(1);
+    });
+
+    it('checks the size before the digest', () => {
+      expect(plan(listed('/a', 100, 'aa'), st('/a', 90, 'bb')).replace[0].reason).toBe('size');
+    });
+
+    it('leaves a copy that agrees untouched', () => {
+      const p = plan(listed('/a', 100, 'AA'), st('/a', 100, 'aa'));
+      expect(p.replace).toEqual([]);
+      expect(p.download).toEqual([]);
+    });
+
+    it('compares only what both sides know: a copy without a digest or size is not replaced for lacking it', () => {
+      expect(plan(listed('/a', 100, 'aa'), st('/a', 100, null)).replace).toEqual([]);
+      expect(plan(listed('/a', 100, 'aa'), st('/a', null, null)).replace).toEqual([]);
+      expect(plan(listed('/a', null, 'aa'), st('/a', 100, null)).replace).toEqual([]);
+    });
+
+    it('uses only the size when the list has no digest, and leaves the copy alone when the list knows neither', () => {
+      expect(plan(listed('/a', 100, null), st('/a', 100, 'bb')).replace).toEqual([]);
+      expect(plan(listed('/a', null, null), st('/a', 90, 'bb')).replace).toEqual([]);
+      expect(plan(v('/a'), st('/a', 90, 'bb')).replace).toEqual([]);
+    });
+
+    it('still clears the leftover chunks of a copy it replaces', () => {
+      expect(plan(listed('/a', 100, 'aa'), st('/a', 100, 'bb'), ['/a']).clear).toEqual(['/a']);
+    });
   });
 });
 
@@ -76,7 +122,9 @@ function memoryStorage(initial: { videos?: string[]; chunks?: Record<string, str
   const chunks = new Map<string, Uint8Array[]>(Object.entries(initial.chunks ?? {}).map(([u, list]) => [u, list.map((_, i) => fakeBuf(i * 100, totals.get(u) ?? Infinity))]));
   return {
     videos, metas, chunks, totals,
-    listVideos: async () => [...videos.keys()],
+    // Copies put through putVideo carry their length and digest; the initial ones are legacy (neither).
+    listVideos: async () => [...videos.keys()].map((u) => ({ url: u, sha256: metas.get(u)?.sha256 ?? null, size: metas.has(u) ? videos.get(u)?.byteLength ?? null : null })),
+    videoSize: vi.fn(async (u: string) => videos.get(u)?.byteLength ?? null),
     listPartial: async () => [...chunks.keys()].filter((u) => (chunks.get(u) ?? []).length > 0),
     countChunks: async (u: string) => (chunks.get(u) ?? []).length,
     getChunk: async (u: string, i: number) => chunks.get(u)?.[i]?.buffer ?? null,
@@ -110,8 +158,14 @@ describe('buildReadinessReport', () => {
   const list = [{ id: 1, url: '/a' }, { id: 2, url: '/b' }];
 
   it('reports the ids of listed, stored videos and the current download by id', () => {
-    expect(buildReadinessReport(list, ['/a', '/gone'], { url: '/b', percent: 30 }))
+    expect(buildReadinessReport(list, [st('/a'), st('/gone')], { url: '/b', percent: 30 }))
       .toEqual({ stored: [1], downloading: { id: 2, percent: 30 } });
+  });
+
+  it('does not report a stored copy that disagrees with the list', () => {
+    const sized = [{ id: 1, url: '/a', size: 100, sha256: 'aa' }, { id: 2, url: '/b', size: 50, sha256: null }];
+    expect(buildReadinessReport(sized, [st('/a', 100, 'bb'), st('/b', 50, null)], null).stored).toEqual([2]);
+    expect(buildReadinessReport(sized, [st('/a', 100, 'aa'), st('/b', 40, null)], null).stored).toEqual([1]);
   });
 
   it('reports no download when none runs or it is no longer listed', () => {
@@ -701,15 +755,15 @@ describe('createSharedSyncer', () => {
 
   it('ignores an older list that a newer one overtook while storage was being read', async () => {
     const storage = memoryStorage({ videos: ['/b'] });
-    let releaseRead!: (urls: string[]) => void;
-    const slowRead = new Promise<string[]>((resolve) => { releaseRead = resolve; });
+    let releaseRead!: (stored: Array<{ url: string; sha256: string | null; size: number | null }>) => void;
+    const slowRead = new Promise<Array<{ url: string; sha256: string | null; size: number | null }>>((resolve) => { releaseRead = resolve; });
     const listVideos = vi.spyOn(storage, 'listVideos').mockReturnValueOnce(slowRead);
     const fetchRange = fakeFetch(50);
     const syncer = createSharedSyncer(deps(storage, fetchRange));
     const older = syncer.sync([v('/a')]); // would delete /b
     await waitFor(() => expect(listVideos).toHaveBeenCalledTimes(1)); // the older list is mid-read
     const newer = syncer.sync([v('/b')]);
-    releaseRead(['/b']);
+    releaseRead([{ url: '/b', sha256: null, size: null }]);
     await Promise.all([older, newer]);
     await syncer.idle();
     expect(storage.videos.has('/b')).toBe(true);
@@ -1033,23 +1087,53 @@ describe('playSource', () => {
 
 describe('resolveSharedSource', () => {
   const blob = { size: 3 };
+  const found = { blob, sha256: null, size: 3 };
   const never = () => new Promise<void>(() => {});
-  const make = (getVideoBlob: any, extra: object = {}) => {
+  const make = (getVideo: any, extra: object = {}) => {
     const createObjectUrl = vi.fn(() => 'blob:stored');
     const revokeObjectUrl = vi.fn();
     return {
       createObjectUrl, revokeObjectUrl,
-      deps: { storage: { getVideoBlob }, createObjectUrl, revokeObjectUrl, sleep: never, ...extra },
+      deps: { storage: { getVideo }, createObjectUrl, revokeObjectUrl, sleep: never, ...extra },
     };
   };
 
   it('plays the stored copy through an object URL and frees it on release', async () => {
-    const { deps, createObjectUrl, revokeObjectUrl } = make(vi.fn(async () => blob));
+    const { deps, createObjectUrl, revokeObjectUrl } = make(vi.fn(async () => found));
     const source = await resolveSharedSource('/overlay/shared/videos/a.webm', deps);
     expect(source.src).toBe('blob:stored');
     expect(createObjectUrl).toHaveBeenCalledWith(blob);
     source.release();
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:stored');
+  });
+
+  describe('against the current list', () => {
+    const listed = (size: number | null, sha256: string | null) => () => ({ size, sha256 });
+    const resolve = (copy: any, listedFn: any) => {
+      const { deps, createObjectUrl } = make(vi.fn(async () => copy), { listed: listedFn });
+      return { play: () => resolveSharedSource('/v.webm', deps), createObjectUrl };
+    };
+
+    it('plays a copy that agrees with the list', async () => {
+      const { play } = resolve({ blob, sha256: 'aa', size: 3 }, listed(3, 'AA'));
+      expect((await play()).src).toBe('blob:stored');
+    });
+
+    it('streams from the route when the copy\'s digest disagrees with the list', async () => {
+      const { play, createObjectUrl } = resolve({ blob, sha256: 'bb', size: 3 }, listed(3, 'aa'));
+      expect((await play()).src).toBe('/v.webm');
+      expect(createObjectUrl).not.toHaveBeenCalled();
+    });
+
+    it('streams from the route when a legacy copy\'s size disagrees with the list', async () => {
+      const { play } = resolve({ blob, sha256: null, size: 3 }, listed(4, null));
+      expect((await play()).src).toBe('/v.webm');
+    });
+
+    it('plays a copy the list says nothing comparable about', async () => {
+      expect((await resolve({ blob, sha256: 'bb', size: 3 }, listed(null, null)).play()).src).toBe('blob:stored');
+      expect((await resolve({ blob, sha256: 'bb', size: 3 }, () => null).play()).src).toBe('blob:stored');
+    });
   });
 
   it('streams from the route when nothing is stored', async () => {
@@ -1090,7 +1174,7 @@ describe('resolveSharedSource', () => {
 describe('shared overlay page', () => {
   it('loads the helper scripts before the page script that uses them', () => {
     const view = fs.readFileSync(path.join(__dirname, '../../views/sharedOverlaySource.ejs'), 'utf8');
-    const order = ['sseClient', 'shared-overlay-timing', 'shared-overlay-plan', 'shared-overlay-retry', 'shared-overlay-source', 'shared-overlay-push', 'shared-overlay-pacing', 'shared-overlay-verify', 'shared-overlay-sync', 'shared-overlay-storage', 'shared-overlay-report', 'shared-overlay.js']
+    const order = ['sseClient', 'shared-overlay-timing', 'shared-overlay-recheck', 'shared-overlay-plan', 'shared-overlay-retry', 'shared-overlay-source', 'shared-overlay-push', 'shared-overlay-pacing', 'shared-overlay-verify', 'shared-overlay-sync', 'shared-overlay-storage', 'shared-overlay-report', 'shared-overlay.js']
       .map((name) => view.indexOf(`/${name}`));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -1529,5 +1613,222 @@ describe('verifying the joined video before it is stored', () => {
     expect(puts[0]?.bytes[total - 1]).toBe(chunkCount);
     expect(big.allocations).toEqual([total]);
     expect(peakInFlight).toBe(1);
+  });
+});
+
+describe('re-checking cached copies against the list', () => {
+  const deps = (storage: any, fetchRange: any, extra: object = {}) => ({
+    storage, fetchRange, chunkBytes: 100, chunkPauseMs: 0, isPaused: () => false, sleep: async () => {}, ...extra,
+  });
+  const fakeClock = () => {
+    const clock = { time: 0 };
+    return { timing: { now: () => clock.time, sleep: async (ms: number) => { clock.time += ms; } } };
+  };
+  /** The SHA-256 (hex) of the video `fakeFetch(size)` serves. */
+  const goodHash = (size: number) => {
+    const bytes = new Uint8Array(size);
+    fakeChunks(size).reduce((at, c) => { bytes.set(c, at); return at + c.byteLength; }, 0);
+    return createHash('sha256').update(bytes).digest('hex');
+  };
+  const listed = (url: string, size: number | null, sha256: string | null) => ({ url, size, sha256 });
+  /** Storage holding `/a` as a checked copy (so with headers) of `size` bytes and the digest `sha256`. */
+  const withCopy = (size: number, sha256: string | null, url = '/a') => {
+    const storage = memoryStorage();
+    storage.videos.set(url, new Uint8Array(size).fill(9));
+    storage.metas.set(url, { sha256 });
+    return storage;
+  };
+
+  it('deletes a copy whose digest disagrees, downloads it again and stores it checked, reporting the recovery', async () => {
+    const storage = withCopy(250, 'ff'.repeat(32));
+    const events: any[] = [];
+    const logs: string[] = [];
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { log: (m: string) => logs.push(m), onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    await syncer.idle();
+    expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'sha256', source: 'cache' });
+    expect(events.filter((e) => e.type === 'corrupt')).toHaveLength(1);
+    expect(logs.some((m) => m.includes('cached copy failed its sha256 check: /a'))).toBe(true);
+    expect(fetchRange).toHaveBeenCalledTimes(3);
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+    expect(events.filter((e) => e.type === 'stored')).toEqual([{ type: 'stored', url: '/a', recovered: true }]);
+  });
+
+  it('deletes a copy whose size disagrees and downloads it again', async () => {
+    const storage = withCopy(200, null);
+    const events: any[] = [];
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.idle();
+    expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'size', source: 'cache' });
+    expect(storage.videos.get('/a')?.byteLength).toBe(250);
+  });
+
+  it('leaves a copy that agrees alone: no delete, no download, no body read', async () => {
+    const storage = withCopy(250, goodHash(250));
+    const deleteVideo = vi.spyOn(storage, 'deleteVideo');
+    const fetchRange = fakeFetch(250);
+    const events: any[] = [];
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    await syncer.idle();
+    expect(deleteVideo).not.toHaveBeenCalled();
+    expect(fetchRange).not.toHaveBeenCalled();
+    expect(storage.videoSize).not.toHaveBeenCalled();
+    expect(events.some((e) => e.type === 'corrupt')).toBe(false);
+  });
+
+  it('keeps a copy stored without a digest when the list has one, so no library is downloaded again', async () => {
+    const storage = withCopy(250, null);
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange));
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    await syncer.idle();
+    expect(fetchRange).not.toHaveBeenCalled();
+    expect(storage.videos.has('/a')).toBe(true);
+  });
+
+  it('measures legacy copies once and downloads nothing when their sizes agree', async () => {
+    const storage = memoryStorage({ videos: ['/a', '/b'] }); // stored before the checked store: no headers
+    storage.videos.set('/a', new Uint8Array(250));
+    storage.videos.set('/b', new Uint8Array(120));
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange));
+    const list = [listed('/a', 250, goodHash(250)), listed('/b', 120, null)];
+    await syncer.sync(list);
+    await syncer.sync(list); // a list change later: the sizes are remembered
+    await syncer.idle();
+    expect(fetchRange).not.toHaveBeenCalled();
+    expect(storage.videoSize).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not measure a legacy copy when the list gives its video no size', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    await syncer.sync([listed('/a', null, goodHash(250))]);
+    await syncer.idle();
+    expect(storage.videoSize).not.toHaveBeenCalled();
+    expect(storage.videos.has('/a')).toBe(true);
+  });
+
+  it('replaces a legacy copy whose measured size disagrees', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    storage.videos.set('/a', new Uint8Array(200));
+    const events: any[] = [];
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { onEvent: (e: any) => events.push(e) }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.idle();
+    expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'size', source: 'cache' });
+    expect(storage.videos.get('/a')?.byteLength).toBe(250);
+  });
+
+  it('leaves a legacy copy alone when its size cannot be read', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    storage.videoSize.mockRejectedValue(new Error('boom'));
+    const logs: string[] = [];
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { log: (m: string) => logs.push(m) }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.idle();
+    expect(fetchRange).not.toHaveBeenCalled();
+    expect(logs).toContain('Shared video size check failed: /a');
+  });
+
+  it('keeps the active replacement download\'s chunks when a list update arrives meanwhile, ending with one verified copy', async () => {
+    const storage = withCopy(250, 'ff'.repeat(32));
+    const holder: { syncer?: any } = {};
+    const list = [listed('/a', 250, goodHash(250))];
+    let updated = false;
+    const fetchRange = vi.fn(async (_u: string, start: number) => {
+      if (start === 100 && !updated) { updated = true; await holder.syncer.sync(list); } // the same list again, mid-download
+      return { buffer: fakeBuf(start, 250), total: 250 };
+    });
+    holder.syncer = createSharedSyncer(deps(storage, fetchRange));
+    await holder.syncer.sync(list);
+    await holder.syncer.idle();
+    expect(fetchRange).toHaveBeenCalledTimes(3); // the refresh did not wipe or restart the download
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+    expect(storage.chunks.has('/a')).toBe(false);
+  });
+
+  it('leaves nothing stored or half-downloaded when the video leaves the list while its copy is being replaced', async () => {
+    const storage = withCopy(250, 'ff'.repeat(32));
+    const holder: { syncer?: any } = {};
+    let left = false;
+    const fetchRange = vi.fn(async (_u: string, start: number) => {
+      if (start === 100 && !left) { left = true; await holder.syncer.sync([]); }
+      return { buffer: fakeBuf(start, 250), total: 250 };
+    });
+    holder.syncer = createSharedSyncer(deps(storage, fetchRange));
+    await holder.syncer.sync([listed('/a', 250, goodHash(250))]);
+    await holder.syncer.idle();
+    await holder.syncer.sync([]);
+    expect(storage.videos.has('/a')).toBe(false);
+    expect(storage.chunks.has('/a')).toBe(false);
+  });
+
+  it('carries on with the rest of the list when deleting one disagreeing copy fails, and retries it', async () => {
+    const storage = withCopy(250, 'ff'.repeat(32));
+    storage.videos.set('/b', new Uint8Array(0));
+    const baseDelete = storage.deleteVideo;
+    let failures = 1;
+    storage.deleteVideo = async (u: string) => {
+      if (u === '/a' && failures-- > 0) throw new Error('quota');
+      await baseDelete(u);
+    };
+    const { timing } = fakeClock();
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { ...timing, log: () => {} }));
+    await syncer.sync([listed('/b', null, null), listed('/a', 250, goodHash(250))]);
+    await syncer.idle();
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) }); // the retry deleted the bad copy and stored a good one
+    expect(storage.videos.has('/b')).toBe(true);
+  });
+
+  it('replaces a disagreeing copy that appears while a download of the video is running, through that download', async () => {
+    const storage = memoryStorage();
+    const deleteVideo = vi.spyOn(storage, 'deleteVideo');
+    const holder: { syncer?: any } = {};
+    let marked = false;
+    const fetchRange = vi.fn(async (_u: string, start: number) => {
+      if (start === 100 && !marked) {
+        marked = true;
+        // A copy appears that disagrees with the list while the download is running (e.g. another page stored one).
+        storage.videos.set('/a', new Uint8Array(10));
+        storage.metas.set('/a', { sha256: 'ff'.repeat(32) });
+        await holder.syncer.sync([listed('/a', 250, goodHash(250))]);
+      }
+      return { buffer: fakeBuf(start, 250), total: 250 };
+    });
+    holder.syncer = createSharedSyncer(deps(storage, fetchRange));
+    await holder.syncer.sync([listed('/a', 250, goodHash(250))]);
+    await holder.syncer.idle();
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+    expect(storage.videos.get('/a')?.byteLength).toBe(250);
+    expect(deleteVideo).not.toHaveBeenCalled(); // the running download replaces it; a delete could race its store
+  });
+
+  it('fetches a pushed video again when its stored copy disagrees with the list', async () => {
+    const storage = withCopy(250, 'ff'.repeat(32));
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { log: () => {} }));
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    await syncer.idle();
+    storage.videos.set('/a', new Uint8Array(250).fill(9)); // a bad copy shows up after the sync
+    storage.metas.set('/a', { sha256: 'ee'.repeat(32) });
+    expect(await syncer.fetchNow({ url: '/a' })).toBe('fetching');
+    await syncer.idle();
+    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+  });
+
+  it('ignores a push for a stored copy that agrees', async () => {
+    const storage = withCopy(250, goodHash(250));
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250)));
+    await syncer.sync([listed('/a', 250, goodHash(250))]);
+    await syncer.idle();
+    expect(await syncer.fetchNow({ url: '/a' })).toBe('ignored');
   });
 });

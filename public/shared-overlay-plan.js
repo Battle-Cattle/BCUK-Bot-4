@@ -1,3 +1,4 @@
+/* global listedMeta, cachedCopyProblem */
 /**
  * Pure helpers for the shared overlay video sync (#917): what a video list needs, which byte
  * range comes next, and whether a range answer can be trusted. They take and return plain data,
@@ -7,22 +8,35 @@
 /**
  * Works out what a new video list needs: the videos to download (in the list's order, which is
  * newest first, as those are the most likely to be triggered soon) and the stored or half-stored
- * videos that are no longer on the list, and the chunks left behind by a video that is stored in
- * full (the page closed between storing it and clearing them).
+ * videos that are no longer on the list, the chunks left behind by a video that is stored in
+ * full (the page closed between storing it and clearing them), and the stored copies that
+ * disagree with the list (they are downloaded again, and their chunks cleared).
  * @param {Array<{url: string}>} list - The current enabled video list.
- * @param {string[]} storedUrls - URLs of the videos already stored in full.
+ * @param {Array<{url: string, sha256: string|null, size: number|null}>} storedEntries - The videos
+ *   already stored in full, with the digest and size their copies carry.
  * @param {string[]} partialUrls - URLs that have downloaded chunks.
- * @returns {{download: Array<{url: string}>, remove: string[], clear: string[]}} Videos to fetch,
- *   URLs to delete, and wanted stored URLs whose leftover chunks should be cleared.
+ * @returns {{download: Array<{url: string}>, remove: string[], clear: string[], replace: Array<{url: string, reason: string, expected: *, actual: *}>}}
+ *   Videos to fetch, URLs to delete, wanted stored URLs whose leftover chunks should be cleared, and
+ *   the stored copies that disagree with the list (also in `download`).
  */
-function planSharedSync(list, storedUrls, partialUrls) {
+function planSharedSync(list, storedEntries, partialUrls) {
   const wanted = new Set(list.map(function (v) { return v.url; }));
-  const stored = new Set(storedUrls);
-  const remove = storedUrls.concat(partialUrls).filter(function (url, i, all) {
+  const storedBy = new Map(storedEntries.map(function (e) { return [e.url, e]; }));
+  const remove = Array.from(storedBy.keys()).concat(partialUrls).filter(function (url, i, all) {
     return !wanted.has(url) && all.indexOf(url) === i;
   });
-  const clear = partialUrls.filter(function (url) { return wanted.has(url) && stored.has(url); });
-  return { download: list.filter(function (v) { return !stored.has(v.url); }), remove: remove, clear: clear };
+  const clear = partialUrls.filter(function (url) { return wanted.has(url) && storedBy.has(url); });
+  const replace = [];
+  list.forEach(function (v) {
+    const cached = storedBy.get(v.url);
+    const problem = cached ? cachedCopyProblem(listedMeta(v), cached) : null;
+    if (problem) replace.push({ url: v.url, reason: problem.reason, expected: problem.expected, actual: problem.actual });
+  });
+  const replaced = new Set(replace.map(function (r) { return r.url; }));
+  return {
+    download: list.filter(function (v) { return !storedBy.has(v.url) || replaced.has(v.url); }),
+    remove: remove, clear: clear, replace: replace,
+  };
 }
 
 /**
@@ -59,18 +73,21 @@ function checkedRangeTotal(contentRange, bodyBytes, start, end) {
 }
 
 /**
- * Builds the readiness report sent to the server: the ids of the listed videos stored in full, and
- * the id and percentage of the video being downloaded, if any.
+ * Builds the readiness report sent to the server: the ids of the listed videos stored in full whose
+ * copy agrees with the list, and the id and percentage of the video being downloaded, if any.
  * @param {Array<{id: number, url: string}>} list - The current enabled video list.
- * @param {string[]} storedUrls - URLs of the videos stored in full.
+ * @param {Array<{url: string, sha256: string|null, size: number|null}>} storedEntries - The videos stored in full.
  * @param {{url: string, percent: number}|null} downloading - The current download, or null.
  * @returns {{stored: number[], downloading: ({id: number, percent: number}|null)}} The report body.
  */
-function buildReadinessReport(list, storedUrls, downloading) {
-  const stored = new Set(storedUrls);
+function buildReadinessReport(list, storedEntries, downloading) {
+  const storedBy = new Map(storedEntries.map(function (e) { return [e.url, e]; }));
   const current = downloading ? list.find(function (v) { return v.url === downloading.url; }) : undefined;
   return {
-    stored: list.filter(function (v) { return stored.has(v.url); }).map(function (v) { return v.id; }),
+    stored: list.filter(function (v) {
+      const cached = storedBy.get(v.url);
+      return cached !== undefined && cachedCopyProblem(listedMeta(v), cached) === null;
+    }).map(function (v) { return v.id; }),
     downloading: current ? { id: current.id, percent: downloading.percent } : null,
   };
 }

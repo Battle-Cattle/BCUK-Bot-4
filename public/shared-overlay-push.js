@@ -1,4 +1,4 @@
-/* global forgetSyncRetry, drainSyncQueue */
+/* global forgetSyncRetry, drainSyncQueue, storedCopyAgrees */
 /**
  * Manager pushes for the shared overlay video sync (#917): fetching a pushed video at full speed,
  * and the background download giving way to it. Plain functions over the syncer's state (see
@@ -27,13 +27,14 @@ function syncYieldsToPush(s, entry) {
  * Handles a Manager push: makes sure a video is stored, at full speed, without playing it.
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The pushed video.
- * @returns {Promise<string>} `ignored` if already stored (or its video left the list meanwhile), `finishing` if its background download
+ * @returns {Promise<string>} `ignored` if already stored and agreeing with the list (or its video left the list meanwhile), `finishing` if its background download
  *   is under way (now sped up, keeping its chunks), or `fetching` if it was missing (the
  *   background queue pauses behind it and resumes afterwards).
  */
 async function fetchSyncNow(s, entry) {
   const removedBefore = s.removals.get(entry.url) || 0;
-  if ((await s.deps.storage.listVideos()).indexOf(entry.url) !== -1) return 'ignored';
+  const stored = (await s.deps.storage.listVideos()).find(function (e) { return e.url === entry.url; });
+  if (stored && await storedCopyAgrees(s, stored)) return 'ignored';
   // The video left the list while the storage was being read: the push is stale, and adding the
   // video back would keep (and download) something the latest list removed.
   if ((s.removals.get(entry.url) || 0) !== removedBefore) return 'ignored';

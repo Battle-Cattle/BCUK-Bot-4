@@ -58,9 +58,22 @@ function openChunkDb() {
 }
 
 /**
+ * Reads what a cached video's response headers say about its copy.
+ * @param {string} url - The video's URL path.
+ * @param {Headers} headers - The cached response's headers.
+ * @returns {{url: string, sha256: string|null, size: number|null}} The digest and length written with the
+ *   copy (null for a copy stored before they were written).
+ */
+function cachedVideoInfo(url, headers) {
+  const length = headers.get('Content-Length');
+  const size = length !== null && /^\d+$/.test(length) ? Number(length) : null;
+  return { url: url, sha256: headers.get('X-Shared-Sha256') || null, size: size };
+}
+
+/**
  * Creates the storage layer the syncer uses.
- * @returns {object} `listVideos`, `listPartial`, `countChunks`, `chunkTotal`, `getChunk`, `putChunk`,
- *   `putVideo`, `deleteVideo`, `clearChunks` and `getVideoBlob`, all promise-returning.
+ * @returns {object} `listVideos`, `videoSize`, `listPartial`, `countChunks`, `chunkTotal`, `getChunk`,
+ *   `putChunk`, `putVideo`, `deleteVideo`, `clearChunks` and `getVideo`, all promise-returning.
  * @throws {Error} When IndexedDB can't be opened (it can throw at once, e.g. a SecurityError).
  */
 function createSharedStorage() {
@@ -81,8 +94,22 @@ function createSharedStorage() {
 
   return {
     listVideos: async function () {
+      // Headers only: a stored video's body is never read here. `match` per key, as `matchAll`
+      // responses built from a Blob have no url to map back to their key.
       const cache = await caches.open(SHARED_CACHE_NAME);
-      return (await cache.keys()).map(function (r) { return new URL(r.url).pathname; });
+      const keys = await cache.keys();
+      const out = [];
+      for (const key of keys) {
+        const hit = await cache.match(key);
+        if (hit) out.push(cachedVideoInfo(new URL(key.url).pathname, hit.headers));
+      }
+      return out;
+    },
+    videoSize: async function (url) {
+      // The one body read, for a copy stored without a Content-Length header (before the checked store).
+      const cache = await caches.open(SHARED_CACHE_NAME);
+      const hit = await cache.match(url);
+      return hit ? (await hit.blob()).size : null;
     },
     listPartial: async function () {
       // An index's getAllKeys returns the records' primary keys ([url, index]); one url has many.
@@ -133,10 +160,13 @@ function createSharedStorage() {
       keys.forEach(function (k) { store.delete(k); });
       await idbTransactionDone(tx);
     },
-    getVideoBlob: async function (url) {
+    getVideo: async function (url) {
       const cache = await caches.open(SHARED_CACHE_NAME);
       const hit = await cache.match(url);
-      return hit ? hit.blob() : null;
+      if (!hit) return null;
+      const info = cachedVideoInfo(url, hit.headers);
+      const blob = await hit.blob();
+      return { blob: blob, sha256: info.sha256, size: info.size === null ? blob.size : info.size };
     },
   };
 }

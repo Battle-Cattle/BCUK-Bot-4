@@ -4,7 +4,7 @@ import path from 'path';
 import vm from 'vm';
 
 const source = fs.readFileSync(path.join(__dirname, '../../public/shared-overlay-storage.js'), 'utf8');
-const context: Record<string, any> = { Response, Blob };
+const context: Record<string, any> = { Response, Blob, URL };
 vm.createContext(context);
 vm.runInContext(`${source}\nthis.api = { idbTransactionDone, sharedStorageAvailable }; this.createSharedStorage = createSharedStorage;`, context);
 const { idbTransactionDone, sharedStorageAvailable } = context.api;
@@ -91,5 +91,63 @@ describe('putVideo', () => {
   it('leaves the hash header out when the hash is unknown', async () => {
     expect((await put({ sha256: null })).response.headers.has('X-Shared-Sha256')).toBe(false);
     expect((await put(undefined)).response.headers.has('X-Shared-Sha256')).toBe(false);
+  });
+});
+
+describe('reading cached videos', () => {
+  /** A fake cache holding `entries`; each response's body read is counted. */
+  function fakeCache(entries: Record<string, { headers: Record<string, string>; body?: number[] }>) {
+    const reads = { bodies: 0 };
+    const responseFor = (key: string) => {
+      const entry = entries[key];
+      if (!entry) return undefined;
+      const response = new Response(new Uint8Array(entry.body ?? [1, 2, 3]), { headers: entry.headers });
+      const blob = response.blob.bind(response);
+      response.blob = async () => { reads.bodies++; return blob(); };
+      return response;
+    };
+    context.caches = {
+      open: async () => ({
+        keys: async () => Object.keys(entries).map((u) => ({ url: `https://overlay.example${u}` })),
+        match: async (key: string | { url: string }) => responseFor(typeof key === 'string' ? key : new URL(key.url).pathname),
+      }),
+    };
+    context.indexedDB = { open: () => ({}) };
+    return { reads, storage: context.createSharedStorage() };
+  }
+
+  it('lists the digest and length written with each copy without reading any body', async () => {
+    const { reads, storage } = fakeCache({
+      '/a.webm': { headers: { 'Content-Length': '5', 'X-Shared-Sha256': 'ab'.repeat(32) } },
+    });
+    expect(await storage.listVideos()).toEqual([{ url: '/a.webm', sha256: 'ab'.repeat(32), size: 5 }]);
+    expect(reads.bodies).toBe(0);
+  });
+
+  it('lists null fields for a copy stored before they were written', async () => {
+    const { storage } = fakeCache({ '/old.webm': { headers: {} }, '/odd.webm': { headers: { 'Content-Length': 'abc' } } });
+    expect(await storage.listVideos()).toEqual([
+      { url: '/old.webm', sha256: null, size: null },
+      { url: '/odd.webm', sha256: null, size: null },
+    ]);
+  });
+
+  it('measures a legacy copy by reading its body, and reports a missing one as null', async () => {
+    const { reads, storage } = fakeCache({ '/old.webm': { headers: {}, body: [1, 2, 3, 4] } });
+    expect(await storage.videoSize('/old.webm')).toBe(4);
+    expect(reads.bodies).toBe(1);
+    expect(await storage.videoSize('/missing.webm')).toBeNull();
+  });
+
+  it('gives the blob with the digest, and the header length or else the blob size', async () => {
+    const { storage } = fakeCache({
+      '/new.webm': { headers: { 'Content-Length': '9', 'X-Shared-Sha256': 'cd'.repeat(32) } },
+      '/old.webm': { headers: {}, body: [1, 2] },
+    });
+    const fresh = await storage.getVideo('/new.webm');
+    expect([fresh.sha256, fresh.size]).toEqual(['cd'.repeat(32), 9]);
+    const legacy = await storage.getVideo('/old.webm');
+    expect([legacy.sha256, legacy.size, legacy.blob.size]).toEqual([null, 2, 2]);
+    expect(await storage.getVideo('/missing.webm')).toBeNull();
   });
 });
