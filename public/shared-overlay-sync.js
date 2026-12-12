@@ -177,11 +177,13 @@ async function applyVideoList(s, list, seq) {
   const plan = planSharedSync(list, stored, await s.deps.storage.listPartial());
   if (seq !== s.syncSeq) return;
   await removeUnlistedVideos(s, plan.remove);
+  if (seq !== s.syncSeq) return; // a newer list arrived during the deletes: its plan replaces this one
   for (const url of plan.clear) {
     // Leftover chunks of a stored video; the one being stored right now clears its own.
     if (url !== s.current) await s.deps.storage.clearChunks(url);
   }
   await replaceDisagreeingVideos(s, plan.replace);
+  if (seq !== s.syncSeq) return;
   s.queue = rebuildSyncQueue(s, withInvalidatedVideos(s, list, plan.download));
   if (!s.running && s.queue.length > 0) s.running = drainSyncQueue(s);
 }

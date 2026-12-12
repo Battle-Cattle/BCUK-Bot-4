@@ -1691,17 +1691,17 @@ describe('re-checking cached copies against the list', () => {
   });
 
   it('measures legacy copies once and downloads nothing when their sizes agree', async () => {
-    const storage = memoryStorage({ videos: ['/a', '/b'] }); // stored before the checked store: no headers
-    storage.videos.set('/a', new Uint8Array(250));
-    storage.videos.set('/b', new Uint8Array(120));
+    const urls = ['/a', '/b', '/c', '/d', '/e']; // stored before the checked store: no headers
+    const storage = memoryStorage({ videos: urls });
+    urls.forEach((u, i) => storage.videos.set(u, new Uint8Array(100 + i)));
     const fetchRange = fakeFetch(250);
     const syncer = createSharedSyncer(deps(storage, fetchRange));
-    const list = [listed('/a', 250, goodHash(250)), listed('/b', 120, null)];
+    const list = urls.map((u, i) => listed(u, 100 + i, null));
     await syncer.sync(list);
     await syncer.sync(list); // a list change later: the sizes are remembered
     await syncer.idle();
     expect(fetchRange).not.toHaveBeenCalled();
-    expect(storage.videoSize).toHaveBeenCalledTimes(2);
+    expect(storage.videoSize).toHaveBeenCalledTimes(5);
   });
 
   it('does not measure a legacy copy when the list gives its video no size', async () => {
@@ -1765,9 +1765,79 @@ describe('re-checking cached copies against the list', () => {
     holder.syncer = createSharedSyncer(deps(storage, fetchRange));
     await holder.syncer.sync([listed('/a', 250, goodHash(250))]);
     await holder.syncer.idle();
-    await holder.syncer.sync([]);
     expect(storage.videos.has('/a')).toBe(false);
     expect(storage.chunks.has('/a')).toBe(false);
+    expect(fetchRange).toHaveBeenCalledTimes(2); // the download was abandoned after the chunk in flight
+  });
+
+  describe('a list update while a disagreeing copy is being deleted', () => {
+    /** Storage whose delete of `/a` waits for `release`, with `deleting` resolving once it has started. */
+    const slowDelete = () => {
+      const storage = withCopy(250, 'ff'.repeat(32));
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let started: () => void = () => {};
+      const deleting = new Promise<void>((resolve) => { started = resolve; });
+      const baseDelete = storage.deleteVideo;
+      const deleteVideo = vi.fn(async (u: string) => { started(); await gate; await baseDelete(u); });
+      storage.deleteVideo = deleteVideo;
+      return { storage, release, deleting, deleteVideo };
+    };
+
+    it('ends with one verified copy when the next list still has the video', async () => {
+      const { storage, release, deleting, deleteVideo } = slowDelete();
+      const fetchRange = fakeFetch(250);
+      const syncer = createSharedSyncer(deps(storage, fetchRange));
+      const list = [listed('/a', 250, goodHash(250))];
+      const first = syncer.sync(list);
+      await deleting;
+      const second = syncer.sync(list);
+      release();
+      await Promise.all([first, second]);
+      await syncer.idle();
+      expect(deleteVideo).toHaveBeenCalledTimes(1);
+      expect(fetchRange).toHaveBeenCalledTimes(3);
+      expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
+      expect(storage.chunks.has('/a')).toBe(false);
+    });
+
+    it('stores nothing and leaves no chunks when the next list drops the video', async () => {
+      const { storage, release, deleting } = slowDelete();
+      const fetchRange = fakeFetch(250);
+      const syncer = createSharedSyncer(deps(storage, fetchRange));
+      const first = syncer.sync([listed('/a', 250, goodHash(250))]);
+      await deleting;
+      const second = syncer.sync([]);
+      release();
+      await Promise.all([first, second]);
+      await syncer.idle();
+      expect(storage.videos.has('/a')).toBe(false);
+      expect(storage.chunks.has('/a')).toBe(false);
+      expect(fetchRange).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not delete a copy for an older list that a newer list, which it agrees with, overtook during the removals', async () => {
+    const storage = withCopy(250, goodHash(250));
+    storage.videos.set('/old', new Uint8Array(0));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started: () => void = () => {};
+    const removing = new Promise<void>((resolve) => { started = resolve; });
+    const baseDelete = storage.deleteVideo;
+    const deleteVideo = vi.fn(async (u: string) => { if (u === '/old') { started(); await gate; } await baseDelete(u); });
+    storage.deleteVideo = deleteVideo;
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange));
+    const older = syncer.sync([listed('/a', 250, 'ff'.repeat(32))]); // says the copy is bad, and drops /old
+    await removing;
+    const newer = syncer.sync([listed('/a', 250, goodHash(250))]); // says it is fine
+    release();
+    await Promise.all([older, newer]);
+    await syncer.idle();
+    expect(deleteVideo).not.toHaveBeenCalledWith('/a');
+    expect(fetchRange).not.toHaveBeenCalled();
+    expect(storage.videos.has('/a')).toBe(true);
   });
 
   it('carries on with the rest of the list when deleting one disagreeing copy fails, and retries it', async () => {
