@@ -53,7 +53,7 @@ function createReadinessReporter(deps) {
 
 /**
  * The download state after a syncer event: progress sets it; idle clears it; a video stored or
- * removed clears it only if that was the video downloading (another video's removal leaves a
+ * removed (or found `corrupt`, or `discarded`) clears it only if that was the video downloading (another video's event leaves a
  * running download's progress alone).
  * @param {{url: string, percent: number}|null} downloading - The download state before the event.
  * @param {{type: string, url?: string, percent?: number}} event - The syncer event.
