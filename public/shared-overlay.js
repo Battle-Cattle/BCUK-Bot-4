@@ -63,7 +63,8 @@
   async function postReadiness() {
     if (!reportNonce) return undefined; // no init yet: the server would refuse it
     try {
-      const storedEntries = storage ? await storage.listVideos() : [];
+      const cached = storage ? await storage.listVideos() : [];
+      const storedEntries = syncer ? syncer.reportable(cached) : cached;
       const body = buildReadinessReport(currentList, storedEntries, downloading);
       const res = await fetch('/overlay/shared/' + login + '/report', {
         method: 'POST',

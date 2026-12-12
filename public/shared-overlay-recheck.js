@@ -84,7 +84,6 @@ function invalidateCachedCopy(s, url, problem) {
   if (s.invalid.has(url)) return false;
   s.invalid.add(url);
   s.replaced.add(url);
-  s.legacySizes.delete(url);
   if (s.deps.log) {
     s.deps.log('Shared video cached copy failed its ' + problem.reason + ' check: ' + url + ' (expected ' + problem.expected + ', got ' + problem.actual + ')');
   }
@@ -98,10 +97,13 @@ function invalidateCachedCopy(s, url, problem) {
  * stays marked and is deleted by its retry, so one failure doesn't stop the rest of the list.
  * @param {object} s - The syncer's state.
  * @param {Array<{url: string, reason: string, expected: *, actual: *}>} replace - The plan's disagreeing copies.
- * @returns {Promise<void>} Resolves once every copy is deleted or marked for a retry.
+ * @param {number} seq - The sequence number of the list the plan was made from; the loop stops as soon
+ *   as a newer list arrives, whose metadata may agree with a copy this plan would still delete.
+ * @returns {Promise<void>} Resolves once every copy is deleted or marked for a retry, or the plan is stale.
  */
-async function replaceDisagreeingVideos(s, replace) {
+async function replaceDisagreeingVideos(s, replace, seq) {
   for (const problem of replace) {
+    if (seq !== s.syncSeq) return;
     invalidateCachedCopy(s, problem.url, problem);
     if (problem.url === s.current || !s.wanted.has(problem.url)) continue;
     try {
@@ -122,6 +124,7 @@ function forgetCachedCopy(s, url) {
   s.invalid.delete(url);
   s.replaced.delete(url);
   s.legacySizes.delete(url);
+  s.staleChunks.delete(url);
 }
 
 /**
@@ -137,7 +140,58 @@ async function storedCopyAgrees(s, stored) {
   const listed = s.listed.get(stored.url);
   if (!listed) return true;
   const size = stored.size === null && listed.size !== null ? await measureLegacyCopy(s, stored.url) : stored.size;
-  const problem = cachedCopyProblem(listed, { size: size, sha256: stored.sha256 });
+  const current = s.listed.get(stored.url); // a newer list may have arrived while the copy was measured
+  if (!current) return true;
+  const problem = cachedCopyProblem(current, { size: size, sha256: stored.sha256 });
   if (problem) invalidateCachedCopy(s, stored.url, problem);
   return problem === null;
+}
+
+/**
+ * Clears the leftover chunks of the videos a plan names, except the one being downloaded (which
+ * clears its own). A clear that fails is logged and remembered, so one video's failure doesn't stop
+ * the rest of the list: its download clears the chunks again, and retries like any failure, before
+ * it starts. Stops as soon as a newer list arrives.
+ * @param {object} s - The syncer's state.
+ * @param {string[]} urls - The URLs whose chunks the plan clears.
+ * @param {number} seq - The sequence number of the list the plan was made from.
+ * @returns {Promise<void>} Resolves once every clear is done or remembered, or the plan is stale.
+ */
+async function clearLeftoverChunks(s, urls, seq) {
+  for (const url of urls) {
+    if (seq !== s.syncSeq) return;
+    if (url === s.current) continue;
+    try {
+      await s.deps.storage.clearChunks(url);
+    } catch (err) {
+      s.staleChunks.add(url);
+      if (s.deps.log) s.deps.log('Shared video chunk cleanup failed: ' + url, err);
+    }
+  }
+}
+
+/**
+ * Finishes a chunk cleanup a list update could not, before the video's download starts. A failure
+ * propagates, so the download is retried later like any other.
+ * @param {object} s - The syncer's state.
+ * @param {string} url - The video's URL path.
+ * @returns {Promise<void>} Resolves once no cleanup is owed.
+ */
+async function finishChunkCleanup(s, url) {
+  if (!s.staleChunks.has(url)) return;
+  await s.deps.storage.clearChunks(url);
+  s.staleChunks.delete(url);
+}
+
+/**
+ * The cached copies readiness may count: those not known to be invalid, with the size measured for
+ * a legacy copy filled in so the report compares it with the list like the sync does.
+ * @param {object} s - The syncer's state.
+ * @param {Array<{url: string, sha256: string|null, size: number|null}>} entries - The cached copies.
+ * @returns {Array<{url: string, sha256: string|null, size: number|null}>} The copies to report from.
+ */
+function reportableCopies(s, entries) {
+  return entries.filter(function (e) { return !s.invalid.has(e.url); }).map(function (e) {
+    return e.size === null && s.legacySizes.has(e.url) ? { url: e.url, sha256: e.sha256, size: s.legacySizes.get(e.url) } : e;
+  });
 }

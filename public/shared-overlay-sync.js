@@ -1,4 +1,4 @@
-/* global findStoredCopy, withLegacySizes, replaceDisagreeingVideos, forgetCachedCopy, listedMeta, storeCompletedVideo, dropInvalidatedVideo, withInvalidatedVideos, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global clearLeftoverChunks, finishChunkCleanup, reportableCopies, findStoredCopy, withLegacySizes, replaceDisagreeingVideos, forgetCachedCopy, listedMeta, storeCompletedVideo, dropInvalidatedVideo, withInvalidatedVideos, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
@@ -65,6 +65,7 @@ async function downloadSyncChunk(s, entry, count, generation, known) {
  */
 async function downloadSyncVideo(s, entry) {
   await dropInvalidatedVideo(s, entry.url); // a copy checked against stale metadata is not "stored"
+  await finishChunkCleanup(s, entry.url);
   if (await findStoredCopy(s, entry.url)) {
     // Stored already; chunks left over from a cleanup that failed after the store (or a page that
     // closed before it) go now, and a failure here is retried like any other. A video that failed
@@ -178,11 +179,9 @@ async function applyVideoList(s, list, seq) {
   if (seq !== s.syncSeq) return;
   await removeUnlistedVideos(s, plan.remove);
   if (seq !== s.syncSeq) return; // a newer list arrived during the deletes: its plan replaces this one
-  for (const url of plan.clear) {
-    // Leftover chunks of a stored video; the one being stored right now clears its own.
-    if (url !== s.current) await s.deps.storage.clearChunks(url);
-  }
-  await replaceDisagreeingVideos(s, plan.replace);
+  await clearLeftoverChunks(s, plan.clear, seq); // leftover chunks of a stored video
+  if (seq !== s.syncSeq) return;
+  await replaceDisagreeingVideos(s, plan.replace, seq);
   if (seq !== s.syncSeq) return;
   s.queue = rebuildSyncQueue(s, withInvalidatedVideos(s, list, plan.download));
   if (!s.running && s.queue.length > 0) s.running = drainSyncQueue(s);
@@ -254,9 +253,10 @@ function syncVideoList(s, list) {
  * @param {number} [deps.chunkBytes] - Bytes per chunk (defaults to the constant above).
  * @param {number|function(): number} [deps.chunkPauseMs] - Pause between chunks, or a function giving
  *   it each time (defaults to the live-streamer constant above).
- * @returns {{sync: function(Array<{url: string}>): Promise<void>, fetchNow: function({url: string}): Promise<string>, idle: function(): Promise<void>}}
+ * @returns {{sync: function(Array<{url: string}>): Promise<void>, fetchNow: function({url: string}): Promise<string>, idle: function(): Promise<void>, reportable: function(Array<object>): Array<object>}}
  *   `sync` takes a new list (queueing downloads and deleting removed videos); `fetchNow` handles a
- *   Manager push; `idle` resolves once the queue has drained.
+ *   Manager push; `idle` resolves once the queue has drained; `reportable` filters cached copies down to those
+ *   readiness may count (not known invalid, legacy size filled in).
  */
 function createSharedSyncer(deps) {
   const s = {
@@ -266,6 +266,7 @@ function createSharedSyncer(deps) {
     wanted: new Set(),
     invalid: new Set(), // URLs whose cached copy disagrees with the list (or was checked against stale metadata) and must be deleted
     replaced: new Set(), // URLs whose invalid cached copy is being downloaded again, so the next store is a recovery
+    staleChunks: new Set(), // URLs whose leftover chunks a list update failed to clear, before they are downloaded again
     legacySizes: new Map(), // URL -> size measured from a copy stored without a length header (once per page load)
     listed: new Map(), // URL -> the size and SHA-256 the latest list gave (null when unknown)
     removals: new Map(), // URL -> times it left the list, so a download can tell it was invalidated
@@ -283,5 +284,6 @@ function createSharedSyncer(deps) {
     sync: function (list) { return syncVideoList(s, list); },
     fetchNow: function (entry) { return fetchSyncNow(s, entry); },
     idle: function () { return s.running || Promise.resolve(); },
+    reportable: function (entries) { return reportableCopies(s, entries); },
   };
 }
