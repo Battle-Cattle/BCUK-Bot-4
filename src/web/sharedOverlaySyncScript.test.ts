@@ -1183,6 +1183,26 @@ describe('verifying the joined video before it is stored', () => {
     expect(putVideo).not.toHaveBeenCalled();
   });
 
+  it('rejects a download whose later chunk reports a different total than the first, and never stores it', async () => {
+    const storage = memoryStorage();
+    const putVideo = vi.spyOn(storage, 'putVideo');
+    const events: any[] = [];
+    const logs: string[] = [];
+    const holder: { syncer?: any } = {};
+    const fetchRange = vi.fn(async (_u: string, start: number) => ({ buffer: fakeBuf(start, 250), total: start === 100 ? 251 : 250 }));
+    holder.syncer = createSharedSyncer(deps(storage, fetchRange, {
+      log: (m: string) => logs.push(m),
+      onEvent: (e: any) => { events.push(e); if (e.type === 'corrupt') void holder.syncer.sync([]); },
+    }));
+    await holder.syncer.sync([v('/a')]);
+    await holder.syncer.idle();
+    expect(events).toContainEqual({ type: 'corrupt', url: '/a', reason: 'size' });
+    expect(logs.some((m) => m.includes('expected 250') && m.includes('got 251'))).toBe(true);
+    expect(fetchRange).toHaveBeenCalledTimes(2); // stopped at the chunk that disagreed
+    expect(putVideo).not.toHaveBeenCalled();
+    expect(storage.chunks.has('/a')).toBe(false);
+  });
+
   it('rejects a hash mismatch, retries from scratch with a doubling wait, and reports the recovery', async () => {
     const storage = memoryStorage();
     const { clock, timing } = fakeClock();

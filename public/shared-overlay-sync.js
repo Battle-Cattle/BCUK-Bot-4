@@ -1,4 +1,4 @@
-/* global storeCompletedVideo, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global storeCompletedVideo, rejectCorruptVideo, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
@@ -77,8 +77,11 @@ async function downloadSyncVideo(s, entry) {
   while (count * s.chunkBytes < total) {
     await waitWhileSyncPaused(s);
     if (!s.wanted.has(entry.url)) { await cleanUpRemovedDownload(s, entry); return; }
+    const before = total;
     total = await downloadSyncChunk(s, entry, count, generation);
     if (total === null) return restartSyncDownload(s, entry);
+    // The server reporting a different total mid-download means the file changed under it.
+    if (before !== Infinity && total !== before) await rejectCorruptVideo(s, entry, { reason: 'size', expected: before, actual: total });
     count++;
     emitSyncEvent(s, { type: 'progress', url: entry.url, percent: Math.min(100, Math.round((count * s.chunkBytes / total) * 100)) });
     if (await pauseAfterSyncChunk(s, entry, count * s.chunkBytes < total)) return;
