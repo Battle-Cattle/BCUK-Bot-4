@@ -1,10 +1,11 @@
-/* global pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global storeCompletedVideo, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
  * can be tested outside a browser; shared-overlay-storage.js supplies the real Cache Storage and
  * IndexedDB layers, shared-overlay-retry.js the schedule for retrying a failed download, and
- * shared-overlay-source.js the choice of what to play a video from.
+ * shared-overlay-source.js the choice of what to play a video from, and shared-overlay-verify.js
+ * the check and store of a finished download.
  */
 
 /** Bytes requested per range request while storing a video. */
@@ -49,139 +50,6 @@ async function downloadSyncChunk(s, entry, count, generation) {
   if ((s.removals.get(entry.url) || 0) !== generation) return null;
   await s.deps.storage.putChunk(entry.url, count, part.buffer, part.total);
   return part.total;
-}
-
-/**
- * Joins a video's chunks into one buffer, reading the chunk records one at a time so the peak
- * is the file plus one chunk, never the chunks and a joined copy together.
- * @param {object} s - The syncer's state.
- * @param {string} url - The video's URL path.
- * @param {number|null} expected - The size the video should have, or null when unknown.
- * @returns {Promise<{bytes: Uint8Array, length: number}>} The joined bytes (cut to what was
- *   written when it is short) and the real number of bytes the chunks held.
- */
-async function assembleSyncChunks(s, url, expected) {
-  const storage = s.deps.storage;
-  const count = await storage.countChunks(url);
-  const bytes = new Uint8Array(expected !== null ? expected : count * s.chunkBytes);
-  let length = 0;
-  for (let i = 0; i < count; i++) {
-    const chunk = new Uint8Array(await storage.getChunk(url, i));
-    if (length + chunk.byteLength <= bytes.length) bytes.set(chunk, length);
-    length += chunk.byteLength;
-  }
-  return { bytes: length === bytes.length ? bytes : bytes.subarray(0, Math.min(length, bytes.length)), length: length };
-}
-
-/**
- * Hashes a buffer with SHA-256.
- * @param {Uint8Array} bytes - The data to hash.
- * @returns {Promise<string>} The digest as 64 lowercase hex characters.
- */
-async function sha256Hex(bytes) {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return Array.from(digest, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-}
-
-/**
- * Checks a joined video against what the server said it is: its length against the expected
- * size, then (when the list gave one) its SHA-256.
- * @param {{sha256: string|null}} entry - The listed digest of the video.
- * @param {number|null} expected - The expected size in bytes, or null when unknown.
- * @param {{bytes: Uint8Array, length: number}} assembled - The joined video.
- * @returns {Promise<{reason: string, expected: *, actual: *}|null>} What failed (`size` or
- *   `sha256`, with the expected and actual values), or null when every known check passed.
- */
-async function findVideoProblem(entry, expected, assembled) {
-  if (expected !== null && assembled.length !== expected) return { reason: 'size', expected: expected, actual: assembled.length };
-  if (!entry.sha256) return null;
-  const actual = await sha256Hex(assembled.bytes);
-  const wanted = entry.sha256.toLowerCase();
-  return actual === wanted ? null : { reason: 'sha256', expected: wanted, actual: actual };
-}
-
-/**
- * Throws away a video that failed its check: logs what differed, clears its chunks so the retry
- * downloads it afresh, tells the page, and throws so the drain schedules the retry.
- * @param {object} s - The syncer's state.
- * @param {{url: string}} entry - The video that failed.
- * @param {{reason: string, expected: *, actual: *}} problem - What failed.
- * @returns {Promise<never>} Never resolves; always throws.
- * @throws {Error} Always, naming the failed check with the expected and actual values.
- */
-async function rejectCorruptVideo(s, entry, problem) {
-  const message = 'Shared video failed its ' + problem.reason + ' check: ' + entry.url + ' (expected ' + problem.expected + ', got ' + problem.actual + ')';
-  if (s.deps.log) s.deps.log(message);
-  await s.deps.storage.clearChunks(entry.url);
-  emitSyncEvent(s, { type: 'corrupt', url: entry.url, reason: problem.reason });
-  throw new Error(message);
-}
-
-/**
- * Joins a finished video's chunks and checks them against the size (and SHA-256) the latest list
- * gave for it, or else the total the server reported in `Content-Range`. The list is read, not the
- * queue entry, because a Manager-pushed entry carries only a URL.
- * @param {object} s - The syncer's state.
- * @param {{url: string}} entry - The video.
- * @param {number} generation - The video's removal count when this download started.
- * @returns {Promise<Uint8Array|null>} The checked bytes, or null when the video left the list
- *   meanwhile (its chunks may have been cleared, so nothing is judged).
- * @throws {Error} When the size or hash differs (the chunks are cleared first).
- */
-async function readCheckedVideo(s, entry, generation) {
-  const meta = s.listed.get(entry.url) || { size: null, sha256: null };
-  const reported = await s.deps.storage.chunkTotal(entry.url);
-  // The listed size wins, but a server reporting a different total means the file changed under the download.
-  const mismatch = meta.size !== null && reported !== null && reported !== meta.size;
-  const expected = meta.size !== null ? meta.size : reported;
-  const assembled = await assembleSyncChunks(s, entry.url, mismatch ? reported : expected);
-  const problem = mismatch ? { reason: 'size', expected: meta.size, actual: reported } : await findVideoProblem(meta, expected, assembled);
-  // A removal clears the chunks under the join, which would look like a size error: judge only a live download.
-  if (!s.wanted.has(entry.url) || (s.removals.get(entry.url) || 0) !== generation) return null;
-  if (problem) await rejectCorruptVideo(s, entry, problem);
-  return assembled.bytes;
-}
-
-/**
- * Writes a checked video to the cache, logging a failed write under its own message.
- * @param {object} s - The syncer's state.
- * @param {{url: string}} entry - The video.
- * @param {Uint8Array} bytes - The checked bytes.
- * @returns {Promise<void>} Resolves once stored.
- * @throws {Error} Whatever the cache write threw (the chunks are kept, so the retry only re-checks them).
- */
-async function putCheckedVideo(s, entry, bytes) {
-  try {
-    await s.deps.storage.putVideo(entry.url, bytes, { sha256: (s.listed.get(entry.url) || {}).sha256 || null });
-  } catch (err) {
-    if (s.deps.log) s.deps.log('Shared video cache write failed: ' + entry.url, err);
-    throw err;
-  }
-}
-
-/**
- * Checks a video's finished chunks and stores them as the cached copy, then clears the chunks.
- * Removal is checked again after the check and after the store, because a video taken off the
- * list meanwhile must not stay stored. Nothing reaches the cache unless it passed every check.
- * @param {object} s - The syncer's state.
- * @param {{url: string}} entry - The video.
- * @param {number} generation - The video's removal count when this download started.
- * @returns {Promise<boolean|null>} True when stored and still wanted; false when removed meanwhile
- *   (anything stored is deleted); null when it left the list during the check, so its chunks are
- *   stale.
- * @throws {Error} When the video failed its size or hash check, or the cache write failed.
- */
-async function storeCompletedVideo(s, entry, generation) {
-  const storage = s.deps.storage;
-  if (s.wanted.has(entry.url)) {
-    const bytes = await readCheckedVideo(s, entry, generation);
-    if (bytes === null) return null;
-    await putCheckedVideo(s, entry, bytes);
-  }
-  const kept = s.wanted.has(entry.url);
-  if (!kept) await storage.deleteVideo(entry.url);
-  await storage.clearChunks(entry.url);
-  return kept;
 }
 
 /**
