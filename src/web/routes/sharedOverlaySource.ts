@@ -41,6 +41,10 @@ interface SharedOverlayVideoEntry {
   name: string;
   /** URL path the video is served from. */
   url: string;
+  /** Lowercase hex SHA-256 of the stored file, or null when the server doesn't know it yet. */
+  sha256: string | null;
+  /** Byte size of the stored file, or null when unknown. */
+  size: number | null;
 }
 
 /**
@@ -58,7 +62,13 @@ export function sharedVideoUrl(filename: string): string {
  */
 export async function getSharedVideoEntries(): Promise<SharedOverlayVideoEntry[]> {
   const videos = await listEnabledSharedVideos();
-  return videos.map((v) => ({ id: v.id, name: v.name, url: sharedVideoUrl(v.filename) }));
+  return videos.map((v) => ({
+    id: v.id,
+    name: v.name,
+    url: sharedVideoUrl(v.filename),
+    sha256: v.content_sha256,
+    size: v.size_bytes,
+  }));
 }
 
 /**

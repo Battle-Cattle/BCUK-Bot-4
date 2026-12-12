@@ -28,7 +28,7 @@ import {
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 import { schemaFromMigrations } from '../test-utils/migrationSchema';
 
-const row = { id: 1, name: 'Clap', filename: 'a.webm', uploaded_by: null, enabled: 1, created_at: new Date(0) };
+const row = { id: 1, name: 'Clap', filename: 'a.webm', content_sha256: null, size_bytes: null, uploaded_by: null, enabled: 1, created_at: new Date(0) };
 
 beforeEach(() => { vi.clearAllMocks(); });
 
@@ -85,8 +85,29 @@ describe('shared overlay video queries', () => {
     const pool = makeMockPool();
     pool.execute.mockResolvedValueOnce([{ insertId: 4 }, []]);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await expect(addSharedVideo('Clap', 'a.webm', '123')).resolves.toBe(4);
-    expect(pool.execute.mock.calls[0]![1]).toEqual(['Clap', 'a.webm', '123']);
+    const content = { sha256: 'ab'.repeat(32), size: 1234 };
+    await expect(addSharedVideo('Clap', 'a.webm', '123', content)).resolves.toBe(4);
+    expect(pool.execute.mock.calls[0]![0]).toContain('(name, filename, content_sha256, size_bytes, uploaded_by)');
+    expect(pool.execute.mock.calls[0]![1]).toEqual(['Clap', 'a.webm', 'ab'.repeat(32), 1234, '123']);
+  });
+
+  it('reads the hash and size back, and null for a legacy row or a row missing them', async () => {
+    const hashed = { ...row, id: 2, content_sha256: 'cd'.repeat(32), size_bytes: 99 };
+    const bare: Record<string, unknown> = { ...row, id: 3 };
+    delete bare.content_sha256;
+    delete bare.size_bytes;
+    const pool = makeMockPool();
+    pool.execute
+      .mockResolvedValueOnce([[hashed, row, bare], []])
+      .mockResolvedValueOnce([[hashed, row], []])
+      .mockResolvedValueOnce([[hashed], []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    const picks = (v: { content_sha256: string | null; size_bytes: number | null }) => [v.content_sha256, v.size_bytes];
+    expect((await listSharedVideos()).map(picks)).toEqual([['cd'.repeat(32), 99], [null, null], [null, null]]);
+    expect((await listEnabledSharedVideos()).map(picks)).toEqual([['cd'.repeat(32), 99], [null, null]]);
+    expect(picks((await getSharedVideo(2))!)).toEqual(['cd'.repeat(32), 99]);
+    for (const call of pool.execute.mock.calls) expect(call[0]).toContain('content_sha256, ');
+    for (const call of pool.execute.mock.calls) expect(call[0]).toContain('size_bytes');
   });
 
   it('rename and enable report not found for a missing id', async () => {
