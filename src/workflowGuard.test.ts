@@ -929,8 +929,9 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md'));
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
-      const frontmatter = /^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(path.join(dir, file), 'utf8'))?.[1] ?? '';
+      const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs.readFileSync(path.join(dir, file), 'utf8'))?.[1] ?? '';
       expect(frontmatter, file).not.toMatch(/^hooks:/m);
+      expect(frontmatter, `${file} has frontmatter`).not.toBe('');
     }
   });
 
