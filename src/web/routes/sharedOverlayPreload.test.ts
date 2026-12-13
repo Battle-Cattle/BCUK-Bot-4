@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import fs from 'fs';
 import path from 'path';
 import http from 'http';
+import { Readable } from 'stream';
 import type { AddressInfo } from 'net';
 import { mockLogger } from '../../test-utils/loggerMock';
 import { waitFor } from '../../test-utils/waitFor';
@@ -128,6 +129,7 @@ describe('servePreloadVideo', () => {
     });
     expect(received).toBeGreaterThan(0);
     await waitFor(() => { expect(preloadBudget.pending()).toBe(0); });
+    await waitFor(() => { expect(openPreloadCount()).toBe(0); });
     await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
   });
 });
@@ -187,7 +189,6 @@ describe('servePreloadVideo — open preloads per IP (#1006)', () => {
     expect(openPreloadCount()).toBe(0);
   });
 });
-
 
 describe('servePreloadVideo — validators (#1159)', () => {
   const ETAG = `"${'ab'.repeat(32)}"`;
@@ -281,6 +282,14 @@ describe('servePreloadVideo — validators (#1159)', () => {
       expect(res.headers.etag).toBeUndefined();
     }
     expect(getSharedVideoDigest).not.toHaveBeenCalled();
+  });
+
+  it('frees the slot when reading the file fails after the response has started', async () => {
+    const failing = new Readable({ read() { this.destroy(new Error('disk gone')); } });
+    const open = vi.spyOn(fs, 'createReadStream').mockReturnValueOnce(failing as unknown as fs.ReadStream);
+    await get('small.webm').catch(() => undefined);
+    open.mockRestore();
+    await waitFor(() => { expect(openPreloadCount()).toBe(0); });
   });
 
   it('frees the slot after every response path', async () => {

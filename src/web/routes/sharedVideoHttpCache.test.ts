@@ -93,6 +93,14 @@ describe('sendSharedVideoFile (real Express sendFile)', () => {
     }
   });
 
+  it('answers a Range the file cannot satisfy with the callback\'s 404, carrying no validator or Cache-Control', async () => {
+    const res = await get('a.webm', { Range: 'bytes=5000-' });
+    expect(res.status).toBe(404);
+    expect(res.headers.etag).toBeUndefined();
+    expect(res.headers['cache-control']).toBeUndefined();
+    expect(res.headers['content-range']).toBeUndefined();
+  });
+
   it('answers 404 with neither validator nor Cache-Control when the file is gone', async () => {
     const res = await get('gone.webm');
     expect(res.status).toBe(404);
