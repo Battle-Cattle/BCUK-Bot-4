@@ -234,6 +234,31 @@ describe('the Mergeable verdict (#1410)', () => {
     assert.equal(verdict({ comments: moderate }, { acceptedRisk: true }), 'Mergeable: yes');
   });
 
+  it('says no when no check runs are reported, or no Qlty report exists yet', () => {
+    assert.match(verdict({ checkRuns: [] }), /no check runs reported yet/);
+    assert.match(verdict({ comments: [cr(risk('a1b2c'))] }), /no Qlty report yet/);
+  });
+
+  it('says no for review-body findings that have no thread, until the owner accepts them', () => {
+    const outside = verdict({ reviews: [review(OUTSIDE, HEAD)] });
+    assert.match(outside, /1 CodeRabbit review-body finding with no thread/);
+    assert.equal(verdict({ reviews: [review(OUTSIDE, HEAD)] }, { acceptedRisk: true }), 'Mergeable: yes');
+    assert.equal(verdict({ reviews: [review(INLINE, HEAD)] }), 'Mergeable: yes');
+  });
+
+  it('puts the rate-limit note on the review reason even when a Moderate risk follows it', () => {
+    const moderate = risk('c8356').replaceAll('Low', 'Moderate');
+    const text = verdict({ comments: [cr(moderate), qlty(HEAD), cr('Review limit reached', '2026-12-10T16:00:00Z')], reviews: [] });
+    assert.match(text, /Merge Risk covers c8356, not the head a1b2c3d \(CodeRabbit is rate-limited: schedule the send_later wake-up now\)/);
+    assert.doesNotMatch(text, /Moderate[^;]*rate-limited/);
+  });
+
+  it("doesn't take a path-filter skip of an older commit for a skip of the head", () => {
+    const skip = (sha) => `<!-- skip review by coderabbit.ai -->\nReview was skipped due to path filters\n- **Commit**: [${sha}](<https://example/c>)`;
+    assert.equal(verdict({ comments: [cr(skip(HEAD.slice(0, 7))), qlty(HEAD)], reviews: [] }), 'Mergeable: yes');
+    assert.match(verdict({ comments: [cr(skip(OLD.slice(0, 7))), qlty(HEAD)], reviews: [] }), /^Mergeable: no — CodeRabbit's review is missing/);
+  });
+
   it('says no when the Qlty report is for an older commit', () => {
     assert.match(verdict({ comments: [cr(risk('a1b2c')), qlty(OLD)] }), /the Qlty report is for c8356aa, not the head/);
   });

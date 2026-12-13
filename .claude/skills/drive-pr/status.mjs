@@ -30,6 +30,19 @@ const QLTY = 'qltysh[bot]';
 /** CodeRabbit's "Review skipped" comment for a PR whose changed files are all path-filtered (a draft's skip notice never mentions path filters). */
 const SKIPPED_BY_PATH_FILTERS = /skip review by coderabbit\.ai[\s\S]*path filters/i;
 
+/** The commit a CodeRabbit run-configuration block names. */
+const RUN_COMMIT = /\*\*Commit\*\*:\s*\[([0-9a-f]{7,40})\]/;
+
+/**
+ * Says whether a CodeRabbit comment is a path-filter skip of the PR's current head.
+ * @param body the comment text
+ * @param head the PR's head sha
+ * @returns true for a path-filter skip notice that doesn't name an older commit
+ */
+function skipsHead(body, head) {
+  return SKIPPED_BY_PATH_FILTERS.test(body) && !isStale(RUN_COMMIT.exec(body)?.[1] ?? null, head);
+}
+
 /**
  * Condenses the raw API answers into the facts drive-pr needs.
  * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, and `unavailable`: the parts that couldn't be read, by name, with why
@@ -46,7 +59,7 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   const limited = lastLimit > lastReview && !(coverage && !isStale(coverage.sha, head));
   const qltyCommit = comments.filter((c) => c.user?.login === QLTY).map((c) => parseQltyCommit(c.body)).findLast(Boolean) ?? null;
   const review = reviews.filter((r) => r.user?.login === CODERABBIT).at(-1);
-  const skipped = !risk && !review && coderabbit.some((c) => SKIPPED_BY_PATH_FILTERS.test(c.body));
+  const skipped = !risk && !review && coderabbit.some((c) => skipsHead(c.body, head));
   return {
     head,
     unavailable,

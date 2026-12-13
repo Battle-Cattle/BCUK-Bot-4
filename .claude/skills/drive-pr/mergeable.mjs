@@ -16,18 +16,21 @@ export function nextCodeRabbitRequest(risk) {
 /**
  * Lists why CodeRabbit's review or Merge Risk doesn't yet cover the PR's head.
  * @param s the summary `summarize` returns
- * @param accepted whether the owner has explicitly accepted a Moderate or higher Merge Risk
+ * @param accepted whether the owner has explicitly accepted a Moderate or higher Merge Risk, or review-body findings
  * @returns the reasons, empty when CodeRabbit is satisfied (or skipped the PR by path filters)
  */
 function codeRabbitReasons(s, accepted) {
   const { risk, limited, cleanAtHead, skipped } = s.coderabbit;
   if (skipped) return [];
   const out = [];
-  if (!(s.review && !s.review.stale) && !cleanAtHead) out.push(`CodeRabbit's review is ${s.review ? `for ${s.review.sha?.slice(0, 7) ?? 'an unknown commit'}` : 'missing'}, not the head ${s.head.slice(0, 7)}`);
-  if (!risk) out.push(`CodeRabbit's Merge Risk is missing`);
+  const reviewAtHead = s.review && !s.review.stale;
+  if (!reviewAtHead && !cleanAtHead) out.push(`CodeRabbit's review is ${s.review ? `for ${s.review.sha?.slice(0, 7) ?? 'an unknown commit'}` : 'missing'}, not the head ${s.head.slice(0, 7)}`);
+  if (!risk) out.push("CodeRabbit's Merge Risk is missing");
   else if (risk.stale) out.push(`CodeRabbit's Merge Risk covers ${risk.sha}, not the head ${s.head.slice(0, 7)}`);
-  else if (NEEDS_ACCEPTANCE.has(risk.level) && !accepted) out.push(`Merge Risk is ${risk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`);
-  if (limited && out.some((r) => /not the head|missing/.test(r))) out[out.length - 1] += ' (CodeRabbit is rate-limited: schedule the send_later wake-up now)';
+  if (out.length && limited) out[out.length - 1] += ' (CodeRabbit is rate-limited: schedule the send_later wake-up now)';
+  if (risk && !risk.stale && NEEDS_ACCEPTANCE.has(risk.level) && !accepted) out.push(`Merge Risk is ${risk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`);
+  const bodyOnly = reviewAtHead ? s.review.findings.filter((g) => !g.inThread).reduce((n, g) => n + g.count, 0) : 0;
+  if (bodyOnly && !accepted) out.push(`${bodyOnly} CodeRabbit review-body finding${bodyOnly === 1 ? '' : 's'} with no thread (fix them, or have the owner accept them and pass --accepted-risk)`);
   return out;
 }
 
@@ -41,9 +44,11 @@ export function mergeVerdict(s, { acceptedRisk = false } = {}) {
   const failing = s.checks.filter((c) => !['success', 'skipped', 'neutral'].includes(c.state));
   const reasons = [];
   for (const [part, why] of Object.entries(s.unavailable ?? {})) reasons.push(`${part} unavailable (${why})`);
+  if (!s.unavailable?.checks && s.checks.length === 0) reasons.push('no check runs reported yet');
   if (failing.length) reasons.push(`checks not green (${failing.map((c) => `${c.name} ${c.state}`).join(', ')})`);
   if (s.threads.length) reasons.push(`${s.threads.length} unresolved review thread${s.threads.length === 1 ? '' : 's'}`);
   reasons.push(...codeRabbitReasons(s, acceptedRisk));
-  if (s.qlty.stale) reasons.push(`the Qlty report is for ${s.qlty.sha.slice(0, 7)}, not the head`);
+  if (!s.unavailable?.comments && !s.qlty.sha) reasons.push('no Qlty report yet');
+  else if (s.qlty.stale) reasons.push(`the Qlty report is for ${s.qlty.sha.slice(0, 7)}, not the head`);
   return reasons.length ? `Mergeable: no — ${reasons.join('; ')}` : 'Mergeable: yes';
 }
