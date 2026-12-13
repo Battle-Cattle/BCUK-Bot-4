@@ -200,6 +200,49 @@ describe.skipIf(notLinux)('restore-db.sh', { timeout: SCRIPT_TEST_TIMEOUT_MS }, 
     expect(read(path.join(sandbox.state, 'mysql-calls'))).toBe('');
   });
 
+  it.each(['x; DROP DATABASE bcuk; --', 'bcuk`', 'a b', 'bcuk-test', 'ünï'])('refuses the database name %j before running any SQL', (name) => {
+    const result = restore([dump, name]);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('The database name may only contain letters, digits and _');
+    expect(read(path.join(sandbox.state, 'mysql-calls'))).toBe('');
+    expect(read(path.join(sandbox.state, 'mysql-input'))).toBe('');
+  });
+
+  it('refuses a truncated gzip dump before touching the database', () => {
+    const truncated = path.join(sandbox.root, 'truncated.sql.gz');
+    fs.writeFileSync(truncated, zlib.gzipSync('CREATE TABLE t (id INT);\n'.repeat(500)).subarray(0, 20));
+    const result = restore([truncated, 'bcuk_restore_test']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('is not a complete gzip file');
+    expect(read(path.join(sandbox.state, 'mysql-calls'))).toBe('');
+    expect(read(path.join(sandbox.state, 'mysql-input'))).toBe('');
+  });
+
+  it('refuses a dump that is not gzip at all', () => {
+    const plain = path.join(sandbox.root, 'plain.sql.gz');
+    fs.writeFileSync(plain, 'CREATE TABLE t (id INT);\n');
+    const result = restore([plain, 'bcuk_restore_test']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('is not a complete gzip file');
+    expect(read(path.join(sandbox.state, 'mysql-calls'))).toBe('');
+  });
+
+  it('exits non-zero without saying it restored when the import fails after the drops ran', () => {
+    write(path.join(sandbox.state, 'existing-tables'), 'sessions\n');
+    const result = spawnSync('bash', ['scripts/restore-db.sh', dump, 'bcuk_restore_test'], {
+      cwd: sandbox.work, env: { ...sandbox.env, MYSQL_IMPORT_EXIT: '3' }, encoding: 'utf8', input: 'bcuk_restore_test\n',
+    });
+
+    expect(result.status).not.toBe(0);
+    // The target was already cleared, so the operator is left to restore the "pre-restore" dump or retry.
+    expect(read(path.join(sandbox.state, 'mysql-input'))).toContain('DROP TABLE IF EXISTS `sessions`;');
+    expect(result.stderr).toContain('ERROR 1064');
+    expect(result.stdout).not.toContain('==> Restored');
+  });
+
   it('needs the database name typed before replacing the live database', () => {
     expect(restore([dump], 'nope\n').status).toBe(1);
     expect(read(path.join(sandbox.state, 'mysql-input'))).toBe('');

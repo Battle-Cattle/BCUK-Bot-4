@@ -29,20 +29,23 @@ const canRunInstaller =
 
 const STUBS: Record<string, string> = {
   // `sudo install -m MODE SRC DEST` keeps SRC (the rendered unit or sudoers rule) for the test.
+  // A `sudo visudo ...` runs the stub visudo, so a failing syntax check stops the installer as it would for real.
   sudo: `#!/usr/bin/env bash
-if [ "$1" = install ]; then cp "$4" "$STATE/$(basename "$5")"; fi
+if [ "$1" = install ]; then cp "$4" "$STATE/$(basename "$5")"; echo "$3" > "$STATE/$(basename "$5").mode"; fi
+if [ "$1" = visudo ]; then shift; exec visudo "$@"; fi
 exit 0
 `,
   systemctl: '#!/usr/bin/env bash\nexit 0\n',
-  // The installer refuses to run as root, which a CI container may be.
-  id: '#!/usr/bin/env bash\necho botuser\n',
-  visudo: '#!/usr/bin/env bash\nexit 0\n',
+  // The installer refuses to run as root, which a CI container may be: STUB_USER overrides the answer.
+  id: `#!/usr/bin/env bash\necho "\${STUB_USER:-botuser}"\n`,
+  // VISUDO_EXIT fails the sudoers syntax check.
+  visudo: `#!/usr/bin/env bash\nexit "\${VISUDO_EXIT:-0}"\n`,
 };
 
-let root: string;
-let repo: string;
-let state: string;
-let nodePrefix: string;
+let root = '';
+let repo = '';
+let state = '';
+let nodePrefix = '';
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'install-unit-')));
@@ -69,28 +72,36 @@ beforeEach(() => {
   fs.symlinkSync(process.execPath, path.join(nodePrefix, 'bin', 'node'));
 });
 
+// A beforeEach that threw part-way leaves some of these unset: remove only what exists, so the real error isn't hidden by an rmSync('') one.
 afterEach(() => {
-  fs.rmSync(root, { recursive: true, force: true });
-  fs.rmSync(nodePrefix, { recursive: true, force: true });
+  for (const dir of [root, nodePrefix]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  root = '';
+  nodePrefix = '';
 });
 
-/**
- * Runs the installer with `env` as the checkout's .env (given `envMode`), returning the rendered
- * unit file and what the installer printed to stderr.
- */
-function runInstaller(env: string, nodeBinDir = path.join(nodePrefix, 'bin'), envMode = 0o600): { unit: string; stderr: string } {
+/** Runs the installer with `env` as the checkout's .env (given `envMode`) and `extraEnv` added to its environment, returning the raw result. */
+function spawnInstaller(env: string, nodeBinDir = path.join(nodePrefix, 'bin'), envMode = 0o600, extraEnv: Record<string, string> = {}) {
   const envFile = path.join(repo, '.env');
   fs.writeFileSync(envFile, env);
   fs.chmodSync(envFile, envMode);
-  const result = spawnSync('bash', [path.join(repo, 'scripts/install-systemd-service.sh')], {
+  return spawnSync('bash', [path.join(repo, 'scripts/install-systemd-service.sh')], {
     cwd: repo,
     encoding: 'utf8',
     env: {
       ...process.env,
       STATE: state,
       PATH: `${path.join(root, 'stubs')}:${nodeBinDir}:${process.env.PATH ?? ''}`,
+      ...extraEnv,
     },
   });
+}
+
+/**
+ * Runs the installer with `env` as the checkout's .env (given `envMode`), returning the rendered
+ * unit file and what the installer printed to stderr.
+ */
+function runInstaller(env: string, nodeBinDir = path.join(nodePrefix, 'bin'), envMode = 0o600): { unit: string; stderr: string } {
+  const result = spawnInstaller(env, nodeBinDir, envMode);
   if (result.status !== 0) throw new Error(`installer failed:\n${result.stdout}\n${result.stderr}`);
   return { unit: fs.readFileSync(path.join(state, 'bcuk-bot.service'), 'utf8'), stderr: result.stderr };
 }
@@ -194,6 +205,29 @@ describe.skipIf(!canRunInstaller)('install-systemd-service.sh', () => {
     expect(unit).toContain('[Service]');
   });
 
+  it('installs exactly one sudoers rule, for the run user and the systemctl path deploy.sh calls, mode 440', () => {
+    install('');
+    // deploy.sh runs `sudo -n <that systemctl> restart bcuk-bot`; nothing broader may be granted (no wildcard, no other verb or binary).
+    expect(fs.readFileSync(path.join(state, 'bcuk-bot'), 'utf8')).toBe(`botuser ALL=(root) NOPASSWD: ${path.join(root, 'stubs', 'systemctl')} restart bcuk-bot\n`);
+    expect(fs.readFileSync(path.join(state, 'bcuk-bot.mode'), 'utf8').trim()).toBe('440');
+  });
+
+  it('refuses to run as root, and installs nothing', () => {
+    const result = spawnInstaller('', undefined, 0o600, { STUB_USER: 'root' });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('not root');
+    expect(fs.readdirSync(state)).toEqual([]);
+  });
+
+  it('installs no sudoers rule when visudo rejects it', () => {
+    const result = spawnInstaller('', undefined, 0o600, { VISUDO_EXIT: '1' });
+
+    expect(result.status).not.toBe(0);
+    expect(fs.existsSync(path.join(state, 'bcuk-bot'))).toBe(false);
+    expect(result.stdout).not.toContain('==> Done');
+  });
+
   it.each([0o600, 0o400])('says nothing about a private .env (mode %o)', (mode) => {
     const { stderr } = runInstaller('', path.join(nodePrefix, 'bin'), mode);
     expect(stderr).not.toContain('WARNING');
@@ -224,6 +258,6 @@ describe.skipIf(!canVerifyUnit)('bcuk-bot.service under systemd-analyze verify',
     const result = spawnSync('systemd-analyze', ['verify', '--man=no', unitPath], { encoding: 'utf8' });
     // Warnings about the host (a missing user, a dependency unit it lacks, the binary's path) are
     // fine here; an unknown lvalue or a value systemd can't parse is what this is for.
-    expect(result.stderr).not.toMatch(/Unknown (key|lvalue)|Failed to parse|Invalid|unknown/i);
+    expect(result.stderr).not.toMatch(/Unknown (key|lvalue|section)|Failed to parse|Invalid (argument|value)/i);
   });
 });
