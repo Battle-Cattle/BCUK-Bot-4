@@ -715,4 +715,17 @@ describe('public/dashboard-status.js update ordering', () => {
     expect(el('status-stale-note').hidden).toBe(false);
     expect(el('health-indicator').textContent).toBe('Status unknown');
   });
+
+  it('puts the cards a malformed payload half-wrote back to Unknown while the feed is stale (#1424)', async () => {
+    const { el, applyStatus, fetchStatus, setStatusStreamOpen } = runScripts([503, 503, 503]);
+    applyStatus(healthy);
+    setStatusStreamOpen(false);
+    for (let i = 0; i < 3; i++) await fetchStatus();
+
+    expect(() => applyStatus({ discord: { ready: true }, twitch: {} })).toThrow(); // Discord is written before the throw
+
+    expect(el('discord-state').textContent).toBe('Unknown');
+    expect(el('dot-discord').className).toContain('dot--unknown');
+    expect(el('voice-state').textContent).toBe('Unknown');
+  });
 });

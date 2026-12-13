@@ -41,7 +41,8 @@ function runContext({ stored, now = NOW, probe = { status: 200 }, writeThrows = 
   const clock = { now };
   const reload = vi.fn();
   const windowListeners = new Map<string, Listener>();
-  const timers: { fn: () => void; ms: number }[] = [];
+  const timers: { id: number; fn: () => void; ms: number }[] = [];
+  let nextTimerId = 1;
   const fetch = vi.fn(() => (probe === 'reject' ? Promise.reject(new Error('down')) : Promise.resolve({ redirected: false, ...probe })));
   const sessionStorage = {
     getItem: (k: string) => {
@@ -60,7 +61,11 @@ function runContext({ stored, now = NOW, probe = { status: 200 }, writeThrows = 
       addEventListener: (name: string, fn: Listener) => { windowListeners.set(name, fn); },
     },
     fetch,
-    setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
+    setTimeout: (fn: () => void, ms: number) => { const id = nextTimerId++; timers.push({ id, fn, ms }); return id; },
+    clearTimeout: (id: number) => {
+      const at = timers.findIndex((t) => t.id === id);
+      if (at >= 0) timers.splice(at, 1);
+    },
     Date: { now: () => clock.now },
   };
   vm.createContext(context);
@@ -70,8 +75,9 @@ function runContext({ stored, now = NOW, probe = { status: 200 }, writeThrows = 
 }
 
 /** Runs the next scheduled timer after advancing the fake clock by its delay, as the clock reaching it would. */
-function runTimer(ctx: { timers: { fn: () => void; ms: number }[]; clock: { now: number } }): void {
-  const timer = ctx.timers.shift();
+function runTimer(ctx: { timers: { fn: () => void; ms: number }[]; clock: { now: number } }, ms?: number): void {
+  const index = ms === undefined ? 0 : ctx.timers.findIndex((t) => t.ms === ms);
+  const timer = index < 0 ? undefined : ctx.timers.splice(index, 1)[0];
   if (!timer) throw new Error('expected a scheduled timer');
   ctx.clock.now += timer.ms;
   timer.fn();
@@ -80,7 +86,7 @@ function runTimer(ctx: { timers: { fn: () => void; ms: number }[]; clock: { now:
 /** Fires the server's frame on a source, then runs the settle-delay timer it sets. */
 function frame(src: FakeSource, ctx: Parameters<typeof runTimer>[0]): void {
   src.fire('context-changed');
-  runTimer(ctx);
+  runTimer(ctx, 1500);
 }
 
 /** Lets the probe's promise chain settle. */
@@ -132,6 +138,45 @@ describe('public/dashboard-context.js: the context-changed frame', () => {
     expect(ctx.reload).not.toHaveBeenCalled();
     ctx.windowListeners.get('pageshow')?.({ persisted: true });
     expect(ctx.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('trusts a beforeunload for 5 s, then treats the page as still alive (a cancelled navigation, #1423)', () => {
+    const ctx = runContext();
+    ctx.watch(source);
+    ctx.windowListeners.get('beforeunload')?.();
+    expect(ctx.timers.map((t) => t.ms)).toEqual([5000]);
+
+    runTimer(ctx, 5000);
+    frame(source, ctx);
+    expect(ctx.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('replays a reload held back during a cancelled navigation once the grace period ends', () => {
+    const ctx = runContext();
+    ctx.watch(source);
+    ctx.windowListeners.get('beforeunload')?.();
+    source.fire('context-changed');
+    runTimer(ctx, 1500);
+    expect(ctx.reload).not.toHaveBeenCalled();
+
+    runTimer(ctx, 5000);
+    expect(ctx.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('restarts the grace period on a second beforeunload instead of keeping two timers', () => {
+    const ctx = runContext();
+    ctx.watch(source);
+    ctx.windowListeners.get('beforeunload')?.();
+    ctx.windowListeners.get('beforeunload')?.();
+    expect(ctx.timers.map((t) => t.ms)).toEqual([5000]);
+  });
+
+  it('does not reload while a navigation is still within its grace period', () => {
+    const ctx = runContext();
+    ctx.watch(source);
+    ctx.windowListeners.get('beforeunload')?.();
+    frame(source, ctx);
+    expect(ctx.reload).not.toHaveBeenCalled();
   });
 
   it('does not reload on a restored page when nothing was asked for while it was leaving', () => {
