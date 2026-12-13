@@ -5,6 +5,8 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { readPart } from './ghFetch.mjs';
+import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
 import { parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, render, summarize } from './status.mjs';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
@@ -127,5 +129,139 @@ describe('CodeRabbit review-body findings', () => {
     const later = { ...review(INLINE, OLD), submitted_at: '2026-12-10T17:00:00Z' };
     assert.doesNotMatch(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [limit], reviews: [later] })), /review limit reached/);
     assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [], reviews: [review(INLINE, undefined)] })), /unknown commit/);
+  });
+});
+
+describe('the next CodeRabbit request (#1414)', () => {
+  it('is a full review after a Moderate or higher Merge Risk and a plain review otherwise', () => {
+    for (const level of ['Moderate', 'High', 'Critical']) assert.equal(nextCodeRabbitRequest({ level, sha: 'a1b2c' }), '@coderabbitai full review', level);
+    for (const level of ['Minimal', 'Low']) assert.equal(nextCodeRabbitRequest({ level, sha: 'a1b2c' }), '@coderabbitai review', level);
+    assert.equal(nextCodeRabbitRequest(null), '@coderabbitai review');
+  });
+
+  it('prints it in the report, from the latest Merge Risk', () => {
+    const moderate = risk('a1b2c').replaceAll('Low', 'Moderate');
+    assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(moderate)] })), /Next CodeRabbit request: @coderabbitai full review/);
+    assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(risk('a1b2c'))] })), /Next CodeRabbit request: @coderabbitai review\n/);
+  });
+});
+
+describe('a PR CodeRabbit skipped by path filters (#1395)', () => {
+  const SKIP = `<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n> ## Review skipped\n> Review was skipped due to path filters\n> * \`CLAUDE.md\` is excluded by \`!CLAUDE.md\`\n> - **Commit**: [${HEAD.slice(0, 7)}](<https://example/c>)`;
+  const DRAFT = '<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n> ## Draft PR not reviewed\n> Draft PRs are not automatically reviewed by default.';
+
+  it('says skipped (path filters) for the review and the Merge Risk instead of none yet', () => {
+    const text = render(summarize({ head: HEAD, checkRuns: [runs[0]], threads: [], comments: [cr(SKIP), qlty(HEAD)] }));
+    assert.match(text, /CodeRabbit review body: skipped \(path filters\)\nCodeRabbit Merge Risk: skipped \(path filters\)/);
+    assert.doesNotMatch(text, /none yet/);
+  });
+
+  it("doesn't call a draft's skip notice, or a real review, a path-filter skip", () => {
+    assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(DRAFT)] })), /review body: none yet/);
+    assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(SKIP), cr(risk('a1b2c'))] })), /Merge Risk: Low up to a1b2c/);
+  });
+});
+
+describe('a part GitHub could not serve (#1401)', () => {
+  const failure = (status) => Object.assign(new Error('gh failed'), { stderr: `gh: Service Unavailable (HTTP ${status})\n` });
+
+  it('retries a 5xx and returns the data once it succeeds, waiting between attempts', () => {
+    let calls = 0;
+    const waits = [];
+    const result = readPart(() => { calls += 1; if (calls < 3) throw failure(503); return ['ok']; }, (ms) => waits.push(ms));
+    assert.deepEqual(result, { data: ['ok'] });
+    assert.equal(calls, 3);
+    assert.equal(waits.length, 2);
+  });
+
+  it('gives up after the last attempt and reports the status instead of throwing', () => {
+    let calls = 0;
+    assert.deepEqual(readPart(() => { calls += 1; throw failure(503); }, () => {}), { unavailable: 'HTTP 503' });
+    assert.equal(calls, 3);
+  });
+
+  it("doesn't retry a 4xx, and rethrows a failure that isn't an HTTP answer", () => {
+    let calls = 0;
+    assert.deepEqual(readPart(() => { calls += 1; throw failure(404); }, () => {}), { unavailable: 'HTTP 404' });
+    assert.equal(calls, 1);
+    assert.throws(() => readPart(() => { throw new Error('spawn gh ENOENT'); }, () => {}), /ENOENT/);
+  });
+
+  it('prints the parts that loaded and marks the others unavailable, with a "no" verdict', () => {
+    const s = summarize({ head: HEAD, checkRuns: [runs[0]], unavailable: { threads: 'HTTP 503', comments: 'HTTP 503' } });
+    const text = render(s);
+    assert.match(text, /Checks: all 1 green/);
+    assert.match(text, /Unresolved threads: unavailable \(HTTP 503\)/);
+    assert.match(text, /CodeRabbit review and Merge Risk: unavailable \(comments: HTTP 503\)/);
+    assert.match(text, /Qlty report: unavailable \(HTTP 503\)/);
+    assert.match(mergeVerdict(s), /^Mergeable: no — threads unavailable \(HTTP 503\); comments unavailable \(HTTP 503\)/);
+  });
+});
+
+describe('the Mergeable verdict (#1410)', () => {
+  const green = [runs[0]];
+  const base = { head: HEAD, checkRuns: green, threads: [], comments: [cr(risk('a1b2c')), qlty(HEAD)], reviews: [review('No actionable comments.', HEAD)] };
+  const verdict = (over = {}, options) => mergeVerdict(summarize({ ...base, ...over }), options);
+
+  it('says yes when everything is green, resolved and covers the head', () => {
+    assert.equal(verdict(), 'Mergeable: yes');
+    assert.equal(mergeVerdict(summarize({ ...base, comments: [cr(WALKTHROUGH), qlty(HEAD)], reviews: [] })), 'Mergeable: yes');
+  });
+
+  it('says yes for a PR CodeRabbit skipped by path filters', () => {
+    const skip = `<!-- skip review by coderabbit.ai -->\nReview was skipped due to path filters\n- **Commit**: [${HEAD.slice(0, 7)}](<https://example/c>)`;
+    assert.equal(verdict({ comments: [cr(skip), qlty(HEAD)], reviews: [] }), 'Mergeable: yes');
+  });
+
+  it('says no for a check that is failing or still running', () => {
+    assert.match(verdict({ checkRuns: runs }), /^Mergeable: no — checks not green \(Database tests failure, CodeQL in_progress\)/);
+  });
+
+  it('says no for an unresolved review thread', () => {
+    assert.match(verdict({ threads }), /Mergeable: no — 2 unresolved review threads/);
+    assert.match(verdict({ threads: [threads[2]] }), /1 unresolved review thread$/);
+  });
+
+  it('says no when CodeRabbit has no review or Merge Risk, or only one for an older commit, and says when it is rate-limited', () => {
+    assert.match(verdict({ comments: [qlty(HEAD)], reviews: [] }), /review is missing, not the head a1b2c3d; CodeRabbit's Merge Risk is missing/);
+    const stale = verdict({ comments: [cr(risk('c8356')), qlty(HEAD), cr('Review limit reached', '2026-12-10T16:00:00Z')], reviews: [review('No actionable comments.', OLD)] });
+    assert.match(stale, /review is for c8356aa, not the head a1b2c3d; CodeRabbit's Merge Risk covers c8356, not the head a1b2c3d \(CodeRabbit is rate-limited: schedule the send_later wake-up now\)$/);
+  });
+
+  it('says no for a Moderate or higher Merge Risk until the owner has accepted it', () => {
+    const moderate = [cr(risk('a1b2c').replaceAll('Low', 'Moderate')), qlty(HEAD)];
+    assert.match(verdict({ comments: moderate }), /Merge Risk is Moderate: resolve it or get the owner's explicit acceptance/);
+    assert.equal(verdict({ comments: moderate }, { acceptedRisk: true }), 'Mergeable: yes');
+  });
+
+  it('says no when no check runs are reported, or no Qlty report exists yet', () => {
+    assert.match(verdict({ checkRuns: [] }), /no check runs reported yet/);
+    assert.match(verdict({ comments: [cr(risk('a1b2c'))] }), /no Qlty report yet/);
+  });
+
+  it('says no for review-body findings that have no thread, until the owner accepts them', () => {
+    const outside = verdict({ reviews: [review(OUTSIDE, HEAD)] });
+    assert.match(outside, /1 CodeRabbit review-body finding with no thread/);
+    assert.equal(verdict({ reviews: [review(OUTSIDE, HEAD)] }, { acceptedRisk: true }), 'Mergeable: yes');
+    assert.equal(verdict({ reviews: [review(INLINE, HEAD)] }), 'Mergeable: yes');
+  });
+
+  it('puts the rate-limit note on the review reason even when a Moderate risk follows it', () => {
+    const moderate = risk('c8356').replaceAll('Low', 'Moderate');
+    const text = verdict({ comments: [cr(moderate), qlty(HEAD), cr('Review limit reached', '2026-12-10T16:00:00Z')], reviews: [] });
+    assert.match(text, /Merge Risk covers c8356, not the head a1b2c3d \(CodeRabbit is rate-limited: schedule the send_later wake-up now\)/);
+    assert.doesNotMatch(text, /Moderate[^;]*rate-limited/);
+  });
+
+  it("doesn't take a path-filter skip of an older commit for a skip of the head", () => {
+    const skip = (sha) => `<!-- skip review by coderabbit.ai -->\nReview was skipped due to path filters\n- **Commit**: [${sha}](<https://example/c>)`;
+    assert.equal(verdict({ comments: [cr(skip(HEAD.slice(0, 7))), qlty(HEAD)], reviews: [] }), 'Mergeable: yes');
+    assert.match(verdict({ comments: [cr(skip(OLD.slice(0, 7))), qlty(HEAD)], reviews: [] }), /^Mergeable: no — CodeRabbit's review is missing/);
+    const noCommit = '<!-- skip review by coderabbit.ai -->\nReview was skipped due to path filters';
+    assert.match(verdict({ comments: [cr(noCommit), qlty(HEAD)], reviews: [] }), /^Mergeable: no — CodeRabbit's review is missing/);
+  });
+
+  it('says no when the Qlty report is for an older commit', () => {
+    assert.match(verdict({ comments: [cr(risk('a1b2c')), qlty(OLD)] }), /the Qlty report is for c8356aa, not the head/);
   });
 });
