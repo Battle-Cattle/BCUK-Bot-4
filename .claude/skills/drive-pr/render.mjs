@@ -1,0 +1,51 @@
+// render: formats a status.mjs summary as the short report drive-pr works from. Pure.
+
+/**
+ * Formats the findings of CodeRabbit's latest review body as report lines.
+ * @param review the `review` field of a summary, or undefined when CodeRabbit has not reviewed
+ * @returns the report lines: one heading, then one per finding group
+ */
+function renderReview(review) {
+  if (!review) return ['CodeRabbit review body: none yet'];
+  const named = review.sha ? review.sha.slice(0, 7) : 'unknown commit';
+  const { findings } = review;
+  const head = `CodeRabbit review body (${named}${review.stale ? ' STALE (covers an older commit)' : ''}): ${findings.length ? findings.map((g) => `${g.label} ${g.count}`).join(', ') : 'no findings'}`;
+  const detail = findings.flatMap((g) => g.titles.map((t) => `  ${g.label}${g.inThread ? ' (inline thread)' : ' (BODY ONLY: no thread, read the review body)'}: ${t}`));
+  return [head, ...detail];
+}
+
+/**
+ * Formats a summary as the short report drive-pr works from.
+ * @param s the object `summarize` returns
+ * @returns the report text
+ */
+export function render(s) {
+  const failing = s.checks.filter((c) => !['success', 'skipped', 'neutral'].includes(c.state));
+  const gone = (part) => s.unavailable?.[part];
+  const out = [`Head: ${s.head}`];
+  if (gone('checks')) out.push(`Checks: unavailable (${gone('checks')})`);
+  else out.push(failing.length ? `Checks: ${failing.map((c) => `${c.name} ${c.state.toUpperCase()}`).join('; ')} (${s.checks.length - failing.length} ok)` : `Checks: all ${s.checks.length} green`);
+  out.push(gone('threads') ? `Unresolved threads: unavailable (${gone('threads')})` : `Unresolved threads: ${s.threads.length}`);
+  for (const t of s.threads) out.push(`  ${t.path}:${t.line ?? '?'}${t.outdated ? ' (outdated)' : ''}`);
+  out.push(...renderCodeRabbit(s), `Qlty report: ${gone('comments') ? `unavailable (${gone('comments')})` : s.qlty.sha ? `${s.qlty.sha.slice(0, 7)}${s.qlty.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}`);
+  return out.join('\n');
+}
+
+/**
+ * Formats the CodeRabbit lines of the report: its review, its Merge Risk and the request to post next.
+ * @param s the object `summarize` returns
+ * @returns the report lines
+ */
+function renderCodeRabbit(s) {
+  const { risk, limited, cleanAtHead, skipped, next } = s.coderabbit;
+  const missing = ['comments', 'reviews'].filter((part) => s.unavailable?.[part]);
+  if (missing.length) return [`CodeRabbit review and Merge Risk: unavailable (${missing.map((part) => `${part}: ${s.unavailable[part]}`).join(', ')})`];
+  if (skipped) return ['CodeRabbit review body: skipped (path filters)', 'CodeRabbit Merge Risk: skipped (path filters)'];
+  const reviewCoversHead = s.review && !s.review.stale;
+  return [
+    ...(cleanAtHead && !reviewCoversHead ? ['CodeRabbit review: clean at head (no actionable comments, no review body to read)'] : renderReview(s.review)),
+    `CodeRabbit Merge Risk: ${risk ? `${risk.level} up to ${risk.sha}${risk.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}${limited ? '; review limit reached' : ''}`,
+    `Next CodeRabbit request: ${next}`,
+  ];
+}
+
