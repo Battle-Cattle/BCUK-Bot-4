@@ -3,25 +3,33 @@
 // before the main session has to catch it in diff review. It guards against accidents, not a
 // determined bypass: diff review of every subagent's changes stays the real gate.
 //
-//   node .claude/hooks/agent-guard.mjs <mode>     (hook input JSON on stdin)
+//   node .claude/hooks/agent-guard.mjs auto     (hook input JSON on stdin)
 //
-// Modes:
+// This is the only enforcement of the subagent scopes: .claude/settings.json wires it for every
+// Bash and file-edit call, and it applies the rules to calls made by one of this repo's
+// subagents, found from the `agent_type` the hook input carries. The main session and other
+// agents go through. The agent files carry no `hooks:` frontmatter on purpose (#1407): those
+// blocks are not applied to subagents in cloud sessions (#1400), so a second copy would be
+// untested and could drift from this one.
+//
+//   Bash        may not change git state (only read-only git verbs pass), install packages, call
+//               gh (read-only `gh api` GETs are fine: cloud sessions have no GitHub MCP tools),
+//               edit files in place, run a shell wrapper (`bash -c`, `eval`) or redirect output
+//               into the project (every subagent). /tmp and the session's scratchpad directory
+//               are writable.
 //   tests-only  Edit/Write may only touch *.test.ts files (coverage-filler).
 //   lint-fix    Edit/Write may not touch config, CI, migrations, .claude/ or token crypto, and
 //               may not silence a finding with eslint-disable or @ts-ignore (lint-docs-fixer).
-//   bash        Bash may not change git state, install packages, call gh (read-only `gh api` GETs
-//               are fine: cloud sessions have no GitHub MCP tools), edit files in place or
-//               redirect output into the project (every subagent).
-//   auto        Wired in .claude/settings.json for every Bash and file-edit call. Applies the
-//               rules above to calls made by one of this repo's subagents, found from the
-//               `agent_type` the hook input carries, and lets the main session and other agents
-//               through. The `hooks:` blocks in .claude/agents/*.md are not applied to subagents
-//               in cloud sessions (#1400), so this is what actually enforces the scopes there.
+//
+// The git and gh rules live in agent-guard-git.mjs and agent-guard-gh.mjs (pure: they return a
+// reason, this file blocks).
 //
 // Exit 2 blocks the tool call; Claude Code shows the subagent the stderr message.
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { ghBlockReason } from './agent-guard-gh.mjs';
+import { gitBlockReason } from './agent-guard-git.mjs';
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 
@@ -33,19 +41,15 @@ const LINT_FIX_PROTECTED = [
 
 const SILENCERS = /eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck/;
 
-// `git` and any global options before the subcommand (-C <path>, -c <k=v>, --no-pager, --git-dir=...).
-const GIT = String.raw`\bgit(?:\s+(?:-[Cc]\s*\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--[\w-]+(?:=\S+)?|-[pP]))*\s+`;
-
-// Subcommands that change the repository; `stash list|show` and `worktree list` only read.
-const GIT_MUTATING = String.raw`commit|push|checkout|switch|reset|rebase|merge|cherry-pick|revert|clean|add|rm|mv|apply|am|tag|restore|stash(?:\s+(?:push|pop|drop|apply|save|clear|branch|create|store))?(?!\s+(?:list|show))|worktree\s+(?:add|remove|move|prune|lock|unlock|repair)`;
+// Shell wrappers that run a string as a command: stripQuotes hides their payload from every rule.
+const SHELL_WRAPPERS = /(?:^|[\s;&|(])(?:(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c\b|eval\b)/;
 
 const BASH_RULES = [
-  [new RegExp(`${GIT}(?:${GIT_MUTATING})\\b`), 'changes git state'],
-  [new RegExp(`${GIT}branch\\s+-[dDmMfc]`), 'changes git state'],
   [/\bnpm\s+(?:install|i|ci|uninstall|update|add)\b/, 'changes node_modules'],
   [/\bsed\s+(?:-\S+\s+)*-[a-zA-Z]*i/, 'edits a file in place'],
   [/(?:^|[\s;&|(])(?:rm|mv|tee)\s/, 'deletes, moves or writes files'],
   [/--fix\b/, 'rewrites files with --fix'],
+  [SHELL_WRAPPERS, 'runs a string through a shell wrapper (bash -c, sh -c, eval), which no rule can read'],
 ];
 
 /**
@@ -116,51 +120,38 @@ function stripQuotes(command) {
 }
 
 /**
+ * Checks where a Bash command redirects its output: only /dev/null, /tmp and the scratchpad.
+ * @param bare the Bash command line with quoted strings removed
+ * @param scratchpad the session's scratchpad directory from the hook input, or empty
+ */
+function checkRedirects(bare, scratchpad) {
+  for (const match of bare.matchAll(/\d*>>?\s*([^\s;&|)]+)/g)) {
+    const target = match[1] ?? '';
+    if (target.startsWith('&') || target === '/dev/null') continue;
+    if (/[$`]/.test(target)) {
+      block(`redirecting output to ${target} uses a variable the guard can't expand. Write to the literal path (/tmp/... or the scratchpad directory).`);
+    }
+    const resolved = path.posix.normalize(target);
+    const roots = ['/tmp/', ...(scratchpad ? [`${path.posix.normalize(scratchpad).replace(/\/$/, '')}/`] : [])];
+    if (!roots.some((root) => resolved.startsWith(root))) {
+      block(`redirecting output to ${target} writes a file. Read output directly, or write to /tmp/ or the scratchpad directory.`);
+    }
+  }
+}
+
+/**
  * Checks a Bash command for anything that changes the repository, its packages or GitHub.
  * @param command the Bash command line
+ * @param scratchpad the session's scratchpad directory from the hook input, or empty
  */
-function checkBash(command) {
+function checkBash(command, scratchpad) {
   const bare = stripQuotes(command);
-  checkGh(bare);
+  const reason = ghBlockReason(bare) ?? gitBlockReason(bare);
+  if (reason) block(reason);
   for (const [re, what] of BASH_RULES) {
     if (re.test(bare)) block(`this command ${what}. Subagents leave that to the main session; edit files with the Edit tool.`);
   }
-  for (const match of bare.matchAll(/\d*>>?\s*([^\s;&|)]+)/g)) {
-    const target = match[1] ?? '';
-    if (!/^(?:&|\/dev\/null$|\/tmp\/)/.test(target)) block(`redirecting output to ${target} writes a file. Read output directly, or write to /tmp/.`);
-  }
-}
-
-/**
- * Checks any `gh` use in a Bash command: only read-only `gh api` calls are allowed, because the
- * main session does the GitHub writes. gh takes the last method flag it is given and sends a POST
- * when a field or input is present without one, so those are what is checked; a GET may carry
- * -f/-F fields (they become the query).
- * @param bare the Bash command line with quoted strings removed
- */
-function checkGh(bare) {
-  for (const match of bare.matchAll(/\bgh\s+(\S+)/g)) {
-    if (match[1] !== 'api') block('this command calls GitHub through gh. Only read-only `gh api` calls are allowed; the main session does the rest.');
-  }
-  for (const segment of bare.split(/[;&|\n]/)) checkGhApi(segment);
-}
-
-/**
- * Checks one `gh api` invocation. Its method comes only from the flags in the same segment, so a
- * later `gh api -X GET` can't vouch for an earlier write in the same command line.
- * @param segment one command between shell separators (; && || | & or a newline)
- */
-function checkGhApi(segment) {
-  if (!/\bgh\s+api\b/.test(segment)) return;
-  const methods = [...segment.matchAll(/(?:\s-X\s*|\s--method[\s=])(\S+)/g)].map((m) => m[1] ?? '');
-  const method = methods.at(-1);
-  if (method !== undefined && !/^[A-Za-z]+$/.test(method)) {
-    block('gh api needs a literal method (`-X GET`): a quoted or variable method can\'t be checked.');
-  }
-  if (method !== undefined && method.toUpperCase() !== 'GET') block(`gh api -X ${method.toUpperCase()} writes to GitHub. Report what needs changing to the caller instead.`);
-  if (method === undefined && /\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(segment)) {
-    block('gh api with -f, -F or --input is a POST (add `-X GET` for a query). Writes to GitHub are for the main session.');
-  }
+  checkRedirects(bare, scratchpad);
 }
 
 /** The repo's subagents and which file-edit scope each has (all of them get the Bash rules). */
@@ -175,21 +166,13 @@ const AGENT_SCOPES = {
 
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 
-const mode = process.argv[2];
 const hookInput = readHookInput();
 const { tool_name: toolName, tool_input: input = {} } = hookInput;
 
-let effectiveMode = mode;
-let editScope = mode;
-if (mode === 'auto') {
-  // The main session and agents this repo doesn't scope carry no (known) agent_type: let them through.
-  if (!Object.hasOwn(AGENT_SCOPES, String(hookInput.agent_type ?? ''))) process.exit(0);
-  effectiveMode = 'bash';
-  editScope = AGENT_SCOPES[hookInput.agent_type] ?? null;
-}
+// The main session and agents this repo doesn't scope carry no (known) agent_type: let them through.
+if (!Object.hasOwn(AGENT_SCOPES, String(hookInput.agent_type ?? ''))) process.exit(0);
+const editScope = AGENT_SCOPES[hookInput.agent_type] ?? null;
 
-if (toolName === 'Bash' && effectiveMode === 'bash') checkBash(String(input.command ?? ''));
-if (EDIT_TOOLS.includes(toolName) && (editScope === 'tests-only' || editScope === 'lint-fix')) {
-  checkFileEdit(editScope, input);
-}
+if (toolName === 'Bash') checkBash(String(input.command ?? ''), String(hookInput.scratchpad_dir ?? ''));
+if (EDIT_TOOLS.includes(toolName) && editScope !== null) checkFileEdit(editScope, input);
 process.exit(0);
