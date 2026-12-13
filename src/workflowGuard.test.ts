@@ -222,6 +222,61 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     expect(inside.status).toBe(2);
   });
 
+  it.each([
+    'git --no-pager commit -m x',
+    'git -c user.name=a --no-pager commit -m x',
+    'git --git-dir=.git commit -m x',
+    'git --git-dir .git commit -m x',
+    '/usr/bin/git commit -m x',
+    'git -C . --no-pager commit -m x',
+    'git --no-pager add -A && git commit -m x',
+    'git add -A && /usr/bin/git --no-pager commit -m x',
+  ])('blocks a commit written as %j (#1425)', (command) => {
+    write('notes.md', 'two\n');
+    const result = bash(command);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('no precommit run is recorded');
+  });
+
+  it('blocks `env git commit`, which shares its line with env (#1425)', () => {
+    write('notes.md', 'two\n');
+    expect(bash('env git commit -m x').status).toBe(2);
+  });
+
+  it('blocks a push written with --no-pager or an absolute git path (#1425)', () => {
+    write('src/feature.ts', 'export const a = 2;\n');
+    commitAll('feature');
+    for (const command of ['git --no-pager push -u origin feature', '/usr/bin/git push -u origin feature', 'git -c a=b --no-pager push']) {
+      const result = bash(command);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('no full precommit run is recorded');
+    }
+  });
+
+  it('still asks for a commit in its own Bash call when something unsafe comes before a --no-pager commit (#1425)', async () => {
+    write('notes.md', 'two\n');
+    await markPrecommitPassed();
+    const result = bash("sed -i 's/two/three/' notes.md && git --no-pager commit -m x");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('in its own Bash call');
+    expect(bash('git --no-pager add -A && git --no-pager commit -m x').status).toBe(0);
+  });
+
+  it('does not read other uses of the word git as a commit (#1425)', () => {
+    for (const command of ['git --no-pager log --oneline', 'git --no-pager commit-tree HEAD^{tree} -m x', 'grep -rn commit .git src', 'ls /usr/bin/git', 'echo digit commit']) {
+      expect(bash(command).status).toBe(0);
+    }
+  });
+
+  it('does not see a commit written inside bash -c, sh -c or eval: the documented limitation (#1425)', () => {
+    // stripQuotes removes quoted text so a quoted "git commit" in a grep pattern isn't read as a command; the price is that a
+    // commit run through a shell wrapper isn't seen either (CLAUDE.md: "a commit made inside a script isn't checked").
+    write('notes.md', 'two\n');
+    for (const command of ['bash -c "git commit -m x"', "sh -c 'git commit -m x'", 'eval "git commit -m x"']) {
+      expect(bash(command).status).toBe(0);
+    }
+  });
+
   it('lets everything through when CLAUDE_WORKFLOW_GUARD=off', () => {
     expect(bash('git commit -m x', { CLAUDE_WORKFLOW_GUARD: 'off' }).status).toBe(0);
   });
@@ -465,6 +520,39 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     for (const batch of [review, rateLimited, drop, imitation, `${withBody('issue_comment.created', 'qltysh[bot]', 'will not change total coverage')}\n${review}`]) {
       expect(asSession(batch).stdout).toContain('pr-triage');
     }
+  });
+
+  it('reminds for a check suite whose payload carries a failing conclusion, and still skips a passing one (#1399)', () => {
+    const suite = (conclusion: string) =>
+      `<event source="github" kind="check_suite.completed" from="system">{"head_sha":"abc","pr":"o/r#1","conclusion":"${conclusion}"}</event>`;
+    for (const conclusion of ['failure', 'timed_out', 'cancelled', 'action_required', 'stale']) {
+      expect(asSession(suite(conclusion)).stdout).toContain('check_suite.completed');
+    }
+    for (const conclusion of ['success', 'neutral', 'skipped']) expect(asSession(suite(conclusion)).stdout).toBe('');
+    // The payload the harness sends today has no conclusion at all.
+    expect(asSession(event('check_suite.completed')).stdout).toBe('');
+  });
+
+  it('reminds for a bot comment that holds a skip or no-change phrase next to a finding (#1399)', () => {
+    const skipPlusReview = withBody('issue_comment.created', 'coderabbitai[bot]', 'skip review by coderabbit.ai ... Actionable comments posted: 2');
+    const skipPlusLimit = withBody('issue_comment.created', 'coderabbitai[bot]', 'skip review by coderabbit.ai Review limit reached');
+    const skipPlusRisk = withBody('issue_comment.created', 'coderabbitai[bot]', 'skip review by coderabbit.ai Merge Risk: Moderate');
+    const noChangePlusDrop = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will not change total coverage, but one file decreases by 4%.');
+    for (const batch of [skipPlusReview, skipPlusLimit, skipPlusRisk, noChangePlusDrop]) {
+      expect(asSession(batch).stdout).toContain('pr-triage');
+    }
+  });
+
+  it('matches the skip phrase in the comment body only, not elsewhere in the event text (#1399)', () => {
+    const phrase = (author: string, marker: string) =>
+      `<event source="github" kind="issue_comment.created" from="system"><!-- ${marker} -->{"author":"${author}","comment":"Actionable comments posted: 1"}</event>`;
+    expect(asSession(phrase('coderabbitai[bot]', 'skip review by coderabbit.ai')).stdout).toContain('pr-triage');
+    expect(asSession(phrase('qltysh[bot]', 'will not change total coverage')).stdout).toContain('pr-triage');
+  });
+
+  it('still skips a skip notice or no-change comment cut short by the harness (#1399)', () => {
+    const truncated = '<event source="github" kind="issue_comment.created" from="system">{"author":"coderabbitai[bot]","comment":"<!-- skip review by coderabbit.ai --> Draft PR not reviewed\\n\\n- [ ] Trigger a manual review …[truncated]';
+    expect(asSession(truncated).stdout).toBe('');
   });
 
   it('still reminds when the batch has a review, CI result or third-party comment next to own echoes', () => {

@@ -14,19 +14,23 @@
 //   leaving draft                  unless acceptance-checker ran on the current HEAD (create_pull_request
 //                                  without draft: true, or update_pull_request with draft: false)
 //   resolving a review thread      always: the reviewer (CodeRabbit, Qlty or a person) closes its own thread
-// notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks. It skips echoes of the
+// notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks (the rules are in workflow-guard-notify.mjs). It skips echoes of the
 // session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user), bots' in-place comment edits, CodeRabbit's
-// skip notices, Qlty's no-coverage-change comment and check_suite.completed (sent only when nothing failed).
+// skip notices, Qlty's no-coverage-change comment and check_suite.completed (sent only when nothing failed). A skip or
+// no-change phrase counts only in the comment body and only when the body holds no review section, rate limit or coverage
+// loss; a check_suite.completed whose payload carries a failing conclusion still gets the reminder.
+// A commit or push is recognised through `git` options (`--no-pager`, `-c x=y`, `-C dir`, `--git-dir=x`) and an absolute
+// path to git; one written inside bash -c, sh -c or eval is not (quoted text is stripped so a quoted "git commit" isn't read as one).
 //
 // A git or filesystem error lets the call through: the guard must never wedge a session over a
 // broken check. The person running the session can turn it off with CLAUDE_WORKFLOW_GUARD=off in
 // Claude Code's own environment (a Bash command can't set it for the hook).
 
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { advisorScope, git, markerCovers, readMarker, worktreeTree } from './workflow-state.mjs';
+import { triageReminder } from './workflow-guard-notify.mjs';
 
 const PRECOMMIT = 'node .claude/skills/precommit/precommit.mjs';
 const RECORD = 'node .claude/hooks/workflow-state.mjs record';
@@ -66,10 +70,18 @@ function stripQuotes(command) {
 }
 
 /**
+ * What may sit between `git` and its subcommand: `-c name=value`, `-C dir`, `--no-pager` and other long options
+ * (`--git-dir=x`, `--work-tree=x`), with a value either joined by `=` or, for the three that take one, after a space.
+ */
+const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--[\w-]+(?:=\S+)?))*`;
+/** `git` as a command word, with an optional path before it (`/usr/bin/git`). */
+const GIT_WORD = String.raw`(?:\S*/)?git`;
+
+/**
  * Commands that may come before a commit or push on the same command line: they change neither
  * the files nor the commits the hook checks (`git add` only stages what is already there).
  */
-const SAFE_BEFORE = /^\s*(?:cd\s+\S+|git(?:\s+-[Cc]\s+\S+)*\s+(?:add|status|diff|log|fetch|show|rev-parse)\b[^\n]*)?\s*$/;
+const SAFE_BEFORE = new RegExp(String.raw`^\s*(?:cd\s+\S+|${GIT_WORD}${GIT_OPTIONS}\s+(?:add|status|diff|log|fetch|show|rev-parse)\b[^\n]*)?\s*$`);
 
 /**
  * Finds a git subcommand in a Bash command line, with the folder it runs in.
@@ -82,14 +94,14 @@ const SAFE_BEFORE = /^\s*(?:cd\s+\S+|git(?:\s+-[Cc]\s+\S+)*\s+(?:add|status|diff
  */
 function findGitCommand(command, subcommand, cwd) {
   const bare = stripQuotes(command);
-  const re = new RegExp(String.raw`(?:^|[\s;&|(])git((?:\s+-[Cc]\s+\S+)*)\s+${subcommand}(?![\w-])`);
+  const re = new RegExp(String.raw`(^|[\s;&|(])${GIT_WORD}(${GIT_OPTIONS})\s+${subcommand}(?![\w-])`);
   const match = re.exec(bare);
   if (!match) return null;
-  const before = bare.slice(0, match.index + match[0].indexOf('git'));
+  const before = bare.slice(0, match.index + (match[1] ?? '').length);
   // A `cd` earlier in the same command line moves where git runs.
   const cds = [...before.matchAll(/(?:^|[\s;&|(])cd\s+([^\s;&|)]+)/g)];
   const start = cds.reduce((dir, cd) => path.resolve(dir, cd[1] ?? '.'), cwd);
-  const dir = /-C\s+(\S+)/.exec(match[1] ?? '');
+  const dir = /-C\s+(\S+)/.exec(match[2] ?? '');
   const unsafeBefore = before.split(/&&|\|\||[;|\n(]/).some((part) => !SAFE_BEFORE.test(part));
   return { dir: dir?.[1] ? path.resolve(start, dir[1]) : start, unsafeBefore };
 }
@@ -191,87 +203,6 @@ function checkPre(toolName, input, cwd) {
       'and let CodeRabbit (or the person) confirm and resolve it. A thread it reopens or disputes stays open until it agrees.',
     );
   }
-}
-
-/**
- * PR events with nothing for pr-triage to find: the notice that a subscription started, the PR
- * being merged or closed (the session is unsubscribed at that point), and a check suite
- * completing (GitHub sends that only when no check on the head is still running or failed).
- */
-const NO_TRIAGE_KINDS = new Set(['subscription.created', 'pull_request.closed', 'check_suite.completed']);
-
-/**
- * Bot comments that report nothing to fix: CodeRabbit saying it skipped the PR (a draft, or only
- * path-filtered files changed) and Qlty saying the PR leaves total coverage unchanged. Each is
- * matched on the bot's login and a phrase from its body; anything else from those bots (a review,
- * a rate limit, a coverage drop) still gets the reminder.
- */
-const NO_FINDING_COMMENTS = [
-  { author: 'coderabbitai[bot]', marker: 'skip review by coderabbit.ai' },
-  { author: 'qltysh[bot]', marker: 'will not change total coverage' },
-];
-
-/** Comment events the session's own replies come back as. */
-const COMMENT_KINDS = new Set(['issue_comment.created', 'issue_comment.edited', 'pull_request_review_comment.created', 'pull_request_review_comment.edited']);
-
-/**
- * Finds the GitHub login this session posts as: `CLAUDE_GITHUB_USER` when set, else the token's user.
- * @returns the login, or null when it can't be found (then no event counts as the session's own)
- */
-function sessionLogin() {
-  if (process.env.CLAUDE_GITHUB_USER) return process.env.CLAUDE_GITHUB_USER.toLowerCase();
-  try {
-    const login = execFileSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return login ? login.toLowerCase() : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Splits a ReadNotifications result into its GitHub events.
- * @param text the tool_response as text (plain or JSON-escaped)
- * @returns each event's kind, the author it carries (lowercased, or null) and its raw text
- */
-function parseEvents(text) {
-  const heads = [...text.matchAll(/source=\\?"github\\?"\s+kind=\\?"([\w.]+)\\?"/g)];
-  return heads.map((m, i) => {
-    const chunk = text.slice(m.index, heads[i + 1]?.index ?? text.length);
-    const author = /\bauthor=\\?"([^"\\]+)/.exec(chunk) ?? /\\?"author\\?"\s*:\s*\\?"([^"\\]+)/.exec(chunk);
-    return { kind: m[1], author: author?.[1]?.toLowerCase() ?? null, chunk };
-  });
-}
-
-/**
- * Whether an event is only an echo: a comment the session itself wrote, a bot's in-place comment edit, or a
- * bot comment that reports nothing to fix (a CodeRabbit skip, a Qlty no-change).
- * @param event the parsed event
- * @param self the session's own GitHub login, or null when unknown
- * @returns true when there is nothing new for pr-triage to find in it
- */
-function isEcho(event, self) {
-  if (!COMMENT_KINDS.has(event.kind) || !event.author) return false;
-  if (self && event.author === self) return true;
-  if (NO_FINDING_COMMENTS.some((c) => c.author === event.author && event.chunk.includes(c.marker))) return true;
-  return event.kind === 'issue_comment.edited' && event.author.endsWith('[bot]');
-}
-
-/**
- * Builds the reminder for PR activity in a ReadNotifications result.
- * @param response the tool_response of the ReadNotifications call
- * @returns the reminder, or null when the result holds no PR activity to act on
- */
-function triageReminder(response) {
-  const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
-  let events = parseEvents(text).filter((e) => !NO_TRIAGE_KINDS.has(e.kind));
-  if (events.some((e) => e.author)) {
-    const self = sessionLogin();
-    events = events.filter((e) => !isEcho(e, self));
-  }
-  if (events.length === 0) return null;
-  const kinds = events.map((e) => e.kind);
-  return `PR activity arrived (${[...new Set(kinds)].join(', ')}). CLAUDE.md "Delegation": dispatch the pr-triage subagent for it ` +
-    'before acting, and follow the drive-pr skill for what to do with its findings.';
 }
 
 /**
