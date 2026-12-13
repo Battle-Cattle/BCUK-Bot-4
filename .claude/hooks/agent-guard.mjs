@@ -21,10 +21,15 @@
 //   lint-fix    Edit/Write may not touch config, CI, migrations, .claude/ or token crypto, and
 //               may not silence a finding with eslint-disable or @ts-ignore (lint-docs-fixer).
 //
+// The git and gh rules live in agent-guard-git.mjs and agent-guard-gh.mjs (pure: they return a
+// reason, this file blocks).
+//
 // Exit 2 blocks the tool call; Claude Code shows the subagent the stderr message.
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { ghBlockReason } from './agent-guard-gh.mjs';
+import { gitBlockReason } from './agent-guard-git.mjs';
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 
@@ -35,53 +40,6 @@ const LINT_FIX_PROTECTED = [
 ];
 
 const SILENCERS = /eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck/;
-
-// `git` and any global options before the subcommand (-C <path>, -c <k=v>, --no-pager, --git-dir=...).
-const GIT = String.raw`(?<![\w.-])git(?:[ \t]+(?:-[Cc][ \t]*\S+|--(?:git-dir|work-tree|namespace)[ \t]+\S+|--[\w-]+(?:=\S+)?|-[pP]))*[ \t]+`;
-
-// Git subcommands a subagent may run: they only read (fetch updates remote-tracking refs and
-// nothing in the working tree). Anything else, including a verb not listed here, is blocked, so a
-// git writer nobody thought of is refused by default. `branch`, `stash`, `worktree`, `remote`,
-// `config`, `tag`, `reflog` and `symbolic-ref` read or write depending on their arguments and have
-// their own rule in GIT_ARGUMENT_RULES.
-const GIT_READ_ONLY = new Set([
-  'status', 'diff', 'log', 'show', 'blame', 'grep', 'ls-files', 'ls-tree', 'ls-remote', 'rev-parse', 'rev-list', 'cat-file',
-  'describe', 'merge-base', 'show-ref', 'for-each-ref', 'shortlog', 'whatchanged', 'diff-tree', 'diff-files', 'diff-index',
-  'name-rev', 'count-objects', 'check-ignore', 'check-attr', 'fsck', 'fetch', 'version', 'help', 'range-diff', 'cherry',
-  'verify-commit', 'verify-tag', 'show-branch', 'merge-tree', 'var',
-]);
-
-/**
- * Tells whether a `git branch` invocation only lists branches: no flag that creates, renames,
- * copies, deletes or reconfigures one, and no bare branch name to create.
- * @param rest the arguments after `git branch`, up to the next shell separator
- * @returns true when the call only lists
- */
-function branchOnlyLists(rest) {
-  const tokens = rest.trim().split(/\s+/).filter(Boolean);
-  const valueFlags = new Set(['--contains', '--no-contains', '--merged', '--no-merged', '--points-at', '--format', '--sort', '--list', '-l', '--abbrev']);
-  for (const [i, token] of tokens.entries()) {
-    if (token.startsWith('-')) {
-      if (/^-[a-zA-Z]*[dDmMcCfuU]|^--(?:delete|move|copy|force|set-upstream-to|unset-upstream|edit-description|track|no-track)\b/.test(token) && !valueFlags.has(token)) return false;
-    } else if (!valueFlags.has(tokens[i - 1] ?? '')) {
-      return false;
-    }
-  }
-  return true;
-}
-
-// Per-subcommand check on the rest of the command, for verbs that only sometimes write. Each
-// returns true when the call only reads. Anything not recognised as a read counts as a write.
-const GIT_ARGUMENT_RULES = {
-  branch: branchOnlyLists,
-  stash: (rest) => /^\s*(?:list|show)\b/.test(rest),
-  worktree: (rest) => /^\s*list\b/.test(rest),
-  remote: (rest) => !/^\s*(?:add|remove|rm|rename|set-url|set-head|set-branches|prune|update)\b/.test(rest),
-  config: (rest) => rest.trim().split(/\s+/).filter(Boolean).length === 1 && !rest.trim().startsWith('-') || /(?:^|\s)(?:--get\S*|--list|-l|--show-origin|--show-scope)\b/.test(rest) && !/(?:^|\s)--(?:add|unset\S*|replace-all|edit|rename-section|remove-section)\b|(?:^|\s)-e\b/.test(rest),
-  tag: (rest) => /^\s*(?:-l\b|--list\b|-n\d*\b|--contains\b|--points-at\b|--merged\b|--no-merged\b|$)/.test(rest),
-  reflog: (rest) => !/^\s*(?:expire|delete|exists)\b/.test(rest),
-  'symbolic-ref': (rest) => !/(?:^|\s)(?:-d|--delete)\b/.test(rest) && rest.trim().split(/\s+/).filter((a) => !a.startsWith('-')).length <= 1,
-};
 
 // Shell wrappers that run a string as a command: stripQuotes hides their payload from every rule.
 const SHELL_WRAPPERS = /(?:^|[\s;&|(])(?:(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c\b|eval\b)/;
@@ -162,19 +120,6 @@ function stripQuotes(command) {
 }
 
 /**
- * Checks the git invocations in a Bash command against the read-only allow-list.
- * @param bare the Bash command line with quoted strings removed
- */
-function checkGit(bare) {
-  for (const match of bare.matchAll(new RegExp(`${GIT}([a-z][\\w-]*)([^;&|\\n]*)`, 'g'))) {
-    const verb = match[1] ?? '';
-    const rule = Object.hasOwn(GIT_ARGUMENT_RULES, verb) ? GIT_ARGUMENT_RULES[verb] : undefined;
-    const readOnly = rule ? rule(match[2] ?? '') : GIT_READ_ONLY.has(verb);
-    if (!readOnly) block(`\`git ${verb}${(match[2] ?? '').trim() ? ' …' : ''}\` changes git state, or isn't on the read-only list. Subagents only run read-only git commands (status, diff, log, show, fetch and the like); the main session does the rest.`);
-  }
-}
-
-/**
  * Checks where a Bash command redirects its output: only /dev/null, /tmp and the scratchpad.
  * @param bare the Bash command line with quoted strings removed
  * @param scratchpad the session's scratchpad directory from the hook input, or empty
@@ -201,44 +146,12 @@ function checkRedirects(bare, scratchpad) {
  */
 function checkBash(command, scratchpad) {
   const bare = stripQuotes(command);
-  checkGh(bare);
-  checkGit(bare);
+  const reason = ghBlockReason(bare) ?? gitBlockReason(bare);
+  if (reason) block(reason);
   for (const [re, what] of BASH_RULES) {
     if (re.test(bare)) block(`this command ${what}. Subagents leave that to the main session; edit files with the Edit tool.`);
   }
   checkRedirects(bare, scratchpad);
-}
-
-/**
- * Checks any `gh` use in a Bash command: only read-only `gh api` calls are allowed, because the
- * main session does the GitHub writes. gh takes the last method flag it is given and sends a POST
- * when a field or input is present without one, so those are what is checked; a GET may carry
- * -f/-F fields (they become the query).
- * @param bare the Bash command line with quoted strings removed
- */
-function checkGh(bare) {
-  for (const match of bare.matchAll(/\bgh\s+(\S+)/g)) {
-    if (match[1] !== 'api') block('this command calls GitHub through gh. Only read-only `gh api` calls are allowed; the main session does the rest.');
-  }
-  for (const segment of bare.split(/[;&|\n]/)) checkGhApi(segment);
-}
-
-/**
- * Checks one `gh api` invocation. Its method comes only from the flags in the same segment, so a
- * later `gh api -X GET` can't vouch for an earlier write in the same command line.
- * @param segment one command between shell separators (; && || | & or a newline)
- */
-function checkGhApi(segment) {
-  if (!/\bgh\s+api\b/.test(segment)) return;
-  const methods = [...segment.matchAll(/(?:\s-X\s*|\s--method[\s=])(\S+)/g)].map((m) => m[1] ?? '');
-  const method = methods.at(-1);
-  if (method !== undefined && !/^[A-Za-z]+$/.test(method)) {
-    block('gh api needs a literal method (`-X GET`): a quoted or variable method can\'t be checked.');
-  }
-  if (method !== undefined && method.toUpperCase() !== 'GET') block(`gh api -X ${method.toUpperCase()} writes to GitHub. Report what needs changing to the caller instead.`);
-  if (method === undefined && /\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(segment)) {
-    block('gh api with -f, -F or --input is a POST (add `-X GET` for a query). Writes to GitHub are for the main session.');
-  }
 }
 
 /** The repo's subagents and which file-edit scope each has (all of them get the Bash rules). */
