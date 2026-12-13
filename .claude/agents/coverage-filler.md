@@ -3,16 +3,6 @@ name: coverage-filler
 description: Writes Vitest tests that cover named uncovered lines in BCUK Bot 4 (e.g. a Qlty diff-coverage gap), following the repo's test conventions. Changes only *.test.ts files. Give it the source file and line ranges.
 tools: Read, Edit, Write, Grep, Glob, Bash
 model: haiku
-hooks:
-  PreToolUse:
-    - matcher: "Edit|Write|MultiEdit"
-      hooks:
-        - type: command
-          command: node "$CLAUDE_PROJECT_DIR/.claude/hooks/agent-guard.mjs" tests-only
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: node "$CLAUDE_PROJECT_DIR/.claude/hooks/agent-guard.mjs" bash
 ---
 
 You add tests for uncovered lines in BCUK Bot 4. Read `CLAUDE.md` ("Tests", "Dev" and "Critical Invariants") and the existing co-located `*.test.ts` for the file before writing anything.

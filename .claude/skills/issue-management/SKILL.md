@@ -34,9 +34,16 @@ A failure or gap found while working on something else (a `ui-check` run, the `a
 
 1. **Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue covers it, comment there with the new evidence (page, fixture, ratio, PR) instead of opening a duplicate. If a closed one covers it, say so in a new issue that links it.
 2. **Otherwise open one**: a title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label, a `severity:*` label and an `area:*` label. Don't fix it in the PR that found it, or in a PR of its own, until the user prioritises it or asks for the fix.
-3. **Have `issue-gardener` set Priority and Effort** on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
+3. **Set Priority and Effort** yourself on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
 4. Name each issue, and each comment added to an existing one, in the PR description's out-of-scope list and in the reply to the user.
 
 ## Delegating
 
-Setting Priority and Effort on any issue you create always goes to `issue-gardener`, even for one issue: give it the numbers and the values you judge. If its tools can't write the fields in that session it reports back, and you then set them through the repo-scoped REST route in `.claude/agents/issue-gardener.md`. Bulk issue work (relabelling, adding Priority or Effort to many issues, rechecking several issues against `main`) can go to the `issue-gardener` subagent (Haiku). Splitting a large issue into a sub-issue plan is a design decision: ask the `advisor` subagent for the split first, then have `issue-gardener` create and link the sub-issues.
+**The main session sets Priority and Effort on any issue it creates**, even one: `issue-gardener` can't write issue fields in cloud sessions (no GitHub issue tools, and the agent guard blocks `gh` writes), so a delegated run only fails first (#1417). Use the repo-scoped REST route and read the values back:
+
+```bash
+gh api -X POST repos/Battle-Cattle/BCUK-Bot-4/issues/<n>/issue-field-values --input - <<< '{"issue_field_values":[{"field_id":17905683,"value":"Low"},{"field_id":17905686,"value":"Low"}]}'
+gh api repos/Battle-Cattle/BCUK-Bot-4/issues/<n>/issue-field-values --jq '.[]|[.issue_field_id,.value]'
+```
+
+Priority is field 17905683, Effort 17905686 (if a call rejects an id, read an issue's current `issue-field-values`). Bulk issue work (relabelling, rechecking several issues against `main`) can go to the `issue-gardener` subagent (Haiku). Splitting a large issue into a sub-issue plan is a design decision: ask the `advisor` subagent for the split first, then have `issue-gardener` create and link the sub-issues.

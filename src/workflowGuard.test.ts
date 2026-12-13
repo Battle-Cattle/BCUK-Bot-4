@@ -837,8 +837,13 @@ describe('precommit path rules for the shell-script tests', () => {
 });
 
 /** Runs agent-guard in auto mode as the settings.json hook does, with the call's tool and agent. */
-function agentGuard(agentType: string | undefined, toolName: string, toolInput: Record<string, unknown>) {
-  const input = { tool_name: toolName, tool_input: toolInput, ...(agentType ? { agent_id: 'a1', agent_type: agentType } : {}) };
+function agentGuard(agentType: string | undefined, toolName: string, toolInput: Record<string, unknown>, scratchpadDir?: string) {
+  const input = {
+    tool_name: toolName,
+    tool_input: toolInput,
+    ...(agentType ? { agent_id: 'a1', agent_type: agentType } : {}),
+    ...(scratchpadDir ? { scratchpad_dir: scratchpadDir } : {}),
+  };
   const result = spawnSync('node', [AGENT_GUARD, 'auto'], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT } });
   return { status: result.status, stderr: result.stderr };
 }
@@ -898,6 +903,59 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     'git worktree add ../w',
   ])('blocks %s (a global option before the git subcommand)', (command) => {
     expect(bashCall('acceptance-checker', command).status).toBe(2);
+  });
+
+  it.each([
+    'git branch newb', 'git branch -D old', 'git branch -m a b', 'git branch --set-upstream-to=origin/x', 'git pull', 'git pull --rebase',
+    'git remote add x https://example.com/r.git', 'git remote set-url origin y', 'git config user.name x', 'git config --unset user.name',
+    'git update-ref refs/heads/x abc', 'git symbolic-ref HEAD refs/heads/x', 'git read-tree abc', 'git reflog expire --all', 'git gc', 'git prune',
+    'git tag v1', 'git init', 'git clone x y', 'git submodule update', 'git filter-branch', 'git notes add -m x', 'git hash-object -w f',
+  ])('blocks %s (a git writer outside the read-only list, #1405)', (command) => {
+    const result = bashCall('acceptance-checker', command);
+    expect(result.status, command).toBe(2);
+    expect(result.stderr).toContain('changes git state');
+  });
+
+  it('allows the read-only forms of the git verbs that can also write', () => {
+    for (const command of [
+      'git branch', 'git branch -a', 'git branch -vv', 'git branch --show-current', 'git branch --contains abc', 'git branch --list main', 'git branch -r | head',
+      'git remote -v', 'git remote show origin', 'git remote get-url origin', 'git config --get user.name', 'git config --list',
+      'git reflog', 'git reflog show HEAD', 'git symbolic-ref HEAD', 'git symbolic-ref --short HEAD', 'git tag -l', 'git tag --list "v*"', 'git tag',
+      'git ls-remote origin', 'git rev-parse HEAD', 'git merge-base main HEAD', 'git blame src/x.ts', 'git cat-file -p abc',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+  });
+
+  it.each([
+    'bash -c "git checkout x"', "sh -c 'git checkout x'", 'zsh -lc "git reset --hard"', 'bash -e -c "x"', 'eval "git checkout x"', 'cd /x && eval "$CMD"',
+  ])('blocks the shell wrapper %s, whose payload no other rule can read (#1405)', (command) => {
+    const result = bashCall('pr-triage', command);
+    expect(result.status, command).toBe(2);
+    expect(result.stderr).toContain('shell wrapper');
+  });
+
+  it('does not take a quoted mention of a wrapper, or a script run, for a wrapper', () => {
+    for (const command of ['grep -n "bash -c" .claude/hooks/agent-guard.mjs', 'echo "eval is blocked"', 'bash --version', 'git log --grep="bash -c"']) {
+      expect(bashCall('pr-triage', command).status, command).toBe(0);
+    }
+  });
+
+  it('lets a subagent redirect into the scratchpad directory and /tmp, and says why a variable path is refused (#1406)', () => {
+    const scratch = '/tmp/claude-0/s/abc123/scratchpad';
+    const write = (command: string, dir: string | undefined = scratch) => agentGuard('advisor', 'Bash', { command }, dir);
+    expect(write(`cat > ${scratch}/notes.md <<'EOF'\nx\nEOF`).status).toBe(0);
+    expect(write(`echo x >> ${scratch}/log.txt`).status).toBe(0);
+    expect(write('echo x > /home/user/scratch/notes.md', '/home/user/scratch').status).toBe(0);
+    const variable = write('echo x > $S/notes.md');
+    expect(variable.status).toBe(2);
+    expect(variable.stderr).toContain('$S/notes.md');
+    expect(variable.stderr).toContain('variable');
+    expect(write('echo x > src/x.ts').status).toBe(2);
+    expect(write('echo x > /home/user/other/x.ts', '/home/user/scratch').status).toBe(2);
+    expect(write('echo x > /home/user/scratch/../../project/x.ts', '/home/user/scratch').status).toBe(2);
+    expect(write('echo x > /home/user/scratchpad-evil/x.ts', '/home/user/scratch').status).toBe(2);
+    expect(write('echo x > /tmp/../etc/x').status).toBe(2);
   });
 
   it('allows read-only git commands, including with global options', () => {

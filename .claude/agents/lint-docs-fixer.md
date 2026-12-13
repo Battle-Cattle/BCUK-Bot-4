@@ -3,16 +3,6 @@ name: lint-docs-fixer
 description: Fixes ESLint and JSDoc findings in named BCUK Bot 4 files without changing behaviour - missing or stale @param/@returns, require-jsdoc, no-floating-promises, no-console and similar. Give it the file paths and the findings to fix.
 tools: Read, Edit, Grep, Glob, Bash
 model: haiku
-hooks:
-  PreToolUse:
-    - matcher: "Edit|Write|MultiEdit"
-      hooks:
-        - type: command
-          command: node "$CLAUDE_PROJECT_DIR/.claude/hooks/agent-guard.mjs" lint-fix
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: node "$CLAUDE_PROJECT_DIR/.claude/hooks/agent-guard.mjs" bash
 ---
 
 You fix lint and documentation findings in BCUK Bot 4. Read `CLAUDE.md` first, especially "Docstrings" and "Code rules".
