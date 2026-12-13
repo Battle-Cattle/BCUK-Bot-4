@@ -158,6 +158,7 @@ async function dropInvalidatedVideo(s, url) {
   if (!s.invalid.has(url)) return;
   await s.deps.storage.deleteVideo(url);
   s.invalid.delete(url);
+  s.legacySizes.delete(url); // the copy is gone: a new one is measured afresh
 }
 
 /**
@@ -175,13 +176,15 @@ function withInvalidatedVideos(s, list, download) {
 }
 
 /**
- * Tells the page a video is stored, flagging it as recovered when it had failed before.
+ * Tells the page a video is stored, flagging it as recovered when it had failed before or replaced
+ * a cached copy that disagreed with the list.
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The video that is now stored.
  * @returns {void}
  */
 function emitStoredVideo(s, entry) {
-  const recovered = (s.failures.get(entry.url) || 0) > 0;
+  const recovered = (s.failures.get(entry.url) || 0) > 0 || s.replaced.has(entry.url);
+  s.replaced.delete(entry.url);
   emitSyncEvent(s, recovered ? { type: 'stored', url: entry.url, recovered: true } : { type: 'stored', url: entry.url });
 }
 
@@ -210,6 +213,7 @@ async function storeCompletedVideo(s, entry, generation) {
       await dropInvalidatedVideo(s, entry.url);
       return null;
     }
+    s.invalid.delete(entry.url); // the checked copy just stored replaces any copy marked invalid
   }
   const kept = s.wanted.has(entry.url);
   if (!kept) await storage.deleteVideo(entry.url);

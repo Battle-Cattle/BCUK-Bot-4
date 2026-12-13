@@ -1,4 +1,4 @@
-/* global forgetSyncRetry, drainSyncQueue */
+/* global forgetSyncRetry, drainSyncQueue, storedCopyAgrees */
 /**
  * Manager pushes for the shared overlay video sync (#917): fetching a pushed video at full speed,
  * and the background download giving way to it. Plain functions over the syncer's state (see
@@ -24,16 +24,37 @@ function syncYieldsToPush(s, entry) {
 }
 
 /**
+ * Reads a video's cached copy from storage.
+ * @param {object} s - The syncer's state.
+ * @param {string} url - The video's URL path.
+ * @returns {Promise<{url: string, sha256: string|null, size: number|null}|undefined>} The copy, or undefined when none is stored.
+ */
+async function findStoredCopy(s, url) {
+  return (await s.deps.storage.listVideos()).find(function (e) { return e.url === url; });
+}
+
+/**
+ * The queue without a video.
+ * @param {Array<{url: string}>} queue - The download queue.
+ * @param {string} url - The video's URL path.
+ * @returns {Array<{url: string}>} The queue's other entries, in order.
+ */
+function queueWithout(queue, url) {
+  return queue.filter(function (e) { return e.url !== url; });
+}
+
+/**
  * Handles a Manager push: makes sure a video is stored, at full speed, without playing it.
  * @param {object} s - The syncer's state.
  * @param {{url: string}} entry - The pushed video.
- * @returns {Promise<string>} `ignored` if already stored (or its video left the list meanwhile), `finishing` if its background download
+ * @returns {Promise<string>} `ignored` if already stored and agreeing with the list (or its video left the list meanwhile), `finishing` if its background download
  *   is under way (now sped up, keeping its chunks), or `fetching` if it was missing (the
  *   background queue pauses behind it and resumes afterwards).
  */
 async function fetchSyncNow(s, entry) {
   const removedBefore = s.removals.get(entry.url) || 0;
-  if ((await s.deps.storage.listVideos()).indexOf(entry.url) !== -1) return 'ignored';
+  const stored = await findStoredCopy(s, entry.url);
+  if (stored && await storedCopyAgrees(s, stored)) return 'ignored';
   // The video left the list while the storage was being read: the push is stale, and adding the
   // video back would keep (and download) something the latest list removed.
   if ((s.removals.get(entry.url) || 0) !== removedBefore) return 'ignored';
@@ -41,7 +62,7 @@ async function fetchSyncNow(s, entry) {
   s.fast.add(entry.url);
   forgetSyncRetry(s, entry.url); // a push is tried at once, whatever wait a failed background download was under
   if (s.current === entry.url) return 'finishing';
-  s.queue = s.queue.filter(function (e) { return e.url !== entry.url; });
+  s.queue = queueWithout(s.queue, entry.url);
   s.queue.unshift(entry);
   if (!s.running) s.running = drainSyncQueue(s);
   return 'fetching';
