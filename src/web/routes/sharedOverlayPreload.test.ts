@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import http from 'http';
@@ -7,6 +7,8 @@ import { mockLogger } from '../../test-utils/loggerMock';
 import { waitFor } from '../../test-utils/waitFor';
 
 const dir = vi.hoisted(() => `${process.env.TMPDIR ?? '/tmp'}/shared-preload-${process.pid}-${Date.now()}`);
+const getSharedVideoDigest = vi.hoisted(() => vi.fn());
+vi.mock('../../db', () => ({ getSharedVideoDigest: (...a: unknown[]) => getSharedVideoDigest(...a) }));
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 // 16 KB/s: the bucket holds one 16 KB slice, so the 400 KB file takes ~25s (slow enough to hold a
 // preload open) while a test that drains the bucket leaves the next small read only ~60ms of refill
@@ -27,6 +29,7 @@ beforeAll(() => {
   fs.writeFileSync(path.join(dir, 'shared', 'big.webm'), Buffer.alloc(400 * 1024, 1));
 });
 afterAll(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+beforeEach(() => { getSharedVideoDigest.mockReset(); getSharedVideoDigest.mockResolvedValue(null); });
 
 // A generous limiter in front of the handler, as route handlers that read files are expected to have
 // one (the real route sits behind the app's limiters); it never trips in these tests.
@@ -36,13 +39,13 @@ const app = () => {
   a.get('/videos/:filename', testLimiter, servePreloadVideo);
   return a;
 };
-const get = (name: string, range?: string) => {
+const get = (name: string, range?: string, headers: Record<string, string> = {}) => {
   const req = supertest(app()).get(`/videos/${name}`).buffer(true).parse((res, cb) => {
     const chunks: Buffer[] = [];
     res.on('data', (c: Buffer) => chunks.push(c));
     res.on('end', () => cb(null, Buffer.concat(chunks)));
   });
-  return range ? req.set('Range', range) : req;
+  return range ? req.set({ Range: range, ...headers }) : req.set(headers);
 };
 
 describe('parseByteRange', () => {
@@ -185,3 +188,111 @@ describe('servePreloadVideo — open preloads per IP (#1006)', () => {
   });
 });
 
+
+describe('servePreloadVideo — validators (#1159)', () => {
+  const ETAG = `"${'ab'.repeat(32)}"`;
+  const CACHE_CONTROL = 'public, max-age=86400, immutable';
+  beforeEach(() => { getSharedVideoDigest.mockResolvedValue('ab'.repeat(32)); });
+
+  it('sends the strong ETag and Cache-Control on 200 and 206, and looks the digest up by file name', async () => {
+    const full = await get('small.webm');
+    expect(full.status).toBe(200);
+    expect(full.headers.etag).toBe(ETAG);
+    expect(full.headers['cache-control']).toBe(CACHE_CONTROL);
+    const part = await get('small.webm', 'bytes=10-19');
+    expect(part.status).toBe(206);
+    expect(part.headers.etag).toBe(ETAG);
+    expect(part.headers['cache-control']).toBe(CACHE_CONTROL);
+    expect(getSharedVideoDigest).toHaveBeenCalledWith('small.webm');
+  });
+
+  it.each([
+    ['the exact ETag', ETAG],
+    ['a weak form of it', `W/${ETAG}`],
+    ['a list containing it', `"other", ${ETAG}`],
+    ['*', '*'],
+  ])('answers 304 with no body for an If-None-Match of %s, with or without a Range', async (_name, header) => {
+    for (const range of [undefined, 'bytes=10-19']) {
+      const res = await get('small.webm', range, { 'If-None-Match': header });
+      expect(res.status).toBe(304);
+      expect(res.headers.etag).toBe(ETAG);
+      expect(res.headers['cache-control']).toBe(CACHE_CONTROL);
+      expect(Buffer.from(res.body).length).toBe(0);
+    }
+    expect(openPreloadCount()).toBe(0);
+  });
+
+  it('serves the file when If-None-Match is another validator', async () => {
+    expect((await get('small.webm', undefined, { 'If-None-Match': '"nope"' })).status).toBe(200);
+  });
+
+  it('keeps the range for an If-Range of the exact ETag', async () => {
+    const res = await get('small.webm', 'bytes=10-19', { 'If-Range': ETAG });
+    expect(res.status).toBe(206);
+    expect(res.headers['content-range']).toBe('bytes 10-19/1000');
+  });
+
+  it.each([
+    ['another ETag', '"nope"'],
+    ['a weak ETag', `W/${ETAG}`],
+    ['a date', 'Wed, 21 Oct 2015 07:28:00 GMT'],
+  ])('sends the whole file for an If-Range of %s', async (_name, header) => {
+    const res = await get('small.webm', 'bytes=10-19', { 'If-Range': header });
+    expect(res.status).toBe(200);
+    expect(Buffer.from(res.body).equals(content)).toBe(true);
+  });
+
+  it('sends the whole file, not a 416, when a stale If-Range comes with a range that no longer fits', async () => {
+    expect((await get('small.webm', 'bytes=5000-', { 'If-Range': '"nope"' })).status).toBe(200);
+  });
+
+  it('ignores an If-Range that comes without a Range', async () => {
+    expect((await get('small.webm', undefined, { 'If-Range': '"nope"' })).status).toBe(200);
+  });
+
+  it('sends neither validator nor Cache-Control on a 416', async () => {
+    const res = await get('small.webm', 'bytes=5000-');
+    expect(res.status).toBe(416);
+    expect(res.headers.etag).toBeUndefined();
+    expect(res.headers['cache-control']).toBeUndefined();
+  });
+
+  it('sends no ETag, Cache-Control or conditional handling when no digest is recorded', async () => {
+    getSharedVideoDigest.mockResolvedValue(null);
+    const res = await get('small.webm', undefined, { 'If-None-Match': '*' });
+    expect(res.status).toBe(200);
+    expect(res.headers.etag).toBeUndefined();
+    expect(res.headers['cache-control']).toBeUndefined();
+    const part = await get('small.webm', 'bytes=10-19', { 'If-Range': ETAG });
+    expect(part.status).toBe(206);
+  });
+
+  it('serves without validators when the digest lookup fails', async () => {
+    getSharedVideoDigest.mockRejectedValue(new Error('db down'));
+    const res = await get('small.webm');
+    expect(res.status).toBe(200);
+    expect(res.headers.etag).toBeUndefined();
+  });
+
+  it('never sends Cache-Control on errors, and never looks up a digest for them', async () => {
+    for (const name of ['..%2Fsmall.webm', 'small.mp4', 'missing.webm']) {
+      const res = await get(name);
+      expect(res.headers['cache-control']).toBeUndefined();
+      expect(res.headers.etag).toBeUndefined();
+    }
+    expect(getSharedVideoDigest).not.toHaveBeenCalled();
+  });
+
+  it('frees the slot after every response path', async () => {
+    await get('small.webm');
+    await get('small.webm', 'bytes=10-19');
+    await get('small.webm', undefined, { 'If-None-Match': '*' });
+    await get('small.webm', 'bytes=5000-');
+    await get('small.mp4');
+    await get('missing.webm');
+    const stat = vi.spyOn(fs.promises, 'stat').mockRejectedValueOnce(new Error('gone'));
+    await get('small.webm');
+    stat.mockRestore();
+    expect(openPreloadCount()).toBe(0);
+  });
+});

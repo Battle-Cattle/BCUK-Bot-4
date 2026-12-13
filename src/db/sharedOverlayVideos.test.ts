@@ -24,6 +24,7 @@ import { getPool } from './pool';
 import {
   listSharedVideos, listEnabledSharedVideos, getSharedVideo, getRecordedSharedVideoFilenames, addSharedVideo,
   renameSharedVideo, setSharedVideoEnabled, removeSharedVideo, listSharedVideosWithoutDigest, setSharedVideoDigestIfMissing,
+  getSharedVideoDigestByFilename,
 } from './sharedOverlayVideos';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 import { schemaFromMigrations } from '../test-utils/migrationSchema';
@@ -159,5 +160,23 @@ describe('shared overlay video queries', () => {
     await expect(removeSharedVideo(1)).resolves.toBe('a.webm');
     await expect(removeSharedVideo(9)).resolves.toBeNull();
     expect(pool._conn.execute).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('getSharedVideoDigestByFilename', () => {
+  it('returns the recorded digest, whatever the enabled flag, and null for a NULL digest or a missing row', async () => {
+    const pool = makeMockPool();
+    pool.execute
+      .mockResolvedValueOnce([[{ content_sha256: 'ab'.repeat(32) }], []])
+      .mockResolvedValueOnce([[{ content_sha256: null }], []])
+      .mockResolvedValueOnce([[], []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    expect(await getSharedVideoDigestByFilename('a.webm')).toBe('ab'.repeat(32));
+    expect(await getSharedVideoDigestByFilename('b.webm')).toBeNull();
+    expect(await getSharedVideoDigestByFilename('c.webm')).toBeNull();
+    const [sql, params] = pool.execute.mock.calls[0]!;
+    expect(sql).toMatch(/WHERE filename = \?/);
+    expect(sql).not.toMatch(/enabled/);
+    expect(params).toEqual(['a.webm']);
   });
 });

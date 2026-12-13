@@ -7,6 +7,7 @@ import { createLogger } from '../../shared/logger';
 import { resolveSharedFile } from './streamerFileServing';
 import { createByteBudget, createThrottle } from './sharedOverlayPreloadThrottle';
 import { SHARED_FOLDER } from './sharedOverlayVideoFiles';
+import { lookUpSharedVideoEtag, ifNoneMatchMatches, ifRangeAllowsRange, SHARED_VIDEO_CACHE_CONTROL } from './sharedVideoHttpCache';
 import { createSseConnectionPool, releasePoolSlot, tryReservePoolSlot } from './sseConnectionPool';
 
 // The speed-limited variant of the shared video route, `?preload=1` (#917): same files and Range
@@ -83,7 +84,8 @@ export function parseByteRange(header: string | undefined, size: number): { star
  * disconnects stops the file read and gives up its wait for tokens. Each response holds one of
  * the limited preload slots until it closes (see {@link claimPreloadSlot}).
  * @param req - Express request; reads the `filename` route param and the `Range` header.
- * @param res - Express response; sends 200 or 206 with the (throttled) bytes, 416 for a bad range,
+ * @param res - Express response; sends 200 or 206 with the (throttled) bytes, 304 when `If-None-Match`
+ *   matches the video's strong ETag, 416 for a bad range,
  *   429 when the client IP (or the server) has too many preloads open, or the 400/404
  *   `resolveSharedFile` sends for a bad or missing file.
  * @returns Resolves once the response has been started (or refused).
@@ -101,17 +103,39 @@ export async function servePreloadVideo(req: Request, res: Response): Promise<vo
     res.status(404).end();
     return;
   }
-  const range = parseByteRange(req.headers.range, size);
+  const etag = await lookUpSharedVideoEtag(String(req.params.filename));
+  if (etag !== null) {
+    res.set({ ETag: etag, 'Cache-Control': SHARED_VIDEO_CACHE_CONTROL });
+    // Even with a `Range`: the client's copy is what it asked about. `end()` closes the response,
+    // which frees the slot like every other path.
+    if (ifNoneMatchMatches(req.get('If-None-Match'), etag)) { res.status(304).end(); return; }
+  }
+  // A stale `If-Range` means the whole file, so a range that suited the old copy is not an error.
+  const rangeHeader = etag === null || ifRangeAllowsRange(req.get('If-Range'), etag) ? req.headers.range : undefined;
+  const range = parseByteRange(rangeHeader, size);
   if (range === 'invalid') {
+    res.removeHeader('ETag');
+    res.removeHeader('Cache-Control');
     res.status(416).set('Content-Range', `bytes */${size}`).end();
     return;
   }
+  sendPreloadBody(res, file.realPath, size, range);
+}
+
+/**
+ * Streams a file, or one range of it, through the preload budget.
+ * @param res - Express response; gets 206 for a range, else 200, and the throttled bytes.
+ * @param realPath - The file's real path.
+ * @param size - File size in bytes.
+ * @param range - The inclusive byte range to send, or null for the whole file.
+ */
+function sendPreloadBody(res: Response, realPath: string, size: number, range: { start: number; end: number } | null): void {
   const { start, end } = range ?? { start: 0, end: size - 1 };
   res.status(range ? 206 : 200);
   res.set({ 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1) });
   if (range) res.set('Content-Range', `bytes ${start}-${end}/${size}`);
   if (size === 0) { res.end(); return; }
-  pipeline(fs.createReadStream(file.realPath, { start, end }), createThrottle(preloadBudget), res, (err) => {
+  pipeline(fs.createReadStream(realPath, { start, end }), createThrottle(preloadBudget), res, (err) => {
     // A client going away mid-response is normal (OBS closing); anything else is worth a line.
     if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') log.warn('Preload response failed:', err);
   });
