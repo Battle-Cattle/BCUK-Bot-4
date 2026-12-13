@@ -11,6 +11,8 @@ const CONTEXT_RELOAD_KEY = 'dashboardContextReloadAt';
 const CONTEXT_RELOAD_MIN_INTERVAL_MS = 30000;
 /** How long a reload waits after the server's frame, so the session change that caused it (a new guild, a re-issued session cookie) has been saved and delivered first: the server writes the frame as it closes the stream, before the response that carries the change has reached the browser. This is a best-effort delay, not a barrier (accepted in #1164): if the store write or the response takes longer, the reload sends the old cookie. After a sign-out of other sessions or a regenerated session the tab lands on login; after a logout it can stay stale (its new stream is refused and the probe-driven reload is dropped inside the 30 s window). It is never an access leak: the tombstone, generation and destroy checks are server-side. A guild switch needs no delay of its own: the server announces it only after the new guild is saved. */
 const CONTEXT_SETTLE_MS = 1500;
+/** How long a `beforeunload` is trusted to be a real departure. A navigation that is cancelled after `beforeunload` (a "leave site?" prompt answered Stay, a link that turns into a download, a `mailto:` link) never unloads the page and never fires `pageshow`, so after this long the page counts as still alive and owes any reload it held back (#1423). */
+const CONTEXT_LEAVE_GRACE_MS = 5000;
 /** EventSource.readyState once the browser has given up on the stream for good. */
 const EVENT_SOURCE_CLOSED = 2;
 
@@ -22,8 +24,29 @@ let contextReloadTimer = null;
 let contextReloadPending = false;
 /** True while the signed-in probe after a closed stream is in flight. */
 let contextProbing = false;
-window.addEventListener('beforeunload', () => { contextPageLeaving = true; });
-// A page restored from the back/forward cache is live again, and a cancelled navigation never unloads it.
+/** The timer that decides a `beforeunload` was not followed by an unload. */
+let contextLeaveTimer = null;
+
+/**
+ * Handles a cancelled navigation: the page is still alive, so it may reload for a context change again, and does so
+ * now if the server asked for one while it believed the page was leaving.
+ */
+function onLeaveGraceElapsed() {
+  contextLeaveTimer = null;
+  contextPageLeaving = false;
+  if (contextReloadPending) {
+    contextReloadPending = false;
+    reloadForContextChange(true);
+  }
+}
+
+// A navigation that unloads the page destroys this timer with it; one that is cancelled lets it run.
+window.addEventListener('beforeunload', () => {
+  contextPageLeaving = true;
+  if (contextLeaveTimer !== null) clearTimeout(contextLeaveTimer);
+  contextLeaveTimer = setTimeout(onLeaveGraceElapsed, CONTEXT_LEAVE_GRACE_MS);
+});
+// A page restored from the back/forward cache is live again.
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
   contextPageLeaving = false;
