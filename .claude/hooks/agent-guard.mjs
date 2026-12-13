@@ -37,7 +37,7 @@ const LINT_FIX_PROTECTED = [
 const SILENCERS = /eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck/;
 
 // `git` and any global options before the subcommand (-C <path>, -c <k=v>, --no-pager, --git-dir=...).
-const GIT = String.raw`\bgit(?:\s+(?:-[Cc]\s*\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--[\w-]+(?:=\S+)?|-[pP]))*\s+`;
+const GIT = String.raw`(?<![\w.-])git(?:[ \t]+(?:-[Cc][ \t]*\S+|--(?:git-dir|work-tree|namespace)[ \t]+\S+|--[\w-]+(?:=\S+)?|-[pP]))*[ \t]+`;
 
 // Git subcommands a subagent may run: they only read (fetch updates remote-tracking refs and
 // nothing in the working tree). Anything else, including a verb not listed here, is blocked, so a
@@ -48,7 +48,7 @@ const GIT_READ_ONLY = new Set([
   'status', 'diff', 'log', 'show', 'blame', 'grep', 'ls-files', 'ls-tree', 'ls-remote', 'rev-parse', 'rev-list', 'cat-file',
   'describe', 'merge-base', 'show-ref', 'for-each-ref', 'shortlog', 'whatchanged', 'diff-tree', 'diff-files', 'diff-index',
   'name-rev', 'count-objects', 'check-ignore', 'check-attr', 'fsck', 'fetch', 'version', 'help', 'range-diff', 'cherry',
-  'verify-commit', 'verify-tag', 'show-branch', 'merge-tree',
+  'verify-commit', 'verify-tag', 'show-branch', 'merge-tree', 'var',
 ]);
 
 /**
@@ -77,7 +77,7 @@ const GIT_ARGUMENT_RULES = {
   stash: (rest) => /^\s*(?:list|show)\b/.test(rest),
   worktree: (rest) => /^\s*list\b/.test(rest),
   remote: (rest) => !/^\s*(?:add|remove|rm|rename|set-url|set-head|set-branches|prune|update)\b/.test(rest),
-  config: (rest) => /(?:^|\s)(?:--get\S*|--list|-l|--show-origin|--show-scope)\b/.test(rest) && !/(?:^|\s)--(?:add|unset\S*|replace-all|edit|rename-section|remove-section)\b|(?:^|\s)-e\b/.test(rest),
+  config: (rest) => rest.trim().split(/\s+/).filter(Boolean).length === 1 && !rest.trim().startsWith('-') || /(?:^|\s)(?:--get\S*|--list|-l|--show-origin|--show-scope)\b/.test(rest) && !/(?:^|\s)--(?:add|unset\S*|replace-all|edit|rename-section|remove-section)\b|(?:^|\s)-e\b/.test(rest),
   tag: (rest) => /^\s*(?:-l\b|--list\b|-n\d*\b|--contains\b|--points-at\b|--merged\b|--no-merged\b|$)/.test(rest),
   reflog: (rest) => !/^\s*(?:expire|delete|exists)\b/.test(rest),
   'symbolic-ref': (rest) => !/(?:^|\s)(?:-d|--delete)\b/.test(rest) && rest.trim().split(/\s+/).filter((a) => !a.startsWith('-')).length <= 1,

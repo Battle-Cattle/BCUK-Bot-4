@@ -916,6 +916,24 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     expect(result.stderr).toContain('changes git state');
   });
 
+  it('does not read a .git path, or the word after a newline, as a git subcommand', () => {
+    for (const command of ['grep -r foo .git src', 'ls .git\nfoo', 'ls -a ./.git extra', 'cat src/.git/HEAD', 'git config user.name', 'git var GIT_AUTHOR_IDENT']) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+    expect(bashCall('acceptance-checker', '/usr/bin/git checkout x').status).toBe(2);
+    expect(bashCall('acceptance-checker', 'git config user.name x').status).toBe(2);
+  });
+
+  it('keeps the agent files free of hooks: frontmatter, so agent-guard in settings.json stays the one enforcement (#1407)', () => {
+    const dir = path.join(ROOT, '.claude/agents');
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md'));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const frontmatter = /^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(path.join(dir, file), 'utf8'))?.[1] ?? '';
+      expect(frontmatter, file).not.toMatch(/^hooks:/m);
+    }
+  });
+
   it('allows the read-only forms of the git verbs that can also write', () => {
     for (const command of [
       'git branch', 'git branch -a', 'git branch -vv', 'git branch --show-current', 'git branch --contains abc', 'git branch --list main', 'git branch -r | head',
