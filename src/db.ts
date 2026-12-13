@@ -166,10 +166,10 @@ export type {
 } from './db/sharedOverlayVideos';
 export {
   listSharedVideos, listEnabledSharedVideos, getSharedVideo, getRecordedSharedVideoFilenames, addSharedVideo,
-  listSharedVideosWithoutDigest, setSharedVideoDigestIfMissing,
+  listSharedVideosWithoutDigest,
   renameSharedVideo, setSharedVideoEnabled,
 } from './db/sharedOverlayVideos';
-export { removeSharedVideo } from './db/sharedOverlayVideoWrites';
+export { removeSharedVideo, setSharedVideoDigestIfMissing } from './db/sharedOverlayVideoWrites';
 export { getSharedVideoDigest } from './db/sharedVideoDigestCache';
 export {
   addVideoToLibrary, getLibraryVideos, getLibraryVideoFilename, getImportedLibraryEntryIds,

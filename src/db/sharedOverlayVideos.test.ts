@@ -174,7 +174,8 @@ describe('getSharedVideoDigestByFilename', () => {
     expect(await getSharedVideoDigestByFilename('a.webm')).toBe('ab'.repeat(32));
     expect(await getSharedVideoDigestByFilename('b.webm')).toBeNull();
     expect(await getSharedVideoDigestByFilename('c.webm')).toBeNull();
-    const [sql, params] = pool.execute.mock.calls[0]!;
+    expect(pool.execute).toHaveBeenCalledTimes(3);
+    const [sql, params] = pool.execute.mock.calls[0]!; // the call-count check above guarantees a first call
     expect(sql).toMatch(/WHERE filename = \?/);
     expect(sql).not.toMatch(/enabled/);
     expect(params).toEqual(['a.webm']);

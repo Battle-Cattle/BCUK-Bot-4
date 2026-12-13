@@ -103,7 +103,24 @@ export async function servePreloadVideo(req: Request, res: Response): Promise<vo
     res.status(404).end();
     return;
   }
+  await respondToPreload(req, res, file.realPath, size);
+}
+
+/**
+ * Answers a preload request for a file that exists: 304 when the client's copy is current, 416
+ * for a bad range, else the (range of the) file, with the video's strong ETag and `Cache-Control`
+ * when its digest is recorded.
+ * @param req - Express request; reads the `filename` param and the `Range`, `If-Range` and
+ *   `If-None-Match` headers.
+ * @param res - Express response to answer on.
+ * @param realPath - The file's real path.
+ * @param size - File size in bytes.
+ */
+async function respondToPreload(req: Request, res: Response, realPath: string, size: number): Promise<void> {
   const etag = await lookUpSharedVideoEtag(String(req.params.filename));
+  // The client may have gone while the digest was looked up: its slot is already released, and a
+  // pipeline into a destroyed response would leave the file open.
+  if (res.destroyed || res.writableEnded) return;
   if (etag !== null) {
     res.set({ ETag: etag, 'Cache-Control': SHARED_VIDEO_CACHE_CONTROL });
     // Even with a `Range`: the client's copy is what it asked about. `end()` closes the response,
@@ -119,7 +136,7 @@ export async function servePreloadVideo(req: Request, res: Response): Promise<vo
     res.status(416).set('Content-Range', `bytes */${size}`).end();
     return;
   }
-  sendPreloadBody(res, file.realPath, size, range);
+  sendPreloadBody(res, realPath, size, range);
 }
 
 /**

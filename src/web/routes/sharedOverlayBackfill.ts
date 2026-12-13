@@ -68,7 +68,7 @@ async function backfillOne(row: SharedVideoWithoutDigest): Promise<boolean> {
     log.warn(`Shared video ${row.id} (${row.filename}): ${content.size} bytes is too large to record; skipped`);
     return false;
   }
-  const filled = await setSharedVideoDigestIfMissing(row.id, content);
+  const filled = await setSharedVideoDigestIfMissing(row.id, content, row.filename);
   await logInconsistencies(row, content, filled);
   return filled;
 }

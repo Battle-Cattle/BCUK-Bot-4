@@ -292,6 +292,25 @@ describe('servePreloadVideo — validators (#1159)', () => {
     await waitFor(() => { expect(openPreloadCount()).toBe(0); });
   });
 
+  it('opens no file when the client goes away while the digest is looked up, and frees the slot', async () => {
+    let release!: (digest: string) => void;
+    getSharedVideoDigest.mockReturnValueOnce(new Promise<string>((resolve) => { release = resolve; }));
+    const open = vi.spyOn(fs, 'createReadStream');
+    const server = http.createServer(app());
+    await new Promise<void>((resolve) => { server.listen(0, resolve); });
+    const { port } = server.address() as AddressInfo;
+    const req = http.get({ port, path: '/videos/small.webm' });
+    req.on('error', () => {});
+    await waitFor(() => { expect(getSharedVideoDigest).toHaveBeenCalled(); });
+    req.destroy();
+    await waitFor(() => { expect(openPreloadCount()).toBe(0); });
+    release('ab'.repeat(32));
+    await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+    await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => { resolve(); }); });
+  });
+
   it('frees the slot after every response path', async () => {
     await get('small.webm');
     await get('small.webm', 'bytes=10-19');
