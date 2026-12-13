@@ -5,8 +5,8 @@ import vm from 'vm';
 import { createHash, webcrypto } from 'crypto';
 import { waitFor } from '../test-utils/waitFor';
 
-// The syncer's script is split over nine files that share one global scope on the page.
-const source = ['shared-overlay-recheck.js', 'shared-overlay-measure.js', 'shared-overlay-plan.js', 'shared-overlay-retry.js', 'shared-overlay-source.js', 'shared-overlay-push.js', 'shared-overlay-pacing.js', 'shared-overlay-verify.js', 'shared-overlay-sync.js']
+// The syncer's script is split over ten files that share one global scope on the page.
+const source = ['shared-overlay-recheck.js', 'shared-overlay-measure.js', 'shared-overlay-resume.js', 'shared-overlay-plan.js', 'shared-overlay-retry.js', 'shared-overlay-source.js', 'shared-overlay-push.js', 'shared-overlay-pacing.js', 'shared-overlay-verify.js', 'shared-overlay-sync.js']
   .map((name) => fs.readFileSync(path.join(__dirname, '../../public', name), 'utf8'))
   .join('\n');
 // Top-level const/function declarations aren't properties of a vm context, so export them explicitly.
@@ -115,10 +115,11 @@ function marks(bytes: Uint8Array | undefined): number[] | undefined {
 }
 
 /** An in-memory storage layer with the syncer's interface. */
-function memoryStorage(initial: { videos?: string[]; chunks?: Record<string, string[]>; totals?: Record<string, number> } = {}) {
+function memoryStorage(initial: { videos?: string[]; chunks?: Record<string, string[]>; totals?: Record<string, number>; chunkTotals?: Record<string, number[]> } = {}) {
   const videos = new Map<string, Uint8Array>((initial.videos ?? []).map((u) => [u, new Uint8Array(0)]));
   const metas = new Map<string, { sha256: string | null }>();
   const totals = new Map<string, number>(Object.entries(initial.totals ?? {}));
+  const chunkTotals = new Map<string, number[]>(Object.entries(initial.chunkTotals ?? {})); // per-chunk totals, for partials saved with inconsistent ones
   const chunks = new Map<string, Uint8Array[]>(Object.entries(initial.chunks ?? {}).map(([u, list]) => [u, list.map((_, i) => fakeBuf(i * 100, totals.get(u) ?? Infinity))]));
   return {
     videos, metas, chunks, totals,
@@ -128,7 +129,7 @@ function memoryStorage(initial: { videos?: string[]; chunks?: Record<string, str
     listPartial: async () => [...chunks.keys()].filter((u) => (chunks.get(u) ?? []).length > 0),
     countChunks: async (u: string) => (chunks.get(u) ?? []).length,
     getChunk: async (u: string, i: number) => chunks.get(u)?.[i]?.buffer ?? null,
-    chunkTotal: async (u: string) => totals.get(u) ?? null,
+    chunkTotal: async (u: string, i = 0) => chunkTotals.get(u)?.[i] ?? totals.get(u) ?? null,
     putChunk: async (u: string, i: number, b: Uint8Array, total?: number) => {
       const a = chunks.get(u) ?? [];
       a[i] = b;
@@ -137,7 +138,7 @@ function memoryStorage(initial: { videos?: string[]; chunks?: Record<string, str
     },
     putVideo: async (u: string, bytes: Uint8Array, meta: { sha256: string | null }) => { videos.set(u, bytes); metas.set(u, meta); },
     deleteVideo: async (u: string) => { videos.delete(u); },
-    clearChunks: async (u: string) => { chunks.delete(u); totals.delete(u); },
+    clearChunks: async (u: string) => { chunks.delete(u); totals.delete(u); chunkTotals.delete(u); },
   };
 }
 
@@ -207,6 +208,110 @@ describe('createSharedSyncer', () => {
     await syncer.idle();
     expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([200]);
     expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+  });
+
+  describe('resuming chunks from a different file', () => {
+    const resumed = (extra: Parameters<typeof memoryStorage>[0] = {}) => memoryStorage({ chunks: { '/a': ['/a:0', '/a:100'] }, totals: { '/a': 250 }, ...extra });
+    const discards = (events: any[]) => events.filter((e) => e.type === 'discarded');
+
+    it('discards the chunks and restarts from 0 when the list size differs from the stored total', async () => {
+      const storage = resumed();
+      const events: any[] = [];
+      const logs: string[] = [];
+      const fetchRange = fakeFetch(300);
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { onEvent: (e: any) => events.push(e), log: (m: string) => logs.push(m) }));
+      await syncer.sync([{ url: '/a', size: 300, sha256: null }]);
+      await syncer.idle();
+      expect(discards(events)).toEqual([{ type: 'discarded', url: '/a', reason: 'size-changed' }]);
+      expect(logs.some((m) => m.includes('/a'))).toBe(true);
+      expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([0, 100, 200]);
+      expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+    });
+
+    it('drops the first new chunk and restarts from 0 when its total differs from the stored total', async () => {
+      const storage = resumed();
+      const events: any[] = [];
+      const fetchRange = fakeFetch(300);
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { onEvent: (e: any) => events.push(e), log: () => {} }));
+      await syncer.sync([v('/a')]); // a legacy list: no size to compare, so only the chunk's total can tell
+      await syncer.idle();
+      expect(discards(events)).toEqual([{ type: 'discarded', url: '/a', reason: 'total-changed' }]);
+      expect(events.some((e) => e.type === 'corrupt')).toBe(false); // not a failed attempt
+      expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([200, 0, 100, 200]); // the chunk at 200 was not stored after the old ones
+      expect(storage.videos.get('/a')?.byteLength).toBe(300);
+    });
+
+    it('still rejects a total that changes after the first resumed chunk', async () => {
+      const storage = resumed({ chunks: { '/a': ['/a:0'] } });
+      const events: any[] = [];
+      const fetchRange = vi.fn(async (_u: string, start: number) => ({ buffer: fakeBuf(start, 250), total: start === 100 ? 250 : 300 }));
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { sleep: (ms: number) => (ms === 0 ? Promise.resolve() : new Promise<void>(() => {})), onEvent: (e: any) => events.push(e), log: () => {} }));
+      await syncer.sync([v('/a')]); // the failed attempt then waits for its retry, which never comes in this test
+      await waitFor(() => expect(events.some((e) => e.type === 'corrupt' && e.reason === 'size')).toBe(true));
+      expect(discards(events)).toHaveLength(0);
+    });
+
+    it('continues from the stored chunks, without discarding, when the size and totals agree', async () => {
+      const storage = resumed();
+      const events: any[] = [];
+      const fetchRange = fakeFetch(250);
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { onEvent: (e: any) => events.push(e) }));
+      await syncer.sync([{ url: '/a', size: 250, sha256: null }]);
+      await syncer.idle();
+      expect(discards(events)).toHaveLength(0);
+      expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([200]);
+      expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+    });
+
+    it('skips the list-size check when the list has no size, and resumes when the chunk total agrees', async () => {
+      const storage = resumed();
+      const events: any[] = [];
+      const fetchRange = fakeFetch(250);
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { onEvent: (e: any) => events.push(e) }));
+      await syncer.sync([v('/a')]);
+      await syncer.idle();
+      expect(discards(events)).toHaveLength(0);
+      expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([200]);
+    });
+
+    it('discards a partial download saved with inconsistent chunk totals', async () => {
+      const storage = memoryStorage({ chunks: { '/a': ['/a:0', '/a:100'] }, chunkTotals: { '/a': [250, 251] } });
+      const events: any[] = [];
+      const fetchRange = fakeFetch(250);
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { onEvent: (e: any) => events.push(e), log: () => {} }));
+      await syncer.sync([v('/a')]);
+      await syncer.idle();
+      expect(discards(events)).toEqual([{ type: 'discarded', url: '/a', reason: 'total-changed' }]);
+      expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([0, 100, 200]);
+    });
+
+    it('resumes chunks that have no stored total, as before', async () => {
+      const storage = memoryStorage({ chunks: { '/a': ['/a:0', '/a:100'] } });
+      const events: any[] = [];
+      const fetchRange = fakeFetch(250);
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { onEvent: (e: any) => events.push(e) }));
+      await syncer.sync([{ url: '/a', size: 250, sha256: null }]);
+      await syncer.idle();
+      expect(discards(events)).toHaveLength(0);
+      expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([200]);
+    });
+
+    it('retries a discard whose chunk clear fails, and restarts from 0 afterwards', async () => {
+      const storage = resumed();
+      const baseClear = storage.clearChunks;
+      let failures = 1;
+      storage.clearChunks = async (u: string) => {
+        if (failures-- > 0) throw new Error('quota');
+        await baseClear(u);
+      };
+      const fetchRange = fakeFetch(300);
+      const { timing } = fakeClock();
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { ...timing, log: () => {} }));
+      await syncer.sync([{ url: '/a', size: 300, sha256: null }]);
+      await syncer.idle();
+      expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([0, 100, 200]);
+      expect(storage.videos.get('/a')?.byteLength).toBe(300);
+    });
   });
 
   it('stores newest first, one video at a time', async () => {
@@ -1174,7 +1279,7 @@ describe('resolveSharedSource', () => {
 describe('shared overlay page', () => {
   it('loads the helper scripts before the page script that uses them', () => {
     const view = fs.readFileSync(path.join(__dirname, '../../views/sharedOverlaySource.ejs'), 'utf8');
-    const order = ['sseClient', 'shared-overlay-timing', 'shared-overlay-recheck', 'shared-overlay-measure', 'shared-overlay-plan', 'shared-overlay-retry', 'shared-overlay-source', 'shared-overlay-push', 'shared-overlay-pacing', 'shared-overlay-verify', 'shared-overlay-sync', 'shared-overlay-storage', 'shared-overlay-report', 'shared-overlay.js']
+    const order = ['sseClient', 'shared-overlay-timing', 'shared-overlay-recheck', 'shared-overlay-measure', 'shared-overlay-resume', 'shared-overlay-plan', 'shared-overlay-retry', 'shared-overlay-source', 'shared-overlay-push', 'shared-overlay-pacing', 'shared-overlay-verify', 'shared-overlay-sync', 'shared-overlay-storage', 'shared-overlay-report', 'shared-overlay.js']
       .map((name) => view.indexOf(`/${name}`));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);

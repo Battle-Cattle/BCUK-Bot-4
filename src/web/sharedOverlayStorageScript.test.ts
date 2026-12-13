@@ -151,3 +151,45 @@ describe('reading cached videos', () => {
     expect(await storage.getVideo('/missing.webm')).toBeNull();
   });
 });
+
+describe('chunkTotal', () => {
+  /** A fake chunk store holding the given totals (by chunk index) for `/a.webm`; returns the keys read. */
+  function fakeChunkStore(totals: Record<number, number>) {
+    const gets: unknown[] = [];
+    const settle = (request: { result?: unknown; onsuccess?: () => void }, result: unknown) => {
+      queueMicrotask(() => { request.result = result; request.onsuccess?.(); });
+      return request;
+    };
+    const db = {
+      transaction: () => ({
+        objectStore: () => ({
+          get: (key: [string, number]) => {
+            gets.push(key);
+            const total = key[0] === '/a.webm' ? totals[key[1]] : undefined;
+            return settle({}, total === undefined ? undefined : { url: key[0], index: key[1], total });
+          },
+        }),
+      }),
+    };
+    context.indexedDB = { open: () => settle({}, db) };
+    return { gets, storage: context.createSharedStorage() };
+  }
+
+  it('reads the total stored with chunk 0 by default', async () => {
+    const { gets, storage } = fakeChunkStore({ 0: 250, 3: 251 });
+    expect(await storage.chunkTotal('/a.webm')).toBe(250);
+    expect(gets).toEqual([['/a.webm', 0]]);
+  });
+
+  it('reads the total stored with the chunk asked for, so a partial with inconsistent totals can be told', async () => {
+    const { gets, storage } = fakeChunkStore({ 0: 250, 3: 251 });
+    expect(await storage.chunkTotal('/a.webm', 3)).toBe(251);
+    expect(gets).toEqual([['/a.webm', 3]]);
+  });
+
+  it('is null when the chunk is missing', async () => {
+    const { storage } = fakeChunkStore({ 0: 250 });
+    expect(await storage.chunkTotal('/a.webm', 5)).toBeNull();
+    expect(await storage.chunkTotal('/missing.webm')).toBeNull();
+  });
+});

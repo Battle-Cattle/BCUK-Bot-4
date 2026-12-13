@@ -125,9 +125,9 @@ function createSharedStorage() {
       while (n < indexes.length && indexes[n] === n) n++;
       return n;
     },
-    chunkTotal: async function (url) {
-      // Every chunk records the file's total size; chunk 0 is read alone as the chunks are big.
-      const record = await chunkRequest('readonly', function (s) { return s.get([url, 0]); });
+    chunkTotal: async function (url, index) {
+      // Every chunk records the file's total size; one chunk is read alone (chunk 0 by default) as the chunks are big.
+      const record = await chunkRequest('readonly', function (s) { return s.get([url, index || 0]); });
       return record && typeof record.total === 'number' ? record.total : null;
     },
     getChunk: async function (url, index) {
