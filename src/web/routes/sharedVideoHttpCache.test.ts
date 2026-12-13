@@ -9,6 +9,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('../../db', () => ({ getSharedVideoDigest: (...a: unknown[]) => getSharedVideoDigest(...a) }));
 
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import supertest from 'supertest';
 import {
   ifNoneMatchMatches, ifRangeAllowsRange, lookUpSharedVideoEtag, sendSharedVideoFile, SHARED_VIDEO_CACHE_CONTROL,
@@ -23,10 +24,14 @@ beforeAll(() => {
 });
 afterAll(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
+// A generous limiter in front of the handler, as route handlers that read files are expected to have
+// one (CodeQL's missing-rate-limiting rule); it never trips in these tests.
+const testLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10_000, standardHeaders: false, legacyHeaders: false });
+
 /** The real Express `sendFile` behind the helper, so what `send` does with the headers is checked. */
 const app = () => {
   const a = express();
-  a.get('/:name', (req, res) => { sendSharedVideoFile(req, res, path.join(dir, String(req.params.name)), ETAG); });
+  a.get('/:name', testLimiter, (req, res) => { sendSharedVideoFile(req, res, path.join(dir, String(req.params.name)), ETAG); });
   return a;
 };
 const get = (name: string, headers: Record<string, string> = {}) => supertest(app()).get(`/${name}`).set(headers);
