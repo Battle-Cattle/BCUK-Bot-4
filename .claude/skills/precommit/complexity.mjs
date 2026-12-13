@@ -2,6 +2,20 @@
 // src/, public/ (the browser scripts), scripts/ and .claude/ (hooks and skill scripts), so Qlty's
 // "High total complexity" smell shows up before the push instead of after it.
 // Advice only: precommit prints the report and never fails on it.
+//
+// Calibration (#1437, approximate by design). Counting `&&`, `||` and `??` as branches put this
+// report about a quarter above Qlty's, so they are not counted. `.claude/hooks/agent-guard.mjs`
+// (fetched from refs/pull/1433/head), with Qlty's own "High total complexity" figure:
+//
+//   counting rule                                  at 86cfc82 (Qlty 57)   at 50a211e (Qlty 59)
+//   if/loops/case/catch/?: plus && || ??                 71                     73
+//   if/loops/case/catch/?: only (this file's rule)       56                     56
+//   without ?: as well                                   50                     50
+//
+// The remaining gap is 1 to 3 points, which is within the "a few points" this advice needs; it
+// can't tell "Qlty counts only some operators" from "only inside conditions" (it saw +2 between the
+// two commits where the file gained one `&&` and one `||`). Recalibrate here when a new Qlty row
+// disagrees with this report; the owner reads Qlty's page for any one file's exact figure.
 
 import { createRequire } from 'node:module';
 
@@ -55,7 +69,7 @@ function isFunctionLike(node) {
 /**
  * Counts the decision points a single node adds to its function's cyclomatic complexity.
  * @param node the syntax node
- * @returns 1 for a branch, loop, case, catch, conditional or short-circuit operator, else 0
+ * @returns 1 for a branch, loop, case, catch or conditional expression, else 0; `&&`, `||` and `??` add 0 (see the calibration above)
  */
 function branchWeight(node) {
   const k = getTs().SyntaxKind;
@@ -63,8 +77,6 @@ function branchWeight(node) {
     case k.IfStatement: case k.ForStatement: case k.ForInStatement: case k.ForOfStatement:
     case k.WhileStatement: case k.DoStatement: case k.CaseClause: case k.CatchClause: case k.ConditionalExpression:
       return 1;
-    case k.BinaryExpression:
-      return [k.AmpersandAmpersandToken, k.BarBarToken, k.QuestionQuestionToken].includes(node.operatorToken.kind) ? 1 : 0;
     default:
       return 0;
   }

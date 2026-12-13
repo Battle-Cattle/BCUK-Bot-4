@@ -122,8 +122,22 @@ describe('complexity', () => {
 
   it('sums cyclomatic complexity per function and counts returns', () => {
     const { total, functions } = analyzeComplexity('a.ts', small);
-    assert.deepEqual(functions.map((f) => [f.name, f.complexity, f.returns]), [['a', 4, 2], ['b', 2, 0]]);
-    assert.equal(total, 6);
+    assert.deepEqual(functions.map((f) => [f.name, f.complexity, f.returns]), [['a', 3, 2], ['b', 2, 0]]);
+    assert.equal(total, 5);
+  });
+
+  it('does not count && || ?? as branches (#1437: Qlty reads about a quarter lower with them uncounted)', () => {
+    const { total } = analyzeComplexity('a.ts', 'function f(a, b) { return (a && b) || (a ?? b) || (b && a); }');
+    assert.equal(total, 1);
+  });
+
+  it('lands within a few points of Qlty on a file shaped like agent-guard.mjs (Qlty 57 and 59)', () => {
+    // 55 branches plus the file's operator mix (8 &&, 4 ||, 13 ??): 56 here against Qlty's 57.
+    const branches = 'if (x) { x += 1; }\n'.repeat(55);
+    const operators = `const o = ${Array(8).fill('x && y').join(' || ')} ${Array(13).fill('|| (x ?? y)').join(' ')} || x || x || x || x;`;
+    const { total } = analyzeComplexity('hook.mjs', `function g(x, y) { ${branches} ${operators} }`);
+    assert.equal(total, 56);
+    assert.ok(Math.abs(total - 57) <= 3 && Math.abs(total - 59) <= 3);
   });
 
   it('does not charge a nested function to its parent', () => {
