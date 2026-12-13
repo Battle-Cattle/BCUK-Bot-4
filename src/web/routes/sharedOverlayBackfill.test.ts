@@ -74,8 +74,8 @@ describe('backfillSharedVideoDigests', () => {
 
     await expect(backfillSharedVideoDigests()).resolves.toBe(2);
 
-    expect(setSharedVideoDigestIfMissing).toHaveBeenNthCalledWith(1, 1, big);
-    expect(setSharedVideoDigestIfMissing).toHaveBeenNthCalledWith(2, 2, small);
+    expect(setSharedVideoDigestIfMissing).toHaveBeenNthCalledWith(1, 1, big, 'a.webm');
+    expect(setSharedVideoDigestIfMissing).toHaveBeenNthCalledWith(2, 2, small, 'b.webm');
     expect(running.order).toEqual(['a.webm', 'b.webm']);
     expect(running.max).toBe(1);
   });
@@ -94,7 +94,7 @@ describe('backfillSharedVideoDigests', () => {
 
     await expect(backfillSharedVideoDigests()).resolves.toBe(1);
 
-    expect(setSharedVideoDigestIfMissing).toHaveBeenCalledExactlyOnceWith(2, present);
+    expect(setSharedVideoDigestIfMissing).toHaveBeenCalledExactlyOnceWith(2, present, 'b.webm');
     expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('file is missing'));
     expect(mockLog.error).not.toHaveBeenCalled();
   });
@@ -156,7 +156,7 @@ describe('backfillSharedVideoDigests', () => {
 
     await expect(backfillSharedVideoDigests()).resolves.toBe(2);
 
-    expect(setSharedVideoDigestIfMissing).toHaveBeenCalledWith(1, video);
+    expect(setSharedVideoDigestIfMissing).toHaveBeenCalledWith(1, video, 'a.webm');
     expect(mockLog.warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('recorded size 5 differs'));
   });
 
@@ -172,6 +172,6 @@ describe('backfillSharedVideoDigests', () => {
 
     running.fake = { sha256: 'b'.repeat(64), size: 0xffffffff };
     await expect(backfillSharedVideoDigests()).resolves.toBe(1);
-    expect(setSharedVideoDigestIfMissing).toHaveBeenCalledWith(1, running.fake);
+    expect(setSharedVideoDigestIfMissing).toHaveBeenCalledWith(1, running.fake, 'a.webm');
   });
 });

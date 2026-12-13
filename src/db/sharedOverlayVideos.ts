@@ -196,6 +196,21 @@ export async function setSharedVideoEnabled(id: number, enabled: boolean): Promi
 }
 
 /**
+ * Looks up a shared video's recorded content digest by its file name (the shared video route's
+ * ETag). Ignores `enabled`: a disabled video is still served.
+ * @param filename - Stored file name (`<uuid>.webm`; unique).
+ * @returns Lowercase hex SHA-256 of the file, or null when there is no such row or its digest is
+ *   not recorded yet.
+ */
+export async function getSharedVideoDigestByFilename(filename: string): Promise<string | null> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT content_sha256 FROM shared_overlay_video WHERE filename = ?`,
+    [filename],
+  );
+  return (rows[0]?.content_sha256 as string | null | undefined) ?? null;
+}
+
+/**
  * Removes a shared video.
  * @param id - Primary key of the row.
  * @returns The removed row's filename (for disk cleanup), or null if it didn't exist.
