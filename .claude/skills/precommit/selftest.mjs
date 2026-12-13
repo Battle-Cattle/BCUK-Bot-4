@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { analyzeComplexity, complexityReport, FILE_COMPLEXITY_THRESHOLD } from './complexity.mjs';
+import { analyzeComplexity, complexityReport, FILE_COMPLEXITY_THRESHOLD, isComplexityTarget } from './complexity.mjs';
 import { addedLines, formatRanges, formatReport, isCoverable, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
 
 const DIFF = [
@@ -93,6 +93,27 @@ describe('mergeCoverage', () => {
     assert.equal(mergeCoverage().size, 0);
     mergeCoverage(main, scripts);
     assert.deepEqual([...(main.get('src/a.ts') ?? [])], [[4, 0], [5, 2]]);
+  });
+});
+
+describe('complexity targets (#1418)', () => {
+  it('covers the source, browser scripts, scripts and .claude scripts Qlty analyses', () => {
+    for (const file of ['src/db.ts', 'src/a/b.mts', 'public/shared-overlay-sync.js', 'public/chunkedUpload.js', 'scripts/checkCircularDeps.js', '.claude/hooks/agent-guard.mjs', '.claude/skills/drive-pr/status.mjs']) {
+      assert.equal(isComplexityTarget(file), true, file);
+    }
+  });
+
+  it('skips tests, test helpers, minified and vendored files, styles and everything else', () => {
+    for (const file of ['src/a.test.ts', 'src/__tests__/a.ts', 'src/test-utils/x.ts', 'public/a.test.js', 'public/vendor/lib.js', 'public/x.min.js', 'public/style.css', 'views/a.ejs', 'eslint.config.js', 'src/types.d.ts.map']) {
+      assert.equal(isComplexityTarget(file), false, file);
+    }
+  });
+
+  it('reports a public browser script over the threshold, with the same figures as for src', () => {
+    const big = `function f(x) { ${'if (x) { x += 1; }\n'.repeat(FILE_COMPLEXITY_THRESHOLD)} }`;
+    assert.deepEqual(complexityReport([{ name: 'public/big.js', source: big }]), [`  public/big.js: total complexity ${FILE_COMPLEXITY_THRESHOLD + 1} (threshold ${FILE_COMPLEXITY_THRESHOLD})`]);
+    const sixReturns = 'function planSync(x) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; if (x > 4) return 5; return 6; }';
+    assert.match(complexityReport([{ name: 'public/shared-overlay-sync.js', source: sixReturns }])[0] ?? '', /public\/shared-overlay-sync\.js:1 planSync: 6 returns/);
   });
 });
 
