@@ -96,11 +96,11 @@ echo "LISTEN 0 511 127.0.0.1:3000 0.0.0.0:* users:((\\"node\\",pid=$(cat "$STATE
   visudo: '#!/usr/bin/env bash\n[ -e "$STATE/visudo-fails" ] && exit 1\nexit 0\n',
 };
 
-let root: string;
-let repo: string;
-let state: string;
-let oldPrefix: string;
-let newPrefix: string;
+let root = '';
+let repo = '';
+let state = '';
+let oldPrefix = '';
+let newPrefix = '';
 
 /** Makes an nvm-style Node install under the home directory: bin/node is a link to the real binary. */
 function fakeNodeInstall(): string {
@@ -150,9 +150,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  fs.rmSync(root, { recursive: true, force: true });
-  fs.rmSync(oldPrefix, { recursive: true, force: true });
-  fs.rmSync(newPrefix, { recursive: true, force: true });
+  // A beforeEach that threw part-way leaves some of these unset: remove only what exists, so the real error isn't hidden by an rmSync('') one.
+  for (const dir of [root, oldPrefix, newPrefix]) if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  root = '';
+  oldPrefix = '';
+  newPrefix = '';
 });
 
 /** Runs the script (with `args`) with the stubs on PATH, quick health timings and the new node as nvm's. */

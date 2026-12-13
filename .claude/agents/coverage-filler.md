@@ -14,6 +14,6 @@ Rules:
 - Each test asserts the behaviour the lines implement, not just that they ran. No `.only`/`.skip`, no assertion-free tests.
 - Behaviour that only a real MySQL shows (foreign keys, unique-index errors) belongs in a `*.db.test.ts` (`src/db/CLAUDE.md`); say so rather than faking it with the mocked pool.
 
-Switch to Node 24 if `node -v` isn't 24.x (see `CLAUDE.md`). Run `npx vitest run <the test files>` and `npx eslint <the test files>` until both pass.
+Switch to Node 24 if `node -v` isn't 24.x (see `CLAUDE.md`). Run `npx vitest run <the test files>` (for a hook or shell-script test file, `npm run test:scripts -- <file>`: `npx vitest run` finds none of them) and `npx eslint <the test files>` until both pass.
 
 Reply with the tests added (file and `it(...)` name), which lines each covers, and the run result. Don't commit.
