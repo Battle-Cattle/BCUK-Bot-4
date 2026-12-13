@@ -1,4 +1,4 @@
-/* global clearLeftoverChunks, finishChunkCleanup, reportableCopies, findStoredCopy, withLegacySizes, replaceDisagreeingVideos, forgetCachedCopy, listedMeta, storeCompletedVideo, dropInvalidatedVideo, withInvalidatedVideos, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global openSyncDownload, resumedChunkChanged, clearLeftoverChunks, finishChunkCleanup, reportableCopies, findStoredCopy, withLegacySizes, replaceDisagreeingVideos, forgetCachedCopy, listedMeta, storeCompletedVideo, dropInvalidatedVideo, withInvalidatedVideos, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
@@ -40,16 +40,19 @@ async function waitWhileSyncPaused(s) {
  * @param {{url: string}} entry - The video being stored.
  * @param {number} count - Number of chunks stored so far.
  * @param {number} generation - The video's removal count when this download started.
- * @param {number} known - The total size the earlier chunks reported (Infinity before the first).
+ * @param {{total: number, resumed: boolean}} earlier - The total size the earlier chunks reported
+ *   (Infinity before the first), and whether this is the first chunk after a resume.
  * @returns {Promise<number|null>} The video's total size in bytes, as the server reports it, or
- *   null when the video was taken off the list (and maybe put back) while the chunk was in flight,
- *   so the chunk was dropped rather than stored beside chunks of a different download.
+ *   null when the chunk was dropped rather than stored beside chunks of a different download: the
+ *   video was taken off the list (and maybe put back) while it was in flight, or it is the first
+ *   chunk after a resume and comes from a different file than the stored chunks (`discarded`).
  */
-async function downloadSyncChunk(s, entry, count, generation, known) {
+async function downloadSyncChunk(s, entry, count, generation, earlier) {
   const range = nextSharedChunkRange(count, s.chunkBytes);
   const part = await s.deps.fetchRange(entry.url, range.start, range.end, s.fast.has(entry.url));
   if ((s.removals.get(entry.url) || 0) !== generation) return null;
-  await rejectChangedTotal(s, entry, known, part.total);
+  if (resumedChunkChanged(s, entry, earlier, part.total)) return null;
+  await rejectChangedTotal(s, entry, earlier.total, part.total);
   await s.deps.storage.putChunk(entry.url, count, part.buffer, part.total);
   return part.total;
 }
@@ -75,15 +78,12 @@ async function downloadSyncVideo(s, entry) {
     return;
   }
   const generation = s.removals.get(entry.url) || 0;
-  let count = await s.deps.storage.countChunks(entry.url);
-  // The total size is stored with the chunks, so chunks that already cover the file (the page was
-  // closed before the video was joined) are finished without another request past the end.
-  let total = count > 0 ? await s.deps.storage.chunkTotal(entry.url) : null;
-  if (total === null) total = Infinity;
+  let { count, total } = await openSyncDownload(s, entry);
+  const resumedAt = count;
   while (count * s.chunkBytes < total) {
     await waitWhileSyncPaused(s);
     if (!s.wanted.has(entry.url)) { await cleanUpRemovedDownload(s, entry); return; }
-    total = await downloadSyncChunk(s, entry, count, generation, total);
+    total = await downloadSyncChunk(s, entry, count, generation, { total: total, resumed: count > 0 && count === resumedAt });
     if (total === null) return restartSyncDownload(s, entry);
     count++;
     emitSyncEvent(s, { type: 'progress', url: entry.url, percent: Math.min(100, Math.round((count * s.chunkBytes / total) * 100)) });
@@ -234,8 +234,8 @@ function syncVideoList(s, list) {
 /**
  * Creates the background syncer.
  * @param {object} deps - Injected layers.
- * @param {object} deps.storage - `listVideos()`, `listPartial()`, `countChunks(url)`, `chunkTotal(url)`
- *   (the file size stored with the chunks, or null), `getChunk(url, index)`
+ * @param {object} deps.storage - `listVideos()`, `listPartial()`, `countChunks(url)`, `chunkTotal(url, index = 0)`
+ *   (the file size stored with a chunk, or null), `getChunk(url, index)`
  *   (one chunk's ArrayBuffer), `putChunk(url, index, buffer, total)`, `putVideo(url, bytes, {sha256})`
  *   (the checked buffer, and the list's digest or null), `deleteVideo(url)`, `clearChunks(url)`.
  * @param {function(string, number, number, boolean): Promise<{buffer: ArrayBuffer, total: number}>} deps.fetchRange -
