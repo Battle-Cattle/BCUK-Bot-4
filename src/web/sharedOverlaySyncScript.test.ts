@@ -2028,6 +2028,35 @@ describe('re-checking cached copies against the list', () => {
     expect(storage.videos.get('/a')?.byteLength).toBe(250);
   });
 
+  it('shares a legacy measurement under way between a sync and a push, reading bodies one at a time', async () => {
+    const storage = memoryStorage({ videos: ['/a', '/b'] });
+    storage.videos.set('/a', new Uint8Array(100));
+    storage.videos.set('/b', new Uint8Array(120));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let active = 0;
+    let most = 0;
+    storage.videoSize = vi.fn(async (u: string) => {
+      active++;
+      most = Math.max(most, active);
+      await gate;
+      active--;
+      return storage.videos.get(u)?.byteLength ?? null;
+    });
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { log: () => {} }));
+    const synced = syncer.sync([listed('/a', 100, null), listed('/b', 120, null)]);
+    await waitFor(() => expect(storage.videoSize).toHaveBeenCalledTimes(1)); // /a is being measured
+    const pushedA = syncer.fetchNow({ url: '/a' }); // asks for the same measurement
+    const pushedB = syncer.fetchNow({ url: '/b' }); // has to wait for its turn
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    expect(await pushedA).toBe('ignored');
+    expect(await pushedB).toBe('ignored');
+    await synced;
+    expect(storage.videoSize).toHaveBeenCalledTimes(2); // once per copy
+    expect(most).toBe(1);
+  });
+
   it('fetches a pushed video again when its stored copy disagrees with the list', async () => {
     const storage = withCopy(250, 'ff'.repeat(32));
     const fetchRange = fakeFetch(250);

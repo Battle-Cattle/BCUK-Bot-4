@@ -268,6 +268,8 @@ function createSharedSyncer(deps) {
     replaced: new Set(), // URLs whose invalid cached copy is being downloaded again, so the next store is a recovery
     staleChunks: new Set(), // URLs whose leftover chunks a list update failed to clear, before they are downloaded again
     legacySizes: new Map(), // URL -> size measured from a copy stored without a length header (once per page load)
+    legacyReads: new Map(), // URL -> the measurement of its legacy copy that is under way, shared by whoever asks meanwhile
+    legacyChain: Promise.resolve(), // the last body read, so legacy copies are measured one at a time
     listed: new Map(), // URL -> the size and SHA-256 the latest list gave (null when unknown)
     removals: new Map(), // URL -> times it left the list, so a download can tell it was invalidated
     queue: [],

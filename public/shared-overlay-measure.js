@@ -25,13 +25,31 @@ async function withLegacySizes(s, list, entries) {
 
 /**
  * Measures a legacy cached copy's body, once; a failed read leaves the size unknown (and is not
- * remembered), so the copy is left alone this time.
+ * remembered), so the copy is left alone this time. A measurement already under way (a sync and a
+ * Manager push can ask at once) is shared, and the body reads run one at a time.
  * @param {object} s - The syncer's state.
  * @param {string} url - The video's URL path.
  * @returns {Promise<number|null>} The copy's size in bytes, or null when it can't be read.
  */
 async function measureLegacyCopy(s, url) {
   if (s.legacySizes.has(url)) return s.legacySizes.get(url);
+  let pending = s.legacyReads.get(url);
+  if (!pending) {
+    pending = s.legacyChain.then(function () { return readLegacySize(s, url); });
+    s.legacyChain = pending; // readLegacySize never rejects, so the chain carries on after a failed read
+    s.legacyReads.set(url, pending);
+    void pending.then(function () { s.legacyReads.delete(url); });
+  }
+  return pending;
+}
+
+/**
+ * Reads a legacy cached copy's body to get its size, remembering a successful read.
+ * @param {object} s - The syncer's state.
+ * @param {string} url - The video's URL path.
+ * @returns {Promise<number|null>} The copy's size in bytes, or null when it can't be read (logged).
+ */
+async function readLegacySize(s, url) {
   try {
     const size = await s.deps.storage.videoSize(url);
     if (typeof size === 'number') s.legacySizes.set(url, size);
