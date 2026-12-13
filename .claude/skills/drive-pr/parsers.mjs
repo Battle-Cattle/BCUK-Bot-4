@@ -2,6 +2,16 @@
 // selftest.mjs runs them on recorded fixtures.
 
 /**
+ * Picks the other pull requests that compete with this one for CodeRabbit's review limit.
+ * @param pulls the open pull requests, as the REST API lists them
+ * @param pr the number of the pull request being driven
+ * @returns the numbers of the other open pull requests that are not drafts (CodeRabbit skips drafts), in the order given
+ */
+export function otherReviewablePrs(pulls, pr) {
+  return pulls.filter((p) => p.number !== pr && !p.draft).map((p) => p.number);
+}
+
+/**
  * Reads the Merge Risk level and the commit it covers from a CodeRabbit walkthrough comment.
  * @param body the comment text
  * @returns the level and short commit sha, or null when the comment has no Merge Risk line

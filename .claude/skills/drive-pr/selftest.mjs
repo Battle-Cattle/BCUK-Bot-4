@@ -8,6 +8,8 @@ import { describe, it } from 'node:test';
 import { readPart } from './ghFetch.mjs';
 import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
 import { parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, render, summarize } from './status.mjs';
+// Tests for the other-open-PRs warning (#1442) live in their own file, so this one stays under Qlty's total-complexity limit.
+import './selftest-other-prs.mjs';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const OLD = 'c8356aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

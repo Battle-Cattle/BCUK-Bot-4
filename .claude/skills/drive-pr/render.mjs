@@ -27,6 +27,7 @@ export function render(s) {
   else out.push(failing.length ? `Checks: ${failing.map((c) => `${c.name} ${c.state.toUpperCase()}`).join('; ')} (${s.checks.length - failing.length} ok)` : `Checks: all ${s.checks.length} green`);
   out.push(gone('threads') ? `Unresolved threads: unavailable (${gone('threads')})` : `Unresolved threads: ${s.threads.length}`);
   for (const t of s.threads) out.push(`  ${t.path}:${t.line ?? '?'}${t.outdated ? ' (outdated)' : ''}`);
+  if (s.otherOpen?.length) out.push(`Other open PRs not in draft: ${s.otherOpen.map((n) => `#${n}`).join(', ')} (they share CodeRabbit's review limit with this one: take one PR at a time and keep the next in draft until this one has merged)`);
   out.push(...renderCodeRabbit(s), `Qlty report: ${gone('comments') ? `unavailable (${gone('comments')})` : s.qlty.sha ? `${s.qlty.sha.slice(0, 7)}${s.qlty.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}`);
   return out.join('\n');
 }
