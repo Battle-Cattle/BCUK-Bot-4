@@ -18,10 +18,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ghPages, readPart } from './ghFetch.mjs';
 import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
-import { isStale, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
+import { isStale, otherReviewablePrs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
 import { render } from './render.mjs';
 
-export { parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
+export { otherReviewablePrs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
 export { render } from './render.mjs';
 
 const CODERABBIT = 'coderabbitai[bot]';
@@ -46,10 +46,10 @@ function skipsHead(body, head) {
 
 /**
  * Condenses the raw API answers into the facts drive-pr needs.
- * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, and `unavailable`: the parts that couldn't be read, by name, with why
- * @returns the head sha, check states, unresolved threads, CodeRabbit's review-body findings, Merge Risk, the next CodeRabbit request, whether CodeRabbit skipped the PR by path filters, Qlty's commit and the unavailable parts
+ * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, `otherOpen`: the numbers of the other open non-draft PRs, and `unavailable`: the parts that couldn't be read, by name, with why
+ * @returns the head sha, check states, unresolved threads, CodeRabbit's review-body findings, Merge Risk, the next CodeRabbit request, whether CodeRabbit skipped the PR by path filters, Qlty's commit, the other open non-draft PRs and the unavailable parts
  */
-export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], unavailable = {} }) {
+export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], otherOpen = [], unavailable = {} }) {
   const coderabbit = comments.filter((c) => c.user?.login === CODERABBIT);
   const risk = coderabbit.map((c) => parseMergeRisk(c.body)).findLast(Boolean) ?? null;
   const coverage = coderabbit.map((c) => parseReviewCoverage(c.body)).findLast(Boolean) ?? null;
@@ -64,6 +64,7 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   return {
     head,
     unavailable,
+    otherOpen,
     review: review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? '') },
     checks: checkRuns.map((r) => ({ name: r.name, state: r.status === 'completed' ? (r.conclusion ?? 'unknown') : r.status })),
     threads: threads.filter((t) => !t.resolved).map((t) => ({ path: t.path, line: t.line, outdated: t.outdated })),
@@ -89,14 +90,17 @@ function main(pr, acceptedRisk) {
     threads: readPart(() => ghPages(`pulls/${pr}/ccr/review_threads`).flat()),
     comments: readPart(() => ghPages(`issues/${pr}/comments`).flat()),
     reviews: readPart(() => ghPages(`pulls/${pr}/reviews`).flat()),
+    // Advisory only (it never changes the verdict), so a failure to read it just leaves the line out.
+    pulls: readPart(() => ghPages('pulls?state=open').flat()),
   };
-  const unavailable = Object.fromEntries(Object.entries(parts).filter(([, part]) => part.unavailable).map(([name, part]) => [name, part.unavailable]));
+  const unavailable = Object.fromEntries(Object.entries(parts).filter(([name, part]) => name !== 'pulls' && part.unavailable).map(([name, part]) => [name, part.unavailable]));
   const summary = summarize({
     head,
     checkRuns: parts.checks.data,
     threads: parts.threads.data,
     comments: parts.comments.data,
     reviews: parts.reviews.data,
+    otherOpen: parts.pulls.data ? otherReviewablePrs(parts.pulls.data, pr) : [],
     unavailable,
   });
   process.stdout.write(`${render(summary)}\n${mergeVerdict(summary, { acceptedRisk })}\n`);
