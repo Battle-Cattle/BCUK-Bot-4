@@ -1,5 +1,6 @@
 // complexity: per-file total cyclomatic complexity for the files a branch adds or changes under
-// src/, so Qlty's "High total complexity" smell shows up before the push instead of after it.
+// src/, public/ (the browser scripts), scripts/ and .claude/ (hooks and skill scripts), so Qlty's
+// "High total complexity" smell shows up before the push instead of after it.
 // Advice only: precommit prints the report and never fails on it.
 
 import { createRequire } from 'node:module';
@@ -15,6 +16,20 @@ export const FILE_COMPLEXITY_THRESHOLD = 55;
  * 6 or more returns, so a function with 5 is not listed.
  */
 export const RETURNS_THRESHOLD = 5;
+
+/**
+ * Says whether Qlty analyses a changed file, so the report should measure it: source under `src/`
+ * (not tests or test helpers), the browser scripts in `public/`, `scripts/`, and the `.claude/`
+ * hook and skill scripts (Qlty flagged `public/shared-overlay-sync.js` on #1412 and
+ * `.claude/hooks/agent-guard.mjs` on #1433, each after the push). Tests are excluded by Qlty's own
+ * `test_patterns`, and minified or vendored files by its `exclude_patterns`.
+ * @param file repository-relative path with forward slashes
+ * @returns true when the file's complexity should be reported
+ */
+export function isComplexityTarget(file) {
+  if (/\.test\.[cm]?[jt]s$|\/(__tests__|test-utils|vendor)\/|\.min\./.test(file)) return false;
+  return /^src\/.*\.m?ts$/.test(file) || /^(?:public|scripts|\.claude)\/.*\.m?js$/.test(file);
+}
 
 /** TypeScript's compiler API, loaded on first use so a missing install only affects this advice. */
 let tsApi;

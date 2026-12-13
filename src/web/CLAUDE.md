@@ -26,3 +26,12 @@ Auth middleware (`src/web/middleware.ts`), applied in this order:
 **Timers exception:** the same self-service model applies to Timers. A user with a linked Twitch account can add timers to their own channel, edit/toggle/delete timers assigned to them alone, and remove themselves from shared ones. Mod+ manage the whole catalog and its assignments. The rules live in `src/web/routes/timerPermissions.ts` (plus the shared `selfServiceAccess.ts`), and streamer writes go through the owner-checked `*OwnTimerCommand*` DB functions.
 
 **Advanced Commands:** per-streamer and self-service only — no catalog, assignments or Mod+ override. Every route resolves the session user's (or the Stream Deck/companion key owner's) streamer record, and every DB function is scoped by `streamer_id`. The DB layer is `src/db/advancedCommand*.ts`, the runtime (gates, effects, companion acknowledgements and refunds) is `src/commands/advancedCommands/`, and the use ledger `advanced_command_usage` makes a refund happen at most once.
+
+## Testing routes that touch files
+
+CodeQL's "Missing rate limiting" rule flags an Express route handler that reads the file system when nothing rate-limits it, **in test files too**, and only CI runs CodeQL (it cost `sharedVideoHttpCache.test.ts` a push and a CI round on #1429). A test app whose handler reads files (`sendFile`, `createReadStream`, `fs.*`) puts a generous limiter in front of it, with the comment `sharedOverlayPreload.test.ts` has:
+
+```ts
+const testLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10_000, standardHeaders: false, legacyHeaders: false });
+a.get('/videos/:filename', testLimiter, servePreloadVideo);
+```
