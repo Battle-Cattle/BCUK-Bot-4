@@ -6,7 +6,7 @@ import path from 'path';
 /** Upload IDs are UUIDs; anything else is rejected before it's used in a path. */
 const UPLOAD_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** A size sent as a string must be plain decimal digits (no exponent, hex or padding). */
+/** A size sent as a string must be plain decimal digits (no sign, exponent, hex, fraction or surrounding space; leading zeros are fine). */
 const DECIMAL_RE = /^\d+$/;
 
 /** Longest file name a client may declare. */
