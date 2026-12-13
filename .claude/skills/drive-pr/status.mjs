@@ -37,10 +37,11 @@ const RUN_COMMIT = /\*\*Commit\*\*:\s*\[([0-9a-f]{7,40})\]/;
  * Says whether a CodeRabbit comment is a path-filter skip of the PR's current head.
  * @param body the comment text
  * @param head the PR's head sha
- * @returns true for a path-filter skip notice that doesn't name an older commit
+ * @returns true for a path-filter skip notice that names the head (one that names no commit can't be shown to cover the head)
  */
 function skipsHead(body, head) {
-  return SKIPPED_BY_PATH_FILTERS.test(body) && !isStale(RUN_COMMIT.exec(body)?.[1] ?? null, head);
+  const named = RUN_COMMIT.exec(body)?.[1];
+  return SKIPPED_BY_PATH_FILTERS.test(body) && named !== undefined && !isStale(named, head);
 }
 
 /**

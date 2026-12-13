@@ -147,7 +147,7 @@ describe('the next CodeRabbit request (#1414)', () => {
 });
 
 describe('a PR CodeRabbit skipped by path filters (#1395)', () => {
-  const SKIP = '<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n> ## Review skipped\n> Review was skipped due to path filters\n> * `CLAUDE.md` is excluded by `!CLAUDE.md`';
+  const SKIP = `<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n> ## Review skipped\n> Review was skipped due to path filters\n> * \`CLAUDE.md\` is excluded by \`!CLAUDE.md\`\n> - **Commit**: [${HEAD.slice(0, 7)}](<https://example/c>)`;
   const DRAFT = '<!-- This is an auto-generated comment: skip review by coderabbit.ai -->\n> ## Draft PR not reviewed\n> Draft PRs are not automatically reviewed by default.';
 
   it('says skipped (path filters) for the review and the Merge Risk instead of none yet', () => {
@@ -209,7 +209,7 @@ describe('the Mergeable verdict (#1410)', () => {
   });
 
   it('says yes for a PR CodeRabbit skipped by path filters', () => {
-    const skip = '<!-- skip review by coderabbit.ai -->\nReview was skipped due to path filters';
+    const skip = `<!-- skip review by coderabbit.ai -->\nReview was skipped due to path filters\n- **Commit**: [${HEAD.slice(0, 7)}](<https://example/c>)`;
     assert.equal(verdict({ comments: [cr(skip), qlty(HEAD)], reviews: [] }), 'Mergeable: yes');
   });
 
@@ -257,6 +257,8 @@ describe('the Mergeable verdict (#1410)', () => {
     const skip = (sha) => `<!-- skip review by coderabbit.ai -->\nReview was skipped due to path filters\n- **Commit**: [${sha}](<https://example/c>)`;
     assert.equal(verdict({ comments: [cr(skip(HEAD.slice(0, 7))), qlty(HEAD)], reviews: [] }), 'Mergeable: yes');
     assert.match(verdict({ comments: [cr(skip(OLD.slice(0, 7))), qlty(HEAD)], reviews: [] }), /^Mergeable: no — CodeRabbit's review is missing/);
+    const noCommit = '<!-- skip review by coderabbit.ai -->\nReview was skipped due to path filters';
+    assert.match(verdict({ comments: [cr(noCommit), qlty(HEAD)], reviews: [] }), /^Mergeable: no — CodeRabbit's review is missing/);
   });
 
   it('says no when the Qlty report is for an older commit', () => {
