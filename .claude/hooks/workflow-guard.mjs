@@ -16,7 +16,8 @@
 //   resolving a review thread      always: the reviewer (CodeRabbit, Qlty or a person) closes its own thread
 // notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks (the rules are in workflow-guard-notify.mjs). It skips echoes of the
 // session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user), bots' in-place comment edits, CodeRabbit's
-// skip notices, Qlty's no-coverage-change comment and check_suite.completed (sent only when nothing failed). A skip or
+// skip notices, Qlty's no-coverage-change comment, check_suite.completed (sent only when nothing failed), a PR going back to
+// draft and a ready_for_review that follows a recorded acceptance check on HEAD. A skip or
 // no-change phrase counts only in the comment body and only when the body holds no review section, rate limit or coverage
 // loss; a check_suite.completed whose payload carries a failing conclusion still gets the reminder.
 // A commit or push is recognised through `git` options (`--no-pager`, `-c x=y`, `-C dir`, `--git-dir=x`) and an absolute
@@ -70,10 +71,11 @@ function stripQuotes(command) {
 }
 
 /**
- * What may sit between `git` and its subcommand: `-c name=value`, `-C dir`, `--no-pager` and other long options
- * (`--git-dir=x`, `--work-tree=x`), with a value either joined by `=` or, for the three that take one, after a space.
+ * What may sit between `git` and its subcommand: `-c name=value`, `-C dir`, the short `-p`/`-P`, `--no-pager` and other
+ * long options (`--git-dir=x`, `--work-tree=x`), with a value either joined by `=` or, for the five that take one
+ * (`--git-dir`, `--work-tree`, `--namespace`, `--exec-path`, `--config-env`), after a space.
  */
-const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|--(?:git-dir|work-tree|namespace)\s+\S+|--[\w-]+(?:=\S+)?))*`;
+const GIT_OPTIONS = String.raw`(?:\s+(?:-[Cc]\s+\S+|-[pP](?![\w-])|--(?:git-dir|work-tree|namespace|exec-path|config-env)\s+\S+|--[\w-]+(?:=\S+)?))*`;
 /** `git` as a command word, with an optional path before it (`/usr/bin/git`). */
 const GIT_WORD = String.raw`(?:\S*/)?git`;
 
@@ -162,6 +164,19 @@ function requireAdvisor(dir) {
 }
 
 /**
+ * Says whether an acceptance check is recorded for the current HEAD, without blocking anything.
+ * @param dir the repository folder
+ * @returns true when the acceptance marker covers HEAD; false when it doesn't or can't be read
+ */
+function acceptanceCovers(dir) {
+  try {
+    return markerCovers(dir, 'acceptance', 'heads', 'head', git(['rev-parse', 'HEAD'], { cwd: dir }));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Requires an acceptance check on the current HEAD before a PR leaves draft.
  * @param dir the repository folder
  */
@@ -216,7 +231,7 @@ function run(mode) {
   try {
     if (mode === 'pre') checkPre(toolName, input, dir);
     if (mode === 'notify' && toolName === 'ReadNotifications') {
-      const reminder = triageReminder(response);
+      const reminder = triageReminder(response, () => acceptanceCovers(dir));
       if (reminder) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: reminder } }));
     }
   } catch (err) {

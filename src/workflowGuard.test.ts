@@ -231,7 +231,12 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     'git -C . --no-pager commit -m x',
     'git --no-pager add -A && git commit -m x',
     'git add -A && /usr/bin/git --no-pager commit -m x',
-  ])('blocks a commit written as %j (#1425)', (command) => {
+    'git -p commit -m x',
+    'git -P commit -m x',
+    'git --exec-path /x commit -m x',
+    'git --config-env x commit -m x',
+    'git -P -c a=b --exec-path /x commit -m x',
+  ])('blocks a commit written as %j (#1425, #1445)', (command) => {
     write('notes.md', 'two\n');
     const result = bash(command);
     expect(result.status).toBe(2);
@@ -561,6 +566,32 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     expect(asSession(`${own}\n${authored('pull_request_review.submitted', 'me')}`).stdout).toContain('pull_request_review.submitted');
     expect(asSession(`${own}\n${authored('issue_comment.created', 'someone')}`).stdout).toContain('(issue_comment.created)');
     expect(asSession(authored('issue_comment.created', 'coderabbitai[bot]')).stdout).toContain('pr-triage');
+  });
+
+  it('applies the same exemptions when the harness hands over a structured response (#1447)', () => {
+    const skipped = withBody('issue_comment.created', 'coderabbitai[bot]', '<!-- skip review by coderabbit.ai --> Draft PR not reviewed');
+    const noChange = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will not change total coverage.');
+    const review = withBody('issue_comment.created', 'coderabbitai[bot]', 'Actionable comments posted: 2');
+    const send = (tool_response: unknown) => hook('notify', { tool_name: 'ReadNotifications', tool_response }, { CLAUDE_GITHUB_USER: 'Me' });
+    for (const wrap of [(text: string) => ({ text }), (text: string) => [{ type: 'text', text }], (text: string) => ({ content: [{ type: 'text', text }] })]) {
+      expect(send(wrap(skipped)).stdout).toBe('');
+      expect(send(wrap(noChange)).stdout).toBe('');
+      expect(send(wrap(`${skipped}\n${noChange}`)).stdout).toBe('');
+      expect(send(wrap(review)).stdout).toContain('pr-triage');
+      expect(send(wrap(`${skipped}\n${review}`)).stdout).toContain('pr-triage');
+    }
+  });
+
+  it('says nothing for a PR turned back into a draft, and for ready_for_review only once acceptance is recorded on HEAD (#1447)', () => {
+    const ready = event('pull_request.ready_for_review');
+    expect(asSession(event('pull_request.converted_to_draft')).stdout).toBe('');
+    expect(asSession(ready).stdout).toContain('pull_request.ready_for_review');
+    expect(runScript(STATE, 'record', 'acceptance').status).toBe(0);
+    expect(asSession(ready).stdout).toBe('');
+    expect(asSession(`${ready}\n${event('check_run.completed')}`).stdout).toContain('(check_run.completed)');
+    write('later.txt', 'x\n');
+    commitAll('a later commit');
+    expect(asSession(ready).stdout).toContain('pull_request.ready_for_review');
   });
 
   it('says nothing for a subscription notice or a merged/closed PR alone, or for another tool', () => {
