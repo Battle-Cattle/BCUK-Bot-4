@@ -32,6 +32,8 @@
 // instead would make `grep "git" file` or `grep "rm" file` look like a git or rm command, and the guard is for
 // accidents (a subagent writing a quoted flag by mistake is not one), so the limit stays; the test "accepts a quoted
 // or variable-held flag" pins it, so changing it is a decision, not a drift.
+// The same goes for `tee`: it is found by name, so `/usr/bin/tee /x` and `tee -- -x` (a file called `-x`) pass, while
+// a quoted target (`tee "/tmp/a"`) is refused, because the empty token fails closed.
 //
 // Exit 2 blocks the tool call; Claude Code shows the subagent the stderr message.
 

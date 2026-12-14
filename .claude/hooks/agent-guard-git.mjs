@@ -93,7 +93,7 @@ export function gitBlockReason(bare) {
     const readOnly = rule ? rule(match[2] ?? '') : GIT_READ_ONLY.has(verb);
     const unsafe = readOnly ? unsafeFlag(match[2] ?? '') : null;
     if (unsafe) {
-      return `\`git ${verb} ${unsafe.flag}\` ${unsafe.why}, which a read-only git command must not. Redirect the output with \`>\` into /tmp or the scratchpad directory instead.`;
+      return `\`git ${verb} ${unsafe.flag}\` ${unsafe.why}, which a read-only git command must not. Leave the flag off (to keep the output, redirect it with \`>\` into /tmp or the scratchpad directory).`;
     }
     if (!readOnly) return `\`git ${verb}${(match[2] ?? '').trim() ? ' …' : ''}\` changes git state, or isn't on the read-only list. Subagents only run read-only git commands (status, diff, log, show, fetch and the like); the main session does the rest.`;
   }
