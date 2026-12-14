@@ -198,7 +198,8 @@ describe('public/dashboard-events.js rows', () => {
     const hostile = '<img src=x onerror=alert(1)>';
     const event = { ...ev('redemption', hostile), displayName: hostile };
     const { list, source } = runEvents({ initialEvents: [event] });
-    source!.onmessage!({ data: JSON.stringify(event) });
+    if (!source?.onmessage) throw new Error('the script opened no live stream');
+    source.onmessage({ data: JSON.stringify(event) });
     for (const row of list.children) {
       expect(row.allText).toContain(`${hostile} redeemed — ${hostile}`);
     }

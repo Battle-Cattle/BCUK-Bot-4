@@ -122,11 +122,22 @@ function runWithControls(responses: FakeResponse[]) {
   return {
     select, options, markup, button, fetch, fetchStatus, timers,
     load: context.loadVoiceChannels as () => Promise<void>,
-    click: () => onClick!(),
+    click: () => {
+      if (!onClick) throw new Error('the script registered no click handler');
+      return onClick();
+    },
   };
 }
 
-const CHANNELS = [{ id: '1', name: 'General' }, { id: '2', name: 'Games' }];
+const CHANNELS: [{ id: string; name: string }, { id: string; name: string }] = [{ id: '1', name: 'General' }, { id: '2', name: 'Games' }];
+
+/** The URL and parsed JSON body of the n-th fetch call, failing the test when there is no such call or body. */
+function requestOf(fetch: { mock: { calls: Array<[string, { body?: string }?]> } }, n: number): { url: string; body: unknown } {
+  const call = fetch.mock.calls[n];
+  const raw = call?.[1]?.body;
+  if (!call || raw === undefined) throw new Error(`fetch call ${n} has no request body`);
+  return { url: call[0], body: JSON.parse(raw) as unknown };
+}
 
 describe('public/dashboard-voice.js channel names and selection (#1427)', () => {
   it('writes hostile channel names as text, never as markup', async () => {
@@ -141,8 +152,8 @@ describe('public/dashboard-voice.js channel names and selection (#1427)', () => 
     const s = runWithControls([
       response(200, { ok: true, channels: CHANNELS, currentChannelId: '1' }),
       response(200, { ok: true, channels: CHANNELS, currentChannelId: '1' }),
-      response(200, { ok: true, channels: [{ id: '3', name: 'New' }, CHANNELS[1]!], currentChannelId: '3', defaultChannelId: '2' }),
-      response(200, { ok: true, channels: [{ id: '4', name: 'Other' }, CHANNELS[1]!], defaultChannelId: '2' }),
+      response(200, { ok: true, channels: [{ id: '3', name: 'New' }, CHANNELS[1]], currentChannelId: '3', defaultChannelId: '2' }),
+      response(200, { ok: true, channels: [{ id: '4', name: 'Other' }, CHANNELS[1]], defaultChannelId: '2' }),
     ]);
     await s.load();
     expect(s.select.value).toBe('1'); // first load: the bot's own channel
@@ -163,9 +174,7 @@ describe('public/dashboard-voice.js Join/Leave button (#1427)', () => {
     await s.load();
     s.select.value = '2';
     await s.click();
-    const [url, init] = s.fetch.mock.calls[1]!;
-    expect(url).toBe('/api/voice/join');
-    expect(JSON.parse(init!.body!)).toEqual({ _csrf: 'tok-1', channelId: '2' });
+    expect(requestOf(s.fetch, 1)).toEqual({ url: '/api/voice/join', body: { _csrf: 'tok-1', channelId: '2' } });
     expect(s.fetchStatus).toHaveBeenCalledTimes(1);
     expect(s.button.textContent).toBe('Leave Voice');
     expect(s.button.disabled).toBe(false);
@@ -175,9 +184,7 @@ describe('public/dashboard-voice.js Join/Leave button (#1427)', () => {
     const s = runWithControls([response(200), response(200, { ok: true, channels: CHANNELS })]);
     s.button.textContent = 'Leave Voice';
     await s.click();
-    const [url, init] = s.fetch.mock.calls[0]!;
-    expect(url).toBe('/api/voice/leave');
-    expect(JSON.parse(init!.body!)).toEqual({ _csrf: 'tok-1' });
+    expect(requestOf(s.fetch, 0)).toEqual({ url: '/api/voice/leave', body: { _csrf: 'tok-1' } });
     expect(s.button.textContent).toBe('Join Voice');
   });
 
@@ -192,7 +199,9 @@ describe('public/dashboard-voice.js Join/Leave button (#1427)', () => {
     expect(s.button.textContent).toBe('Failed');
     expect(s.button.disabled).toBe(false);
     expect(s.fetchStatus).not.toHaveBeenCalled();
-    s.timers.at(-1)!(); // the revert timer
+    const revert = s.timers.at(-1);
+    if (!revert) throw new Error('no revert timer was set');
+    revert();
     expect(s.button.textContent).toBe(startLabel);
   });
 });

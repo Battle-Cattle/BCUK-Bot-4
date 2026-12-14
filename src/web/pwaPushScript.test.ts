@@ -294,8 +294,8 @@ describe('public/pwa-push.js buttons', () => {
     const page = await load({ existing });
     page.calls.length = 0;
     await page.click('disable');
-    expect(page.calls).toEqual([expect.objectContaining({ path: '/api/push/unsubscribe', method: 'POST', body: { endpoint: ENDPOINT } })]);
-    expect(page.calls[0]!.headers['X-CSRF-Token']).toBe('tok'); // a state-changing POST without the token would be refused
+    // The CSRF header is part of the match: a state-changing POST without the token would be refused.
+    expect(page.calls).toEqual([expect.objectContaining({ path: '/api/push/unsubscribe', method: 'POST', body: { endpoint: ENDPOINT }, headers: expect.objectContaining({ 'X-CSRF-Token': 'tok' }) })]);
     expect(existing.unsubscribe).toHaveBeenCalledOnce();
     expect(page.shown()).toEqual(['unsubscribed']);
   });
@@ -316,8 +316,7 @@ describe('public/pwa-push.js buttons', () => {
     page.calls.length = 0;
     await page.click('test');
     expect(page.note.textContent).toContain('Test sent');
-    expect(page.calls).toEqual([expect.objectContaining({ path: '/api/push/test', method: 'POST' })]);
-    expect(page.calls[0]!.headers['X-CSRF-Token']).toBe('tok');
+    expect(page.calls).toEqual([expect.objectContaining({ path: '/api/push/test', method: 'POST', headers: expect.objectContaining({ 'X-CSRF-Token': 'tok' }) })]);
   });
 
   it('"Send a test" says when no push service accepted it', async () => {
