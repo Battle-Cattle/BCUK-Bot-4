@@ -17,6 +17,13 @@ const GIT_READ_ONLY = new Set([
   'verify-commit', 'verify-tag', 'show-branch', 'merge-tree', 'var',
 ]);
 
+// `--output=<file>` (or `--output <file>`) makes the diff machinery (diff, log, show, whatchanged, diff-tree,
+// range-diff, `stash show` and so on) write its result to a file, which the `>` redirect rule never sees. git only
+// accepts the exact spelling, because every shorter prefix also matches the `--output-indicator-*` options and is
+// ambiguous, so `--output-indicator-new` (which writes nothing) is left alone by the lookahead. A subagent that
+// wants the text in a file redirects it with `>` into /tmp or the scratchpad instead.
+const OUTPUT_FLAG = /(?:^|\s)--output(?![\w-])/;
+
 /**
  * Tells whether a `git branch` invocation only lists branches: no flag that creates, renames,
  * copies, deletes or reconfigures one, and no bare branch name to create.
@@ -59,6 +66,9 @@ export function gitBlockReason(bare) {
     const verb = match[1] ?? '';
     const rule = Object.hasOwn(GIT_ARGUMENT_RULES, verb) ? GIT_ARGUMENT_RULES[verb] : undefined;
     const readOnly = rule ? rule(match[2] ?? '') : GIT_READ_ONLY.has(verb);
+    if (readOnly && OUTPUT_FLAG.test(match[2] ?? '')) {
+      return `\`git ${verb} --output\` writes a file, which a read-only git command must not. Redirect the output with \`>\` into /tmp or the scratchpad directory instead.`;
+    }
     if (!readOnly) return `\`git ${verb}${(match[2] ?? '').trim() ? ' …' : ''}\` changes git state, or isn't on the read-only list. Subagents only run read-only git commands (status, diff, log, show, fetch and the like); the main session does the rest.`;
   }
   return null;
