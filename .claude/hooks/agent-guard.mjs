@@ -24,6 +24,17 @@
 // The git and gh rules live in agent-guard-git.mjs and agent-guard-gh.mjs (pure: they return a
 // reason, this file blocks).
 //
+// Accepted limits (#1460): every rule reads the command with quoted strings removed (`stripQuotes`), so a
+// whole quoted argument is invisible to it. Most git rules fail closed on that (`git branch "-D" x` and
+// `git stash "drop"` are still refused, because what is left isn't a plain list), but the rules that look for a
+// forbidden option can't see it: `git diff "--output=x"` passes, and so does a flag held in a variable
+// (`O=--output=x; git diff $O`) or built by a command substitution. Reading quoted tokens
+// instead would make `grep "git" file` or `grep "rm" file` look like a git or rm command, and the guard is for
+// accidents (a subagent writing a quoted flag by mistake is not one), so the limit stays; the test "accepts a quoted
+// or variable-held flag" pins it, so changing it is a decision, not a drift.
+// The same goes for `tee`: it is found by name, so `/usr/bin/tee /x` and `tee -- -x` (a file called `-x`) pass, while
+// a quoted target (`tee "/tmp/a"`) is refused, because the empty token fails closed.
+//
 // Exit 2 blocks the tool call; Claude Code shows the subagent the stderr message.
 
 import { readFileSync } from 'node:fs';
@@ -47,7 +58,7 @@ const SHELL_WRAPPERS = /(?:^|[\s;&|(])(?:(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c\b|
 const BASH_RULES = [
   [/\bnpm\s+(?:install|i|ci|uninstall|update|add)\b/, 'changes node_modules'],
   [/\bsed\s+(?:-\S+\s+)*-[a-zA-Z]*i/, 'edits a file in place'],
-  [/(?:^|[\s;&|(])(?:rm|mv|tee)\s/, 'deletes, moves or writes files'],
+  [/(?:^|[\s;&|(])(?:rm|mv)\s/, 'deletes or moves files'],
   [/--fix\b/, 'rewrites files with --fix'],
   [SHELL_WRAPPERS, 'runs a string through a shell wrapper (bash -c, sh -c, eval), which no rule can read'],
 ];
@@ -120,21 +131,33 @@ function stripQuotes(command) {
 }
 
 /**
- * Checks where a Bash command redirects its output: only /dev/null, /tmp and the scratchpad.
+ * Checks one place a command writes to: only /dev/null, /tmp and the scratchpad are allowed.
+ * @param target the path written to, as it appears in the command
+ * @param scratchpad the session's scratchpad directory from the hook input, or empty
+ * @param how what writes there ("redirecting output to", "tee writes to"), for the message
+ */
+function checkWriteTarget(target, scratchpad, how) {
+  if (target.startsWith('&') || target === '/dev/null') return;
+  if (/[$`]/.test(target)) {
+    block(`${how} ${target} uses a variable the guard can't expand. Write to the literal path (/tmp/... or the scratchpad directory).`);
+  }
+  const resolved = path.posix.normalize(target);
+  const roots = ['/tmp/', ...(scratchpad ? [`${path.posix.normalize(scratchpad).replace(/\/$/, '')}/`] : [])];
+  if (!roots.some((root) => resolved.startsWith(root))) {
+    block(`${how} ${target} writes a file. Read output directly, or write to /tmp/ or the scratchpad directory.`);
+  }
+}
+
+/**
+ * Checks where a Bash command writes through `>`, `>>` and `tee`: the same places for both (#1461).
  * @param bare the Bash command line with quoted strings removed
  * @param scratchpad the session's scratchpad directory from the hook input, or empty
  */
 function checkRedirects(bare, scratchpad) {
-  for (const match of bare.matchAll(/\d*>>?\s*([^\s;&|)]+)/g)) {
-    const target = match[1] ?? '';
-    if (target.startsWith('&') || target === '/dev/null') continue;
-    if (/[$`]/.test(target)) {
-      block(`redirecting output to ${target} uses a variable the guard can't expand. Write to the literal path (/tmp/... or the scratchpad directory).`);
-    }
-    const resolved = path.posix.normalize(target);
-    const roots = ['/tmp/', ...(scratchpad ? [`${path.posix.normalize(scratchpad).replace(/\/$/, '')}/`] : [])];
-    if (!roots.some((root) => resolved.startsWith(root))) {
-      block(`redirecting output to ${target} writes a file. Read output directly, or write to /tmp/ or the scratchpad directory.`);
+  for (const match of bare.matchAll(/\d*>>?\s*([^\s;&|)]+)/g)) checkWriteTarget(match[1] ?? '', scratchpad, 'redirecting output to');
+  for (const match of bare.matchAll(/(?:^|[\s;&|(])tee\b([^;&|)\n]*)/g)) {
+    for (const target of (match[1] ?? '').split(/\s+/).filter((token) => token && !token.startsWith('-'))) {
+      checkWriteTarget(target, scratchpad, 'tee writing to');
     }
   }
 }

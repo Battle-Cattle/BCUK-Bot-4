@@ -1115,6 +1115,46 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     }
   });
 
+  it.each([
+    ['git diff --ext-diff HEAD~1', '--ext-diff'], ['git log -p --textconv', '--textconv'], ['git cat-file --textconv HEAD:a.png', '--textconv'],
+    ['git fsck --lost-found', '--lost-found'], ['git merge-tree --write-tree a b', '--write-tree'], ['git show --textconv abc:x.bin', '--textconv'],
+  ])('blocks %j, which runs a program or writes under .git (#1461)', (command, flag) => {
+    const result = bashCall('acceptance-checker', command);
+    expect(result.status, command).toBe(2);
+    expect(result.stderr).toContain(flag);
+  });
+
+  it('still allows the opposite switches and plain forms of those commands (#1461)', () => {
+    for (const command of ['git diff --no-ext-diff HEAD~1', 'git log -p --no-textconv', 'git fsck', 'git merge-tree a b c', 'git diff --textconv-x']) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+  });
+
+  it('accepts a quoted or variable-held flag, an accepted limit of the guard (#1460)', () => {
+    // stripQuotes empties a fully quoted token and the guard does not expand variables; the header of agent-guard.mjs says why.
+    for (const command of ['git diff "--output=src/x.ts"', "git diff '--output=x'", 'O=--output=x; git diff $O', 'git log "--textconv"']) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+    // A quote inside the value is still seen, and the verb rules fail closed on a quoted argument.
+    for (const command of ["git diff --output='src/x.ts'", 'git branch "-D" x', 'git stash "drop"']) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+  });
+
+  it('lets tee write into /tmp and the scratchpad like >, and refuses it anywhere else (#1461)', () => {
+    const scratch = '/tmp/claude-0/s/abc123/scratchpad';
+    const run = (command: string, dir: string | undefined = scratch) => agentGuard('advisor', 'Bash', { command }, dir);
+    for (const command of [
+      'git diff | tee /tmp/d.txt', 'git log | tee -a /tmp/a.txt /tmp/b.txt', `git log | tee ${scratch}/log.txt`, 'echo x | tee /dev/null', 'git log | tee -a /tmp/x | head',
+    ]) {
+      expect(run(command).status, command).toBe(0);
+    }
+    for (const command of ['git log | tee src/x.ts', 'git log | tee /tmp/ok.txt src/x.ts', 'git log | tee -a notes.md', 'git log | tee $S/x', 'git log | tee /tmp/../etc/x']) {
+      expect(run(command).status, command).toBe(2);
+    }
+    expect(run('git log | tee src/x.ts').stderr).toContain('tee');
+  });
+
   it('allows read-only git commands, including with global options', () => {
     for (const command of [
       'git --no-pager log -3', 'git -c color.ui=never diff origin/main...HEAD', 'git -C /x status -sb', 'git -Cx status', 'git -ccolor.ui=never diff', 'git branch -a',

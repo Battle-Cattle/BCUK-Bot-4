@@ -4,3 +4,11 @@ reviews:
     - "!.claude/**"
     - "!CLAUDE.md"
     - "!AGENTS.md"
+  # The session makes every push to its branch (hooks gate each one), so CodeRabbit must not push fixes itself (#1458).
+  finishing_touches:
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
