@@ -74,7 +74,7 @@
     "@types/express": "^5.0.6",
     "@types/express-mysql-session": "^3.0.8",
     "@types/express-session": "^1.19.0",
-    "@types/node": "^24.19.4",
+    "@types/node": "^24.19.5",
     "@types/supertest": "^7.2.1",
     "@types/web-push": "^3.6.4",
     "@vitest/coverage-v8": "^5.1.2",
