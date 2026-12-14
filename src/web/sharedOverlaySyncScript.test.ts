@@ -1427,7 +1427,10 @@ describe('verifying the joined video before it is stored', () => {
     expect(attempts).toEqual([0, 10000, 30000]); // each failure waits twice as long
     expect(events.filter((e) => e.type === 'corrupt')).toEqual([{ type: 'corrupt', url: '/a', reason: 'sha256' }, { type: 'corrupt', url: '/a', reason: 'sha256' }]);
     expect(events.filter((e) => e.type === 'stored')).toEqual([{ type: 'stored', url: '/a', recovered: true }]);
-    expect(logs.filter((m) => m.includes('SHA-256') || m.includes('sha256')).length).toBeGreaterThan(0);
+    // One log line per failed attempt, naming the check, the video and the hash it should have had.
+    const failed = logs.filter((m) => m.startsWith('Shared video failed its '));
+    expect(failed).toHaveLength(2);
+    for (const line of failed) expect(line).toContain(`Shared video failed its sha256 check: /a (expected ${goodHash(250)}, got `);
     expect(fetchRange).toHaveBeenCalledTimes(9); // three chunks, three times: each retry starts over
     expect(storage.videos.get('/a')?.[0]).toBe(1);
   });
@@ -1526,7 +1529,6 @@ describe('verifying the joined video before it is stored', () => {
     await syncer.idle();
     expect(fetchRange).toHaveBeenCalledTimes(3); // the kept chunks were checked again, not downloaded again
     expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) }); // the retry replaced the stale copy instead of accepting it
-    expect(storage.metas.get('/a')).toEqual({ sha256: goodHash(250) });
     expect(events.filter((e) => e.type === 'stored')).toEqual([{ type: 'stored', url: '/a', recovered: true }]);
   });
 

@@ -88,6 +88,7 @@ describe('streams view — !clip settings (#1277)', () => {
   it('escapes the channel value', async () => {
     const html = await render({ clipConfig: { enabled: true, min_role: 'everyone', discord_channel_id: '"><script>x</script>' } });
     expect(html).not.toContain('<script>x</script>');
+    expect(html).toContain('value="&#34;&gt;&lt;script&gt;x&lt;/script&gt;"'); // the quote can't close the attribute
   });
 
   it('shows the saved message after a save, and none otherwise', async () => {

@@ -19,11 +19,23 @@ let dir: string;
 let file: string;
 
 /**
- * How long to poll for a timer-driven write to reach the real filesystem. `waitFor`'s 1s default
- * flaked on a loaded CI runner (coverage run, 400 test files in parallel); the test itself still
- * has the 15s CI budget.
+ * A generous limit on how long to wait for a timer-driven write to finish. Tests wait on the rename
+ * having happened, not on the file, so the limit only bounds a write that never comes; it stays well
+ * inside the 15s CI test budget.
  */
 const WRITE_TIMEOUT_MS = 10_000;
+
+/**
+ * Waits until `rename` has been called `times` times and the last call has settled, so the file can
+ * be read once without racing a rename that is still replacing it (that fails on Windows).
+ *
+ * @param rename - Spy on `fs.promises.rename`
+ * @param times - How many renames to wait for
+ */
+async function settledRename(rename: { mock: { results: Array<{ value: unknown }> } }, times: number): Promise<void> {
+  await waitFor(() => expect(rename.mock.results).toHaveLength(times), { timeout: WRITE_TIMEOUT_MS });
+  await rename.mock.results[times - 1]!.value; // the call was just counted, so its result is recorded
+}
 
 describe('recordRateLimitedPath', () => {
   beforeEach(() => {
@@ -60,13 +72,14 @@ describe('recordRateLimitedPath', () => {
   });
 
   it('writes the file a minute after the first hit, batching the hits in between', async () => {
+    const rename = vi.spyOn(fs.promises, 'rename');
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     recordRateLimitedPath('/x');
     recordRateLimitedPath('/x');
     expect(fs.existsSync(file)).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000);
     vi.useRealTimers();
-    await waitFor(() => expect(fs.existsSync(file)).toBe(true), { timeout: WRITE_TIMEOUT_MS });
+    await settledRename(rename, 1);
     expect(fs.readFileSync(file, 'utf8')).toBe('2\t/x\n');
   });
 
@@ -119,12 +132,13 @@ describe('recordRateLimitedPath', () => {
   it('retries a minute after a failed write, even when no more requests are blocked', async () => {
     recordRateLimitedPath('/retry');
     vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(new Error('disk full'));
+    const rename = vi.spyOn(fs.promises, 'rename');
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     await flushRateLimitedPaths();
     expect(fs.existsSync(file)).toBe(false);
     await vi.advanceTimersByTimeAsync(60_000);
     vi.useRealTimers();
-    await waitFor(() => expect(fs.existsSync(file)).toBe(true), { timeout: WRITE_TIMEOUT_MS });
+    await settledRename(rename, 1);
     expect(fs.readFileSync(file, 'utf8')).toBe('1\t/retry\n');
   });
 

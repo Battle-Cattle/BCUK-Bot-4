@@ -40,6 +40,39 @@ describe('views/admin.ejs', () => {
   );
 });
 
+describe('views/admin.ejs role gating (#1427)', () => {
+  /** Renders the Users page as someone at this access level, with one member who has a Twitch name. */
+  const renderAs = (accessLevel: number): Promise<string> =>
+    ejs.renderFile(path.join(VIEWS, 'admin.ejs'), {
+      user: { ...USER, accessLevel }, users: [MEMBER], csrfToken: 'tok', accessLevelLabels: { 0: 'User', 1: 'Mod', 2: 'Manager', 3: 'Admin' },
+      error: null, refreshState: { outcome: 'idle' },
+    });
+
+  it('shows a Manager the name refresh and Twitch toggle but none of the Admin-only user forms', async () => {
+    const html = await renderAs(2);
+    expect(formsFor(html, '/admin/users/refresh-names')).toHaveLength(1);
+    expect(formsFor(html, '/admin/users/toggle-twitch')).toHaveLength(1);
+    for (const action of ['/admin/users/add', '/admin/users/update', '/admin/users/remove']) {
+      expect(formsFor(html, action)).toHaveLength(0);
+    }
+    expect(html).not.toContain('<th scope="col">Actions</th>');
+  });
+
+  it('shows an Admin every user form and the Actions column', async () => {
+    const html = await renderAs(3);
+    for (const action of ['/admin/users/refresh-names', '/admin/users/toggle-twitch', '/admin/users/add', '/admin/users/update', '/admin/users/remove']) {
+      expect(formsFor(html, action)).toHaveLength(1);
+    }
+    expect(html).toContain('<th scope="col">Actions</th>');
+  });
+
+  it('shows a Mod the user list but no form that changes anything', async () => {
+    const html = await renderAs(1);
+    expect(html).toContain('Member');
+    expect(html).not.toMatch(/<form\b[^>]*action="\/admin\/users\//);
+  });
+});
+
 describe('views/streamdeck-keys-admin.ejs', () => {
   const row = (status: string) => ({ discord_id: '300000000000000001', user_name: null, status, requested_at: new Date(), approved_by: null, approver_name: null });
 

@@ -23,9 +23,9 @@ function response(status: number, body: unknown = {}, redirectedTo?: string): Fa
   };
 }
 
-/** Lets the fetch promise chain in refreshLiveNow run to completion. */
+/** Lets the fetch promise chain in refreshLiveNow run to completion: a macrotask turn drains every queued microtask, however long the chain. */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 10; i++) await Promise.resolve();
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 /**

@@ -294,7 +294,8 @@ describe('public/pwa-push.js buttons', () => {
     const page = await load({ existing });
     page.calls.length = 0;
     await page.click('disable');
-    expect(page.calls).toEqual([expect.objectContaining({ path: '/api/push/unsubscribe', body: { endpoint: ENDPOINT } })]);
+    expect(page.calls).toEqual([expect.objectContaining({ path: '/api/push/unsubscribe', method: 'POST', body: { endpoint: ENDPOINT } })]);
+    expect(page.calls[0]!.headers['X-CSRF-Token']).toBe('tok'); // a state-changing POST without the token would be refused
     expect(existing.unsubscribe).toHaveBeenCalledOnce();
     expect(page.shown()).toEqual(['unsubscribed']);
   });
@@ -312,8 +313,11 @@ describe('public/pwa-push.js buttons', () => {
 
   it('"Send a test" reports a delivered test', async () => {
     const page = await load({ existing: makeSubscription(KEY), replies: { '/api/push/test': { body: { ok: true, delivered: true } } } });
+    page.calls.length = 0;
     await page.click('test');
     expect(page.note.textContent).toContain('Test sent');
+    expect(page.calls).toEqual([expect.objectContaining({ path: '/api/push/test', method: 'POST' })]);
+    expect(page.calls[0]!.headers['X-CSRF-Token']).toBe('tok');
   });
 
   it('"Send a test" says when no push service accepted it', async () => {

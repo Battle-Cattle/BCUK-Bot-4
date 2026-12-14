@@ -41,7 +41,7 @@ describe('dashboard-reconnect.js', () => {
     expect(run('token', { twitch_reconnect_dismissed: '1' }).modal.style.display).toBe('none');
   });
 
-  it('still hides the modal, and keeps Dismiss working, when sessionStorage throws', () => {
+  it('keeps the modal showing, and Dismiss still hides it, when sessionStorage throws', () => {
     const { modal, dismiss } = run('scope', {}, true);
     expect(modal.style.display).toBe('');
     dismiss();

@@ -354,3 +354,75 @@ describe('public/style.css nav collapse breakpoint (#1109)', () => {
     expect(/\.navbar\s*\{[^}]*flex-wrap:\s*wrap;/.test(css)).toBe(true);
   });
 });
+
+describe('public/style.css link colour (#1369)', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../../public/style.css'), 'utf8');
+
+  /**
+   * The value of a custom property declared in `:root`.
+   *
+   * @param name - Property name without the leading dashes
+   * @returns The hex colour, or '' when it isn't declared
+   */
+  const token = (name: string): string => new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`).exec(css)?.[1] ?? '';
+
+  /**
+   * The declarations of the first rule with exactly this selector.
+   *
+   * @param selector - Selector text as written in the stylesheet
+   * @returns The text between the braces, or '' when there is no such rule
+   */
+  const rule = (selector: string): string => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+  };
+
+  /**
+   * WCAG relative luminance of a #rrggbb colour.
+   *
+   * @param hex - Colour as #rrggbb
+   * @returns Relative luminance between 0 and 1
+   */
+  const luminance = (hex: string): number => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+
+  /**
+   * WCAG contrast ratio between two #rrggbb colours.
+   *
+   * @param a - First colour
+   * @param b - Second colour
+   * @returns Contrast ratio, at least 1
+   */
+  const contrast = (a: string, b: string): number => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it.each(['a', '.text-primary', '.stream-link', '.price-history-tooltip strong'])(
+    'colours %s with --link, not the brand --primary',
+    (selector) => {
+      const decl = rule(selector);
+      expect(decl).toMatch(/color:\s*var\(--link\)/);
+      expect(decl).not.toMatch(/var\(--primary\)/);
+    },
+  );
+
+  it('keeps --link distinct from --primary and readable on every surface text sits on', () => {
+    const link = token('link');
+    expect(link).not.toBe('');
+    expect(link).not.toBe(token('primary'));
+    for (const surface of ['bg', 'bg-card', 'bg-hover']) {
+      expect(contrast(link, token(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('underlines links in running text only, leaving bare links undecorated', () => {
+    expect(rule('a')).toMatch(/text-decoration:\s*none/);
+    expect(rule('p a:not(.btn), li a:not(.btn)')).toMatch(/text-decoration:\s*underline;\s*text-underline-offset:\s*\.15em/);
+  });
+});

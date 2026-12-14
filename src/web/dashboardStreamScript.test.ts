@@ -177,7 +177,7 @@ describe('public/dashboard-stream.js applyStreamOverview', () => {
     expect(el('stream-own-link').textContent).toBe('Go to Twitch');
   });
 
-  it('shows the three non-live states with distinct words and style modifiers', () => {
+  it('shows Unknown and Not monitored with distinct words and style modifiers (No channel is covered below)', () => {
     const states = [
       [{ streamer_one: channel(undefined) }, 'Unknown', 'stream-state--unknown'],
       [{ other_one: channel(true) }, 'Not monitored', 'stream-state--unavailable'],
