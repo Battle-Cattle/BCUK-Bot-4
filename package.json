@@ -44,7 +44,7 @@
     "express-rate-limit": "^8.7.6",
     "express-session": "^1.19.0",
     "ffmpeg-static": "^5.2.0",
-    "helmet": "^8.3.0",
+    "helmet": "^9.0.0",
     "mediaplex": "^1.0.0",
     "mysql2": "^3.26.6",
     "openai": "^7.72.0",
