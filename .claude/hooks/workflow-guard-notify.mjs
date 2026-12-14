@@ -1,18 +1,19 @@
 // workflow-guard-notify: decides whether PR activity returned by ReadNotifications gets the reminder to dispatch
 // pr-triage. Split from workflow-guard.mjs, which calls `triageReminder` in its notify mode. It skips echoes of the
-// session's own comments, bots' in-place comment edits, CodeRabbit's skip notices, Qlty's no-coverage-change comment and
-// check_suite.completed, and never blocks anything.
+// session's own comments, bots' in-place comment edits, CodeRabbit's skip notices, Qlty's no-coverage-change comment,
+// check_suite.completed, a PR turned back into a draft and a ready_for_review that follows an acceptance check recorded
+// on HEAD, and never blocks anything.
 
 import { execFileSync } from 'node:child_process';
 
 /**
  * PR events with nothing for pr-triage to find: the notice that a subscription started, the PR
- * being merged or closed (the session is unsubscribed at that point), and a check suite
+ * being merged or closed, a PR turned back into a draft (the session's own doing), and a check suite
  * completing. The guarantee for the last one comes from the harness: its `check_suite.completed` note says it is
  * sent only when no check on the head is still running or failed, and the event carries just `head_sha` and `pr`,
  * no conclusion. If a payload ever does carry one, `carriesFailure` still lets a failing one through.
  */
-const NO_TRIAGE_KINDS = new Set(['subscription.created', 'pull_request.closed', 'check_suite.completed']);
+const NO_TRIAGE_KINDS = new Set(['subscription.created', 'pull_request.closed', 'pull_request.converted_to_draft', 'check_suite.completed']);
 /** Check-suite conclusions that need no triage. */
 const PASSING_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
 /** Phrases of a CodeRabbit review (findings, a rate limit, a Merge Risk) that a skip notice never holds. */
@@ -107,13 +108,40 @@ function isEcho(event, self) {
 }
 
 /**
+ * Flattens a tool_response to the text the notifications are written in. A structured response (an object, or an
+ * array of content blocks) is walked for its strings rather than stringified, because JSON.stringify would escape the
+ * quotes inside each event and `commentBody` could then no longer read a comment (#1447).
+ * @param response the tool_response of the ReadNotifications call
+ * @returns every string in it, joined by newlines
+ */
+function responseText(response) {
+  if (typeof response === 'string') return response;
+  if (Array.isArray(response)) return response.map(responseText).join('\n');
+  if (response && typeof response === 'object') return Object.values(response).map(responseText).join('\n');
+  return '';
+}
+
+/**
+ * Whether the PR was marked ready for review after its acceptance check already ran, which is the order the rules
+ * ask for: the event is then just the session's own step coming back.
+ * @param event the parsed event
+ * @param acceptanceCurrent says whether the acceptance marker covers the current HEAD
+ * @returns true when this is a ready_for_review event with nothing left to do
+ */
+function isCheckedReadyEvent(event, acceptanceCurrent) {
+  return event.kind === 'pull_request.ready_for_review' && acceptanceCurrent();
+}
+
+/**
  * Builds the reminder for PR activity in a ReadNotifications result.
  * @param response the tool_response of the ReadNotifications call
+ * @param acceptanceCurrent says whether the acceptance marker covers the current HEAD (false when it can't be told)
  * @returns the reminder, or null when the result holds no PR activity to act on
  */
-export function triageReminder(response) {
-  const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
+export function triageReminder(response, acceptanceCurrent = () => false) {
+  const text = responseText(response);
   let events = parseEvents(text).filter((e) => !NO_TRIAGE_KINDS.has(e.kind) || (e.kind === 'check_suite.completed' && carriesFailure(e)));
+  events = events.filter((e) => !isCheckedReadyEvent(e, acceptanceCurrent));
   if (events.some((e) => e.author)) {
     const self = sessionLogin();
     events = events.filter((e) => !isEcho(e, self));
