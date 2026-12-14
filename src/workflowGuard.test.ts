@@ -1096,6 +1096,25 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     expect(write('echo x > /tmp/../etc/x').status).toBe(2);
   });
 
+  it.each([
+    'git diff --output=src/x.ts', 'git diff --output src/x.ts origin/main', 'git log --output=notes.md -3', 'git show --output=x abc',
+    'git --no-pager diff --stat --output=/home/user/p/x.txt', 'git diff-tree --output=x HEAD', 'git stash show -p --output=x', 'git range-diff --output=x a b',
+    'cd /x && git diff origin/main...HEAD --output=y', "git diff --output='src/x.ts'",
+  ])('blocks %j, because --output writes a file the redirect rule never sees (#1435)', (command) => {
+    const result = bashCall('acceptance-checker', command);
+    expect(result.status, command).toBe(2);
+    expect(result.stderr).toContain('--output');
+  });
+
+  it('still allows diff, log and show without --output, and options that only look like it (#1435)', () => {
+    for (const command of [
+      'git diff', 'git log --oneline -5', 'git show abc', 'git diff --stat origin/main...HEAD', 'git diff --output-indicator-new=+ HEAD~1',
+      'git log -- output.txt', 'git diff HEAD -- docs/--outputs', 'git log --grep=output', 'git diff > /tmp/d.txt',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+  });
+
   it('allows read-only git commands, including with global options', () => {
     for (const command of [
       'git --no-pager log -3', 'git -c color.ui=never diff origin/main...HEAD', 'git -C /x status -sb', 'git -Cx status', 'git -ccolor.ui=never diff', 'git branch -a',
