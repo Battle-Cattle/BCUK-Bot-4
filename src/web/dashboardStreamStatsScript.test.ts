@@ -166,10 +166,14 @@ describe('public/dashboard-stream-stats.js stream', () => {
 
   it('ignores a malformed message and shows nothing before the first payload', () => {
     const s = runStats();
-    expect(s.blockHidden()).toBe(false); // the markup starts hidden; the script draws only once it has something
+    expect(s.blockHidden()).toBe(false); // the fake block starts untouched: the script draws nothing until a message arrives
     s.sendRaw('not json');
+    expect(s.blockHidden()).toBe(false); // a malformed first message draws nothing, not even the hide
+    s.send(livePayload());
+    s.sendRaw('not json');
+    expect(s.row('viewers')).toBe('1,234'); // a bad message leaves the last good values on screen
     s.send(null);
-    expect(s.blockHidden()).toBe(true);
+    expect(s.blockHidden()).toBe(true); // a null payload is a real (empty) answer and hides the block
   });
 
   it('writes the title and category as text only', () => {

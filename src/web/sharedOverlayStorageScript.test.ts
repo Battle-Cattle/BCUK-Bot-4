@@ -193,3 +193,61 @@ describe('chunkTotal', () => {
     expect(await storage.chunkTotal('/missing.webm')).toBeNull();
   });
 });
+
+describe('chunk bookkeeping (#1427)', () => {
+  /** A fake IndexedDB holding chunk keys `[url, index]`, with just the requests the storage layer makes. */
+  function fakeChunkDb(initial: Array<[string, number]>) {
+    let keys = initial.map(([u, i]) => [u, i] as [string, number]);
+    /** A request that reports `result` to whatever handlers are set by the next microtask. */
+    const request = (result: unknown): Record<string, any> => {
+      const req: Record<string, any> = { result, error: null, onsuccess: null, onerror: null };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    };
+    const store = {
+      index: () => ({
+        getAllKeys: (range?: string) => request(keys.filter((k) => range === undefined || k[0] === range)),
+      }),
+      delete: (key: [string, number]) => { keys = keys.filter((k) => !(k[0] === key[0] && k[1] === key[1])); },
+    };
+    const db = {
+      transaction: () => {
+        const tx: Record<string, any> = { oncomplete: null, onerror: null, onabort: null, objectStore: () => store };
+        queueMicrotask(() => tx.oncomplete?.());
+        return tx;
+      },
+    };
+    context.IDBKeyRange = { only: (v: string) => v };
+    context.indexedDB = { open: () => request(db) };
+    return { storage: context.createSharedStorage(), left: () => keys };
+  }
+
+  it.each([
+    ['nothing stored', [], 0],
+    ['an unbroken run from 0', [0, 1, 2], 3],
+    ['keys returned out of order', [2, 0, 1], 3],
+    ['a gap after a crash: only the run before it counts', [0, 1, 3, 4], 2],
+    ['no chunk 0: nothing usable, however many follow', [1, 2, 3], 0],
+  ])('counts %s', async (_label, indexes, expected) => {
+    const { storage } = fakeChunkDb((indexes as number[]).map((i) => ['/a.webm', i]));
+    expect(await storage.countChunks('/a.webm')).toBe(expected);
+  });
+
+  it('counts only the asked video\'s chunks', async () => {
+    const { storage } = fakeChunkDb([['/a.webm', 0], ['/a.webm', 1], ['/b.webm', 0]]);
+    expect(await storage.countChunks('/a.webm')).toBe(2);
+    expect(await storage.countChunks('/b.webm')).toBe(1);
+  });
+
+  it('clears every chunk of one video and leaves the others', async () => {
+    const { storage, left } = fakeChunkDb([['/a.webm', 0], ['/a.webm', 1], ['/b.webm', 0]]);
+    await storage.clearChunks('/a.webm');
+    expect(left()).toEqual([['/b.webm', 0]]);
+  });
+
+  it('clears nothing, and does not fail, for a video with no chunks', async () => {
+    const { storage, left } = fakeChunkDb([['/b.webm', 0]]);
+    await expect(storage.clearChunks('/a.webm')).resolves.toBeUndefined();
+    expect(left()).toEqual([['/b.webm', 0]]);
+  });
+});

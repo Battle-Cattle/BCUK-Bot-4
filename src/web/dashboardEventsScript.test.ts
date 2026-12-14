@@ -18,6 +18,11 @@ class FakeNode {
 
   constructor(public tag: string) {}
 
+  /** Names and details are viewer-controlled: assigning markup here would be parsed by a real element, so it is refused. */
+  set innerHTML(_markup: string) {
+    throw new Error('innerHTML must not be used for event text');
+  }
+
   /** Like Element.setAttribute. */
   setAttribute(name: string, value: string): void {
     this.attributes[name] = value;
@@ -187,6 +192,18 @@ describe('public/dashboard-events.js rows', () => {
   it('appends a detail after the description', () => {
     const { list } = runEvents({ initialEvents: [ev('redemption', 'Hydrate')] });
     expect(childAt(list, 0).allText).toContain('viewer_one redeemed — Hydrate');
+  });
+
+  it('writes a hostile name and detail as text, live and in the first render (#1427)', () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    const event = { ...ev('redemption', hostile), displayName: hostile };
+    const { list, source } = runEvents({ initialEvents: [event] });
+    if (!source?.onmessage) throw new Error('the script opened no live stream');
+    source.onmessage({ data: JSON.stringify(event) });
+    for (const row of list.children) {
+      expect(row.allText).toContain(`${hostile} redeemed — ${hostile}`);
+    }
+    expect(list.children).toHaveLength(2);
   });
 
   it('falls back to a bullet and the raw type for an unknown event type', () => {

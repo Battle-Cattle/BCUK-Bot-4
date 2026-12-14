@@ -98,6 +98,7 @@ describe('views/advancedCommands.ejs', () => {
   it('escapes command names', async () => {
     const html = await render({ commands: [{ ...COMMAND, name: '<script>x</script>' }] });
     expect(html).not.toContain('<script>x</script>');
+    expect(html).toContain('&lt;script&gt;x&lt;/script&gt;'); // shown as text, not just dropped
   });
 });
 

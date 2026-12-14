@@ -198,3 +198,148 @@ describe('service worker lifecycle', () => {
     expect(worker.unregister).not.toHaveBeenCalled();
   });
 });
+
+/** A fake response: `ok` plus a `clone()` that returns a distinct copy, as the real Response has. */
+function fakeResponse(ok = true): { ok: boolean; clone: () => { ok: boolean } } {
+  return { ok, clone: () => ({ ok }) };
+}
+
+/** Loads the worker with a stubbed Cache Storage and network, for the fetch handler (#1427). */
+function loadFetchWorker(options: { cached?: unknown; network?: () => Promise<unknown>; offline?: unknown } = {}) {
+  const handlers: Record<string, Handler> = {};
+  const put = vi.fn((_request: unknown, _response: unknown) => Promise.resolve());
+  const match = vi.fn((_request: unknown) => Promise.resolve(options.cached));
+  const cache = { match, put, addAll: vi.fn(() => Promise.resolve()) };
+  const caches = {
+    keys: () => Promise.resolve([]),
+    open: vi.fn(() => Promise.resolve(cache)),
+    match: vi.fn(() => Promise.resolve(options.offline)),
+  };
+  const networkError = { networkError: true };
+  const fetchSpy = vi.fn((_request: unknown) => (options.network ?? (() => Promise.resolve(fakeResponse())))());
+  const self = {
+    location: { origin: ORIGIN },
+    addEventListener: (type: string, handler: Handler) => { handlers[type] = handler; },
+    registration: {},
+    clients: {},
+  };
+  const context = vm.createContext({
+    self, URL, caches, console, fetch: fetchSpy, Response: { error: () => networkError },
+  });
+  vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), context, { filename: scriptPath });
+  return { handlers, put, match, fetchSpy, caches, networkError };
+}
+
+/**
+ * Fires the fetch handler; resolves with what it handed to respondWith (undefined when it left the request alone).
+ * By default it also waits for the background work handed to waitUntil; pass `awaitBackground: false` to get the
+ * response first and the background promise separately.
+ */
+async function fireFetch(
+  worker: ReturnType<typeof loadFetchWorker>,
+  request: { url: string; method?: string; mode?: string },
+  { awaitBackground = true }: { awaitBackground?: boolean } = {},
+): Promise<{ responded: boolean; response: unknown; background: Promise<unknown> | undefined; sent: Record<string, unknown> }> {
+  let responded: Promise<unknown> | undefined;
+  let background: Promise<unknown> | undefined;
+  const sent = { method: 'GET', mode: 'no-cors', ...request };
+  worker.handlers.fetch!({
+    request: sent,
+    respondWith: (p: Promise<unknown>) => { responded = p; },
+    waitUntil: (p: Promise<unknown>) => { background = p; },
+  });
+  const response = await responded;
+  if (awaitBackground) await background;
+  return { responded: responded !== undefined, response, background, sent };
+}
+
+describe('service worker fetch handler (#1427)', () => {
+  it.each([
+    ['an API json file', '/api/x.json'],
+    ['an admin script', '/admin/a.js'],
+    ['a live event stream', '/dashboard/events'],
+    ['the per-user home page', '/'],
+    ['a channel-points path', '/channel-points/x.js'],
+    ['the worker script itself', '/service-worker.js'],
+    ['a path with no static extension', '/some/page'],
+  ])('leaves %s to the network and never caches it', async (_label, pathname) => {
+    const worker = loadFetchWorker();
+    const { responded } = await fireFetch(worker, { url: `${ORIGIN}${pathname}` });
+    expect(responded).toBe(false);
+    expect(worker.put).not.toHaveBeenCalled();
+    expect(worker.fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a POST to an icon', { url: `${ORIGIN}/icons/a.png`, method: 'POST' }],
+    ['a cross-origin asset', { url: 'https://cdn.example.net/app.js' }],
+  ])('ignores %s', async (_label, request) => {
+    const worker = loadFetchWorker();
+    const { responded } = await fireFetch(worker, request);
+    expect(responded).toBe(false);
+    expect(worker.put).not.toHaveBeenCalled();
+  });
+
+  it('serves a navigation from the network and never caches it', async () => {
+    const page = fakeResponse();
+    const worker = loadFetchWorker({ network: () => Promise.resolve(page) });
+    const { response } = await fireFetch(worker, { url: `${ORIGIN}/dashboard`, mode: 'navigate' });
+    expect(response).toBe(page);
+    expect(worker.put).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the cached offline page when a navigation fails, else a network error', async () => {
+    const offline = fakeResponse();
+    const failing = (): Promise<unknown> => Promise.reject(new Error('offline'));
+    const withPage = loadFetchWorker({ network: failing, offline });
+    expect((await fireFetch(withPage, { url: `${ORIGIN}/x`, mode: 'navigate' })).response).toBe(offline);
+    expect(withPage.caches.match).toHaveBeenCalledWith('/offline.html');
+    const without = loadFetchWorker({ network: failing });
+    expect((await fireFetch(without, { url: `${ORIGIN}/x`, mode: 'navigate' })).response).toBe(without.networkError);
+  });
+
+  it.each(['/style.css', '/dashboard-events.js', '/manifest.json', '/icons/BCUK-192.png', '/logo.svg', '/f.woff2'])(
+    'serves the cached copy of %s at once and refreshes that same asset from the network',
+    async (pathname) => {
+      const cached = fakeResponse();
+      const worker = loadFetchWorker({ cached });
+      const { response, sent } = await fireFetch(worker, { url: `${ORIGIN}${pathname}` });
+      expect(response).toBe(cached);
+      expect(worker.match).toHaveBeenCalledWith(sent); // read under the requested asset, not a fixed key
+      expect(worker.fetchSpy).toHaveBeenCalledWith(sent);
+      expect(worker.put).toHaveBeenCalledTimes(1);
+      expect(worker.put.mock.calls[0]?.[0]).toBe(sent); // and written back under it
+    },
+  );
+
+  it('hands over the cached copy before the network refresh finishes', async () => {
+    const cached = fakeResponse();
+    let release: (response: unknown) => void = () => {};
+    const network = new Promise<unknown>((resolve) => { release = resolve; });
+    const worker = loadFetchWorker({ cached, network: () => network });
+    const { response, background } = await fireFetch(worker, { url: `${ORIGIN}/style.css` }, { awaitBackground: false });
+    expect(response).toBe(cached); // resolved while the network is still pending
+    expect(worker.put).not.toHaveBeenCalled();
+    release(fakeResponse());
+    await background;
+    expect(worker.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the network on a first visit and stores the response', async () => {
+    const fresh = fakeResponse();
+    const worker = loadFetchWorker({ network: () => Promise.resolve(fresh) });
+    const { response } = await fireFetch(worker, { url: `${ORIGIN}/style.css` });
+    expect(response).toBe(fresh);
+    expect(worker.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not store a failed response, and returns a network error when offline with nothing cached', async () => {
+    const bad = loadFetchWorker({ network: () => Promise.resolve(fakeResponse(false)) });
+    await fireFetch(bad, { url: `${ORIGIN}/style.css` });
+    expect(bad.put).not.toHaveBeenCalled();
+    const offline = loadFetchWorker({ network: () => Promise.reject(new Error('offline')) });
+    const { response } = await fireFetch(offline, { url: `${ORIGIN}/style.css` });
+    expect(response).toBe(offline.networkError);
+    expect(offline.put).not.toHaveBeenCalled();
+  });
+});
