@@ -268,7 +268,7 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
   });
 
   it('does not read other uses of the word git as a commit (#1425)', () => {
-    for (const command of ['git --no-pager log --oneline', 'git --no-pager commit-tree HEAD^{tree} -m x', 'grep -rn commit .git src', 'ls /usr/bin/git', 'echo digit commit']) {
+    for (const command of ['git --no-pager log --oneline', 'git -p log --oneline', 'git -P commit-tree HEAD^{tree} -m x', 'git --exec-path', 'git --no-pager commit-tree HEAD^{tree} -m x', 'grep -rn commit .git src', 'ls /usr/bin/git', 'echo digit commit']) {
       expect(bash(command).status).toBe(0);
     }
   });

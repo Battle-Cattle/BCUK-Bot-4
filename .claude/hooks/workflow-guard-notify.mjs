@@ -1,13 +1,14 @@
 // workflow-guard-notify: decides whether PR activity returned by ReadNotifications gets the reminder to dispatch
 // pr-triage. Split from workflow-guard.mjs, which calls `triageReminder` in its notify mode. It skips echoes of the
-// session's own comments, bots' in-place comment edits, CodeRabbit's skip notices, Qlty's no-coverage-change comment and
-// check_suite.completed, and never blocks anything.
+// session's own comments, bots' in-place comment edits, CodeRabbit's skip notices, Qlty's no-coverage-change comment,
+// check_suite.completed, a PR turned back into a draft and a ready_for_review that follows an acceptance check recorded
+// on HEAD, and never blocks anything.
 
 import { execFileSync } from 'node:child_process';
 
 /**
  * PR events with nothing for pr-triage to find: the notice that a subscription started, the PR
- * being merged, closed or turned back into a draft (the session's own doing), and a check suite
+ * being merged or closed, a PR turned back into a draft (the session's own doing), and a check suite
  * completing. The guarantee for the last one comes from the harness: its `check_suite.completed` note says it is
  * sent only when no check on the head is still running or failed, and the event carries just `head_sha` and `pr`,
  * no conclusion. If a payload ever does carry one, `carriesFailure` still lets a failing one through.
