@@ -9,6 +9,7 @@ import { isVideoFileInFlight } from './overlayInFlightFiles';
 import { LIBRARY_FOLDER, removeVideoFile, type OverlayVideoLocation } from './overlayVideoLibraryFiles';
 import { SHARED_FOLDER, SHARED_VIDEO_FILENAME_RE } from './sharedOverlayVideoFiles';
 import { removeSharedVideoFile } from './sharedOverlayVideoStorage';
+import { backfillSharedVideoDigests } from './sharedOverlayBackfill';
 
 // Sweeps overlay video files that no DB row refers to (#966). Every write creates its file before
 // its row (upload, library publish and import, shared video upload and import) and every delete
@@ -190,18 +191,29 @@ async function listSweptFolders(): Promise<string[]> {
 }
 
 /**
- * Runs {@link sweepOrphanedOverlayVideos}, logging the outcome. Skipped while a previous run is
- * still going.
+ * Runs {@link sweepOrphanedOverlayVideos}, logging the outcome, then fills in the hash and size of
+ * shared videos recorded without them (#1160). The back-fill has its own try/catch, so a failure
+ * in it (a DB error included) is only logged: it can't undo or fail the sweep that already
+ * finished. Skipped while a previous run is still going, so a long back-fill just means the next
+ * interval's run is skipped.
  * @returns Resolves once the run (or skip) has finished; never rejects.
  */
 async function runSweep(): Promise<void> {
   if (sweepRunning) return;
   sweepRunning = true;
   try {
-    const removed = await sweepOrphanedOverlayVideos();
-    log.info(`Overlay video sweep removed ${removed} file(s) no database row refers to`);
-  } catch (err) {
-    log.warn('Overlay video sweep stopped without finishing; it will try again on its next run:', err);
+    try {
+      const removed = await sweepOrphanedOverlayVideos();
+      log.info(`Overlay video sweep removed ${removed} file(s) no database row refers to`);
+    } catch (err) {
+      log.warn('Overlay video sweep stopped without finishing; it will try again on its next run:', err);
+    }
+    try {
+      const filled = await backfillSharedVideoDigests();
+      if (filled > 0) log.info(`Recorded the hash and size of ${filled} shared overlay video(s) uploaded before they were tracked`);
+    } catch (err) {
+      log.warn('Shared overlay video hash back-fill stopped without finishing; it will try again on the next sweep:', err);
+    }
   } finally {
     sweepRunning = false;
   }

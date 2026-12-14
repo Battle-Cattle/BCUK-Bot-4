@@ -195,6 +195,7 @@ describe('recordRateLimitedPath', () => {
     recordRateLimitedPath('/a');
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     const { release, spy } = gateNextWrite(false);
+    const rename = vi.spyOn(fs.promises, 'rename');
     const flush = flushRateLimitedPaths();
     // Let the write start (and take its snapshot, holding one hit) before the second hit arrives.
     await new Promise<void>((resolve) => setImmediate(resolve));
@@ -205,7 +206,11 @@ describe('recordRateLimitedPath', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('1\t/a\n');
     await vi.advanceTimersByTimeAsync(60_000);
     vi.useRealTimers();
-    await waitFor(() => expect(fs.readFileSync(file, 'utf8')).toBe('2\t/a\n'), { timeout: WRITE_TIMEOUT_MS });
+    // Wait on the second write's rename, not on the file: polling the file with readFileSync while the
+    // rename replaces it fails the rename on Windows, which leaves the old contents and a retry a minute away.
+    await waitFor(() => expect(rename).toHaveBeenCalledTimes(2), { timeout: WRITE_TIMEOUT_MS });
+    await rename.mock.results[1]!.value; // the call was just counted, so its result is recorded
+    expect(fs.readFileSync(file, 'utf8')).toBe('2\t/a\n');
     expect(spy).toHaveBeenCalledTimes(2);
   });
 

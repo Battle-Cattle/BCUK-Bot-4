@@ -1,6 +1,9 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { getStreamGroupsForGuild, getStreamersForGuild, getEventSubConnectionStatusForGuild, getGuildMemberUsers } from '../../db';
+import {
+  getStreamGroupsForGuild, getStreamersForGuild, getEventSubConnectionStatusForGuild, getGuildMemberUsers,
+  getClipConfigForGuild, CLIP_ROLES,
+} from '../../db';
 import { csrfProtection } from '../csrf';
 import { requireManager, requireManagerJson } from '../middleware';
 import { getCurrentGuildId } from '../session';
@@ -11,12 +14,18 @@ import { renderView, renderError, getFriendlyErrorMessage } from './viewHelpers'
 import { STREAMS_ERROR_CODES, STREAMS_ERROR_MESSAGES, type StreamsErrorCode } from './streamsErrors';
 import groupsRouter from './streamGroups';
 import streamersRouter from './streamStreamers';
+import clipSettingsRouter from './streamClipSettings';
 
 const log = createLogger('Web');
 const router = Router();
 
 const KNOWN_ERRORS: ReadonlySet<StreamsErrorCode> = new Set(STREAMS_ERROR_CODES);
-const KNOWN_SUCCESSES = new Set<string>([]);
+const KNOWN_SUCCESSES = new Set<string>(['clip_settings_saved']);
+
+/** Message for each `success` code the streams page can show. */
+const SUCCESS_MESSAGES: Record<string, string> = {
+  clip_settings_saved: '!clip settings saved.',
+};
 
 /**
  * Looks up a `streams` page error code in {@link STREAMS_ERROR_MESSAGES}, for use as an EJS template helper.
@@ -43,11 +52,12 @@ router.get('/streams', requireManager, csrfProtection, async (req, res) => {
   try {
     const isAdmin = (req.session.user?.accessLevel ?? 0) >= AccessLevel.ADMIN;
     const guildId = getCurrentGuildId(req);
-    const [groups, streamers, eventSubConnected, guildUsers] = await Promise.all([
+    const [groups, streamers, eventSubConnected, guildUsers, clipConfig] = await Promise.all([
       getStreamGroupsForGuild(guildId),
       getStreamersForGuild(guildId),
       isAdmin ? getEventSubConnectionStatusForGuild(guildId) : Promise.resolve(new Map<number, boolean>()),
       getGuildMemberUsers(guildId),
+      getClipConfigForGuild(guildId),
     ]);
 
     // EventSub connected flag keyed by streamer row id — admin only. Only booleans reach the
@@ -68,9 +78,12 @@ router.get('/streams', requireManager, csrfProtection, async (req, res) => {
       isAdmin,
       eventSubConnectedById,
       eligibleUsers,
+      clipConfig,
+      clipRoles: CLIP_ROLES,
       csrfToken: req.csrfToken(),
       error:   filterQueryParam(req.query.error,   KNOWN_ERRORS),
       success: filterQueryParam(req.query.success, KNOWN_SUCCESSES),
+      successMessages: SUCCESS_MESSAGES,
       getFriendlyError,
     });
   } catch (err) {
@@ -93,5 +106,6 @@ router.get('/streams/live', requireManagerJson, (req, res) => {
 
 router.use(groupsRouter);
 router.use(streamersRouter);
+router.use(clipSettingsRouter);
 
 export default router;

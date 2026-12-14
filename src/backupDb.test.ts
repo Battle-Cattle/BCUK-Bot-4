@@ -1,3 +1,4 @@
+// Run it with `npm run test:scripts -- <this file>`: the default vitest config excludes it, so `npx vitest run <file>` finds no tests.
 import { describe, it, expect } from 'vitest';
 import { spawnSync, type SpawnSyncReturns } from 'child_process';
 import fs from 'fs';
@@ -75,11 +76,16 @@ describe.skipIf(notLinux)('backup-db.sh', { timeout: SCRIPT_TEST_TIMEOUT_MS }, (
     expect(fs.readdirSync(sandbox.backups)).toEqual([path.basename(made)]);
   });
 
-  it('leaves no file behind and fails when mysqldump fails', () => {
+  it('leaves no file behind, removes the credentials file and says why when mysqldump fails', () => {
     const result = backup([], { MYSQLDUMP_EXIT: '2' });
 
     expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('mysqldump: stub failure');
     expect(fs.readdirSync(sandbox.backups)).toEqual([]);
+    // The option file holds the database password: the exit trap must delete it on this path too.
+    const credentialsPath = read(path.join(sandbox.state, 'mysqldump-credentials-path')).trim();
+    expect(credentialsPath).not.toBe('');
+    expect(fs.existsSync(credentialsPath)).toBe(false);
   });
 
   it("reads .env lines the way dotenv does, including `export` and spaces around '='", () => {
@@ -101,10 +107,11 @@ describe.skipIf(notLinux)('backup-db.sh', { timeout: SCRIPT_TEST_TIMEOUT_MS }, (
     expect(credentials).toContain(String.raw`password="p\\\"ss"`);
   });
 
-  it('rejects a label that could escape the file name', () => {
-    const result = backup(['../x']);
+  it.each(['../x', 'a/b', 'a b', 'x;y', '.hidden', '$(id)'])('rejects the label %j before dumping anything', (label) => {
+    const result = backup([label]);
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('The label may only contain');
+    expect(fs.existsSync(path.join(sandbox.state, 'mysqldump-args'))).toBe(false);
   });
 });

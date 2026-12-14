@@ -181,13 +181,18 @@ function htmlAttrJson(value) {
   <script src="/dashboard-events.js"></script>
   <script src="/app.js"></script>
 
-  <% if (needsReconnect) { %>
-  <div id="reconnect-modal" class="reconnect-modal-overlay">
+  <% if (needsReconnect || missingScopes.length > 0) { %>
+  <div id="reconnect-modal" class="reconnect-modal-overlay" data-reconnect-kind="<%= needsReconnect ? 'token' : 'scope' %>">
     <div class="reconnect-modal-card">
       <div class="reconnect-modal-icon">⚠️</div>
       <h2 class="reconnect-modal-title">Twitch Reconnection Required</h2>
+      <% if (needsReconnect) { %>
       <p class="reconnect-modal-text">Your Twitch connection is missing required permissions and some notifications are not working.</p>
       <p class="reconnect-modal-subtext">Please reconnect your Twitch account to restore full functionality.</p>
+      <% } else { %>
+      <p class="reconnect-modal-text">Your Twitch connection doesn't have permission for: <%= missingScopes.join(', ') %>.</p>
+      <p class="reconnect-modal-subtext">Please reconnect your Twitch account to allow it.</p>
+      <% } %>
       <div class="reconnect-modal-actions">
         <a href="/user/settings/twitch-connect" class="btn">Reconnect Twitch</a>
         <button id="dismiss-reconnect-modal" class="btn btn-ghost">Dismiss</button>

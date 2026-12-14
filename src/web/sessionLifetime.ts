@@ -15,15 +15,21 @@ export const SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
 /** Absolute cap: a session ends this long after login however active it is (decided 2026-11-11). */
 export const SESSION_ABSOLUTE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** `Sec-Fetch-Dest` values of navigations inside another page, which don't renew a session. */
+const EMBEDDED_DESTINATIONS = new Set(['iframe', 'frame', 'embed', 'object']);
+
 /**
  * Tells whether a request is the browser loading a page (a top-level GET navigation), as opposed to a
  * form POST, `fetch()`, `EventSource`, image or script request, none of which send `Sec-Fetch-Mode: navigate`.
- * A browser that sends no `Sec-Fetch-*` headers never counts as loading a page.
+ * A browser that sends no `Sec-Fetch-*` headers never counts as loading a page. The mode alone decides:
+ * a page controlled by the service worker has its navigations re-fetched by the worker, which makes
+ * `Sec-Fetch-Dest` `empty` (#1349). Embedded navigations (`iframe`, `frame`, `embed`, `object`) don't count.
  * @param req - Express request.
  * @returns True for a top-level page load.
  */
 export function isPageLoad(req: Request): boolean {
-  return req.method === 'GET' && req.get('sec-fetch-mode') === 'navigate' && (req.get('sec-fetch-dest') ?? 'document') === 'document';
+  if (req.method !== 'GET' || req.get('sec-fetch-mode') !== 'navigate') return false;
+  return !EMBEDDED_DESTINATIONS.has(req.get('sec-fetch-dest') ?? '');
 }
 
 /**

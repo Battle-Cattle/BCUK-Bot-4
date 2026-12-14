@@ -1,4 +1,4 @@
-/* global connectSse, createReadinessReporter, nextDownloadState, planSharedPlayback, buildReadinessReport, chunkPauseFor, createSharedSyncer, resolveSharedSource, fetchSharedRange, holdSyncOwnership, fallBackToRoute, playSource, createSharedStorage, sharedStorageAvailable */
+/* global listedMeta, connectSse, createReadinessReporter, nextDownloadState, planSharedPlayback, buildReadinessReport, chunkPauseFor, createSharedSyncer, resolveSharedSource, fetchSharedRange, holdSyncOwnership, fallBackToRoute, playSource, createSharedStorage, sharedStorageAvailable */
 (function () {
   const script = document.currentScript;
   const login = script ? script.dataset.login : '';
@@ -63,8 +63,9 @@
   async function postReadiness() {
     if (!reportNonce) return undefined; // no init yet: the server would refuse it
     try {
-      const storedUrls = storage ? await storage.listVideos() : [];
-      const body = buildReadinessReport(currentList, storedUrls, downloading);
+      const cached = storage ? await storage.listVideos() : [];
+      const storedEntries = syncer ? syncer.reportable(cached) : cached;
+      const body = buildReadinessReport(currentList, storedEntries, downloading);
       const res = await fetch('/overlay/shared/' + login + '/report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shared-Overlay-Nonce': reportNonce },
@@ -104,12 +105,12 @@
 
   /**
    * Sets up the background syncer, or leaves it off (videos then stream at trigger time) when the
-   * page can't store files — Cache Storage needs an HTTPS or localhost overlay URL.
+   * page can't store and check files — Cache Storage and `crypto.subtle` need an HTTPS or localhost overlay URL.
    * @returns {void}
    */
   function setUpSync() {
     if (!sharedStorageAvailable()) {
-      console.warn('Shared overlay: Cache Storage is unavailable (use an https:// browser source URL); videos will stream when triggered.');
+      console.warn('Shared overlay: Cache Storage, IndexedDB or crypto.subtle is unavailable (use a secure https:// browser source URL); videos will stream when triggered.');
       return;
     }
     try {
@@ -181,6 +182,10 @@
   function resolveSource(url) {
     return resolveSharedSource(url, {
       storage: storage,
+      listed: function (videoUrl) {
+        const video = currentList.find(function (v) { return v.url === videoUrl; });
+        return video ? listedMeta(video) : null;
+      },
       createObjectUrl: function (blob) { return URL.createObjectURL(blob); },
       revokeObjectUrl: function (objectUrl) { URL.revokeObjectURL(objectUrl); },
       sleep: function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); },

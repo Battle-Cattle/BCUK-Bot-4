@@ -14,6 +14,7 @@ import { broadcastToChannel } from './sseChannel';
 import { createSseEventsHandler, createLoginValidator } from './sseEventsHandlers';
 import { SHARED_FOLDER, SHARED_VIDEO_FILENAME_RE } from './sharedOverlayVideoFiles';
 import { servePreloadVideo } from './sharedOverlayPreload';
+import { lookUpSharedVideoEtag, sendSharedVideoFile } from './sharedVideoHttpCache';
 import { isStreamerLive, noteLiveSent } from './sharedOverlayLiveState';
 import { REPORT_NONCE_HEADER, isLiveReportNonce, issueReportNonce } from './sharedOverlayReportNonce';
 
@@ -41,6 +42,10 @@ interface SharedOverlayVideoEntry {
   name: string;
   /** URL path the video is served from. */
   url: string;
+  /** Lowercase hex SHA-256 of the stored file, or null when the server doesn't know it yet. */
+  sha256: string | null;
+  /** Byte size of the stored file, or null when unknown. */
+  size: number | null;
 }
 
 /**
@@ -58,7 +63,13 @@ export function sharedVideoUrl(filename: string): string {
  */
 export async function getSharedVideoEntries(): Promise<SharedOverlayVideoEntry[]> {
   const videos = await listEnabledSharedVideos();
-  return videos.map((v) => ({ id: v.id, name: v.name, url: sharedVideoUrl(v.filename) }));
+  return videos.map((v) => ({
+    id: v.id,
+    name: v.name,
+    url: sharedVideoUrl(v.filename),
+    sha256: v.content_sha256,
+    size: v.size_bytes,
+  }));
 }
 
 /**
@@ -148,7 +159,8 @@ async function sendInit(res: Response, login: string): Promise<void> {
  * GET /overlay/shared/videos/:filename — serves a shared video from the shared folder (no auth;
  * filenames are unguessable and never reused). Range requests work via `sendFile`. With
  * `?preload=1` the same file is served through the shared preload speed limit instead (background
- * syncs); trigger fallbacks and Manager pushes use this route without it, at full speed.
+ * syncs); trigger fallbacks and Manager pushes use this route without it, at full speed. A video
+ * with a recorded digest carries its strong ETag and `Cache-Control` (see `sharedVideoHttpCache`).
  * @param req - Express request; reads the `filename` route param.
  * @param res - Express response; sends the file, or 400 for a malformed name / 404 if missing.
  */
@@ -157,7 +169,12 @@ router.get('/videos/:filename', async (req, res) => {
   // POSIX join, like safeResolve (which the file helpers use on it) and the bot's Linux target.
   const folder = path.posix.join(OVERLAY_FOLDER, SHARED_FOLDER);
   const file = await resolveSharedFile(res, folder, req.params.filename, SHARED_VIDEO_FILENAME_RE);
-  if (file) sendStreamerFile(res, file.realPath);
+  if (!file) return;
+  // A video with a recorded digest gets a strong ETag and `Cache-Control: immutable`; one without
+  // (not yet back-filled) is sent as before, with `sendFile`'s own weak ETag.
+  const etag = await lookUpSharedVideoEtag(req.params.filename);
+  if (etag === null) sendStreamerFile(res, file.realPath);
+  else sendSharedVideoFile(req, res, file.realPath, etag);
 });
 
 /**

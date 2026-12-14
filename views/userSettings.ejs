@@ -43,6 +43,13 @@
               <strong><%= dbUser ? (dbUser.discord_name ?? user.discordName) : user.discordName %></strong>
               <span class="badge level-<%= user.accessLevel %>"><%= ['User','Mod','Manager','Admin'][user.accessLevel] || 'Unknown' %></span>
             </div>
+            <% const currentGuild = (user && user.guilds ? user.guilds : []).find(function (g) { return g.guildId === user.currentGuildId; }); %>
+            <% if (currentGuild) { %>
+            <div class="profile-server">
+              <p class="hint hint-compact">Server</p>
+              <strong><%= currentGuild.name %></strong>
+            </div>
+            <% } %>
             <% if (dbUser && dbUser.twitch_name) { %>
             <div>
               <p class="hint hint-compact">Twitch</p>
@@ -126,6 +133,12 @@
       <% if (needsReconnect) { %>
       <div class="card card-alert-danger mb-075">
         Your Twitch connection is missing required permissions. Please reconnect your Twitch account to restore channel point redemption notifications.
+        <a href="/user/settings/twitch-connect" class="btn btn-sm ml-1">Reconnect Twitch</a>
+      </div>
+      <% } %>
+      <% if (missingScopes.length > 0 && !needsReconnect) { %>
+      <div class="card card-alert-danger mb-075">
+        Your Twitch connection doesn't have permission for: <%= missingScopes.join(', ') %>. Please reconnect your Twitch account to allow it.
         <a href="/user/settings/twitch-connect" class="btn btn-sm ml-1">Reconnect Twitch</a>
       </div>
       <% } %>

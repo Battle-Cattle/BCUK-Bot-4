@@ -1,3 +1,4 @@
+// Run it with `npm run test:scripts -- <this file>`: the default vitest config excludes it, so `npx vitest run <file>` finds no tests.
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -26,11 +27,14 @@ describe.skipIf(notLinux)('deploy.sh (rollback)', { timeout: SCRIPT_TEST_TIMEOUT
   });
 
   it('reads .env with the previous dotenv in node_modules.old when the new install lacks it', () => {
+    // A distinctive port that only the .env can supply: the health check must use it, so .env was read.
+    fs.appendFileSync(path.join(sandbox.work, '.env'), 'WEB_PORT=34567\n');
     pushV2();
     const result = deploy({ NPM_CI_NO_DOTENV: '1' });
 
     expect(result.status).toBe(0);
     expect(restarts()).toEqual(['v2']);
+    expect(read(path.join(sandbox.state, 'curl-urls'))).toContain(':34567/healthz');
   });
 
   it('rolls back before restarting when neither install has dotenv to read .env with', () => {
@@ -63,6 +67,7 @@ describe.skipIf(notLinux)('deploy.sh (rollback)', { timeout: SCRIPT_TEST_TIMEOUT
     pushV2();
     const result = deploy({ NPM_TEST_EXIT: '1' });
 
+    expect(result.status).toBe(1);
     expect(result.stdout).toContain('there is no dist/. Moving dist.old/ back.');
     // The failed deploy rolled back onto that build instead of finding none.
     expect(read(path.join(sandbox.work, 'dist/marker'))).toBe('v1');
@@ -75,6 +80,7 @@ describe.skipIf(notLinux)('deploy.sh (rollback)', { timeout: SCRIPT_TEST_TIMEOUT
     write(path.join(sandbox.work, 'node_modules/partial'), '');
     const result = deploy({ NPM_TEST_EXIT: '1' });
 
+    expect(result.status).toBe(1);
     expect(result.stdout).toContain('node_modules/ is incomplete (no .package-lock.json). Moving node_modules.old/ back.');
     expect(read(path.join(sandbox.work, 'node_modules/marker'))).toBe('v1');
     expect(fs.existsSync(path.join(sandbox.work, 'node_modules/partial'))).toBe(false);

@@ -31,6 +31,10 @@ vi.mock('../../twitch/eventsub/twitchEventSubCreate', () => ({
   hasAuthFailedSubs: vi.fn().mockReturnValue(false),
 }));
 
+vi.mock('../../twitch/twitchScopeBackfill', () => ({
+  missingScopeLabels: vi.fn().mockResolvedValue([]),
+}));
+
 // The fake status stream in the real-session test is never attached through attachSseConnection, so its cleanup chain is stubbed (as in sessionStreams.test.ts).
 vi.mock('./sseChannel', () => ({ chainConnectionCleanup: () => true }));
 
@@ -55,6 +59,7 @@ import supertest from 'supertest';
 import router, { buildEventSubConfig, findBotEnabledStreamer, hasOverlongMessage } from './userSettings';
 import { findUser, getStreamerByDiscordId, saveEventConfig, clearStreamerToken, listPasskeysForUser, bumpSessionGeneration } from '../../db';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
+import { missingScopeLabels } from '../../twitch/twitchScopeBackfill';
 import { signOutOtherSessions } from '../loginSession';
 import { AccessLevel } from '../../db';
 import { createHungDestroyStore, fakeStatusStream } from '../../test-utils/hungDestroySession';
@@ -129,6 +134,35 @@ describe('GET / — passkeys', () => {
       const res = await supertest(buildApp()).get('/?error=' + code);
       expect(res.body.error).toBe(code);
     }
+  });
+});
+
+describe('GET / — missingScopes (#1333)', () => {
+  const CONNECTED = { id: 21, discord_id: USER.discordId, twitch_name: 'Chan', eventsub_access_token: 'tok', eventsub_refresh_token: 'ref', config: null, is_twitch_bot_enabled: true };
+
+  beforeEach(() => vi.mocked(missingScopeLabels).mockResolvedValue([]));
+
+  it('lists what a connected streamer\'s token lacks scopes for, and does not set needsReconnect', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(CONNECTED as any);
+    vi.mocked(missingScopeLabels).mockResolvedValue(['the !clip command']);
+    const res = await supertest(buildApp()).get('/');
+    expect(res.body.missingScopes).toEqual(['the !clip command']);
+    expect(res.body.needsReconnect).toBe(false);
+    expect(missingScopeLabels).toHaveBeenCalledOnce();
+  });
+
+  it('is empty, and never checks Twitch, for a streamer with no stored token', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ ...CONNECTED, eventsub_access_token: null } as any);
+    vi.mocked(missingScopeLabels).mockResolvedValue(['the !clip command']);
+    const res = await supertest(buildApp()).get('/');
+    expect(res.body.missingScopes).toEqual([]);
+    expect(missingScopeLabels).not.toHaveBeenCalled();
+  });
+
+  it('is empty when nothing is missing or the scopes are unknown', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(CONNECTED as any);
+    const res = await supertest(buildApp()).get('/');
+    expect(res.body.missingScopes).toEqual([]);
   });
 });
 

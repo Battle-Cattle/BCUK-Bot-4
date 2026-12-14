@@ -121,7 +121,7 @@ esac
   mysqldump: `#!/usr/bin/env bash
 printf '%s\\n' "$@" > "$STATE/mysqldump-args"
 for arg in "$@"; do
-  case "$arg" in --defaults-extra-file=*) cp "\${arg#*=}" "$STATE/mysqldump-credentials" ;; esac
+  case "$arg" in --defaults-extra-file=*) cp "\${arg#*=}" "$STATE/mysqldump-credentials"; echo "\${arg#*=}" > "$STATE/mysqldump-credentials-path" ;; esac
 done
 [ "\${MYSQLDUMP_EXIT:-0}" = 0 ] || { echo "mysqldump: stub failure" >&2; exit "$MYSQLDUMP_EXIT"; }
 echo "-- dump of $STATE"
@@ -166,6 +166,10 @@ case "$*" in
 esac
 printf '%s\\n' "$*" >> "$STATE/mysql-calls"
 cat >> "$STATE/mysql-input"
+# MYSQL_IMPORT_EXIT fails the dump's import (the call whose input holds its CREATE TABLE), after the drops ran.
+if [ -n "\${MYSQL_IMPORT_EXIT:-}" ] && grep -q 'CREATE TABLE' "$STATE/mysql-input"; then
+  echo "ERROR 1064: You have an error in your SQL syntax" >&2; exit "$MYSQL_IMPORT_EXIT"
+fi
 `,
 };
 

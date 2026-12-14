@@ -13,16 +13,16 @@ export class ClipOfflineError extends Error {
 
 /**
  * Thrown by {@link createClip} on a 401/403: the stored streamer token lacks `clips:edit`
- * (tokens connected before the scope was added) or is otherwise not allowed to clip. Twitch
- * gives the same status for a missing scope and an invalid token, so the streamer must
- * reconnect Twitch either way.
+ * (tokens connected before the scope was added) or is otherwise not allowed to clip. A 401 is a
+ * missing scope or invalid token (reconnecting fixes it); a 403 can also mean the channel limits
+ * who may clip, which reconnecting does not fix.
  */
 export class ClipMissingScopeError extends Error {
   /**
    * Creates the error.
    * @param status HTTP status Twitch returned (401 or 403).
    */
-  constructor(status: number) {
+  constructor(readonly status: number) {
     super(`[TwitchAPI] createClip failed: ${status} (token missing clips:edit scope or not authorised)`);
     this.name = 'ClipMissingScopeError';
   }

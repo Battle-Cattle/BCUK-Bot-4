@@ -10,6 +10,11 @@
       <%= getFriendlyError(error) %>
     </div>
     <% } %>
+    <% if (success) { %>
+    <div class="card card-alert-success" role="status">
+      <%= successMessages[success] ?? 'Done.' %>
+    </div>
+    <% } %>
 
     <%# ── Live Now ─────────────────────────────────────────────────── %>
     <section class="section">
@@ -36,6 +41,35 @@
             <tr><td colspan="6" class="empty-msg">Loading…</td></tr>
           </tbody>
         </table>
+        </div>
+      </div>
+    </section>
+
+    <%# ── !clip settings ──────────────────────────────────────────── %>
+    <section class="section">
+      <h2 class="section-title">Twitch !clip</h2>
+      <div class="card card-spaced">
+        <div class="card-header"><span class="card-icon">🎬</span><span class="card-label">!clip settings for this server</span></div>
+        <div class="card-body">
+          <form method="POST" action="/admin/streams/clip-settings">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <div class="form-row-wrap form-section-gap">
+              <label class="input checkbox-input-label">
+                <input type="checkbox" name="enabled"<%= clipConfig.enabled ? ' checked' : '' %>> !clip is on
+              </label>
+              <label class="input checkbox-input-label">
+                Who may use it
+                <select class="input input-sm" name="min_role">
+                  <% clipRoles.forEach((role) => { %>
+                  <option value="<%= role %>"<%= clipConfig.min_role === role ? ' selected' : '' %>><%= role === 'everyone' ? 'Everyone' : (role === 'subscriber' ? 'Subscribers and above' : 'Moderators only') %></option>
+                  <% }) %>
+                </select>
+              </label>
+              <input class="input input-grow-180" type="text" name="discord_channel" value="<%= clipConfig.discord_channel_id ?? '' %>" placeholder="Discord channel ID for clip links (optional)" aria-label="Discord channel ID for clip links">
+              <button type="submit" class="btn">Save</button>
+            </div>
+            <p class="muted">Viewers type <code>!clip</code> in a streamer's Twitch chat and the bot replies with the link. The broadcaster can always use it. With a channel set, each clip is also posted there as plain text naming the streamer and the viewer, mentioning nobody. Leave the channel blank to post nothing.</p>
+          </form>
         </div>
       </div>
     </section>

@@ -17,6 +17,9 @@ function render(locals: Record<string, unknown> = {}): Promise<string> {
     isAdmin: true,
     eventSubConnectedById: { 42: true, 43: false },
     eligibleUsers: [],
+    clipConfig: { enabled: true, min_role: 'everyone', discord_channel_id: null },
+    clipRoles: ['everyone', 'subscriber', 'moderator'],
+    successMessages: { clip_settings_saved: '!clip settings saved.' },
     error: null,
     success: null,
     getFriendlyError: (key: string) => key,
@@ -57,3 +60,38 @@ describe('streams view — moving a streamer (#1008)', () => {
   });
 });
 
+
+describe('streams view — !clip settings (#1277)', () => {
+  it('posts the settings form to its route with the CSRF token and a role choice', async () => {
+    const html = await render();
+    expect(html).toContain('action="/admin/streams/clip-settings"');
+    expect(html).toMatch(/action="\/admin\/streams\/clip-settings">\s*<input type="hidden" name="_csrf" value="tok">/);
+    expect(html).toContain('<option value="everyone" selected>Everyone</option>');
+    expect(html).toContain('<option value="subscriber">Subscribers and above</option>');
+    expect(html).toContain('<option value="moderator">Moderators only</option>');
+  });
+
+  it('shows the defaults as on, open to everyone, with no channel', async () => {
+    const html = await render();
+    expect(html).toMatch(/name="enabled" checked>/);
+    expect(html).toMatch(/name="discord_channel" value=""/);
+  });
+
+  it('shows the saved settings: off, moderators only, and the chosen channel', async () => {
+    const html = await render({ clipConfig: { enabled: false, min_role: 'moderator', discord_channel_id: '800000000000000001' } });
+    expect(html).not.toMatch(/name="enabled" checked>/);
+    expect(html).toContain('<option value="moderator" selected>Moderators only</option>');
+    expect(html).not.toContain('<option value="everyone" selected>');
+    expect(html).toContain('value="800000000000000001"');
+  });
+
+  it('escapes the channel value', async () => {
+    const html = await render({ clipConfig: { enabled: true, min_role: 'everyone', discord_channel_id: '"><script>x</script>' } });
+    expect(html).not.toContain('<script>x</script>');
+  });
+
+  it('shows the saved message after a save, and none otherwise', async () => {
+    expect(await render({ success: 'clip_settings_saved' })).toContain('!clip settings saved.');
+    expect(await render()).not.toContain('card-alert-success');
+  });
+});

@@ -22,7 +22,11 @@ import {
   getStreamerById,
   getStreamerByTwitchUserId,
   saveStreamerToken,
+  saveStreamerScopesIfUnknown,
+  getStreamersWithUnknownScopes,
+  formatStoredScopes,
   clearStreamerToken,
+  clearStreamerTokenIfRefreshToken,
   initEventConfig,
   saveEventConfig,
 } from './eventSub';
@@ -43,6 +47,7 @@ function makeRow(overrides: object = {}): Record<string, unknown> {
     eventsub_access_token: null,
     eventsub_refresh_token: null,
     eventsub_token_expiry: null,
+    eventsub_token_scopes: null,
     follow_enabled: null,  // null → config is null
     follow_message: null,
     sub_enabled: null,
@@ -256,14 +261,14 @@ describe('saveStreamerToken', () => {
     const prev = mockSecret;
     mockSecret = undefined;
     vi.mocked(getPool).mockReturnValue(makePool() as any);
-    await expect(saveStreamerToken(1, 'uid', 'access', 'refresh', null)).rejects.toThrow('EVENTSUB_TOKEN_SECRET');
+    await expect(saveStreamerToken(1, { twitchUserId: 'uid', accessToken: 'access', refreshToken: 'refresh', expiryMs: null })).rejects.toThrow('EVENTSUB_TOKEN_SECRET');
     mockSecret = prev;
   });
 
   it('encrypts tokens before saving', async () => {
     const pool = makePool();
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await saveStreamerToken(1, 'uid', 'myaccess', 'myrefresh', 1234567890);
+    await saveStreamerToken(1, { twitchUserId: 'uid', accessToken: 'myaccess', refreshToken: 'myrefresh', expiryMs: 1234567890 });
     const params: unknown[] = pool.execute.mock.calls[0]![1];
     expect(params).toContain('enc:myaccess');
     expect(params).toContain('enc:myrefresh');
@@ -274,11 +279,131 @@ describe('saveStreamerToken', () => {
   it('includes twitchUserId, expiryMs, and streamerId in the query params', async () => {
     const pool = makePool();
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await saveStreamerToken(7, 'u123', 'a', 'r', 9999);
+    await saveStreamerToken(7, { twitchUserId: 'u123', accessToken: 'a', refreshToken: 'r', expiryMs: 9999 });
     const params: unknown[] = pool.execute.mock.calls[0]![1];
     expect(params).toContain('u123');
     expect(params).toContain(9999);
     expect(params).toContain(7);
+  });
+
+  it('leaves the stored scopes alone when none are given', async () => {
+    const pool = makePool();
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await saveStreamerToken(7, { twitchUserId: 'u', accessToken: 'a', refreshToken: 'r', expiryMs: 1 });
+    expect(pool.execute.mock.calls[0]![0]).not.toContain('eventsub_token_scopes');
+  });
+
+  it('saves the scopes sorted, de-duplicated and space-separated', async () => {
+    const pool = makePool();
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await saveStreamerToken(7, { twitchUserId: 'u', accessToken: 'a', refreshToken: 'r', expiryMs: 1, scopes: ['b:x', 'a:y', 'b:x'] });
+    expect(pool.execute.mock.calls[0]![0]).toContain('eventsub_token_scopes=?');
+    expect(pool.execute.mock.calls[0]![1]).toContain('a:y b:x');
+  });
+
+  it('overwrites the stored scopes with NULL when scopes is null (a reconnect must not inherit the old token\'s)', async () => {
+    const pool = makePool();
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await saveStreamerToken(7, { twitchUserId: 'u', accessToken: 'a', refreshToken: 'r', expiryMs: 1, scopes: null });
+    expect(pool.execute.mock.calls[0]![0]).toContain('eventsub_token_scopes=?');
+    expect(pool.execute.mock.calls[0]![1]).toContain(null);
+  });
+});
+
+describe('formatStoredScopes', () => {
+  it('sorts, de-duplicates and drops empty entries', () => {
+    expect(formatStoredScopes(['z', '', 'a', 'z'])).toBe('a z');
+    expect(formatStoredScopes([])).toBe('');
+  });
+});
+
+describe('clearStreamerTokenIfRefreshToken', () => {
+  it('clears the token with one UPDATE tied to the stored refresh-token ciphertext', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_refresh_token: 'enc:rt' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(true);
+    const [sql, params] = execute.mock.calls[1] as [string, unknown[]];
+    expect(sql).toContain('eventsub_refresh_token=?');
+    expect(params).toEqual([4, 'enc:rt']);
+  });
+
+  it('clears nothing when the stored refresh token is no longer the failed one', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[{ eventsub_refresh_token: 'enc:newer' }], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(false);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears nothing when the token is already gone or the row is missing', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_refresh_token: null }], []])
+      .mockResolvedValueOnce([[], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(false);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(false);
+  });
+
+  it('returns false when the token was replaced between the read and the write', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_refresh_token: 'enc:rt' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 0 }, []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(clearStreamerTokenIfRefreshToken(4, 'rt')).resolves.toBe(false);
+  });
+});
+
+describe('saveStreamerScopesIfUnknown', () => {
+  it('only writes while the scopes are NULL and the stored token is the validated one, and reports whether it did', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_access_token: 'enc:tok' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['b', 'a'])).resolves.toBe(true);
+    const [sql, params] = execute.mock.calls[1] as [string, unknown[]];
+    expect(sql).toContain('eventsub_token_scopes IS NULL');
+    expect(sql).toContain('eventsub_access_token=?');
+    expect(params).toEqual(['a b', 4, 'enc:tok']);
+  });
+
+  it('writes nothing when the stored token is no longer the one that was validated', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[{ eventsub_access_token: 'enc:newer' }], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['a'])).resolves.toBe(false);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing when the streamer has no stored token', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[{ eventsub_access_token: null }], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['a'])).resolves.toBe(false);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes nothing when the streamer row is gone', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[], []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['a'])).resolves.toBe(false);
+  });
+
+  it('returns false when the scopes became known between the read and the write', async () => {
+    const execute = vi.fn()
+      .mockResolvedValueOnce([[{ eventsub_access_token: 'enc:tok' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 0 }, []]);
+    vi.mocked(getPool).mockReturnValue({ execute } as any);
+    await expect(saveStreamerScopesIfUnknown(4, 'tok', ['a'])).resolves.toBe(false);
+  });
+});
+
+describe('getStreamersWithUnknownScopes', () => {
+  it('selects streamers with a token and NULL scopes, mapping the scopes', async () => {
+    const pool = makePool([makeRow({ eventsub_access_token: 'enc:t', eventsub_token_scopes: 'a b' }), makeRow({ id: 2 })]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    const rows = await getStreamersWithUnknownScopes();
+    expect(pool.execute.mock.calls[0]![0]).toContain('eventsub_token_scopes IS NULL');
+    expect(rows[0]!.eventsub_token_scopes).toEqual(['a', 'b']);
+    expect(rows[1]!.eventsub_token_scopes).toBeNull();
   });
 });
 
@@ -293,6 +418,7 @@ describe('clearStreamerToken', () => {
     expect(sql.toLowerCase()).toContain('update');
     expect(sql).not.toContain('g.guild_id');
     expect(params).toEqual([5]);
+    expect(sql).toContain('eventsub_token_scopes=NULL');
     expect(result).toBe(true);
   });
 
@@ -302,6 +428,7 @@ describe('clearStreamerToken', () => {
     const result = await clearStreamerToken(5, 'guild-1');
     const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('g.guild_id = ?');
+    expect(sql).toContain('s.eventsub_token_scopes=NULL');
     expect(params).toEqual([5, 'guild-1']);
     expect(result).toBe(true);
   });

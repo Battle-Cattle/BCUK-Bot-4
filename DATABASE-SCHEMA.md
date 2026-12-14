@@ -160,6 +160,7 @@ Stores monitored Twitch streamers and their current Discord post state. Each row
 | `eventsub_access_token` | `TEXT` nullable | AES-256-GCM encrypted Twitch broadcaster OAuth access token |
 | `eventsub_refresh_token` | `TEXT` nullable | AES-256-GCM encrypted refresh token |
 | `eventsub_token_expiry` | `BIGINT` nullable | Token expiry as Unix milliseconds |
+| `eventsub_token_scopes` | `TEXT` nullable | OAuth scopes Twitch granted on the stored token, space-separated and sorted. `NULL` means not known yet (never "no scopes"); cleared with the token |
 
 Expected constraints:
 
@@ -490,6 +491,8 @@ Videos for the shared video overlay (#917): one list for every streamer who has 
 | `id` | `INT` PK auto-increment | |
 | `name` | `VARCHAR(255)` | Display name |
 | `filename` | `VARCHAR(255)` | Stored file name, new for every upload and never reused, so a URL always means the same file |
+| `content_sha256` | `CHAR(64)`, `ascii_bin`, nullable | Lowercase hex SHA-256 of the stored WebM after transcoding (#1158). `NULL` means unknown: rows from before the column existed stay `NULL` until the back-fill (#1160) records them |
+| `size_bytes` | `INT UNSIGNED` nullable | Byte size of that same file (at most 4294967295, just under 4 GiB; not a BIGINT, so mysql2 returns a number). `NULL` means unknown, as for `content_sha256` |
 | `uploaded_by` | `BIGINT` nullable | FK to `user.discord_id` ON DELETE SET NULL; provenance only |
 | `enabled` | `BOOLEAN` | Defaults to true; only enabled videos are offered to overlays and the Stream Deck |
 | `created_at` | `TIMESTAMP` | Defaults to `CURRENT_TIMESTAMP` |
@@ -881,6 +884,18 @@ Expected constraints and behavior:
 - Subscribing is an upsert on `endpoint_hash` (`upsertPushSubscription` in `src/db/pushSubscriptions.ts`): the same browser subscribing again replaces its keys, and if it subscribes as a different user the row moves to that user.
 - The sender only reads the owner's rows (`listOwnerPushSubscriptions`: a join on `user.is_owner = 1`), so a user who stops being the owner stops receiving pushes without their rows being deleted.
 - Rows are not encrypted at rest: the endpoint is useless without the VAPID private key, which stays in the environment.
+
+## `guild_clip_config`
+
+Per-guild settings for the Twitch `!clip` command. Sparse: a guild with no row gets today's behaviour (`!clip` enabled, open to everyone, no Discord post), so nothing changes until a manager saves the clip card on the Streams page. A streamer belongs to exactly one guild (`streamer.group_id` → `stream_group.guild_id`), so the settings apply to every streamer of the guild. Created by `0016_guild_clip_config.sql`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `guild_id` | `BIGINT` PK | FK to `guild.guild_id` ON DELETE CASCADE |
+| `enabled` | `TINYINT(1)` | `1` (the default) lets `!clip` run; `0` makes it do nothing in this guild's channels |
+| `min_role` | `ENUM('everyone','subscriber','moderator')` | Lowest chat role that may use `!clip`; the broadcaster always may. Defaults to `everyone` |
+| `discord_channel_id` | `BIGINT` nullable | Text channel each created clip link is posted to, as plain text with no mentions; `NULL` (the default) posts nothing |
+| `updated_at` | `TIMESTAMP` | Set on every change |
 
 ## `schema_migrations`
 

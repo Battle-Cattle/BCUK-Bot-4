@@ -1,10 +1,11 @@
-/* global pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
+/* global openSyncDownload, resumedChunkChanged, clearLeftoverChunks, finishChunkCleanup, reportableCopies, findStoredCopy, withLegacySizes, replaceDisagreeingVideos, forgetCachedCopy, listedMeta, storeCompletedVideo, dropInvalidatedVideo, withInvalidatedVideos, emitStoredVideo, rejectChangedTotal, pauseAfterSyncChunk, fetchSyncNow, planSharedSync, nextSharedChunkRange, checkedRangeTotal, handleSyncFailure, forgetSyncRetry, takeReadyEntry, msUntilNextRetry */
 /**
  * Background sync of shared overlay videos into the overlay's own storage (#917). The queue, diff
  * and resume decisions live here as plain functions over injected storage and fetch layers, so they
  * can be tested outside a browser; shared-overlay-storage.js supplies the real Cache Storage and
  * IndexedDB layers, shared-overlay-retry.js the schedule for retrying a failed download, and
- * shared-overlay-source.js the choice of what to play a video from.
+ * shared-overlay-source.js the choice of what to play a video from, and shared-overlay-verify.js
+ * the check and store of a finished download.
  */
 
 /** Bytes requested per range request while storing a video. */
@@ -39,33 +40,21 @@ async function waitWhileSyncPaused(s) {
  * @param {{url: string}} entry - The video being stored.
  * @param {number} count - Number of chunks stored so far.
  * @param {number} generation - The video's removal count when this download started.
+ * @param {{total: number, resumed: boolean}} earlier - The total size the earlier chunks reported
+ *   (Infinity before the first), and whether this is the first chunk after a resume.
  * @returns {Promise<number|null>} The video's total size in bytes, as the server reports it, or
- *   null when the video was taken off the list (and maybe put back) while the chunk was in flight,
- *   so the chunk was dropped rather than stored beside chunks of a different download.
+ *   null when the chunk was dropped rather than stored beside chunks of a different download: the
+ *   video was taken off the list (and maybe put back) while it was in flight, or it is the first
+ *   chunk after a resume and comes from a different file than the stored chunks (`discarded`).
  */
-async function downloadSyncChunk(s, entry, count, generation) {
+async function downloadSyncChunk(s, entry, count, generation, earlier) {
   const range = nextSharedChunkRange(count, s.chunkBytes);
   const part = await s.deps.fetchRange(entry.url, range.start, range.end, s.fast.has(entry.url));
   if ((s.removals.get(entry.url) || 0) !== generation) return null;
+  if (resumedChunkChanged(s, entry, earlier, part.total)) return null;
+  await rejectChangedTotal(s, entry, earlier.total, part.total);
   await s.deps.storage.putChunk(entry.url, count, part.buffer, part.total);
   return part.total;
-}
-
-/**
- * Joins a video's finished chunks into the stored copy and clears them. Removal is checked again
- * after the store, because a video taken off the list while its last chunk or the store was in
- * flight must not stay stored.
- * @param {object} s - The syncer's state.
- * @param {string} url - The video's URL path.
- * @returns {Promise<boolean>} True when the video was stored and is still wanted; false when it was removed meanwhile.
- */
-async function storeCompletedVideo(s, url) {
-  const storage = s.deps.storage;
-  if (s.wanted.has(url)) await storage.putVideo(url, await storage.getChunks(url));
-  const kept = s.wanted.has(url);
-  if (!kept) await storage.deleteVideo(url);
-  await storage.clearChunks(url);
-  return kept;
 }
 
 /**
@@ -78,28 +67,31 @@ async function storeCompletedVideo(s, url) {
  * @returns {Promise<void>} Resolves once stored, abandoned or found already stored.
  */
 async function downloadSyncVideo(s, entry) {
-  if ((await s.deps.storage.listVideos()).indexOf(entry.url) !== -1) {
+  await dropInvalidatedVideo(s, entry.url); // a copy checked against stale metadata is not "stored"
+  await finishChunkCleanup(s, entry.url);
+  if (await findStoredCopy(s, entry.url)) {
     // Stored already; chunks left over from a cleanup that failed after the store (or a page that
-    // closed before it) go now, and a failure here is retried like any other.
+    // closed before it) go now, and a failure here is retried like any other. A video that failed
+    // after its store (the cleanup) still owes the page its recovery event.
     await s.deps.storage.clearChunks(entry.url);
+    if ((s.failures.get(entry.url) || 0) > 0) emitStoredVideo(s, entry);
     return;
   }
   const generation = s.removals.get(entry.url) || 0;
-  let count = await s.deps.storage.countChunks(entry.url);
-  // The total size is stored with the chunks, so chunks that already cover the file (the page was
-  // closed before the video was joined) are finished without another request past the end.
-  let total = count > 0 ? await s.deps.storage.chunkTotal(entry.url) : null;
-  if (total === null) total = Infinity;
+  let { count, total } = await openSyncDownload(s, entry);
+  const resumedAt = count;
   while (count * s.chunkBytes < total) {
     await waitWhileSyncPaused(s);
     if (!s.wanted.has(entry.url)) { await cleanUpRemovedDownload(s, entry); return; }
-    total = await downloadSyncChunk(s, entry, count, generation);
+    total = await downloadSyncChunk(s, entry, count, generation, { total: total, resumed: count > 0 && count === resumedAt });
     if (total === null) return restartSyncDownload(s, entry);
     count++;
     emitSyncEvent(s, { type: 'progress', url: entry.url, percent: Math.min(100, Math.round((count * s.chunkBytes / total) * 100)) });
     if (await pauseAfterSyncChunk(s, entry, count * s.chunkBytes < total)) return;
   }
-  if (await storeCompletedVideo(s, entry.url)) emitSyncEvent(s, { type: 'stored', url: entry.url });
+  const stored = await storeCompletedVideo(s, entry, generation);
+  if (stored === null) return restartSyncDownload(s, entry);
+  if (stored) emitStoredVideo(s, entry);
 }
 
 /**
@@ -182,24 +174,37 @@ function rebuildSyncQueue(s, planned) {
  */
 async function applyVideoList(s, list, seq) {
   if (seq !== s.syncSeq) return;
-  const plan = planSharedSync(list, await s.deps.storage.listVideos(), await s.deps.storage.listPartial());
+  const stored = await withLegacySizes(s, list, await s.deps.storage.listVideos());
+  const plan = planSharedSync(list, stored, await s.deps.storage.listPartial());
   if (seq !== s.syncSeq) return;
-  for (const url of plan.remove) {
+  await removeUnlistedVideos(s, plan.remove);
+  if (seq !== s.syncSeq) return; // a newer list arrived during the deletes: its plan replaces this one
+  await clearLeftoverChunks(s, plan.clear, seq); // leftover chunks of a stored video
+  if (seq !== s.syncSeq) return;
+  await replaceDisagreeingVideos(s, plan.replace, seq);
+  if (seq !== s.syncSeq) return;
+  s.queue = rebuildSyncQueue(s, withInvalidatedVideos(s, list, plan.download));
+  if (!s.running && s.queue.length > 0) s.running = drainSyncQueue(s);
+}
+
+/**
+ * Deletes the stored and half-stored videos that left the list, unless one is put back meanwhile.
+ * @param {object} s - The syncer's state.
+ * @param {string[]} urls - The URLs the plan says to remove.
+ * @returns {Promise<void>} Resolves once they are deleted.
+ */
+async function removeUnlistedVideos(s, urls) {
+  for (const url of urls) {
     if (s.wanted.has(url)) continue;
     await s.deps.storage.deleteVideo(url);
     // Put back on the list during the delete: a download of it may have started over by now, and
     // clearing would wipe the chunks it has written since.
     if (s.wanted.has(url)) continue;
     await s.deps.storage.clearChunks(url);
+    forgetCachedCopy(s, url);
     emitSyncEvent(s, { type: 'removed', url: url });
     forgetSyncRetry(s, url);
   }
-  for (const url of plan.clear) {
-    // Leftover chunks of a stored video; the one being stored right now clears its own.
-    if (url !== s.current) await s.deps.storage.clearChunks(url);
-  }
-  s.queue = rebuildSyncQueue(s, plan.download);
-  if (!s.running && s.queue.length > 0) s.running = drainSyncQueue(s);
 }
 
 /**
@@ -217,6 +222,9 @@ function syncVideoList(s, list) {
   // A video that leaves the list ends the download in flight for it, even if it comes back.
   s.wanted.forEach(function (url) { if (!next.has(url)) s.removals.set(url, (s.removals.get(url) || 0) + 1); });
   s.wanted = next;
+  s.listed = new Map(list.map(function (v) {
+    return [v.url, listedMeta(v)];
+  }));
   Array.from(s.failures.keys()).forEach(function (url) { if (!s.wanted.has(url)) forgetSyncRetry(s, url); });
   const applied = s.syncChain.then(function () { return applyVideoList(s, list, seq); });
   s.syncChain = applied.catch(function () {});
@@ -226,25 +234,29 @@ function syncVideoList(s, list) {
 /**
  * Creates the background syncer.
  * @param {object} deps - Injected layers.
- * @param {object} deps.storage - `listVideos()`, `listPartial()`, `countChunks(url)`, `chunkTotal(url)`
- *   (the file size stored with the chunks, or null), `getChunks(url)`,
- *   `putChunk(url, index, buffer, total)`, `putVideo(url, chunks)`, `deleteVideo(url)`, `clearChunks(url)`.
+ * @param {object} deps.storage - `listVideos()`, `listPartial()`, `countChunks(url)`, `chunkTotal(url, index = 0)`
+ *   (the file size stored with a chunk, or null), `getChunk(url, index)`
+ *   (one chunk's ArrayBuffer), `putChunk(url, index, buffer, total)`, `putVideo(url, bytes, {sha256})`
+ *   (the checked buffer, and the list's digest or null), `deleteVideo(url)`, `clearChunks(url)`.
  * @param {function(string, number, number, boolean): Promise<{buffer: ArrayBuffer, total: number}>} deps.fetchRange -
  *   Fetches an inclusive byte range, reporting the file's total size. The last argument is true for
  *   a Manager-pushed video, which downloads at full speed instead of through the preload limit.
  * @param {function(): boolean} deps.isPaused - True while a shared video is triggered or playing.
  * @param {function(number): Promise<void>} deps.sleep - Resolves after the given milliseconds.
  * @param {function(string, *): void} [deps.log] - Reports a failed download.
- * @param {function({type: string, url?: string, percent?: number}): void} [deps.onEvent] - Told when a
- *   chunk arrives (`progress`, with the percentage), a video is stored (`stored`) or deleted
- *   (`removed`), and when the queue drains (`idle`), so the page can report readiness.
+ * @param {function({type: string, url?: string, percent?: number, reason?: string, source?: string, recovered?: boolean}): void} [deps.onEvent] - Told when a
+ *   chunk arrives (`progress`, with the percentage), a video is stored (`stored`, with `recovered: true`
+ *   when earlier attempts had failed), deleted (`removed`), failed its size or hash check (`corrupt`,
+ *   with `reason` `size` or `sha256`), or found by a re-check to disagree with the list (`corrupt` with `source: 'cache'`, and the copy is
+ *   deleted and downloaded again), dropped as unusable resumed chunks (`discarded`, from part 5/6), and when the queue drains (`idle`), so the page can report readiness.
  * @param {function(): number} [deps.now] - Current time in milliseconds (defaults to `Date.now`); schedules retries.
  * @param {number} [deps.chunkBytes] - Bytes per chunk (defaults to the constant above).
  * @param {number|function(): number} [deps.chunkPauseMs] - Pause between chunks, or a function giving
  *   it each time (defaults to the live-streamer constant above).
- * @returns {{sync: function(Array<{url: string}>): Promise<void>, fetchNow: function({url: string}): Promise<string>, idle: function(): Promise<void>}}
+ * @returns {{sync: function(Array<{url: string}>): Promise<void>, fetchNow: function({url: string}): Promise<string>, idle: function(): Promise<void>, reportable: function(Array<object>): Array<object>}}
  *   `sync` takes a new list (queueing downloads and deleting removed videos); `fetchNow` handles a
- *   Manager push; `idle` resolves once the queue has drained.
+ *   Manager push; `idle` resolves once the queue has drained; `reportable` filters cached copies down to those
+ *   readiness may count (not known invalid, legacy size filled in).
  */
 function createSharedSyncer(deps) {
   const s = {
@@ -252,6 +264,13 @@ function createSharedSyncer(deps) {
     chunkBytes: deps.chunkBytes || SHARED_SYNC_CHUNK_BYTES,
     chunkPauseMs: deps.chunkPauseMs === undefined ? SHARED_SYNC_CHUNK_PAUSE_MS : deps.chunkPauseMs,
     wanted: new Set(),
+    invalid: new Set(), // URLs whose cached copy disagrees with the list (or was checked against stale metadata) and must be deleted
+    replaced: new Set(), // URLs whose invalid cached copy is being downloaded again, so the next store is a recovery
+    staleChunks: new Set(), // URLs whose leftover chunks a list update failed to clear, before they are downloaded again
+    legacySizes: new Map(), // URL -> size measured from a copy stored without a length header (once per page load)
+    legacyReads: new Map(), // URL -> the measurement of its legacy copy that is under way, shared by whoever asks meanwhile
+    legacyChain: Promise.resolve(), // the last body read, so legacy copies are measured one at a time
+    listed: new Map(), // URL -> the size and SHA-256 the latest list gave (null when unknown)
     removals: new Map(), // URL -> times it left the list, so a download can tell it was invalidated
     queue: [],
     running: null,
@@ -267,5 +286,6 @@ function createSharedSyncer(deps) {
     sync: function (list) { return syncVideoList(s, list); },
     fetchNow: function (entry) { return fetchSyncNow(s, entry); },
     idle: function () { return s.running || Promise.resolve(); },
+    reportable: function (entries) { return reportableCopies(s, entries); },
   };
 }

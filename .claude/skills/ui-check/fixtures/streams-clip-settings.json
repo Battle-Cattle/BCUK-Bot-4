@@ -1,0 +1,20 @@
+{
+  "_comment": "Illustrative data for ui-check only. The Streams page with the !clip settings card (#1277): on, subscribers and above, a clip channel set, and the saved message showing. The select, checkbox, channel field and Save button must stay on screen at phone width.",
+  "view": "streams",
+  "locals": {
+    "user": { "discordId": "1", "discordName": "Manager", "accessLevel": 2, "isOwner": false, "currentGuildId": "900000000000000001", "guilds": [] },
+    "csrfToken": "tok",
+    "error": null,
+    "success": "clip_settings_saved",
+    "successMessages": { "clip_settings_saved": "!clip settings saved." },
+    "isAdmin": false,
+    "groups": [{ "id": 1, "name": "Main group", "discord_channel": "800000000000000001", "live_message": "{streamer} is live", "new_game_message": "Now playing {game}", "multi_twitch": false, "delete_old_posts": false }],
+    "streamers": [{ "id": 42, "discord_id": "10", "twitch_name": "a_streamer", "discord_name": "Streamer", "group_id": 1, "group_name": "Main group" }],
+    "eventSubConnectedById": {},
+    "eligibleUsers": [],
+    "clipConfig": { "enabled": true, "min_role": "subscriber", "discord_channel_id": "800000000000000002" },
+    "clipRoles": ["everyone", "subscriber", "moderator"]
+  },
+  "api": { "/admin/streams/live": { "streams": [] } },
+  "waitMs": 500
+}

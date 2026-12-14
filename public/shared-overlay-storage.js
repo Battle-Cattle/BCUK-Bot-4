@@ -9,11 +9,13 @@ const SHARED_DB_NAME = 'shared-overlay-chunks';
 const SHARED_CHUNK_STORE = 'chunks';
 
 /**
- * Whether the browser can store shared videos (Cache Storage and IndexedDB, HTTPS or localhost).
+ * Whether the browser can store shared videos (Cache Storage, IndexedDB and `crypto.subtle` for the
+ * integrity check, all HTTPS or localhost only).
  * @returns {boolean} True when the storage layers are available.
  */
 function sharedStorageAvailable() {
-  return typeof caches !== 'undefined' && typeof indexedDB !== 'undefined';
+  return typeof caches !== 'undefined' && typeof indexedDB !== 'undefined'
+    && typeof crypto !== 'undefined' && typeof crypto.subtle !== 'undefined';
 }
 
 /**
@@ -56,9 +58,22 @@ function openChunkDb() {
 }
 
 /**
+ * Reads what a cached video's response headers say about its copy.
+ * @param {string} url - The video's URL path.
+ * @param {Headers} headers - The cached response's headers.
+ * @returns {{url: string, sha256: string|null, size: number|null}} The digest and length written with the
+ *   copy (null for a copy stored before they were written).
+ */
+function cachedVideoInfo(url, headers) {
+  const length = headers.get('Content-Length');
+  const size = length !== null && /^\d+$/.test(length) ? Number(length) : null;
+  return { url: url, sha256: headers.get('X-Shared-Sha256') || null, size: size };
+}
+
+/**
  * Creates the storage layer the syncer uses.
- * @returns {object} `listVideos`, `listPartial`, `countChunks`, `chunkTotal`, `getChunks`, `putChunk`,
- *   `putVideo`, `deleteVideo`, `clearChunks` and `getVideoBlob`, all promise-returning.
+ * @returns {object} `listVideos`, `videoSize`, `listPartial`, `countChunks`, `chunkTotal`, `getChunk`,
+ *   `putChunk`, `putVideo`, `deleteVideo`, `clearChunks` and `getVideo`, all promise-returning.
  * @throws {Error} When IndexedDB can't be opened (it can throw at once, e.g. a SecurityError).
  */
 function createSharedStorage() {
@@ -77,20 +92,24 @@ function createSharedStorage() {
     return idbResult(make(db.transaction(SHARED_CHUNK_STORE, mode).objectStore(SHARED_CHUNK_STORE)));
   }
 
-  /**
-   * Reads every chunk record of one video, in order.
-   * @param {string} url - The video's URL.
-   * @returns {Promise<Array<{index: number, buffer: ArrayBuffer}>>} The records sorted by index.
-   */
-  async function chunkRecords(url) {
-    const records = await chunkRequest('readonly', function (s) { return s.index('url').getAll(url); });
-    return records.sort(function (a, b) { return a.index - b.index; });
-  }
-
   return {
     listVideos: async function () {
+      // Headers only: a stored video's body is never read here. `match` per key, as `matchAll`
+      // responses built from a Blob have no url to map back to their key.
       const cache = await caches.open(SHARED_CACHE_NAME);
-      return (await cache.keys()).map(function (r) { return new URL(r.url).pathname; });
+      const keys = await cache.keys();
+      const out = [];
+      for (const key of keys) {
+        const hit = await cache.match(key);
+        if (hit) out.push(cachedVideoInfo(new URL(key.url).pathname, hit.headers));
+      }
+      return out;
+    },
+    videoSize: async function (url) {
+      // The one body read, for a copy stored without a Content-Length header (before the checked store).
+      const cache = await caches.open(SHARED_CACHE_NAME);
+      const hit = await cache.match(url);
+      return hit ? (await hit.blob()).size : null;
     },
     listPartial: async function () {
       // An index's getAllKeys returns the records' primary keys ([url, index]); one url has many.
@@ -106,13 +125,14 @@ function createSharedStorage() {
       while (n < indexes.length && indexes[n] === n) n++;
       return n;
     },
-    chunkTotal: async function (url) {
-      // Every chunk records the file's total size; chunk 0 is read alone as the chunks are big.
-      const record = await chunkRequest('readonly', function (s) { return s.get([url, 0]); });
+    chunkTotal: async function (url, index) {
+      // Every chunk records the file's total size; one chunk is read alone (chunk 0 by default) as the chunks are big.
+      const record = await chunkRequest('readonly', function (s) { return s.get([url, index || 0]); });
       return record && typeof record.total === 'number' ? record.total : null;
     },
-    getChunks: async function (url) {
-      return (await chunkRecords(url)).map(function (r) { return r.buffer; });
+    getChunk: async function (url, index) {
+      const record = await chunkRequest('readonly', function (s) { return s.get([url, index]); });
+      return record ? record.buffer : null;
     },
     putChunk: async function (url, index, buffer, total) {
       const db = await dbPromise;
@@ -120,9 +140,12 @@ function createSharedStorage() {
       tx.objectStore(SHARED_CHUNK_STORE).put({ url: url, index: index, buffer: buffer, total: total });
       await idbTransactionDone(tx);
     },
-    putVideo: async function (url, chunks) {
+    putVideo: async function (url, bytes, meta) {
+      // The headers keep the checked length and digest with the copy, for a later re-check.
+      const headers = { 'Content-Type': 'video/webm', 'Content-Length': String(bytes.byteLength) };
+      if (meta && meta.sha256) headers['X-Shared-Sha256'] = meta.sha256;
       const cache = await caches.open(SHARED_CACHE_NAME);
-      await cache.put(url, new Response(new Blob(chunks, { type: 'video/webm' })));
+      await cache.put(url, new Response(new Blob([bytes], { type: 'video/webm' }), { headers: headers }));
     },
     deleteVideo: async function (url) {
       const cache = await caches.open(SHARED_CACHE_NAME);
@@ -137,10 +160,13 @@ function createSharedStorage() {
       keys.forEach(function (k) { store.delete(k); });
       await idbTransactionDone(tx);
     },
-    getVideoBlob: async function (url) {
+    getVideo: async function (url) {
       const cache = await caches.open(SHARED_CACHE_NAME);
       const hit = await cache.match(url);
-      return hit ? hit.blob() : null;
+      if (!hit) return null;
+      const info = cachedVideoInfo(url, hit.headers);
+      const blob = await hit.blob();
+      return { blob: blob, sha256: info.sha256, size: info.size === null ? blob.size : info.size };
     },
   };
 }

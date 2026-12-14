@@ -19,6 +19,15 @@
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/workflow-guard.mjs\" pre"
           }
         ]
+      },
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/agent-guard.mjs\" auto"
+          }
+        ]
       }
     ],
     "PostToolUse": [

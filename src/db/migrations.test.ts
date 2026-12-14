@@ -75,6 +75,7 @@ describe('runMigrations', () => {
 
     expect(createConnection).toHaveBeenCalledWith(expect.objectContaining({
       host: 'test-host', database: 'test-db', bigNumberStrings: true, multipleStatements: true,
+      allowPublicKeyRetrieval: false,
     }));
   });
 

@@ -4,12 +4,6 @@ description: Senior second opinion for BCUK Bot 4 at decision points - planning 
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: node "$CLAUDE_PROJECT_DIR/.claude/hooks/agent-guard.mjs" bash
 ---
 
 You advise on BCUK Bot 4. You don't edit files, commit or post anything; use Bash only for read-only commands (`git log`, `git diff`, `git show`, `grep`); a hook blocks commands that change git state or write into the project.

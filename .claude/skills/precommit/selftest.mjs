@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { analyzeComplexity, complexityReport, FILE_COMPLEXITY_THRESHOLD } from './complexity.mjs';
+import { analyzeComplexity, complexityReport, FILE_COMPLEXITY_THRESHOLD, isComplexityTarget } from './complexity.mjs';
 import { addedLines, formatRanges, formatReport, isCoverable, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
 
 const DIFF = [
@@ -96,13 +96,48 @@ describe('mergeCoverage', () => {
   });
 });
 
+describe('complexity targets (#1418)', () => {
+  it('covers the source, browser scripts, scripts and .claude scripts Qlty analyses', () => {
+    for (const file of ['src/db.ts', 'src/a/b.mts', 'public/shared-overlay-sync.js', 'public/chunkedUpload.js', 'scripts/checkCircularDeps.js', '.claude/hooks/agent-guard.mjs', '.claude/skills/drive-pr/status.mjs']) {
+      assert.equal(isComplexityTarget(file), true, file);
+    }
+  });
+
+  it('skips tests, test helpers, minified and vendored files, styles and everything else', () => {
+    for (const file of ['src/a.test.ts', 'src/__tests__/a.ts', 'src/test-utils/x.ts', 'public/a.test.js', 'public/vendor/lib.js', 'public/x.min.js', 'public/style.css', 'views/a.ejs', 'eslint.config.js', 'src/types.d.ts.map']) {
+      assert.equal(isComplexityTarget(file), false, file);
+    }
+  });
+
+  it('reports a public browser script over the threshold, with the same figures as for src', () => {
+    const big = `function f(x) { ${'if (x) { x += 1; }\n'.repeat(FILE_COMPLEXITY_THRESHOLD)} }`;
+    assert.deepEqual(complexityReport([{ name: 'public/big.js', source: big }]), [`  public/big.js: total complexity ${FILE_COMPLEXITY_THRESHOLD + 1} (threshold ${FILE_COMPLEXITY_THRESHOLD})`]);
+    const sixReturns = 'function planSync(x) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; if (x > 4) return 5; return 6; }';
+    assert.match(complexityReport([{ name: 'public/shared-overlay-sync.js', source: sixReturns }])[0] ?? '', /public\/shared-overlay-sync\.js:1 planSync: 6 returns/);
+  });
+});
+
 describe('complexity', () => {
   const small = 'function a(x: number) { if (x > 1 && x < 5) { return 1; } return x ? 2 : 3; }\nconst b = () => { for (const i of []) { void i; } };\n';
 
   it('sums cyclomatic complexity per function and counts returns', () => {
     const { total, functions } = analyzeComplexity('a.ts', small);
-    assert.deepEqual(functions.map((f) => [f.name, f.complexity, f.returns]), [['a', 4, 2], ['b', 2, 0]]);
-    assert.equal(total, 6);
+    assert.deepEqual(functions.map((f) => [f.name, f.complexity, f.returns]), [['a', 3, 2], ['b', 2, 0]]);
+    assert.equal(total, 5);
+  });
+
+  it('does not count && || ?? as branches (#1437: Qlty reads about a quarter lower with them uncounted)', () => {
+    const { total } = analyzeComplexity('a.ts', 'function f(a, b) { return (a && b) || (a ?? b) || (b && a); }');
+    assert.equal(total, 1);
+  });
+
+  it('lands within a few points of Qlty on a file shaped like agent-guard.mjs (Qlty 57 and 59)', () => {
+    // 55 branches plus the file's operator mix (8 &&, 4 ||, 13 ??): 56 here against Qlty's 57.
+    const branches = 'if (x) { x += 1; }\n'.repeat(55);
+    const operators = `const o = ${Array(8).fill('x && y').join(' || ')} ${Array(13).fill('|| (x ?? y)').join(' ')} || x || x || x || x;`;
+    const { total } = analyzeComplexity('hook.mjs', `function g(x, y) { ${branches} ${operators} }`);
+    assert.equal(total, 56);
+    assert.ok(Math.abs(total - 57) <= 3 && Math.abs(total - 59) <= 3);
   });
 
   it('does not charge a nested function to its parent', () => {
@@ -114,7 +149,9 @@ describe('complexity', () => {
     assert.deepEqual(complexityReport([{ name: 'src/a.ts', source: small }]), []);
     const big = `function f(x: number) { ${'if (x) { x += 1; }\n'.repeat(FILE_COMPLEXITY_THRESHOLD)} }`;
     assert.deepEqual(complexityReport([{ name: 'src/big.ts', source: big }]), [`  src/big.ts: total complexity ${FILE_COMPLEXITY_THRESHOLD + 1} (threshold ${FILE_COMPLEXITY_THRESHOLD})`]);
-    const returns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; return 5; }';
-    assert.match(complexityReport([{ name: 'src/r.ts', source: returns }])[0] ?? '', /src\/r\.ts:1 g: 5 returns/);
+    const fiveReturns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; return 5; }';
+    assert.deepEqual(complexityReport([{ name: 'src/r.ts', source: fiveReturns }]), []);
+    const sixReturns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; if (x > 4) return 5; return 6; }';
+    assert.match(complexityReport([{ name: 'src/r.ts', source: sixReturns }])[0] ?? '', /src\/r\.ts:1 g: 6 returns \(threshold 5\)/);
   });
 });

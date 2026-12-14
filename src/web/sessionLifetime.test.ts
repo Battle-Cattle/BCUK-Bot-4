@@ -19,6 +19,8 @@ function makeReq(headers: Record<string, string>, sessionData: Record<string, un
 }
 
 const NAVIGATE = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+/** A navigation the service worker re-fetches, which the browser reports with destination `empty` (#1349). */
+const SW_NAVIGATE = { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'empty' };
 const FETCH = { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' };
 
 beforeEach(() => {
@@ -34,7 +36,11 @@ describe('isPageLoad', () => {
   it.each([
     ['a top-level navigation', NAVIGATE, true],
     ['a navigation without Sec-Fetch-Dest', { 'sec-fetch-mode': 'navigate' }, true],
+    ['a navigation through the service worker (#1349)', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'empty' }, true],
     ['an iframe navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'iframe' }, false],
+    ['a frame navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'frame' }, false],
+    ['an embed navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'embed' }, false],
+    ['an object navigation', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'object' }, false],
     ['a fetch()', FETCH, false],
     ['an EventSource', { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' }, false],
     ['a browser without fetch metadata', {}, false],
@@ -80,8 +86,8 @@ describe('enforceSessionLifetime', () => {
     expect(req.session.lastSeenAt).toBeUndefined();
   });
 
-  it('renews a session on a page load', async () => {
-    const req = makeReq(NAVIGATE, { user: USER, loginAt: NOW - 3_600_000, lastSeenAt: NOW - SESSION_RENEW_INTERVAL_MS });
+  it.each([['a page load', NAVIGATE], ['a service-worker navigation (#1349)', SW_NAVIGATE]])('renews a session on %s', async (_label, headers) => {
+    const req = makeReq(headers, { user: USER, loginAt: NOW - 3_600_000, lastSeenAt: NOW - SESSION_RENEW_INTERVAL_MS });
     await enforceSessionLifetime(req, {} as any, vi.fn());
     expect(req.session.lastSeenAt).toBe(NOW);
     expect(req.session.loginAt).toBe(NOW - 3_600_000);
@@ -204,7 +210,7 @@ describe('with express-session', () => {
     return match ? Date.parse(match[1]!) : undefined;
   }
 
-  it('re-sends the cookie with a fresh expiry on a page load, but not on a background request', async () => {
+  it.each([['a page load', NAVIGATE], ['a service-worker navigation (#1349)', SW_NAVIGATE]])('re-sends the cookie with a fresh expiry on %s, but not on a background request', async (_label, navigation) => {
     const { app } = buildApp();
     const agent = makeClient(app);
     const login = await agent.get('/login');
@@ -215,7 +221,7 @@ describe('with express-session', () => {
     expect(background.status).toBe(200);
     expect(cookieExpiry(background)).toBeUndefined();
 
-    const page = await agent.get('/page', NAVIGATE);
+    const page = await agent.get('/page', navigation);
     expect(page.status).toBe(200);
     expect(cookieExpiry(page)).toBe(Math.floor((NOW + 6 * 3_600_000 + SESSION_IDLE_MS) / 1000) * 1000);
   });

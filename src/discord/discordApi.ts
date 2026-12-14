@@ -139,3 +139,29 @@ export async function sendDiscordDirectMessage(discordId: string, content: strin
     return false;
   }
 }
+
+/**
+ * Posts a plain-text message to a guild's text channel, with all mentions disabled. Used for the
+ * `!clip` link post. Never throws: a failure to post must not affect whatever triggered it.
+ * @param guildId - Discord snowflake of the guild the channel must belong to.
+ * @param channelId - Discord snowflake of the text channel to post in.
+ * @param content - Message text; its mentions never ping.
+ * @returns True if the message was sent; false if the bot isn't ready, the channel is missing, not
+ *   sendable or in another guild, or Discord refused it (a missing permission is logged as a warning).
+ */
+export async function sendDiscordChannelMessage(guildId: string, channelId: string, content: string): Promise<boolean> {
+  const client = getDiscordClient();
+  if (!client) return false;
+  try {
+    const channel = await client.channels.fetch(channelId);
+    if (!channel?.isSendable() || !('guildId' in channel) || channel.guildId !== guildId) {
+      log.warn(`Discord channel ${channelId} is missing, not a text channel, or not in guild ${guildId}; message not posted`);
+      return false;
+    }
+    await channel.send({ content, allowedMentions: { parse: [] } });
+    return true;
+  } catch (err) {
+    log.warn(`Failed to post to Discord channel ${channelId} in guild ${guildId}:`, err);
+    return false;
+  }
+}

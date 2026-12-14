@@ -1,4 +1,5 @@
 import { createLogger } from '../../shared/logger';
+import { TWITCH_OAUTH_SCOPE } from '../../twitch/twitchScopes';
 import { Router } from 'express';
 import { randomBytes } from 'crypto';
 import { findUser, getStreamerByDiscordId, saveEventConfig, clearStreamerToken, listPasskeysForUser, EventSubConfig, DbStreamerEventSub } from '../../db';
@@ -11,12 +12,12 @@ import { renderError, renderView, getFriendlyErrorMessage } from './viewHelpers'
 import { logAndRedirectError } from './errorHandling';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
+import { missingScopeLabels } from '../../twitch/twitchScopeBackfill';
 import { TWITCH_CLIENT_ID, TWITCH_EVENTSUB_REDIRECT_URI, EVENTSUB_TOKEN_SECRET } from '../../shared/config';
 
 const log = createLogger('Web');
 const router = Router();
 
-const TWITCH_OAUTH_SCOPE = 'moderator:read:followers channel:read:subscriptions channel:read:redemptions channel:manage:redemptions clips:edit';
 
 const KNOWN_ERRORS = new Set([
   'no_streamer_record',
@@ -104,6 +105,8 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       : null;
 
     const needsReconnect = isConnected && !!streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name);
+    // Separate from needsReconnect: a token that only lacks, say, `clips:edit` still manages rewards and notifications.
+    const missingScopes = isConnected ? await missingScopeLabels(streamer) : [];
 
     renderView(res, 'userSettings', {
       user: req.session.user,
@@ -111,6 +114,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       streamer: safeStreamer,
       isConnected,
       needsReconnect,
+      missingScopes,
       passkeys,
       csrfToken: req.csrfToken(),
       error: errorKey,

@@ -96,10 +96,15 @@ export type {
 
 export {
   getAllEventSubStreamers, getEventSubConnectionStatusForGuild, getStreamerByDiscordId, getStreamerById, getStreamerByTwitchUserId,
-  saveStreamerToken, clearStreamerToken, initEventConfig, saveEventConfig,
+  saveStreamerToken, saveStreamerScopesIfUnknown, getStreamersWithUnknownScopes, clearStreamerToken, clearStreamerTokenIfRefreshToken, initEventConfig, saveEventConfig,
   DEFAULT_EVENT_CONFIG,
 } from './db/eventSub';
 export type { DbStreamerEventSub, EventSubConfig } from './db/eventSub';
+
+// ─── Clip settings ───────────────────────────────────────────────────────────
+
+export { getClipConfigForStreamer, getClipConfigForGuild, upsertClipConfig, CLIP_ROLES, DEFAULT_CLIP_CONFIG } from './db/clipConfig';
+export type { DbClipConfig, ClipRole, StreamerClipConfig } from './db/clipConfig';
 
 // ─── Twitch bot chat OAuth token ────────────────────────────────────────────
 
@@ -156,11 +161,16 @@ export {
   getVideosForReward,
 } from './db/overlayVideos';
 export type { OverlayLibraryVideo, AddVideoToLibraryResult } from './db/overlayVideoLibrary';
-export type { SharedOverlayVideo, SharedOverlayVideoWithUploader } from './db/sharedOverlayVideos';
+export type {
+  SharedOverlayVideo, SharedOverlayVideoWithUploader, SharedVideoContent, SharedVideoWithoutDigest,
+} from './db/sharedOverlayVideos';
 export {
   listSharedVideos, listEnabledSharedVideos, getSharedVideo, getRecordedSharedVideoFilenames, addSharedVideo,
-  renameSharedVideo, setSharedVideoEnabled, removeSharedVideo,
+  listSharedVideosWithoutDigest,
+  renameSharedVideo, setSharedVideoEnabled,
 } from './db/sharedOverlayVideos';
+export { removeSharedVideo, setSharedVideoDigestIfMissing } from './db/sharedOverlayVideoWrites';
+export { getSharedVideoDigest } from './db/sharedVideoDigestCache';
 export {
   addVideoToLibrary, getLibraryVideos, getLibraryVideoFilename, getImportedLibraryEntryIds,
   getRecordedLibraryFilenames, importLibraryVideo, removeLibraryVideo,

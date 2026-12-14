@@ -8,6 +8,7 @@ description: BCUK Bot 4's rules for GitHub issues - severity labels vs the Prior
 Every issue has three independent ratings:
 
 - **Severity = impact**: how much it matters if it's never done (or how bad the bug is). It's a label: `severity:critical`/`severity:high`/`severity:medium`/`severity:low`. Titles don't need a severity prefix. Add a type label too (`bug`, `feature`, `enhancement`, `chore`, `documentation`, `security`, …). `feature` is a capability that doesn't exist yet; `enhancement` improves an existing user-facing feature; `chore` is internal cleanup, refactoring, tooling or test work with no user-facing change. Sub-issues take their parent's type unless their own scope clearly differs.
+- **Area = where it lands**: every issue also gets one `area:*` label (two when it genuinely spans two), a dimension separate from type, severity and Priority. Bot areas: `area:web-panel`, `area:twitch`, `area:discord`, `area:commands`, `area:audio-overlay`, `area:companion-api` (Stream Deck and companion routes), `area:database`, `area:dev-tooling` (precommit, hooks, CI, skills, lint) and `area:docs`. Sub-issues take their parent's area unless their scope clearly differs. The sibling repos have their own `area:*` sets; create a label with the `area:` prefix, colour `5319e7` and a one-line description if an issue fits none, and keep the set small.
 - **Priority = urgency**: how soon it should be done. It's the org-level **Priority** issue field (`Urgent`/`High`/`Medium`/`Low`), not a label or title prefix. Every open issue has one.
 - **Effort = size of the work**: how much it takes to finish. It's the org-level **Effort** issue field (`High`/`Medium`/`Low`), set alongside Priority whenever an issue is created or triaged. Every open issue has one.
   - `Low`: one small, focused PR (a contained fix, a doc or config change).
@@ -27,6 +28,22 @@ The three can differ (e.g. a low-impact fix that's wanted soon, a high-impact fe
 
 **Keeping issues up to date:** an issue says which commit it was checked against (``checked against `main` @ `<sha>` ``). When you recheck one, add a dated note with the new sha rather than silently rewriting it. Mark finished items as done (strike through or tick them, saying when and in which PR) instead of deleting them. When an issue's premise has changed (e.g. the code it describes was rewritten), re-scope it and keep the original description in a collapsed `<details>` block at the bottom. Before starting on an issue, check its file paths, line counts and defaults against current `main`.
 
+## Out-of-scope findings
+
+A failure or gap found while working on something else (a `ui-check` run, the `acceptance-checker`, CI, a review) that the current PR shouldn't fix is never left only in the PR text or the chat. That includes process, tooling and CI problems: a flaky test, a hook or skill that misbehaves, an instruction that is missing or wrong. The owner prioritises these against other issues, so **raise them, don't fix them straight away**. The exceptions are a fix inside the current PR's own scope and one the owner explicitly asks for. Each one gets an issue, in this order:
+
+1. **Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue covers it, comment there with the new evidence (page, fixture, ratio, PR) instead of opening a duplicate. If a closed one covers it, say so in a new issue that links it.
+2. **Otherwise open one**: a title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label, a `severity:*` label and an `area:*` label. Don't fix it in the PR that found it, or in a PR of its own, until the user prioritises it or asks for the fix.
+3. **Set Priority and Effort** yourself on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
+4. Name each issue, and each comment added to an existing one, in the PR description's out-of-scope list and in the reply to the user.
+
 ## Delegating
 
-Bulk issue work (relabelling, adding Priority or Effort to many issues, rechecking several issues against `main`) can go to the `issue-gardener` subagent (Sonnet). Splitting a large issue into a sub-issue plan is a design decision: ask the `advisor` subagent for the split first, then have `issue-gardener` create and link the sub-issues.
+**The main session sets Priority and Effort on any issue it creates**, even one: `issue-gardener` can't write issue fields in cloud sessions (no GitHub issue tools, and the agent guard blocks `gh` writes), so a delegated run only fails first (#1417). Use the repo-scoped REST route and read the values back:
+
+```bash
+gh api -X POST repos/Battle-Cattle/BCUK-Bot-4/issues/<n>/issue-field-values --input - <<< '{"issue_field_values":[{"field_id":17905683,"value":"Low"},{"field_id":17905686,"value":"Low"}]}'
+gh api repos/Battle-Cattle/BCUK-Bot-4/issues/<n>/issue-field-values --jq '.[]|[.issue_field_id,.value]'
+```
+
+Priority is field 17905683, Effort 17905686 (if a call rejects an id, read an issue's current `issue-field-values`). Bulk issue work (relabelling, rechecking several issues against `main`) can go to the `issue-gardener` subagent (Haiku). Splitting a large issue into a sub-issue plan is a design decision: ask the `advisor` subagent for the split first, then have `issue-gardener` create and link the sub-issues.

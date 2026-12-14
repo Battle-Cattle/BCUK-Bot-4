@@ -1,3 +1,6 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
@@ -33,5 +36,37 @@ describe('migrations (real MySQL)', () => {
 
     const [after] = await getPool().query<mysql.RowDataPacket[]>('SELECT version, applied_at FROM schema_migrations ORDER BY version');
     expect(after).toEqual(before);
+  });
+
+  it('adds the nullable shared video hash and size (0017) and leaves existing rows NULL', async () => {
+    // Apply everything before 0017 from a copy of the directory, add a row, then apply the rest.
+    const before = fs.mkdtempSync(path.join(os.tmpdir(), 'migrations-before-0017-'));
+    try {
+      for (const f of loadMigrationFiles(MIGRATIONS_DIR).filter((m) => m.version < '0017')) {
+        fs.writeFileSync(path.join(before, `${f.version}.sql`), f.sql);
+      }
+      await workerDatabase().recreateEmpty();
+      await runMigrations(before);
+      await getPool().execute(`INSERT INTO shared_overlay_video (name, filename) VALUES ('Old', 'old.webm')`);
+
+      await runMigrations();
+
+      const [rows] = await getPool().query<mysql.RowDataPacket[]>(
+        `SELECT content_sha256, size_bytes FROM shared_overlay_video WHERE filename = 'old.webm'`,
+      );
+      expect(rows).toEqual([{ content_sha256: null, size_bytes: null }]);
+      const [columns] = await getPool().query<mysql.RowDataPacket[]>(
+        `SELECT COLUMN_NAME AS name, IS_NULLABLE AS nullable, COLUMN_TYPE AS type, COLUMN_DEFAULT AS dflt
+         FROM information_schema.columns
+         WHERE table_schema = DATABASE() AND table_name = 'shared_overlay_video'
+           AND column_name IN ('content_sha256', 'size_bytes') ORDER BY column_name`,
+      );
+      expect(columns.map((c) => ({ ...c }))).toEqual([
+        { name: 'content_sha256', nullable: 'YES', type: 'char(64)', dflt: null },
+        { name: 'size_bytes', nullable: 'YES', type: 'int unsigned', dflt: null },
+      ]);
+    } finally {
+      fs.rmSync(before, { recursive: true, force: true });
+    }
   });
 });

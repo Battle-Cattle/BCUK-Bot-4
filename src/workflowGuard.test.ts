@@ -1,17 +1,21 @@
+// Run it with `npm run test:scripts -- <this file>`: the default vitest config excludes it, so `npx vitest run <file>` finds no tests.
 // Tests for the main session's workflow hooks: .claude/hooks/workflow-guard.mjs (blocks a commit,
 // push or ready-for-review that skipped a required step), .claude/hooks/workflow-state.mjs (the
 // markers those steps leave) and .claude/skills/precommit/precommit.mjs (the checks that write
 // the precommit marker). Each test drives the real scripts as Claude Code does, through stdin
-// and exit codes, against a throwaway git repository with its own origin.
+// and exit codes, against a throwaway git repository with its own origin. The last block covers
+// .claude/hooks/agent-guard.mjs, the subagent guard, the same way.
 import { execFileSync, spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { pathToFileURL } from 'url';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const ROOT = path.resolve(__dirname, '..');
 const GUARD = path.join(ROOT, '.claude/hooks/workflow-guard.mjs');
 const STATE = path.join(ROOT, '.claude/hooks/workflow-state.mjs');
+const AGENT_GUARD = path.join(ROOT, '.claude/hooks/agent-guard.mjs');
 const PRECOMMIT = path.join(ROOT, '.claude/skills/precommit/precommit.mjs');
 // The hooks run in Linux cloud sessions and on developers' Unix machines; the fake npm scripts
 // and shell quoting below assume a POSIX shell.
@@ -93,22 +97,35 @@ function fakeScripts(typecheck: number, test: number, scripts = 0): void {
   }));
 }
 
-/** Records a full precommit pass on the current tree (fake npx), which a push requires. */
-function verify(): void {
-  expect(runPrecommitWithFakeNpx(0).status).toBe(0);
+/**
+ * Leaves the markers a passing precommit leaves for the current tree, without running it: the
+ * guard tests only need the marker, and the `precommit.mjs` tests below cover that a real run
+ * writes one the guard accepts. A quick pass lets a commit through but not a push.
+ */
+async function markPrecommitPassed(scope: 'full' | 'quick' = 'full'): Promise<void> {
+  const state = (await import(/* @vite-ignore */ pathToFileURL(STATE).href)) as {
+    worktreeTree: (cwd: string) => string;
+    writeMarker: (cwd: string, name: string, record: Record<string, string>) => void;
+  };
+  const record = { tree: state.worktreeTree(repo), scope: scope === 'full' ? 'full suite' : 'quick' };
+  state.writeMarker(repo, 'precommit', record);
+  if (scope === 'full') state.writeMarker(repo, 'verified', record);
 }
 
-beforeEach(() => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-guard-'));
-  origin = path.join(tmp, 'origin.git');
-  repo = path.join(tmp, 'repo');
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+/** Folder holding the fixture repository and its origin, built once and copied for each test. */
+let template: string;
+
+beforeAll(() => {
+  template = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-guard-template-'));
+  const originDir = path.join(template, 'origin.git');
+  repo = path.join(template, 'repo');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', originDir]);
   fs.mkdirSync(repo);
   git('init', '-q', '-b', 'main');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
   git('config', 'commit.gpgsign', 'false');
-  git('remote', 'add', 'origin', origin);
+  git('remote', 'add', 'origin', originDir);
   write('package.json', '{"name":"fixture"}');
   write('notes.md', 'one\n');
   write('src/index.ts', 'export {};\n');
@@ -116,6 +133,19 @@ beforeEach(() => {
   commitAll('initial');
   git('push', '-q', 'origin', 'main');
   git('checkout', '-q', '-b', 'feature');
+});
+
+afterAll(() => {
+  fs.rmSync(template, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-guard-'));
+  origin = path.join(tmp, 'origin.git');
+  repo = path.join(tmp, 'repo');
+  fs.cpSync(path.join(template, 'origin.git'), origin, { recursive: true });
+  fs.cpSync(path.join(template, 'repo'), repo, { recursive: true });
+  git('remote', 'set-url', 'origin', origin);
   // An uncommitted package.json change keeps precommit on its full-suite path, which runs these
   // fake scripts; the tests change only files ESLint doesn't check, so no real tool runs here.
   fakeScripts(0, 0);
@@ -144,18 +174,18 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     expect(bash('git add -A && git commit -m "change"').status).toBe(0);
   });
 
-  it('blocks the commit again once a file changes after precommit passed', () => {
+  it('blocks the commit again once a file changes after precommit passed', async () => {
     write('notes.md', 'two\n');
-    expect(runScript(PRECOMMIT).status).toBe(0);
+    await markPrecommitPassed();
     write('notes.md', 'three\n');
     const result = bash('git commit -am "change"');
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('files changed since precommit last passed');
   });
 
-  it('blocks a commit that shares its command line with something that could change the files', () => {
+  it('blocks a commit that shares its command line with something that could change the files', async () => {
     write('notes.md', 'two\n');
-    expect(runScript(PRECOMMIT).status).toBe(0);
+    await markPrecommitPassed();
     const result = bash("sed -i 's/two/three/' notes.md && git add -A && git commit -m x");
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('in its own Bash call');
@@ -163,8 +193,8 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     expect(bash(`cd ${repo} && git status && git add -A && git commit -m x`).status).toBe(0);
   });
 
-  it('counts a new untracked file as a change', () => {
-    expect(runScript(PRECOMMIT).status).toBe(0);
+  it('counts a new untracked file as a change', async () => {
+    await markPrecommitPassed();
     write('src/new.ts', 'export const b = 1;\n');
     expect(bash('git add -A && git commit -m "add"').status).toBe(2);
   });
@@ -192,6 +222,61 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     expect(inside.status).toBe(2);
   });
 
+  it.each([
+    'git --no-pager commit -m x',
+    'git -c user.name=a --no-pager commit -m x',
+    'git --git-dir=.git commit -m x',
+    'git --git-dir .git commit -m x',
+    '/usr/bin/git commit -m x',
+    'git -C . --no-pager commit -m x',
+    'git --no-pager add -A && git commit -m x',
+    'git add -A && /usr/bin/git --no-pager commit -m x',
+  ])('blocks a commit written as %j (#1425)', (command) => {
+    write('notes.md', 'two\n');
+    const result = bash(command);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('no precommit run is recorded');
+  });
+
+  it('blocks `env git commit`, which shares its line with env (#1425)', () => {
+    write('notes.md', 'two\n');
+    expect(bash('env git commit -m x').status).toBe(2);
+  });
+
+  it('blocks a push written with --no-pager or an absolute git path (#1425)', () => {
+    write('src/feature.ts', 'export const a = 2;\n');
+    commitAll('feature');
+    for (const command of ['git --no-pager push -u origin feature', '/usr/bin/git push -u origin feature', 'git -c a=b --no-pager push']) {
+      const result = bash(command);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('no full precommit run is recorded');
+    }
+  });
+
+  it('still asks for a commit in its own Bash call when something unsafe comes before a --no-pager commit (#1425)', async () => {
+    write('notes.md', 'two\n');
+    await markPrecommitPassed();
+    const result = bash("sed -i 's/two/three/' notes.md && git --no-pager commit -m x");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('in its own Bash call');
+    expect(bash('git --no-pager add -A && git --no-pager commit -m x').status).toBe(0);
+  });
+
+  it('does not read other uses of the word git as a commit (#1425)', () => {
+    for (const command of ['git --no-pager log --oneline', 'git --no-pager commit-tree HEAD^{tree} -m x', 'grep -rn commit .git src', 'ls /usr/bin/git', 'echo digit commit']) {
+      expect(bash(command).status).toBe(0);
+    }
+  });
+
+  it('does not see a commit written inside bash -c, sh -c or eval: the documented limitation (#1425)', () => {
+    // stripQuotes removes quoted text so a quoted "git commit" in a grep pattern isn't read as a command; the price is that a
+    // commit run through a shell wrapper isn't seen either (CLAUDE.md: "a commit made inside a script isn't checked").
+    write('notes.md', 'two\n');
+    for (const command of ['bash -c "git commit -m x"', "sh -c 'git commit -m x'", 'eval "git commit -m x"']) {
+      expect(bash(command).status).toBe(0);
+    }
+  });
+
   it('lets everything through when CLAUDE_WORKFLOW_GUARD=off', () => {
     expect(bash('git commit -m x', { CLAUDE_WORKFLOW_GUARD: 'off' }).status).toBe(0);
   });
@@ -204,22 +289,23 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
 });
 
 describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
-  it('allows a push that changes no advisor-sensitive file', () => {
+  it('allows a push that changes no advisor-sensitive file, after a real full precommit run', () => {
     write('src/feature.ts', 'export const a = 2;\n');
     commitAll('feature');
-    verify();
+    // The one push test that runs precommit itself, so the marker it writes is proven to be one the guard accepts.
+    expect(runPrecommitWithFakeNpx(0).status).toBe(0);
     expect(bash('git push -u origin feature').status).toBe(0);
   });
 
-  it('blocks a push when only a --quick precommit passed, or when files changed after the full one', () => {
+  it('blocks a push when only a --quick precommit passed, or when files changed after the full one', async () => {
     write('src/feature.ts', 'export const a = 2;\n');
-    expect(runPrecommitWithFakeNpx(0, '--quick').stdout).toContain('but not pushed');
+    await markPrecommitPassed('quick');
     commitAll('feature');
     const quick = bash('git push -u origin feature');
     expect(quick.status).toBe(2);
     expect(quick.stderr).toContain('no full precommit run is recorded');
     expect(quick.stderr).toContain('without --quick and push once it passes');
-    verify();
+    await markPrecommitPassed();
     expect(bash('git push -u origin feature').status).toBe(0);
     write('src/feature.ts', 'export const a = 3;\n');
     commitAll('more');
@@ -230,10 +316,10 @@ describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
 
   it.each(['src/index.ts', 'migrations/099_x.sql', 'src/web/middleware.ts', 'src/web/server.ts', 'src/shared/crypto.ts'])(
     'blocks a push that changes %s until the advisor consult is recorded',
-    (file) => {
+    async (file) => {
       write(file, '// changed\n');
       commitAll('sensitive');
-      verify();
+      await markPrecommitPassed();
       const blocked = bash('git push -u origin feature');
       expect(blocked.status).toBe(2);
       expect(blocked.stderr).toContain(file);
@@ -243,28 +329,54 @@ describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
     },
   );
 
-  it('needs a new consult when the sensitive diff changes after one was recorded', () => {
+  it('needs a new consult when the sensitive diff changes after one was recorded', async () => {
     write('src/index.ts', 'export const x = 1;\n');
     commitAll('one');
     runScript(STATE, 'record', 'advisor');
     write('src/index.ts', 'export const x = 2;\n');
     commitAll('two');
-    verify();
+    await markPrecommitPassed();
     expect(bash('git push').status).toBe(2);
   });
 
-  it('keeps the consult when only non-sensitive files change afterwards', () => {
+  it('keeps each branch\'s advisor consult when another branch records its own', async () => {
+    write('src/index.ts', 'export const x = 1;\n');
+    commitAll('one');
+    runScript(STATE, 'record', 'advisor');
+    git('checkout', '-q', '-b', 'other', 'main');
+    write('src/index.ts', 'export const y = 2;\n');
+    commitAll('other');
+    runScript(STATE, 'record', 'advisor');
+    git('checkout', '-q', 'feature');
+    await markPrecommitPassed();
+    expect(bash('git push').status).toBe(0);
+    expect(runScript(STATE, 'status').stdout).toContain('advisor:    current');
+  });
+
+  it('still accepts an advisor marker written before keys were kept in a list, and status reads it', async () => {
+    write('src/index.ts', 'export const x = 1;\n');
+    commitAll('one');
+    runScript(STATE, 'record', 'advisor');
+    const dir = path.join(repo, '.git', 'claude-workflow');
+    const { key } = JSON.parse(fs.readFileSync(path.join(dir, 'advisor.json'), 'utf8')) as { key: string };
+    fs.writeFileSync(path.join(dir, 'advisor.json'), JSON.stringify({ key, files: ['src/index.ts'] }));
+    await markPrecommitPassed();
+    expect(bash('git push').status).toBe(0);
+    expect(runScript(STATE, 'status').stdout).toContain('advisor:    current');
+  });
+
+  it('keeps the consult when only non-sensitive files change afterwards', async () => {
     write('src/index.ts', 'export const x = 1;\n');
     commitAll('one');
     runScript(STATE, 'record', 'advisor');
     write('src/feature.ts', 'export const a = 9;\n');
     commitAll('two');
-    verify();
+    await markPrecommitPassed();
     expect(bash('git push').status).toBe(0);
   });
 
-  it('blocks a push that shares its command line with a commit, since the hook sees HEAD from before it', () => {
-    expect(runScript(PRECOMMIT).status).toBe(0); // the commit itself would be allowed
+  it('blocks a push that shares its command line with a commit, since the hook sees HEAD from before it', async () => {
+    await markPrecommitPassed();  // the commit itself would be allowed
     const result = bash('git commit -qm x && git push');
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('`git push` in its own Bash call');
@@ -303,6 +415,31 @@ describe.skipIf(isWindows)('workflow-guard pre: acceptance before leaving draft'
     write('src/feature.ts', 'export const a = 2;\n');
     commitAll('more');
     expect(hook('pre', { tool_name: 'mcp__github__update_pull_request', tool_input: { draft: false } }).status).toBe(2);
+  });
+
+  it('keeps each branch\'s acceptance check when another branch records its own', () => {
+    const ready = { tool_name: 'mcp__github__update_pull_request', tool_input: { draft: false } };
+    runScript(STATE, 'record', 'acceptance');
+    const first = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-b', 'other', 'main');
+    write('notes.md', 'two\n');
+    commitAll('other branch');
+    expect(hook('pre', ready).status).toBe(2);
+    runScript(STATE, 'record', 'acceptance');
+    expect(hook('pre', ready).status).toBe(0);
+
+    git('checkout', '-q', 'feature');
+    expect(git('rev-parse', 'HEAD')).toBe(first);
+    expect(hook('pre', ready).status).toBe(0);
+    expect(runScript(STATE, 'status').stdout).toContain('acceptance: current');
+  });
+
+  it('still accepts an acceptance marker written before heads were kept in a list', () => {
+    const head = git('rev-parse', 'HEAD');
+    const dir = path.join(repo, '.git', 'claude-workflow');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'acceptance.json'), JSON.stringify({ head }));
+    expect(hook('pre', { tool_name: 'mcp__github__update_pull_request', tool_input: { draft: false } }).status).toBe(0);
   });
 
   it('leaves other PR updates alone', () => {
@@ -359,6 +496,63 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     const result = asSession(authored('issue_comment.edited', 'coderabbitai[bot]'));
     expect(result.stdout).toBe('');
     expect(result.stderr).toBe('');
+  });
+
+  const withBody = (kind: string, author: string, body: string) =>
+    `<event source="github" kind="${kind}" from="system">{"author":"${author}","comment":"${body}"}</event>`;
+
+  it('says nothing for CodeRabbit\'s skip notices, Qlty\'s no-change comment or a finished check suite', () => {
+    const skipped = withBody('issue_comment.created', 'coderabbitai[bot]', '<!-- skip review by coderabbit.ai --> Draft PR not reviewed');
+    const pathFiltered = withBody('issue_comment.edited', 'coderabbitai[bot]', 'skip review by coderabbit.ai Review skipped due to path filters');
+    const noChange = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will not change total coverage.');
+    for (const batch of [skipped, pathFiltered, noChange, event('check_suite.completed'), `${skipped}\n${noChange}\n${event('check_suite.completed')}`]) {
+      const result = asSession(batch);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toBe('');
+    }
+  });
+
+  it('still reminds for a CodeRabbit review or rate limit, a Qlty coverage drop or a third party using the same words', () => {
+    const review = withBody('issue_comment.created', 'coderabbitai[bot]', 'Actionable comments posted: 2');
+    const rateLimited = withBody('issue_comment.created', 'coderabbitai[bot]', 'rate limited by coderabbit.ai Review limit reached');
+    const drop = withBody('issue_comment.created', 'qltysh[bot]', 'Coverage Impact: this PR decreases total coverage');
+    const imitation = withBody('issue_comment.created', 'someone', 'skip review by coderabbit.ai will not change total coverage');
+    for (const batch of [review, rateLimited, drop, imitation, `${withBody('issue_comment.created', 'qltysh[bot]', 'will not change total coverage')}\n${review}`]) {
+      expect(asSession(batch).stdout).toContain('pr-triage');
+    }
+  });
+
+  it('reminds for a check suite whose payload carries a failing conclusion, and still skips a passing one (#1399)', () => {
+    const suite = (conclusion: string) =>
+      `<event source="github" kind="check_suite.completed" from="system">{"head_sha":"abc","pr":"o/r#1","conclusion":"${conclusion}"}</event>`;
+    for (const conclusion of ['failure', 'timed_out', 'cancelled', 'action_required', 'stale']) {
+      expect(asSession(suite(conclusion)).stdout).toContain('check_suite.completed');
+    }
+    for (const conclusion of ['success', 'neutral', 'skipped']) expect(asSession(suite(conclusion)).stdout).toBe('');
+    // The payload the harness sends today has no conclusion at all.
+    expect(asSession(event('check_suite.completed')).stdout).toBe('');
+  });
+
+  it('reminds for a bot comment that holds a skip or no-change phrase next to a finding (#1399)', () => {
+    const skipPlusReview = withBody('issue_comment.created', 'coderabbitai[bot]', 'skip review by coderabbit.ai ... Actionable comments posted: 2');
+    const skipPlusLimit = withBody('issue_comment.created', 'coderabbitai[bot]', 'skip review by coderabbit.ai Review limit reached');
+    const skipPlusRisk = withBody('issue_comment.created', 'coderabbitai[bot]', 'skip review by coderabbit.ai Merge Risk: Moderate');
+    const noChangePlusDrop = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will not change total coverage, but one file decreases by 4%.');
+    for (const batch of [skipPlusReview, skipPlusLimit, skipPlusRisk, noChangePlusDrop]) {
+      expect(asSession(batch).stdout).toContain('pr-triage');
+    }
+  });
+
+  it('matches the skip phrase in the comment body only, not elsewhere in the event text (#1399)', () => {
+    const phrase = (author: string, marker: string) =>
+      `<event source="github" kind="issue_comment.created" from="system"><!-- ${marker} -->{"author":"${author}","comment":"Actionable comments posted: 1"}</event>`;
+    expect(asSession(phrase('coderabbitai[bot]', 'skip review by coderabbit.ai')).stdout).toContain('pr-triage');
+    expect(asSession(phrase('qltysh[bot]', 'will not change total coverage')).stdout).toContain('pr-triage');
+  });
+
+  it('still skips a skip notice or no-change comment cut short by the harness (#1399)', () => {
+    const truncated = '<event source="github" kind="issue_comment.created" from="system">{"author":"coderabbitai[bot]","comment":"<!-- skip review by coderabbit.ai --> Draft PR not reviewed\\n\\n- [ ] Trigger a manual review …[truncated]';
+    expect(asSession(truncated).stdout).toBe('');
   });
 
   it('still reminds when the batch has a review, CI result or third-party comment next to own echoes', () => {
@@ -695,5 +889,231 @@ describe.skipIf(isWindows)('workflow-state.mjs', () => {
   it('rejects an unknown marker or command', () => {
     expect(runScript(STATE, 'record', 'precommit').status).toBe(1);
     expect(runScript(STATE, 'bogus').status).toBe(1);
+  });
+});
+
+describe('precommit path rules for the shell-script tests', () => {
+  /** Reads the two path regexes precommit.mjs uses to decide which tests a change needs. */
+  async function pathRules(): Promise<{ full: RegExp; scripts: RegExp }> {
+    const mod = (await import(/* @vite-ignore */ pathToFileURL(PRECOMMIT).href)) as { FULL_SUITE_PATHS: RegExp; SCRIPT_TEST_PATHS: RegExp };
+    return { full: mod.FULL_SUITE_PATHS, scripts: mod.SCRIPT_TEST_PATHS };
+  }
+
+  /** Picks the files that neither precommit path rule selects, so editing only one of them would skip test:scripts. */
+  function unselectedFiles(files: string[], full: RegExp, scripts: RegExp): string[] {
+    return files.filter((f) => !full.test(f) && !scripts.test(f));
+  }
+
+  /** Lists the repository files each SCRIPT_TESTS pattern in vitest.config.mts matches. */
+  async function scriptTestFiles(): Promise<{ patterns: string[]; files: string[] }> {
+    const { SCRIPT_TESTS } = (await import(/* @vite-ignore */ pathToFileURL(path.join(ROOT, 'vitest.config.mts')).href)) as { SCRIPT_TESTS: string[] };
+    const files = SCRIPT_TESTS.flatMap((pattern) => fs.globSync(pattern, { cwd: ROOT }).map((f) => f.split(path.sep).join('/')));
+    return { patterns: SCRIPT_TESTS, files };
+  }
+
+  it('selects every shell-script test file, so editing one alone runs test:scripts', async () => {
+    const { full, scripts } = await pathRules();
+    const { patterns, files } = await scriptTestFiles();
+    expect(files.length).toBeGreaterThanOrEqual(patterns.length);
+    expect(unselectedFiles(files, full, scripts), 'add these to SCRIPT_TEST_PATHS in .claude/skills/precommit/precommit.mjs').toEqual([]);
+  });
+
+  it('flags a script test file that neither path rule selects', async () => {
+    const { full, scripts } = await pathRules();
+    expect(unselectedFiles(['src/workflowGuard.test.ts', 'src/newScript.test.ts'], full, scripts)).toEqual(['src/newScript.test.ts']);
+  });
+});
+
+/** Runs agent-guard in auto mode as the settings.json hook does, with the call's tool and agent. */
+function agentGuard(agentType: string | undefined, toolName: string, toolInput: Record<string, unknown>, scratchpadDir?: string) {
+  const input = {
+    tool_name: toolName,
+    tool_input: toolInput,
+    ...(agentType ? { agent_id: 'a1', agent_type: agentType } : {}),
+    ...(scratchpadDir ? { scratchpad_dir: scratchpadDir } : {}),
+  };
+  const result = spawnSync('node', [AGENT_GUARD, 'auto'], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT } });
+  return { status: result.status, stderr: result.stderr };
+}
+
+describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that scopes subagents)', () => {
+  const bashCall = (agent: string | undefined, command: string) => agentGuard(agent, 'Bash', { command });
+
+  it('lets the main session and unscoped agents do anything', () => {
+    expect(bashCall(undefined, 'git checkout main').status).toBe(0);
+    expect(bashCall('general-purpose', 'git checkout main').status).toBe(0);
+    expect(agentGuard(undefined, 'Edit', { file_path: 'migrations/001_x.sql' }).status).toBe(0);
+  });
+
+  it.each(['acceptance-checker', 'advisor', 'issue-gardener', 'pr-triage', 'coverage-filler', 'lint-docs-fixer'])(
+    'blocks %s from changing git state, like the case where a checker left a detached HEAD (#1400)',
+    (agent) => {
+      const result = bashCall(agent, 'git checkout -q 26a287e 2>&1 | tail -1; git status -sb');
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain('changes git state');
+    },
+  );
+
+  it('blocks installs, in-place edits and redirects into the project, and allows read-only commands', () => {
+    expect(bashCall('advisor', 'npm install left-pad').status).toBe(2);
+    expect(bashCall('advisor', 'sed -i s/a/b/ src/x.ts').status).toBe(2);
+    expect(bashCall('advisor', 'echo x > src/x.ts').status).toBe(2);
+    expect(bashCall('advisor', 'git diff origin/main...HEAD | head; git show abc:src/x.ts; echo hi > /tmp/out').status).toBe(0);
+  });
+
+  it('allows read-only gh api calls and blocks every other gh use', () => {
+    expect(bashCall('acceptance-checker', 'gh api repos/Battle-Cattle/BCUK-Bot-4/issues/1393 --jq .body').status).toBe(0);
+    expect(bashCall('pr-triage', 'gh api -X GET search/issues -f q="repo:a/b is:issue x" --jq .total_count').status).toBe(0);
+    expect(bashCall('pr-triage', 'gh api repos/a/b/pulls/1 --jq .title && gh api -X GET search/issues -f q=x').status).toBe(0);
+    for (const command of [
+      'gh issue view 1393',
+      'gh pr merge 1',
+      'gh api -X POST repos/a/b/issues -f title=x',
+      'gh api -X PUT repos/a/b/pulls/1/merge',
+      'gh api repos/a/b/issues -f title=x',
+      'gh api repos/a/b/issues --input body.json',
+      'gh api repos/a/b/issues/1 --method=PATCH',
+    ]) {
+      expect(bashCall('issue-gardener', command).status, command).toBe(2);
+    }
+  });
+
+  it.each([
+    'git -c core.editor=true checkout abc',
+    'git --no-pager checkout abc',
+    'git -C /x -c a=b switch y',
+    'git --git-dir=.git --work-tree=. reset --hard',
+    'git -c "a=b" checkout abc',
+    'git -ccore.editor=true checkout abc',
+    'git -Cx checkout main',
+    'cd /x && git --no-pager -c a=b stash',
+    'git stash push -m x',
+    'git worktree add ../w',
+  ])('blocks %s (a global option before the git subcommand)', (command) => {
+    expect(bashCall('acceptance-checker', command).status).toBe(2);
+  });
+
+  it.each([
+    'git branch newb', 'git branch -D old', 'git branch -m a b', 'git branch --set-upstream-to=origin/x', 'git pull', 'git pull --rebase',
+    'git remote add x https://example.com/r.git', 'git remote set-url origin y', 'git config user.name x', 'git config --unset user.name',
+    'git update-ref refs/heads/x abc', 'git symbolic-ref HEAD refs/heads/x', 'git read-tree abc', 'git reflog expire --all', 'git gc', 'git prune',
+    'git tag v1', 'git init', 'git clone x y', 'git submodule update', 'git filter-branch', 'git notes add -m x', 'git hash-object -w f',
+  ])('blocks %s (a git writer outside the read-only list, #1405)', (command) => {
+    const result = bashCall('acceptance-checker', command);
+    expect(result.status, command).toBe(2);
+    expect(result.stderr).toContain('changes git state');
+  });
+
+  it('does not read a .git path, or the word after a newline, as a git subcommand', () => {
+    for (const command of ['grep -r foo .git src', 'ls .git\nfoo', 'ls -a ./.git extra', 'cat src/.git/HEAD', 'git config user.name', 'git var GIT_AUTHOR_IDENT']) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+    expect(bashCall('acceptance-checker', '/usr/bin/git checkout x').status).toBe(2);
+    expect(bashCall('acceptance-checker', 'git config user.name x').status).toBe(2);
+  });
+
+  it('keeps the agent files free of hooks: frontmatter, so agent-guard in settings.json stays the one enforcement (#1407)', () => {
+    const dir = path.join(ROOT, '.claude/agents');
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md'));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(fs.readFileSync(path.join(dir, file), 'utf8'))?.[1] ?? '';
+      expect(frontmatter, file).not.toMatch(/^hooks:/m);
+      expect(frontmatter, `${file} has frontmatter`).not.toBe('');
+    }
+  });
+
+  it('allows the read-only forms of the git verbs that can also write', () => {
+    for (const command of [
+      'git branch', 'git branch -a', 'git branch -vv', 'git branch --show-current', 'git branch --contains abc', 'git branch --list main', 'git branch -r | head',
+      'git remote -v', 'git remote show origin', 'git remote get-url origin', 'git config --get user.name', 'git config --list',
+      'git reflog', 'git reflog show HEAD', 'git symbolic-ref HEAD', 'git symbolic-ref --short HEAD', 'git tag -l', 'git tag --list "v*"', 'git tag',
+      'git ls-remote origin', 'git rev-parse HEAD', 'git merge-base main HEAD', 'git blame src/x.ts', 'git cat-file -p abc',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+  });
+
+  it.each([
+    'bash -c "git checkout x"', "sh -c 'git checkout x'", 'zsh -lc "git reset --hard"', 'bash -e -c "x"', 'eval "git checkout x"', 'cd /x && eval "$CMD"',
+  ])('blocks the shell wrapper %s, whose payload no other rule can read (#1405)', (command) => {
+    const result = bashCall('pr-triage', command);
+    expect(result.status, command).toBe(2);
+    expect(result.stderr).toContain('shell wrapper');
+  });
+
+  it('does not take a quoted mention of a wrapper, or a script run, for a wrapper', () => {
+    for (const command of ['grep -n "bash -c" .claude/hooks/agent-guard.mjs', 'echo "eval is blocked"', 'bash --version', 'git log --grep="bash -c"']) {
+      expect(bashCall('pr-triage', command).status, command).toBe(0);
+    }
+  });
+
+  it('lets a subagent redirect into the scratchpad directory and /tmp, and says why a variable path is refused (#1406)', () => {
+    const scratch = '/tmp/claude-0/s/abc123/scratchpad';
+    const write = (command: string, dir: string | undefined = scratch) => agentGuard('advisor', 'Bash', { command }, dir);
+    expect(write(`cat > ${scratch}/notes.md <<'EOF'\nx\nEOF`).status).toBe(0);
+    expect(write(`echo x >> ${scratch}/log.txt`).status).toBe(0);
+    expect(write('echo x > /home/user/scratch/notes.md', '/home/user/scratch').status).toBe(0);
+    const variable = write('echo x > $S/notes.md');
+    expect(variable.status).toBe(2);
+    expect(variable.stderr).toContain('$S/notes.md');
+    expect(variable.stderr).toContain('variable');
+    expect(write('echo x > src/x.ts').status).toBe(2);
+    expect(write('echo x > /home/user/other/x.ts', '/home/user/scratch').status).toBe(2);
+    expect(write('echo x > /home/user/scratch/../../project/x.ts', '/home/user/scratch').status).toBe(2);
+    expect(write('echo x > /home/user/scratchpad-evil/x.ts', '/home/user/scratch').status).toBe(2);
+    expect(write('echo x > /tmp/../etc/x').status).toBe(2);
+  });
+
+  it('allows read-only git commands, including with global options', () => {
+    for (const command of [
+      'git --no-pager log -3', 'git -c color.ui=never diff origin/main...HEAD', 'git -C /x status -sb', 'git -Cx status', 'git -ccolor.ui=never diff', 'git branch -a',
+      'git fetch -q origin main', 'git log --grep=checkout', 'git stash list', 'git stash show -p', 'git worktree list', 'git show abc:src/x.ts',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(0);
+    }
+  });
+
+  it.each([
+    'gh api repos/a/b/issues -X post',
+    'gh api repos/a/b/issues -XPOST',
+    'gh api repos/a/b/issues -X DELETE',
+    'gh api repos/a/b/issues --method POST',
+    'gh api repos/a/b/issues --method "POST"',
+    'gh api repos/a/b/issues -X $METHOD',
+    'gh api repos/a/b/issues -fa=b',
+    'gh api repos/a/b/issues -Fa=@file',
+    'gh api repos/a/b/issues --field a=b',
+    'gh api repos/a/b/issues --raw-field a=b',
+    'gh api -X GET repos/a/b/issues -X POST',
+    'gh api repos/a/b/issues -f a=b -X GET --method POST',
+    'gh api repos/o/r/issues -f title=x && gh api -X GET repos/o/r',
+    'gh api -X POST repos/o/r/issues -f title=x; gh api -X GET repos/o/r',
+    'gh api -X GET repos/o/r | gh api repos/o/r/issues --input body.json',
+    'git log && gh issue close 1',
+    'command gh issue close 1',
+    'echo 1 | xargs gh issue close',
+    '/usr/bin/gh issue close 1',
+    'gh -R a/b issue close 1',
+    'gh api graphql -f query=x',
+  ])('blocks %s', (command) => {
+    expect(bashCall('issue-gardener', command).status).toBe(2);
+  });
+
+  it('keeps coverage-filler to *.test.ts files and lint-docs-fixer out of config, CI and silencers', () => {
+    expect(agentGuard('coverage-filler', 'Edit', { file_path: 'src/web/x.test.ts' }).status).toBe(0);
+    expect(agentGuard('coverage-filler', 'Edit', { file_path: 'src/web/x.ts' }).status).toBe(2);
+    expect(agentGuard('lint-docs-fixer', 'Edit', { file_path: 'src/web/x.ts', new_string: '/** Doc. */' }).status).toBe(0);
+    expect(agentGuard('lint-docs-fixer', 'Edit', { file_path: 'migrations/001_x.sql' }).status).toBe(2);
+    expect(agentGuard('lint-docs-fixer', 'Edit', { file_path: 'src/x.ts', new_string: '// eslint-disable-next-line' }).status).toBe(2);
+    expect(agentGuard('acceptance-checker', 'Edit', { file_path: 'src/x.ts' }).status).toBe(0);
+  });
+
+  it('is wired in settings.json for Bash and file edits', () => {
+    const settings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8')) as {
+      hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
+    };
+    const entry = settings.hooks.PreToolUse.find((e) => e.hooks.some((h) => h.command.includes('agent-guard.mjs" auto')));
+    expect(entry?.matcher.split('|')).toEqual(expect.arrayContaining(['Bash', 'Edit', 'Write', 'MultiEdit']));
   });
 });

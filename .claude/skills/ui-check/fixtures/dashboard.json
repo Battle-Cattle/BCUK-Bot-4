@@ -95,6 +95,7 @@
     ],
     "hasStreamer": true,
     "needsReconnect": false,
+    "missingScopes": [],
     "ownChannel": null
   },
   "api": {

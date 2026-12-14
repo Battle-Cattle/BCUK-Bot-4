@@ -3,21 +3,23 @@
 // after a delivered "down" DM. Edge-triggered per component, and silent during a deliberate
 // shutdown.
 import { getHealthSnapshot, onHealthChanged } from '../shared/healthStore';
-import type { BackoffRetry } from '../twitch/eventsub/backoffRetry';
 import { deriveComponentOks } from './ownerAlertHealth';
 import { sendOwnerAlert, resolveOwnerDiscordId } from './ownerAlerts';
 import { primeOwnerPushSender } from '../push/ownerPushSender';
+import { recordMissedEpisode, discardMissedEpisodes, __resetOwnerAlertReportForTests } from './ownerAlertReport';
+import { clearAlertTimers } from './ownerAlertRetry';
 import {
-  collectStillDownUndelivered,
-  recordMissedEpisode,
-  sendCatchUpReport,
-  settleInFlightOutage,
-  discardMissedEpisodes,
-  __resetOwnerAlertReportForTests,
-  type InFlightOutage,
-  type StillDownEpisode,
-} from './ownerAlertReport';
-import { clearAlertTimers, createDownAlertRetry, isDownRetryDue, settleDownSend } from './ownerAlertRetry';
+  __resetOwnerAlertStateForTests,
+  attemptDownAlert,
+  componentStates,
+  dispatchDownAlert,
+  markShuttingDown,
+  isShuttingDown,
+  newComponentState,
+  reportIfDelivered,
+  triggerCatchUpReport,
+  type ComponentAlertState,
+} from './ownerAlertState';
 
 /** How long a component may keep re-alerting while it stays in the failing state, before this watcher sends another notification. */
 const REALERT_COOLDOWN_MS = 30 * 60_000;
@@ -29,177 +31,7 @@ const REALERT_COOLDOWN_MS = 30 * 60_000;
  */
 export const DOWN_ALERT_GRACE_MS = 60_000;
 
-/** Per-component edge-trigger state tracked across health-changed notifications. */
-interface ComponentAlertState {
-  failing: boolean;
-  lastAlertAt: number;
-  /**
-   * Whether a "down" DM has actually been sent for the current failure. A component seeded as
-   * failing at startup (e.g. `twitchChat`, before `startTwitchBot()` has run — see
-   * {@link primeOwnerAlertBaseline}) starts with this false, so its eventual recovery doesn't fire
-   * a "recovered" DM with no matching prior "down" DM.
-   */
-  downAlertSent: boolean;
-  /**
-   * Bumped on every failing-episode boundary — a fresh ok→fail transition (or first seen already
-   * failing), and a fail→ok recovery. Lets {@link dispatchDownAlert}'s delayed delivery result
-   * detect that the component has since moved past the episode it was sent for (recovered, or
-   * recovered and failed again) and skip marking {@link downAlertSent} for one that's no longer
-   * current.
-   */
-  generation: number;
-  /**
-   * Handle for the pending {@link DOWN_ALERT_GRACE_MS} grace-period timer started on an ok→fail
-   * transition, or null once it has fired or been cancelled by a recovery within the window. Kept
-   * so a fail→ok transition during the grace window can cancel it — suppressing the "down" DM
-   * entirely for a quick reconnect.
-   */
-  pendingDownTimer: NodeJS.Timeout | null;
-  /**
-   * Whether the grace timer fired and a "down" DM was attempted for the current failure (whether or
-   * not it was delivered). A failure that recovers with this true but {@link downAlertSent} false
-   * is an outage the owner was never told about, and goes into the catch-up report.
-   */
-  downAlertAttempted: boolean;
-  /**
-   * The "down" DM for the current failure while it is still being sent (waiting for Discord, the
-   * owner lookup, or the send itself), else null. Such a component is left out of the catch-up
-   * report, since its own DM may still arrive. If the component recovers meanwhile, the record
-   * notes when, and the outage is settled once the send resolves (see `settleInFlightOutage`).
-   */
-  inFlight: InFlightOutage | null;
-  /** Timestamp (ms) at which the current failure began, for the catch-up report's "from" time. */
-  failingSince: number;
-  /** The error message in the last "down" DM attempted for the current failure, for the catch-up report. */
-  lastError: string | null;
-  /**
-   * Backoff handle for retrying a failed "down" DM ahead of the {@link REALERT_COOLDOWN_MS} re-alert
-   * (see `ownerAlertRetry.ts`). Cancelled and reset whenever the component leaves or begins a failure
-   * episode, and at shutdown.
-   */
-  retry: BackoffRetry;
-}
-
-/**
- * Builds the alert state for a component, with no "down" DM attempted or sent.
- * @param failing - Whether the component is failing now.
- * @param now - Timestamp (ms) used as the last-alert and failure-start time for a component that is.
- * @returns The fresh state.
- */
-function newComponentState(failing: boolean, now: number): ComponentAlertState {
-  return {
-    failing,
-    lastAlertAt: now,
-    downAlertSent: false,
-    generation: 0,
-    pendingDownTimer: null,
-    downAlertAttempted: false,
-    inFlight: null,
-    failingSince: now,
-    lastError: null,
-    retry: createDownAlertRetry(),
-  };
-}
-
-const componentStates = new Map<string, ComponentAlertState>();
-
 let watcherStarted = false;
-
-/**
- * Set by {@link stopOwnerAlertWatcher} once this process has started its own deliberate shutdown.
- * Checked at the top of {@link handleHealthChanged} so the disconnects that shutdown itself
- * causes (Twitch chat, Discord, EventSub, etc. all going down as components are stopped in turn)
- * are never mistaken for real outages — there's nothing useful to alert the owner about "the bot
- * is disconnecting because it's being restarted".
- */
-let shuttingDown = false;
-
-/**
- * Sends a "down" (or, for a cooldown re-notification, "still down") DM for a component — dropped
- * if the component has left this failure episode before the send goes out — and, only once
- * delivery is confirmed, marks {@link ComponentAlertState.downAlertSent} — so a component
- * whose down DM never reached the owner (no runtime, owner lookup failure, or a rejected send)
- * doesn't later fire a false "recovered" DM. Guards against a delayed delivery result from an
- * earlier failure episode incorrectly marking a newer one, via {@link ComponentAlertState.generation}.
- * @param componentId - The component's stable id (see {@link deriveComponentOks}).
- * @param error - The component's current error message, if any.
- * @param state - The component's tracked alert state, mutated in place once delivery resolves.
- * @param stillDown - Whether this is a cooldown re-notification for an already-failing component,
- *   rather than the initial down transition.
- * @returns void — the alert send and any resulting state update happen asynchronously. Does nothing
- *   if a "down" DM for this component is still in flight.
- */
-function dispatchDownAlert(componentId: string, error: string | null, state: ComponentAlertState, stillDown: boolean): void {
-  // A second send must not start while the first is in flight: it would replace the in-flight record
-  // the first one settles against. The next cooldown re-alert tries again.
-  if (state.inFlight) return;
-  const generation = state.generation;
-  const label = stillDown ? 'is still down' : 'is down';
-  // Dropped if the component has moved past this failure episode while the send waited for
-  // Discord or the owner lookup — otherwise a recovery in that window (which sends no "recovered" DM, since no down
-  // DM had been delivered yet) would leave the owner looking at a stale "down" DM.
-  const stillCurrent = (): boolean => state.generation === generation;
-  const outage: InFlightOutage = { from: state.failingSince, error, endedAt: null, isStillDown: () => state.failing };
-  state.inFlight = outage;
-  // A failed send is retried only while this episode is still current and still wants a "down" DM, and
-  // never once shutdown has begun (stopping does not bump the generation).
-  const shouldRetry = (): boolean => !shuttingDown && isDownRetryDue(state, generation);
-  void sendOwnerAlert(`🔴 ${componentId} ${label}: ${error ?? 'unknown error'}`, stillCurrent, componentId).then((delivered) => {
-    settleDownSend(state, delivered, stillCurrent, shouldRetry, () => attemptDownAlert(componentId, state, generation, error, stillDown));
-    // After shutdown begins a failed send must not start a catch-up report; a delivered one still gets its recovered DM.
-    if (delivered || !shuttingDown) settleInFlightOutage(componentId, outage, delivered, getStillDownUndelivered);
-    reportIfDelivered(delivered);
-  });
-}
-
-/**
- * Makes one attempt at a component's "down" DM: the grace timer's first attempt, or a retry of a failed
- * one. Does nothing if the component has left the failure episode it was scheduled for (recovered, or
- * recovered and failed again — see {@link ComponentAlertState.generation}) or is no longer tracked. Otherwise it
- * re-derives the error from a fresh health snapshot (falling back to `fallbackError`, in case the
- * snapshot no longer has one for the component), records the attempt, and dispatches the DM.
- * @param componentId - The component's stable id (see {@link deriveComponentOks}).
- * @param state - The component's alert state.
- * @param generation - The failure episode this attempt was scheduled for.
- * @param fallbackError - The error as read when the attempt was scheduled.
- * @param stillDown - Whether this is a "still down" DM rather than the first "down" one.
- * @returns void.
- */
-function attemptDownAlert(componentId: string, state: ComponentAlertState, generation: number, fallbackError: string | null, stillDown: boolean): void {
-  // Also a no-op for a state the map no longer holds (removed, or replaced when the baseline was seeded).
-  if (componentStates.get(componentId) !== state || state.generation !== generation) return;
-  state.pendingDownTimer = null;
-  const latestError = deriveComponentOks(getHealthSnapshot()).get(componentId)?.error ?? fallbackError;
-  state.downAlertAttempted = true;
-  state.lastError = latestError;
-  dispatchDownAlert(componentId, latestError, state, stillDown);
-}
-
-/**
- * Lists the components still failing whose "down" DM never reached the owner, for the catch-up report.
- * @returns The still-down components (see {@link collectStillDownUndelivered} in `ownerAlertReport.ts`).
- */
-function getStillDownUndelivered(): StillDownEpisode[] {
-  return collectStillDownUndelivered(componentStates);
-}
-
-/**
- * Tries to send the catch-up report for undelivered outages. After a deliberate shutdown there is
- * nothing left to report (see {@link stopOwnerAlertWatcher}), so this sends nothing.
- * @returns void — the send happens asynchronously.
- */
-function triggerCatchUpReport(): void {
-  void sendCatchUpReport(getStillDownUndelivered);
-}
-
-/**
- * Follow-up for any alert DM: once one is delivered the channel works, so try the catch-up report.
- * @param delivered - Whether the DM just sent was delivered.
- * @returns void.
- */
-function reportIfDelivered(delivered: boolean): void {
-  if (delivered) triggerCatchUpReport();
-}
 
 /**
  * Records a component seen for the first time: stored (not alerted on) if it starts out healthy,
@@ -321,7 +153,7 @@ function handleTrackedComponent(componentId: string, ok: boolean, error: string 
  * @returns void.
  */
 function handleHealthChanged(): void {
-  if (shuttingDown) return;
+  if (isShuttingDown()) return;
   const snapshot = getHealthSnapshot();
   const componentOks = deriveComponentOks(snapshot);
 
@@ -413,7 +245,7 @@ export function startOwnerAlertWatcher(): void {
  * @returns void.
  */
 export function stopOwnerAlertWatcher(): void {
-  shuttingDown = true;
+  markShuttingDown();
   discardMissedEpisodes();
   for (const state of componentStates.values()) {
     // Nothing still failing counts as undelivered any more, so no catch-up report can name it.
@@ -424,9 +256,7 @@ export function stopOwnerAlertWatcher(): void {
 
 /** Test-only: resets all watcher state so each test starts from a clean slate. */
 export function __resetOwnerAlertWatcherForTests(): void {
-  for (const state of componentStates.values()) clearAlertTimers(state);
-  componentStates.clear();
+  __resetOwnerAlertStateForTests();
   __resetOwnerAlertReportForTests();
   watcherStarted = false;
-  shuttingDown = false;
 }

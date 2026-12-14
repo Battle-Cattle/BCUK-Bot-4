@@ -11,8 +11,10 @@ vi.mock('../../shared/config', () => ({
 }));
 
 const listEnabledSharedVideos = vi.fn();
+const getSharedVideoDigest = vi.hoisted(() => vi.fn());
 vi.mock('../../db', () => ({
   listEnabledSharedVideos: (...a: unknown[]) => listEnabledSharedVideos(...a),
+  getSharedVideoDigest: (...a: unknown[]) => getSharedVideoDigest(...a),
   getStreamerByDiscordId: vi.fn(),
   getAllStreamersWithGroups: vi.fn(async () => ['alice', 'bob', 'livechannel'].map((twitch_name) => ({ twitch_name }))),
   createManagedLookupCache: (opts: { loadCache: () => Promise<unknown> }) => ({ getCache: () => opts.loadCache(), invalidate: () => {} }),
@@ -71,7 +73,7 @@ function app() {
   a.use(express.json());
   a.use((req, res, next) => {
     (res as any).render = (view: string, locals?: object) => res.json({ view, ...(locals ?? {}) });
-    (res as any).sendFile = (p: string) => res.json({ sentFile: p });
+    (res as any).sendFile = (p: string) => res.json({ sentFile: p, etag: res.get('ETag') ?? null, cacheControl: res.get('Cache-Control') ?? null });
     next();
   });
   a.use(router);
@@ -82,7 +84,10 @@ beforeEach(() => {
   sharedConnections.clear();
   resetReadiness();
   vi.clearAllMocks();
-  listEnabledSharedVideos.mockResolvedValue([{ id: 1, name: 'Clap', filename: 'a b.webm' }]);
+  getSharedVideoDigest.mockResolvedValue(null);
+  listEnabledSharedVideos.mockResolvedValue([
+    { id: 1, name: 'Clap', filename: 'a b.webm', content_sha256: null, size_bytes: null },
+  ]);
 });
 
 describe('page', () => {
@@ -103,7 +108,7 @@ describe('events', () => {
     const [init] = frames(res);
     expect(init).toMatchObject({
       type: 'init', maxLateMs: 3000,
-      videos: [{ id: 1, name: 'Clap', url: '/overlay/shared/videos/a%20b.webm' }],
+      videos: [{ id: 1, name: 'Clap', url: '/overlay/shared/videos/a%20b.webm', sha256: null, size: null }],
     });
     expect(typeof init.serverTime).toBe('number');
     expect(getSharedOverlayConnectionCount()).toBe(1);
@@ -162,9 +167,18 @@ describe('broadcast', () => {
   it('sends the current enabled list to every overlay when a Manager changes it', async () => {
     const a = fake('alice');
     await handler('/:login/events')(a.req, a.res, vi.fn());
-    listEnabledSharedVideos.mockResolvedValue([{ id: 2, name: 'Boo', filename: 'b.webm' }]);
+    listEnabledSharedVideos.mockResolvedValue([
+      { id: 2, name: 'Boo', filename: 'b.webm', content_sha256: 'ab'.repeat(32), size_bytes: 77 },
+      { id: 1, name: 'Clap', filename: 'a.webm', content_sha256: null, size_bytes: null },
+    ]);
     await expect(broadcastSharedVideoList()).resolves.toBe(1);
-    expect(frames(a.res).at(-1)).toEqual({ type: 'videos', videos: [{ id: 2, name: 'Boo', url: '/overlay/shared/videos/b.webm' }] });
+    expect(frames(a.res).at(-1)).toEqual({
+      type: 'videos',
+      videos: [
+        { id: 2, name: 'Boo', url: '/overlay/shared/videos/b.webm', sha256: 'ab'.repeat(32), size: 77 },
+        { id: 1, name: 'Clap', url: '/overlay/shared/videos/a.webm', sha256: null, size: null },
+      ],
+    });
   });
 
   it('sends overlapping list changes in order, so a slow earlier read cannot overwrite a newer list', async () => {
@@ -232,10 +246,26 @@ describe('GET /videos/:filename', () => {
     expect(servePreload).toHaveBeenCalledTimes(1);
   });
 
+  it('sends the recorded digest as a strong ETag with Cache-Control, and sends nothing extra without one', async () => {
+    getSharedVideoDigest.mockResolvedValueOnce('cd'.repeat(32));
+    const known = await supertest(app()).get('/videos/a.webm');
+    expect(known.body).toMatchObject({ etag: `"${'cd'.repeat(32)}"`, cacheControl: 'public, max-age=86400, immutable' });
+    expect(getSharedVideoDigest).toHaveBeenCalledWith('a.webm');
+    const legacy = await supertest(app()).get('/videos/a.webm');
+    expect(legacy.body).toMatchObject({ sentFile: '/app/overlay-videos/shared/a.webm', etag: null, cacheControl: null });
+  });
+
+  it('serves without validators when the digest lookup fails', async () => {
+    getSharedVideoDigest.mockRejectedValueOnce(new Error('db down'));
+    const res = await supertest(app()).get('/videos/a.webm');
+    expect(res.body).toMatchObject({ sentFile: '/app/overlay-videos/shared/a.webm', etag: null, cacheControl: null });
+  });
+
   it.each(['a.mp4', 'a.txt', '..%2Fx.webm'])('refuses %s', async (name) => {
     const res = await supertest(app()).get(`/videos/${name}`);
     expect([400, 404]).toContain(res.status);
     expect(res.body.sentFile).toBeUndefined();
+    expect(getSharedVideoDigest).not.toHaveBeenCalled();
   });
 });
 

@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, worktreeTree, writeMarker } from '../../hooks/workflow-state.mjs';
-import { complexityReport, FILE_COMPLEXITY_THRESHOLD } from './complexity.mjs';
+import { complexityReport, FILE_COMPLEXITY_THRESHOLD, isComplexityTarget } from './complexity.mjs';
 import { addedLines, formatReport, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
 
 /**
@@ -34,7 +34,7 @@ import { addedLines, formatReport, mergeCoverage, parseLcov, uncoveredAdded } fr
  * are tested by src/workflowGuard.test.ts, which runs them as child processes rather than importing
  * them, so `vitest --changed` can't see that it depends on them.
  */
-const FULL_SUITE_PATHS = /^(src\/db\.ts|migrations\/|DATABASE-SCHEMA\.md|src\/shared\/|src\/test-utils\/|package(-lock)?\.json|tsconfig[^/]*|vitest[^/]*|eslint[^/]*|\.claude\/hooks\/|\.claude\/skills\/precommit\/)/;
+export const FULL_SUITE_PATHS = /^(src\/db\.ts|migrations\/|DATABASE-SCHEMA\.md|src\/shared\/|src\/test-utils\/|package(-lock)?\.json|tsconfig[^/]*|vitest[^/]*|eslint[^/]*|\.claude\/hooks\/|\.claude\/skills\/precommit\/)/;
 
 /**
  * Changes, beyond FULL_SUITE_PATHS, that the shell-script tests exercise (`npm run test:scripts`, the
@@ -42,7 +42,7 @@ const FULL_SUITE_PATHS = /^(src\/db\.ts|migrations\/|DATABASE-SCHEMA\.md|src\/sh
  * themselves. `npm test` leaves those tests out, and `vitest --changed` can't link them to what they
  * spawn, so a change here runs them in full. A full run (FULL_SUITE_PATHS or `--full`) always does.
  */
-const SCRIPT_TEST_PATHS = /^(deploy\.sh|deploy\/|scripts\/|\.claude\/settings\.json|src\/(workflowGuard|deploy\.[^/]+|restoreDb|backupDb|systemdInstaller|shellEnvSettings)\.test\.ts)/;
+export const SCRIPT_TEST_PATHS = /^(deploy\.sh|deploy\/|scripts\/|\.claude\/settings\.json|src\/(workflowGuard|deploy\.[^/]+|restoreDb|backupDb|systemdInstaller|updateNode|shellEnvSettings)\.test\.ts)/;
 
 const LINTED = /\.(ts|js|mjs|mts)$/;
 
@@ -202,14 +202,15 @@ function reportDiffCoverage(cwd, base, reportsDirs, scriptsRan) {
 }
 
 /**
- * Prints the added or changed `src/` files whose total complexity, or a function's return count,
- * passes Qlty's thresholds, so "High total complexity" is caught before the push. Advice only.
+ * Prints the added or changed files Qlty analyses (`src/`, `public/`, `scripts/`, `.claude/`) whose
+ * total complexity, or a function's return count, passes Qlty's thresholds, so "High total
+ * complexity" is caught before the push. Advice only.
  * @param cwd the repository folder
  * @param files the files the branch adds or changes (the ESLint targets)
  */
 function reportComplexity(cwd, files) {
   const sources = files
-    .filter((f) => /^src\/.*\.(ts|mts)$/.test(f) && !/\.test\.ts$|\/(__tests__|test-utils)\//.test(f))
+    .filter(isComplexityTarget)
     .map((name) => ({ name, source: readFileSync(path.join(cwd, name), 'utf8') }));
   let report;
   try {

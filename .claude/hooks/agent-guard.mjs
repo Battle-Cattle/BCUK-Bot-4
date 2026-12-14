@@ -3,19 +3,33 @@
 // before the main session has to catch it in diff review. It guards against accidents, not a
 // determined bypass: diff review of every subagent's changes stays the real gate.
 //
-//   node .claude/hooks/agent-guard.mjs <mode>     (hook input JSON on stdin)
+//   node .claude/hooks/agent-guard.mjs auto     (hook input JSON on stdin)
 //
-// Modes:
+// This is the only enforcement of the subagent scopes: .claude/settings.json wires it for every
+// Bash and file-edit call, and it applies the rules to calls made by one of this repo's
+// subagents, found from the `agent_type` the hook input carries. The main session and other
+// agents go through. The agent files carry no `hooks:` frontmatter on purpose (#1407): those
+// blocks are not applied to subagents in cloud sessions (#1400), so a second copy would be
+// untested and could drift from this one.
+//
+//   Bash        may not change git state (only read-only git verbs pass), install packages, call
+//               gh (read-only `gh api` GETs are fine: cloud sessions have no GitHub MCP tools),
+//               edit files in place, run a shell wrapper (`bash -c`, `eval`) or redirect output
+//               into the project (every subagent). /tmp and the session's scratchpad directory
+//               are writable.
 //   tests-only  Edit/Write may only touch *.test.ts files (coverage-filler).
 //   lint-fix    Edit/Write may not touch config, CI, migrations, .claude/ or token crypto, and
 //               may not silence a finding with eslint-disable or @ts-ignore (lint-docs-fixer).
-//   bash        Bash may not change git state, install packages, call gh, edit files in place
-//               or redirect output into the project (every subagent).
+//
+// The git and gh rules live in agent-guard-git.mjs and agent-guard-gh.mjs (pure: they return a
+// reason, this file blocks).
 //
 // Exit 2 blocks the tool call; Claude Code shows the subagent the stderr message.
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { ghBlockReason } from './agent-guard-gh.mjs';
+import { gitBlockReason } from './agent-guard-git.mjs';
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 
@@ -27,14 +41,15 @@ const LINT_FIX_PROTECTED = [
 
 const SILENCERS = /eslint-disable|@ts-ignore|@ts-expect-error|@ts-nocheck/;
 
+// Shell wrappers that run a string as a command: stripQuotes hides their payload from every rule.
+const SHELL_WRAPPERS = /(?:^|[\s;&|(])(?:(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c\b|eval\b)/;
+
 const BASH_RULES = [
-  [/\bgit\s+(?:-C\s+\S+\s+)?(?:commit|push|checkout|switch|reset|stash|restore|rebase|merge|cherry-pick|revert|clean|add|rm|mv|apply|am|tag|worktree)\b/, 'changes git state'],
-  [/\bgit\s+(?:-C\s+\S+\s+)?branch\s+-[dDmMfc]/, 'changes git state'],
-  [/\bgh\s/, 'calls GitHub through gh'],
   [/\bnpm\s+(?:install|i|ci|uninstall|update|add)\b/, 'changes node_modules'],
   [/\bsed\s+(?:-\S+\s+)*-[a-zA-Z]*i/, 'edits a file in place'],
   [/(?:^|[\s;&|(])(?:rm|mv|tee)\s/, 'deletes, moves or writes files'],
   [/--fix\b/, 'rewrites files with --fix'],
+  [SHELL_WRAPPERS, 'runs a string through a shell wrapper (bash -c, sh -c, eval), which no rule can read'],
 ];
 
 /**
@@ -105,25 +120,59 @@ function stripQuotes(command) {
 }
 
 /**
+ * Checks where a Bash command redirects its output: only /dev/null, /tmp and the scratchpad.
+ * @param bare the Bash command line with quoted strings removed
+ * @param scratchpad the session's scratchpad directory from the hook input, or empty
+ */
+function checkRedirects(bare, scratchpad) {
+  for (const match of bare.matchAll(/\d*>>?\s*([^\s;&|)]+)/g)) {
+    const target = match[1] ?? '';
+    if (target.startsWith('&') || target === '/dev/null') continue;
+    if (/[$`]/.test(target)) {
+      block(`redirecting output to ${target} uses a variable the guard can't expand. Write to the literal path (/tmp/... or the scratchpad directory).`);
+    }
+    const resolved = path.posix.normalize(target);
+    const roots = ['/tmp/', ...(scratchpad ? [`${path.posix.normalize(scratchpad).replace(/\/$/, '')}/`] : [])];
+    if (!roots.some((root) => resolved.startsWith(root))) {
+      block(`redirecting output to ${target} writes a file. Read output directly, or write to /tmp/ or the scratchpad directory.`);
+    }
+  }
+}
+
+/**
  * Checks a Bash command for anything that changes the repository, its packages or GitHub.
  * @param command the Bash command line
+ * @param scratchpad the session's scratchpad directory from the hook input, or empty
  */
-function checkBash(command) {
+function checkBash(command, scratchpad) {
   const bare = stripQuotes(command);
+  const reason = ghBlockReason(bare) ?? gitBlockReason(bare);
+  if (reason) block(reason);
   for (const [re, what] of BASH_RULES) {
     if (re.test(bare)) block(`this command ${what}. Subagents leave that to the main session; edit files with the Edit tool.`);
   }
-  for (const match of bare.matchAll(/\d*>>?\s*([^\s;&|)]+)/g)) {
-    const target = match[1] ?? '';
-    if (!/^(?:&|\/dev\/null$|\/tmp\/)/.test(target)) block(`redirecting output to ${target} writes a file. Read output directly, or write to /tmp/.`);
-  }
+  checkRedirects(bare, scratchpad);
 }
 
-const mode = process.argv[2];
-const { tool_name: toolName, tool_input: input = {} } = readHookInput();
+/** The repo's subagents and which file-edit scope each has (all of them get the Bash rules). */
+const AGENT_SCOPES = {
+  'acceptance-checker': null,
+  advisor: null,
+  'issue-gardener': null,
+  'pr-triage': null,
+  'coverage-filler': 'tests-only',
+  'lint-docs-fixer': 'lint-fix',
+};
 
-if (toolName === 'Bash' && mode === 'bash') checkBash(String(input.command ?? ''));
-if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(toolName) && (mode === 'tests-only' || mode === 'lint-fix')) {
-  checkFileEdit(mode, input);
-}
+const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
+
+const hookInput = readHookInput();
+const { tool_name: toolName, tool_input: input = {} } = hookInput;
+
+// The main session and agents this repo doesn't scope carry no (known) agent_type: let them through.
+if (!Object.hasOwn(AGENT_SCOPES, String(hookInput.agent_type ?? ''))) process.exit(0);
+const editScope = AGENT_SCOPES[hookInput.agent_type] ?? null;
+
+if (toolName === 'Bash') checkBash(String(input.command ?? ''), String(hookInput.scratchpad_dir ?? ''));
+if (EDIT_TOOLS.includes(toolName) && editScope !== null) checkFileEdit(editScope, input);
 process.exit(0);

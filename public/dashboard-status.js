@@ -175,7 +175,7 @@ function setStatusText(id, state) {
 /**
  * Updates the dashboard from a status payload: the cards, then the health indicator and the not-current marking.
  * The cards go first, so a malformed payload that throws part-way never clears the not-current marking; instead
- * the indicator goes to Unknown and the error propagates (the stream handler drops it, fetchStatus counts it).
+ * the indicator goes to Unknown (and, while the feed is flagged unreachable, the cards go back to Unknown) and the error propagates (the stream handler drops it, fetchStatus counts it).
  * Each successful call counts as a newer update (see statusGeneration), so an in-flight fetch can't overwrite it.
  * @param status - The parsed /api/status JSON (`discord`, `voice` and `twitch` sections).
  */
@@ -187,6 +187,9 @@ function applyStatus(status) {
     // Stream Overview is written last in applyStatusCards, so without this it would keep its old Live or Offline for a
     // payload that couldn't be read. statusGeneration and statusFeedStale stay as they were, so a valid fetch still recovers.
     applyStreamOverview(null, true);
+    // The cards written before the throw hold the malformed payload's partial values. While the feed is flagged
+    // unreachable they must go back to Unknown, or a live-looking Connected dot sits inside a panel that says it is stale.
+    if (statusFeedStale) markStatusStale(true);
     throw err;
   }
   // Only a successful apply supersedes an in-flight fetch; a malformed message must not block a pending recovery.

@@ -11,6 +11,7 @@ import { executeMultiCommandForTwitch } from '../commands/multiCommandHandler';
 import { executeShoutoutForTwitch } from '../commands/shoutoutHandler';
 import { executeCountdownForTwitch } from '../commands/countdownHandler';
 import { executeFollowageForTwitch } from '../commands/followageHandler';
+import { executeClipForTwitch } from '../commands/clipHandler';
 import { awardPointsForChatMessage } from '../commands/pointsEarnHandler';
 import { executePointsCommandForTwitch } from '../commands/pointsHandler';
 import { executeGambleCommandForTwitch, GAMBLE_COMMAND } from '../commands/gambleHandler';
@@ -105,7 +106,7 @@ function dispatchPointsHandlers(
 /**
  * Twurple `onMessage` event handler: records the message for timer commands'
  * `min_messages` gate (see `twitchChatActivity.ts`), then dispatches it to
- * every command handler (custom commands, counters, `!multi`, `!so`, the shared
+ * every command handler (custom commands, counters, `!multi`, `!so`, `!clip`, the shared
  * command router, countdowns) in parallel via {@link fireAndForget}. Ignores
  * messages from channels not in the active set, and messages shared into this
  * channel from a partner channel in a Twitch shared-chat session (so each
@@ -139,6 +140,12 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
     // Parsed once and threaded into every handler below instead of each one re-parsing
     // the same message independently.
     const command = extractCommand(message);
+    const roles = {
+      isBroadcaster: msg.userInfo.isBroadcaster,
+      isMod: msg.userInfo.isMod,
+      isVip: msg.userInfo.isVip,
+      isSubscriber: msg.userInfo.isSubscriber || msg.userInfo.isFounder,
+    };
 
     // The channel's Discord ID is resolved once per message and shared by everything that
     // needs it (guild-scoped commands and the streamer-ID lookup), rather than each consumer
@@ -157,12 +164,7 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
         userName: displayName,
         message,
         command,
-        roles: {
-          isBroadcaster: msg.userInfo.isBroadcaster,
-          isMod: msg.userInfo.isMod,
-          isVip: msg.userInfo.isVip,
-          isSubscriber: msg.userInfo.isSubscriber || msg.userInfo.isFounder,
-        },
+        roles,
       }),
       'Advanced command error',
       log,
@@ -175,6 +177,15 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
     // Chat-earn needs the streamer ID on every message (not just commands); it comes from a
     // cache, so this is no per-message DB query.
     const streamerIdPromise = discordIdPromise.then(resolveStreamerIdForDiscordId);
+    fireAndForget(
+      streamerIdPromise.then((streamerId) =>
+        executeClipForTwitch({
+          channel: normalizedChannel, rawMessage: message, broadcasterId: msg.channelId, streamerId,
+          caller: { id: msg.userInfo.userId, name: displayName }, roles, command,
+        })),
+      'Clip error',
+      log,
+    );
     dispatchPointsHandlers(normalizedChannel, user, message, command, streamerIdPromise);
     fireAndForget(
       streamerIdPromise.then((streamerId) =>

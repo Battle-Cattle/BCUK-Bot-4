@@ -64,3 +64,25 @@ describe('createCooldownGate', () => {
     expect(() => gate.forget('never-claimed')).not.toThrow();
   });
 });
+
+describe('createCooldownGate window length and isCoolingDown', () => {
+  it('uses a custom window when one is given', () => {
+    const gate = createCooldownGate(30_000);
+    expect(gate.tryClaim('a')).toBe(true);
+    mockNow += COOLDOWN_MS + 1;
+    expect(gate.tryClaim('a')).toBe(false);
+    mockNow += 30_000;
+    expect(gate.tryClaim('a')).toBe(true);
+  });
+
+  it('isCoolingDown reports the window without claiming or refreshing it', () => {
+    const gate = createCooldownGate();
+    expect(gate.isCoolingDown('a')).toBe(false);
+    gate.tryClaim('a');
+    expect(gate.isCoolingDown('a')).toBe(true);
+    mockNow += COOLDOWN_MS;
+    expect(gate.isCoolingDown('a')).toBe(false);
+    expect(gate.tryClaim('a')).toBe(true);
+  });
+});
+

@@ -1,3 +1,4 @@
+// Run it with `npm run test:scripts -- <this file>`: the default vitest config excludes it, so `npx vitest run <file>` finds no tests.
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
@@ -35,13 +36,11 @@ describe.skipIf(notLinux)('deploy.sh (interrupt)', { timeout: SCRIPT_TEST_TIMEOU
 
   it('kills a build process that ignores TERM instead of letting the rollback hang on it', () => {
     pushV2();
-    const started = Date.now();
     const result = deploy({ NPM_TEST_SIGNAL: '1', NPM_BUILD_HANG: 'ignore-term', DEPLOY_JOB_STOP_TIMEOUT_SECONDS: '1' });
 
     expect(result.status).toBe(1);
     expect(isRunning(Number(read(path.join(sandbox.state, 'build-child'))))).toBe(false);
-    // Well short of the child's 30s sleep: the rollback gave up waiting and killed it.
-    expect(Date.now() - started).toBeLessThan(15_000);
+    // Not a wall-clock bound (a flake risk on a loaded runner): a child still asleep would fail the check above, and a rollback that waited it out would hit the suite timeout.
     expect(read(path.join(sandbox.work, 'dist/marker'))).toBe('v1');
   });
 

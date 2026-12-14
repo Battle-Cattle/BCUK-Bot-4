@@ -16,8 +16,23 @@ let sessionPool: mysql.Pool | undefined;
 const KEEPALIVE_OPTIONS = { enableKeepAlive: true, keepAliveInitialDelay: 10_000 } as const;
 
 /**
+ * Whether a database host is this machine's loopback interface, where no one can sit on the network
+ * path between the bot and MySQL.
+ * @param host Value of `DB_HOST`.
+ * @returns True for `localhost`, `127.x.x.x` and `::1`.
+ */
+export function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase();
+  return h === 'localhost' || h === '::1' || h === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(h);
+}
+
+/**
  * Connection settings shared by the pool and the migration runner's dedicated connection, so
  * both talk to the same database the same way (including BIGINT columns as strings).
+ * `allowPublicKeyRetrieval` is on only for a loopback host. After a MySQL restart (a reboot) its
+ * `caching_sha2_password` cache is empty, so the first login needs full authentication, which
+ * mysql2 refuses over a non-TLS connection unless it may fetch the server's RSA key. That fetch is
+ * only unsafe across a real network, so a remote host keeps the strict default.
  * @returns Host, credentials, database and number-handling options for `mysql2`.
  */
 export function connectionOptions(): mysql.ConnectionOptions {
@@ -30,6 +45,7 @@ export function connectionOptions(): mysql.ConnectionOptions {
     supportBigNumbers: true,
     bigNumberStrings: true,
     connectTimeout: 10_000,
+    allowPublicKeyRetrieval: isLoopbackHost(DB_HOST),
   };
 }
 
