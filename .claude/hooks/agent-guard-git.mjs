@@ -17,12 +17,37 @@ const GIT_READ_ONLY = new Set([
   'verify-commit', 'verify-tag', 'show-branch', 'merge-tree', 'var',
 ]);
 
-// `--output=<file>` (or `--output <file>`) makes the diff machinery (diff, log, show, whatchanged, diff-tree,
-// range-diff, `stash show` and so on) write its result to a file, which the `>` redirect rule never sees. git only
-// accepts the exact spelling, because every shorter prefix also matches the `--output-indicator-*` options and is
-// ambiguous, so `--output-indicator-new` (which writes nothing) is left alone by the lookahead. A subagent that
-// wants the text in a file redirects it with `>` into /tmp or the scratchpad instead.
-const OUTPUT_FLAG = /(?:^|\s)--output(?![\w-])/;
+// Options that make an otherwise read-only verb write or run something, checked on every allowed verb. Each is matched
+// as a whole option (the lookahead keeps `--output-indicator-new`, which writes nothing, and `--textconv-foo` apart; a
+// `--no-` prefix is a different option and doesn't match).
+//   --output       the diff machinery (diff, log, show, diff-tree, range-diff, `stash show`...) writes its result to a
+//                  file, which the `>` redirect rule never sees (#1435). git accepts only the exact spelling, because
+//                  every shorter prefix also matches the `--output-indicator-*` options and is ambiguous.
+//   --ext-diff, --textconv   run the program git config names for a diff driver or a file type (#1461).
+//   --lost-found   `git fsck` writes the dangling objects it finds under .git.
+//   --write-tree   `git merge-tree` writes the merged tree's objects into .git.
+// A subagent that wants a command's text in a file redirects it with `>` into /tmp or the scratchpad instead. Accepted
+// limits (the guard is for accidents, #1460, #1461): `-c diff.external=...` and similar config set on the command
+// line, a flag written as a variable or inside a command substitution, and a fully quoted flag (see agent-guard.mjs).
+const UNSAFE_FLAGS = [
+  { re: /(?:^|\s)--output(?![\w-])/, why: 'writes a file' },
+  { re: /(?:^|\s)--(?:ext-diff|textconv)(?![\w-])/, why: 'runs a program named in git config' },
+  { re: /(?:^|\s)--lost-found(?![\w-])/, why: 'writes under .git' },
+  { re: /(?:^|\s)--write-tree(?![\w-])/, why: 'writes objects into .git' },
+];
+
+/**
+ * Finds an option in a git command's arguments that makes a read-only verb write or run something.
+ * @param rest the arguments after the verb, up to the next shell separator
+ * @returns the option as written and why it is refused, or null when none of the listed options is present
+ */
+function unsafeFlag(rest) {
+  for (const { re, why } of UNSAFE_FLAGS) {
+    const found = re.exec(rest);
+    if (found) return { flag: found[0].trim(), why };
+  }
+  return null;
+}
 
 /**
  * Tells whether a `git branch` invocation only lists branches: no flag that creates, renames,
@@ -66,8 +91,9 @@ export function gitBlockReason(bare) {
     const verb = match[1] ?? '';
     const rule = Object.hasOwn(GIT_ARGUMENT_RULES, verb) ? GIT_ARGUMENT_RULES[verb] : undefined;
     const readOnly = rule ? rule(match[2] ?? '') : GIT_READ_ONLY.has(verb);
-    if (readOnly && OUTPUT_FLAG.test(match[2] ?? '')) {
-      return `\`git ${verb} --output\` writes a file, which a read-only git command must not. Redirect the output with \`>\` into /tmp or the scratchpad directory instead.`;
+    const unsafe = readOnly ? unsafeFlag(match[2] ?? '') : null;
+    if (unsafe) {
+      return `\`git ${verb} ${unsafe.flag}\` ${unsafe.why}, which a read-only git command must not. Redirect the output with \`>\` into /tmp or the scratchpad directory instead.`;
     }
     if (!readOnly) return `\`git ${verb}${(match[2] ?? '').trim() ? ' …' : ''}\` changes git state, or isn't on the read-only list. Subagents only run read-only git commands (status, diff, log, show, fetch and the like); the main session does the rest.`;
   }
