@@ -42,6 +42,11 @@ updates:
       twurple:
         patterns:
           - "@twurple/*"
+      # `@simplewebauthn/browser` and `/server` are released in lockstep and both touch the same
+      # part of package-lock.json, so separate PRs conflict as soon as the first one merges.
+      simplewebauthn:
+        patterns:
+          - "@simplewebauthn/*"
 
   - package-ecosystem: "github-actions"
     directory: "/"
