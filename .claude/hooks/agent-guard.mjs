@@ -137,8 +137,8 @@ function checkFileEdit(mode, input) {
  */
 const HEREDOC_TEXT_CONSUMERS = /^\s*(?:\S*\/)?(?:cat|tee|head|tail|wc|sort|uniq|grep|jq|diff|cut|tr|nl|fold|fmt|column|base64|xxd|md5sum|sha\d*sum)(?=\s|$)/;
 
-/** Anything that chains, pipes, backgrounds or substitutes another command on the line that opens a heredoc. */
-const HEREDOC_CHAINING = /[;&|()`\n]|\$\(/;
+/** Anything that chains, pipes, backgrounds, substitutes or continues (a trailing backslash) a command on the line that opens a heredoc. */
+const HEREDOC_CHAINING = /[;&|()`\\\n]|\$\(/;
 
 /**
  * Tells whether the line opening a heredoc is one plain text command, so its body can be dropped.
@@ -156,7 +156,7 @@ const HEREDOC_AT = /<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\n|$)
 /**
  * Removes the body of each heredoc that only feeds text to a plain command, so notes or a script written with
  * `cat > /tmp/x <<'EOF'` aren't read as commands (#1464). The scan walks the command and skips quoted
- * strings, so a `<<` inside quotes opens nothing. A body fed to anything but a text consumer is kept, because
+ * strings, so a `<<` inside quotes opens nothing. A body is kept when its tag is unquoted (bash expands `$(…)` in it) or when it is fed to anything but a text consumer, because
  * that text may run, and the command line around the `<<` always stays, so the redirect target is still checked.
  * @param command the Bash command line
  * @returns the command with the body of each text-only heredoc replaced by `<<heredoc`
@@ -166,28 +166,38 @@ function stripHeredocs(command) {
   let i = 0;
   while (i < command.length) {
     const ch = command[i];
-    if (ch === "'" || ch === '"') {
-      const end = ch === "'" ? command.indexOf("'", i + 1) : closingDoubleQuote(command, i);
-      const stop = end === -1 ? command.length : end + 1;
-      out += command.slice(i, stop);
-      i = stop;
-    } else if (ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<' && command[i - 1] !== '<') {
-      HEREDOC_AT.lastIndex = i;
-      const m = HEREDOC_AT.exec(command);
-      const before = command.slice(command.lastIndexOf('\n', i - 1) + 1, i);
-      if (m && feedsTextOnly(before, m[3] ?? '')) {
-        out += `<<heredoc${m[3]}`;
-        i += m[0].length;
-      } else {
-        out += '<<';
-        i += 2;
-      }
-    } else {
-      out += ch;
-      i += 1;
-    }
+    const step = ch === "'" || ch === '"' ? quotedStep(command, i) : ch === '<' ? heredocStep(command, i) : null;
+    out += step ? step.text : ch;
+    i = step ? step.next : i + 1;
   }
   return out;
+}
+
+/**
+ * Copies a quoted string through unchanged, so a `<<` inside it opens nothing.
+ * @param command the Bash command line
+ * @param open the index of the opening `'` or `"`
+ * @returns the quoted text and the index just after it (the end of the command when it is never closed)
+ */
+function quotedStep(command, open) {
+  const end = command[open] === "'" ? command.indexOf("'", open + 1) : closingDoubleQuote(command, open);
+  const next = end === -1 ? command.length : end + 1;
+  return { text: command.slice(open, next), next };
+}
+
+/**
+ * Handles a `<`: drops the body of a heredoc that only feeds text to a plain command, and passes any other `<` on.
+ * @param command the Bash command line
+ * @param at the index of the `<`
+ * @returns the replacement text and the index to resume from, or null when this `<` opens no heredoc
+ */
+function heredocStep(command, at) {
+  if (command[at + 1] !== '<' || command[at + 2] === '<' || command[at - 1] === '<') return null;
+  HEREDOC_AT.lastIndex = at;
+  const m = HEREDOC_AT.exec(command);
+  const before = command.slice(command.lastIndexOf('\n', at - 1) + 1, at);
+  if (m && m[1] && feedsTextOnly(before, m[3] ?? '')) return { text: `<<heredoc${m[3]}`, next: at + m[0].length };
+  return { text: '<<', next: at + 2 };
 }
 
 /**

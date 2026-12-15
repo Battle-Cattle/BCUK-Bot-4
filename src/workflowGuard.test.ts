@@ -1147,7 +1147,7 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     // Notes holding git-command text, a relative redirect and a $VAR redirect are data, not commands.
     for (const command of [
       `cat > ${scratch}/notes.md <<'EOF'\ngit commit -m x\necho hi > out.txt\nO=1; echo x > $O\nEOF`,
-      `cat > /tmp/script.sh <<EOF\ngit push origin main\nEOF\nnode /tmp/script.sh --version`,
+      `cat > /tmp/script.sh <<'EOF'\ngit push origin main\nEOF\nnode /tmp/script.sh --version`,
       "cat <<'EOT'\nnpm install left-pad\nEOT",
     ]) {
       expect(scratchCall(command).status, command).toBe(0);
@@ -1159,6 +1159,31 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     // Text after the closing line is a command again, and so is text before the heredoc.
     expect(scratchCall("cat > /tmp/x <<'EOF'\nnotes\nEOF\ngit push origin main").status).toBe(2);
     expect(scratchCall("git push origin main <<'EOF'\nnotes\nEOF").status).toBe(2);
+  });
+
+  it('keeps scanning a heredoc body bash expands, and an opening line that continues on the next line (#1464)', () => {
+    // An unquoted tag lets bash run $(…), backticks and ${…:-$(…)} in the body, so only a quoted tag is text.
+    for (const command of [
+      'cat <<EOF\n$(git push origin main)\nEOF',
+      'cat <<EOF\n`git push origin main`\nEOF',
+      String.raw`cat <<EOF
+${'$'}{X:-$(git push origin main)}
+EOF`,
+      'cat <<-EOF\n$(npm install x)\nEOF',
+      'cat <<\\EOF\n$(git push origin main)\nEOF',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+    // A backslash at the end of the opening line makes the next line part of the command, not the body.
+    for (const command of [
+      "cat <<'EOF' \\\n| sh\ngit push origin main\nEOF",
+      "cat <<'EOF' \\\n; git push origin main\nx\nEOF",
+      "cat <<'EOF' \\\n> /home/user/BCUK-Bot-4/x\nx\nEOF",
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+    // The same body behind a quoted tag is still only text.
+    expect(bashCall('acceptance-checker', "cat > /tmp/x <<'EOF'\n$(git push origin main)\nEOF").status).toBe(0);
   });
 
   it('still scans a heredoc body that anything but a text consumer reads (#1464)', () => {
