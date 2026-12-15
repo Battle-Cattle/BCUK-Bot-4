@@ -20,14 +20,14 @@ export function nextCodeRabbitRequest(risk) {
  * @returns the reasons, empty when CodeRabbit is satisfied (or skipped the PR by path filters)
  */
 function codeRabbitReasons(s, accepted) {
-  const { risk, limited, cleanAtHead, skipped } = s.coderabbit;
+  const { risk, limited, waitSpent, next, cleanAtHead, skipped } = s.coderabbit;
   if (skipped) return [];
   const out = [];
   const reviewAtHead = s.review && !s.review.stale;
   if (!reviewAtHead && !cleanAtHead) out.push(`CodeRabbit's review is ${s.review ? `for ${s.review.sha?.slice(0, 7) ?? 'an unknown commit'}` : 'missing'}, not the head ${s.head.slice(0, 7)}`);
   if (!risk) out.push("CodeRabbit's Merge Risk is missing");
   else if (risk.stale) out.push(`CodeRabbit's Merge Risk covers ${risk.sha}, not the head ${s.head.slice(0, 7)}`);
-  if (out.length && limited) out[out.length - 1] += ' (CodeRabbit is rate-limited: schedule the send_later wake-up now)';
+  if (out.length && limited) out[out.length - 1] += waitSpent ? ` (the rate limit's stated wait has passed: post ${next} now)` : ' (CodeRabbit is rate-limited: schedule the send_later wake-up now)';
   if (risk && !risk.stale && NEEDS_ACCEPTANCE.has(risk.level) && !accepted) out.push(`Merge Risk is ${risk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`);
   const bodyOnly = reviewAtHead ? s.review.findings.filter((g) => !g.inThread).reduce((n, g) => n + g.count, 0) : 0;
   if (bodyOnly && !accepted) out.push(`${bodyOnly} CodeRabbit review-body finding${bodyOnly === 1 ? '' : 's'} with no thread (fix them, or have the owner accept them and pass --accepted-risk)`);
