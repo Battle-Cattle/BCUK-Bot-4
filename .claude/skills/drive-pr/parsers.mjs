@@ -68,3 +68,17 @@ export function isStale(named, head) {
   return named !== null && !head.startsWith(named) && !named.startsWith(head);
 }
 
+
+const WAIT_UNIT_MS = { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 };
+
+/**
+ * Reads the wait CodeRabbit's "Review limit reached" notice states ("Next included review available in 53 minutes").
+ * @param body the notice text
+ * @returns the stated wait in milliseconds (the sum when it names several units, such as "1 hour 5 minutes"), or null when the notice states none
+ */
+export function parseLimitWaitMs(body) {
+  const stated = /review available in ([^.\n]+)/i.exec(body)?.[1];
+  if (!stated) return null;
+  const parts = [...stated.matchAll(/(\d+)\s*(second|minute|hour|day)s?/gi)];
+  return parts.length ? parts.reduce((sum, m) => sum + Number(m[1]) * WAIT_UNIT_MS[m[2].toLowerCase()], 0) : null;
+}

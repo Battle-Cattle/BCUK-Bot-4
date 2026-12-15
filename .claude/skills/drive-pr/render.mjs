@@ -33,19 +33,29 @@ export function render(s) {
 }
 
 /**
+ * Words the review-limit note on the Merge Risk line.
+ * @param waitSpent whether the wait the limit notice stated has passed
+ * @param waitEndsAt when that wait ends (milliseconds since the epoch), or null when the notice stated none
+ * @returns the note: the limit is in force, or its stated wait has passed and it may have lifted
+ */
+function limitNote(waitSpent, waitEndsAt) {
+  return waitSpent ? `; review limit notice's stated wait ended at ${new Date(waitEndsAt).toISOString().slice(11, 16)}Z, so the limit may have lifted` : '; review limit reached';
+}
+
+/**
  * Formats the CodeRabbit lines of the report: its review, its Merge Risk and the request to post next.
  * @param s the object `summarize` returns
  * @returns the report lines
  */
 function renderCodeRabbit(s) {
-  const { risk, limited, cleanAtHead, skipped, next } = s.coderabbit;
+  const { risk, limited, waitEndsAt, waitSpent, cleanAtHead, skipped, next } = s.coderabbit;
   const missing = ['comments', 'reviews'].filter((part) => s.unavailable?.[part]);
   if (missing.length) return [`CodeRabbit review and Merge Risk: unavailable (${missing.map((part) => `${part}: ${s.unavailable[part]}`).join(', ')})`];
   if (skipped) return ['CodeRabbit review body: skipped (path filters)', 'CodeRabbit Merge Risk: skipped (path filters)'];
   const reviewCoversHead = s.review && !s.review.stale;
   return [
     ...(cleanAtHead && !reviewCoversHead ? ['CodeRabbit review: clean at head (no actionable comments, no review body to read)'] : renderReview(s.review)),
-    `CodeRabbit Merge Risk: ${risk ? `${risk.level} up to ${risk.sha}${risk.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}${limited ? '; review limit reached' : ''}`,
+    `CodeRabbit Merge Risk: ${risk ? `${risk.level} up to ${risk.sha}${risk.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}${limited ? limitNote(waitSpent, waitEndsAt) : ''}`,
     `Next CodeRabbit request: ${next}`,
   ];
 }

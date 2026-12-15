@@ -18,10 +18,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ghPages, readPart } from './ghFetch.mjs';
 import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
-import { isStale, otherReviewablePrs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
+import { isStale, otherReviewablePrs, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
 import { render } from './render.mjs';
 
-export { otherReviewablePrs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
+export { otherReviewablePrs, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
 export { render } from './render.mjs';
 
 const CODERABBIT = 'coderabbitai[bot]';
@@ -46,16 +46,20 @@ function skipsHead(body, head) {
 
 /**
  * Condenses the raw API answers into the facts drive-pr needs.
- * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, `otherOpen`: the numbers of the other open non-draft PRs, and `unavailable`: the parts that couldn't be read, by name, with why
- * @returns the head sha, check states, unresolved threads, CodeRabbit's review-body findings, Merge Risk, the next CodeRabbit request, whether CodeRabbit skipped the PR by path filters, Qlty's commit, the other open non-draft PRs and the unavailable parts
+ * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, `otherOpen`: the numbers of the other open non-draft PRs, `unavailable`: the parts that couldn't be read, by name, with why, and `now`: the current time in milliseconds (a parameter so the self-tests can fix the clock)
+ * @returns the head sha, check states, unresolved threads, CodeRabbit's review-body findings, Merge Risk, whether CodeRabbit's limit notice is still in force and when its stated wait ends, the next CodeRabbit request, whether CodeRabbit skipped the PR by path filters, Qlty's commit, the other open non-draft PRs and the unavailable parts
  */
-export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], otherOpen = [], unavailable = {} }) {
+export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], otherOpen = [], unavailable = {}, now = Date.now() }) {
   const coderabbit = comments.filter((c) => c.user?.login === CODERABBIT);
   const risk = coderabbit.map((c) => parseMergeRisk(c.body)).findLast(Boolean) ?? null;
   const coverage = coderabbit.map((c) => parseReviewCoverage(c.body)).findLast(Boolean) ?? null;
   const cleanAtHead = Boolean(coverage?.clean) && !isStale(coverage.sha, head);
   const at = (t) => Date.parse(t ?? '') || 0;
-  const lastLimit = Math.max(0, ...coderabbit.filter((c) => /Review limit reached/i.test(c.body)).map((c) => at(c.updated_at ?? c.created_at)));
+  const notices = coderabbit.filter((c) => /Review limit reached/i.test(c.body));
+  const lastLimit = Math.max(0, ...notices.map((c) => at(c.updated_at ?? c.created_at)));
+  const lastNotice = notices.findLast((c) => at(c.updated_at ?? c.created_at) === lastLimit);
+  const waitMs = lastNotice ? parseLimitWaitMs(lastNotice.body) : null;
+  const waitEndsAt = waitMs === null ? null : lastLimit + waitMs;
   const lastReview = Math.max(0, ...reviews.filter((r) => r.user?.login === CODERABBIT).map((r) => at(r.submitted_at)));
   const limited = lastLimit > lastReview && !(coverage && !isStale(coverage.sha, head));
   const qltyCommit = comments.filter((c) => c.user?.login === QLTY).map((c) => parseQltyCommit(c.body)).findLast(Boolean) ?? null;
@@ -68,7 +72,7 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
     review: review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? '') },
     checks: checkRuns.map((r) => ({ name: r.name, state: r.status === 'completed' ? (r.conclusion ?? 'unknown') : r.status })),
     threads: threads.filter((t) => !t.resolved).map((t) => ({ path: t.path, line: t.line, outdated: t.outdated })),
-    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, limited, cleanAtHead, skipped, next: nextCodeRabbitRequest(risk) },
+    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, skipped, next: nextCodeRabbitRequest(risk) },
     qlty: { sha: qltyCommit, stale: isStale(qltyCommit, head) },
   };
 }
