@@ -147,6 +147,28 @@ describe('config — parsePositiveIntEnv-backed values', () => {
     expect(config.OVERLAY_MAX_FILE_MB).toBe(500);
   });
 
+  it('keeps an OVERLAY_MAX_FILE_MB at or under the 4095 MB ceiling as set, without a warning', async () => {
+    warn.mockClear();
+    const config = await loadConfig({ OVERLAY_MAX_FILE_MB: '4095' });
+    expect(config.OVERLAY_MAX_FILE_MB).toBe(4095);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('clamps an OVERLAY_MAX_FILE_MB over the ceiling to 4095 and warns once, naming the value', async () => {
+    warn.mockClear();
+    const config = await loadConfig({ OVERLAY_MAX_FILE_MB: '4096' });
+    expect(config.OVERLAY_MAX_FILE_MB).toBe(4095);
+    expect(config.OVERLAY_MAX_FILE_MB_CEILING).toBe(4095);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('OVERLAY_MAX_FILE_MB=4096'));
+  });
+
+  it('keeps the largest allowed upload inside the INT UNSIGNED size column', async () => {
+    const config = await loadConfig();
+    expect(config.OVERLAY_MAX_FILE_MB_CEILING * 1024 * 1024).toBeLessThanOrEqual(4294967295);
+    expect((config.OVERLAY_MAX_FILE_MB_CEILING + 1) * 1024 * 1024).toBeGreaterThan(4294967295);
+  });
+
   it('defaults the overlay storage caps to 1024 MB per streamer and 10240 MB for the library when unset', async () => {
     const config = await loadConfig({ OVERLAY_MAX_TOTAL_MB_PER_STREAMER: undefined, OVERLAY_LIBRARY_MAX_TOTAL_MB: undefined });
     expect(config.OVERLAY_MAX_TOTAL_MB_PER_STREAMER).toBe(1024);
