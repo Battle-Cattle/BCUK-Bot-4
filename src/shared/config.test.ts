@@ -160,7 +160,7 @@ describe('config — parsePositiveIntEnv-backed values', () => {
     expect(config.OVERLAY_MAX_FILE_MB).toBe(4095);
     expect(config.OVERLAY_MAX_FILE_MB_CEILING).toBe(4095);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]![0]).toContain('OVERLAY_MAX_FILE_MB=4096');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('OVERLAY_MAX_FILE_MB=4096'));
   });
 
   it('keeps the largest allowed upload inside the INT UNSIGNED size column', async () => {
