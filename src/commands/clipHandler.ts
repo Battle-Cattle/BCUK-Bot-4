@@ -158,7 +158,7 @@ function failureReply(err: unknown): string | null {
 
 /**
  * Sends a failure reply, giving up on it after {@link FAILURE_REPLY_TIMEOUT_MS}. A failed or stalled
- * send is logged, never thrown, so the caller can always release the channel.
+ * send is logged, never thrown, so it is safe to run without awaiting.
  * @param runtime - Chat runtime used to send the reply.
  * @param channel - Twitch channel login.
  * @param text - The full message, including the `@name`.
@@ -175,7 +175,8 @@ async function sendFailureReply(runtime: ClipRuntime, channel: string, text: str
 /**
  * Makes the clip, and when that fails logs why and tells the viewer in chat (one short message, no
  * extra Twitch calls, so the cooldowns the attempt already claimed still bound how often it repeats).
- * A failed or stalled send (given up after 5s) is logged, never thrown, and nothing is posted to Discord.
+ * The reply is sent without being awaited, so it can never hold the in-flight guard past the poll's deadline;
+ * a failed or stalled send (given up after 5s) is logged, never thrown, and nothing is posted to Discord.
  * @param runtime - Chat runtime used to send the failure reply.
  * @param channel - Twitch channel login.
  * @param broadcasterId - Twitch user ID of the channel.
@@ -188,7 +189,7 @@ async function clipUrlOrReply(runtime: ClipRuntime, channel: string, broadcaster
   } catch (err) {
     logClipFailure(channel, err);
     const reply = failureReply(err);
-    if (reply) await sendFailureReply(runtime, channel, `@${viewer} ${reply}`);
+    if (reply) void sendFailureReply(runtime, channel, `@${viewer} ${reply}`);
     return null;
   }
 }

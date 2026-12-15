@@ -120,12 +120,13 @@ describe('executeClipForTwitch — failures the viewer cannot see get one reply'
     expect(mockRuntime.send).toHaveBeenLastCalledWith('chan', `@Name_v2 clip created: ${URL}`);
   });
 
-  it('gives up on a failure reply that never sends, so a hung chat cannot hold the channel', async () => {
+  it('ends the run without waiting for a failure reply, and gives up on one that never sends', async () => {
     vi.mocked(waitForClip).mockResolvedValueOnce(null);
     mockRuntime.send.mockReturnValueOnce(new Promise(() => undefined));
-    const run = executeClipForTwitch(req());
+    // The run resolves at once, with no timers advanced, though the reply is still pending.
+    await expect(executeClipForTwitch(req())).resolves.toBeUndefined();
+    expect(mockLog.warn).not.toHaveBeenCalledWith(expect.stringContaining('giving up on it'));
     await vi.advanceTimersByTimeAsync(5_000);
-    await expect(run).resolves.toBeUndefined();
     expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('giving up on it'));
     vi.advanceTimersByTime(CHANNEL_MS + 1);
     await executeClipForTwitch(req({ viewer: 'v2' }));
