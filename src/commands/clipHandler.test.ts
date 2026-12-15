@@ -120,6 +120,18 @@ describe('executeClipForTwitch — failures the viewer cannot see get one reply'
     expect(mockRuntime.send).toHaveBeenLastCalledWith('chan', `@Name_v2 clip created: ${URL}`);
   });
 
+  it('gives up on a failure reply that never sends, so a hung chat cannot hold the channel', async () => {
+    vi.mocked(waitForClip).mockResolvedValueOnce(null);
+    mockRuntime.send.mockReturnValueOnce(new Promise(() => undefined));
+    const run = executeClipForTwitch(req());
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(run).resolves.toBeUndefined();
+    expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('giving up on it'));
+    vi.advanceTimersByTime(CHANNEL_MS + 1);
+    await executeClipForTwitch(req({ viewer: 'v2' }));
+    expect(mockRuntime.send).toHaveBeenLastCalledWith('chan', `@Name_v2 clip created: ${URL}`);
+  });
+
   it('does not tell the viewer the clip failed when only the success reply could not be sent', async () => {
     mockRuntime.send.mockRejectedValueOnce(new Error('chat down'));
     await executeClipForTwitch(req());

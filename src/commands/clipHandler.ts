@@ -5,7 +5,7 @@ import type { StreamerClipConfig } from '../db';
 import { sendDiscordChannelMessage } from '../discord/discordApi';
 import { getValidToken } from '../twitch/twitchUserTokens';
 import {
-  createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
+  createClip, waitForClip, resolveWithin, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
 import { resolveCommand, fireAndForget } from './commandUtils';
 import { hasRequiredRole } from './advancedCommands/advancedCommandGates';
@@ -49,6 +49,9 @@ class ClipNotReadableError extends Error {
     this.name = 'ClipNotReadableError';
   }
 }
+
+/** How long a failure reply may take to send. It goes out after the poll has used its minute, so it must not hold the channel's in-flight guard on a chat connection that has hung. */
+const FAILURE_REPLY_TIMEOUT_MS = 5_000;
 
 const channelCooldown = createCooldownGate(CHANNEL_COOLDOWN_MS);
 const viewerCooldown = createPerViewerCooldown();
@@ -154,9 +157,25 @@ function failureReply(err: unknown): string | null {
 }
 
 /**
+ * Sends a failure reply, giving up on it after {@link FAILURE_REPLY_TIMEOUT_MS}. A failed or stalled
+ * send is logged, never thrown, so the caller can always release the channel.
+ * @param runtime - Chat runtime used to send the reply.
+ * @param channel - Twitch channel login.
+ * @param text - The full message, including the `@name`.
+ */
+async function sendFailureReply(runtime: ClipRuntime, channel: string, text: string): Promise<void> {
+  try {
+    const sent = await resolveWithin(runtime.send(channel, text), FAILURE_REPLY_TIMEOUT_MS);
+    if (sent === null) log.warn(`[Twitch] !clip in ${channel}: the failure reply took over ${FAILURE_REPLY_TIMEOUT_MS / 1000}s to send, giving up on it`);
+  } catch (err) {
+    log.warn(`[Twitch] !clip in ${channel}: could not send the failure reply:`, err);
+  }
+}
+
+/**
  * Makes the clip, and when that fails logs why and tells the viewer in chat (one short message, no
  * extra Twitch calls, so the cooldowns the attempt already claimed still bound how often it repeats).
- * A failed send is logged, never thrown, and nothing is posted to Discord.
+ * A failed or stalled send (given up after 5s) is logged, never thrown, and nothing is posted to Discord.
  * @param runtime - Chat runtime used to send the failure reply.
  * @param channel - Twitch channel login.
  * @param broadcasterId - Twitch user ID of the channel.
@@ -169,13 +188,7 @@ async function clipUrlOrReply(runtime: ClipRuntime, channel: string, broadcaster
   } catch (err) {
     logClipFailure(channel, err);
     const reply = failureReply(err);
-    if (reply) {
-      try {
-        await runtime.send(channel, `@${viewer} ${reply}`);
-      } catch (sendErr) {
-        log.warn(`[Twitch] !clip in ${channel}: could not send the failure reply:`, sendErr);
-      }
-    }
+    if (reply) await sendFailureReply(runtime, channel, `@${viewer} ${reply}`);
     return null;
   }
 }

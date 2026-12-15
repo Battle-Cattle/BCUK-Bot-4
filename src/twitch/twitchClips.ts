@@ -111,7 +111,7 @@ export async function getClip(clipId: string, userToken: string): Promise<Twitch
  * @param ms Milliseconds to wait before giving up.
  * @returns The promise's result, or null on timeout.
  */
-async function resolveWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+export async function resolveWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   promise.catch(() => undefined);
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
