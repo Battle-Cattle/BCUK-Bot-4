@@ -1141,6 +1141,40 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     }
   });
 
+  it('ignores a heredoc body that is only text, but still checks where it is written (#1464)', () => {
+    const scratch = '/tmp/claude-0/s/abc123/scratchpad';
+    const scratchCall = (command: string) => agentGuard('acceptance-checker', 'Bash', { command }, scratch);
+    // Notes holding git-command text, a relative redirect and a $VAR redirect are data, not commands.
+    for (const command of [
+      `cat > ${scratch}/notes.md <<'EOF'\ngit commit -m x\necho hi > out.txt\nO=1; echo x > $O\nEOF`,
+      `cat > /tmp/script.sh <<EOF\ngit push origin main\nEOF\nnode /tmp/script.sh --version`,
+      "cat <<'EOT'\nnpm install left-pad\nEOT",
+    ]) {
+      expect(scratchCall(command).status, command).toBe(0);
+    }
+    // The command line around the heredoc is still read: a project path, a variable, git and a non-/tmp tee are refused.
+    for (const command of ["cat > notes.md <<'EOF'\nx\nEOF", "cat > $OUT <<'EOF'\nx\nEOF", "git commit -F - <<'EOF'\nmsg\nEOF", "tee notes.md <<'EOF'\nx\nEOF"]) {
+      expect(scratchCall(command).status, command).toBe(2);
+    }
+    // Text after the closing line is a command again, and so is text before the heredoc.
+    expect(scratchCall("cat > /tmp/x <<'EOF'\nnotes\nEOF\ngit push origin main").status).toBe(2);
+    expect(scratchCall("git push origin main <<'EOF'\nnotes\nEOF").status).toBe(2);
+  });
+
+  it('still scans a heredoc body that a shell or interpreter runs (#1464)', () => {
+    for (const command of [
+      "bash <<'EOF'\ngit push origin main\nEOF",
+      "sh -s <<EOF\nrm -rf /tmp/x\nEOF",
+      "python3 - <<'PY'\nimport os\nPY\ngit push",
+      "node <<'JS'\nrequire('child_process')\nJS\nnpm install x",
+      "ssh host <<'EOF'\nnpm install x\nEOF",
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+    // A here-string is not a heredoc: its text stays visible to the rules.
+    expect(bashCall('acceptance-checker', 'cat <<<"git push origin main"\ngit push origin main').status).toBe(2);
+  });
+
   it('lets tee write into /tmp and the scratchpad like >, and refuses it anywhere else (#1461)', () => {
     const scratch = '/tmp/claude-0/s/abc123/scratchpad';
     const run = (command: string, dir: string | undefined = scratch) => agentGuard('advisor', 'Bash', { command }, dir);

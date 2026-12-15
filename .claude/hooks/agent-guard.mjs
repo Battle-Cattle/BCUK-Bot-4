@@ -35,6 +35,13 @@
 // The same goes for `tee`: it is found by name, so `/usr/bin/tee /x` and `tee -- -x` (a file called `-x`) pass, while
 // a quoted target (`tee "/tmp/a"`) is refused, because the empty token fails closed.
 //
+// Heredocs (#1464): the body of `cat > /tmp/x <<'EOF'` is text, so it is removed before the rules run, and the
+// command line around the `<<` (the redirect target) is still checked. A body fed to a shell or interpreter
+// (`bash <<EOF`, `python3 - <<EOF`, `node`, `perl`, `ruby`, `php`, `source`, `eval`, `ssh`) runs, so it is kept and scanned.
+// An interpreter missing from that list (HEREDOC_RUNNERS) gets its body treated as text: an accepted limit, in the
+// same class as the quoted-text one above; the tests "ignores a heredoc body that is only text" and "still scans a
+// heredoc body that a shell or interpreter runs" pin both sides.
+//
 // Exit 2 blocks the tool call; Claude Code shows the subagent the stderr message.
 
 import { readFileSync } from 'node:fs';
@@ -121,13 +128,30 @@ function checkFileEdit(mode, input) {
   }
 }
 
+/** A command that runs what it reads from stdin, so a heredoc fed to it is a script, not text (shells, interpreters, `source`, `eval`, `ssh`). */
+const HEREDOC_RUNNERS = /(?:^|[\s;&|(])(?:(?:ba|z|da|k)?sh|ssh|python[\d.]*|node|deno|bun|perl|ruby|php|source|eval)\b/;
+
 /**
- * Removes quoted strings so a pattern inside quotes (grep "git push") isn't read as a command.
+ * Removes heredoc bodies, so notes or a script written with `cat > /tmp/x <<'EOF'` aren't read as
+ * commands (#1464). A body fed to a shell or interpreter (`bash <<EOF`, `python3 - <<EOF`) is kept,
+ * because that text runs. The command line around the `<<` stays, so the redirect target is still checked.
  * @param command the Bash command line
- * @returns the command with the contents of '…' and "…" removed
+ * @returns the command with the text of each heredoc that only feeds a file or a plain command replaced by `<<heredoc`
+ */
+function stripHeredocs(command) {
+  return command.replace(/(?<!<)<<(?!<)-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\n|$)/g, (match, _quote, _tag, rest, offset) => {
+    const header = command.slice(command.lastIndexOf('\n', offset - 1) + 1, offset) + rest;
+    return HEREDOC_RUNNERS.test(header) ? match : `<<heredoc${rest}`;
+  });
+}
+
+/**
+ * Removes heredoc bodies and quoted strings so a pattern inside them (grep "git push") isn't read as a command.
+ * @param command the Bash command line
+ * @returns the command with the contents of '…' and "…" removed, after the heredoc bodies that are only text
  */
 function stripQuotes(command) {
-  return command.replace(/'[^']*'/g, "''").replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return stripHeredocs(command).replace(/'[^']*'/g, "''").replace(/"(?:[^"\\]|\\.)*"/g, '""');
 }
 
 /**
