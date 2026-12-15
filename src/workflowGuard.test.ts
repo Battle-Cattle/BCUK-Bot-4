@@ -1141,6 +1141,94 @@ describe.skipIf(isWindows)('agent-guard auto mode (the settings.json hook that s
     }
   });
 
+  it('ignores a heredoc body that is only text, but still checks where it is written (#1464)', () => {
+    const scratch = '/tmp/claude-0/s/abc123/scratchpad';
+    const scratchCall = (command: string) => agentGuard('acceptance-checker', 'Bash', { command }, scratch);
+    // Notes holding git-command text, a relative redirect and a $VAR redirect are data, not commands.
+    for (const command of [
+      `cat > ${scratch}/notes.md <<'EOF'\ngit commit -m x\necho hi > out.txt\nO=1; echo x > $O\nEOF`,
+      `cat > /tmp/script.sh <<'EOF'\ngit push origin main\nEOF\nnode /tmp/script.sh --version`,
+      "cat <<'EOT'\nnpm install left-pad\nEOT",
+    ]) {
+      expect(scratchCall(command).status, command).toBe(0);
+    }
+    // The command line around the heredoc is still read: a project path, a variable, git and a non-/tmp tee are refused.
+    for (const command of ["cat > notes.md <<'EOF'\nx\nEOF", "cat > $OUT <<'EOF'\nx\nEOF", "git commit -F - <<'EOF'\nmsg\nEOF", "tee notes.md <<'EOF'\nx\nEOF"]) {
+      expect(scratchCall(command).status, command).toBe(2);
+    }
+    // Text after the closing line is a command again, and so is text before the heredoc.
+    expect(scratchCall("cat > /tmp/x <<'EOF'\nnotes\nEOF\ngit push origin main").status).toBe(2);
+    expect(scratchCall("git push origin main <<'EOF'\nnotes\nEOF").status).toBe(2);
+  });
+
+  it('keeps scanning a heredoc body bash expands, and an opening line that continues on the next line (#1464)', () => {
+    // An unquoted tag lets bash run $(…), backticks and ${…:-$(…)} in the body, so only a quoted tag is text.
+    for (const command of [
+      'cat <<EOF\n$(git push origin main)\nEOF',
+      'cat <<EOF\n`git push origin main`\nEOF',
+      String.raw`cat <<EOF
+${'$'}{X:-$(git push origin main)}
+EOF`,
+      'cat <<-EOF\n$(npm install x)\nEOF',
+      'cat <<\\EOF\n$(git push origin main)\nEOF',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+    // A backslash at the end of the opening line makes the next line part of the command, not the body.
+    for (const command of [
+      "cat <<'EOF' \\\n| sh\ngit push origin main\nEOF",
+      "cat <<'EOF' \\\n; git push origin main\nx\nEOF",
+      "cat <<'EOF' \\\n> /home/user/BCUK-Bot-4/x\nx\nEOF",
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+    // A backslash at the end of the line BEFORE the heredoc line joins the two: `bash -s cat <<'EOF'` runs the body.
+    for (const command of ["bash -s \\\ncat <<'EOF'\ngit push origin main\nEOF", "sh -s \\\n  tee <<'EOF'\ngit push origin main\nEOF"]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+    // The same body behind a quoted tag is still only text.
+    expect(bashCall('acceptance-checker', "cat > /tmp/x <<'EOF'\n$(git push origin main)\nEOF").status).toBe(0);
+  });
+
+  it('still scans a heredoc body that anything but a text consumer reads (#1464)', () => {
+    for (const command of [
+      "bash <<'EOF'\ngit push origin main\nEOF",
+      "sh -s <<EOF\nrm -rf /tmp/x\nEOF",
+      "python3 - <<'PY'\nimport os\n# git push origin main\nPY",
+      "node <<'JS'\nrequire('child_process')\n// npm install x\nJS",
+      "ssh host <<'EOF'\nnpm install x\nEOF",
+      // A path before the runner, an env wrapper, and interpreters no list would think to name.
+      "/bin/bash <<'EOF'\ngit push origin main\nEOF",
+      "/usr/bin/env python3 - <<'EOF'\nimport os\ngit push origin main\nEOF",
+      "fish <<'EOF'\ngit push origin main\nEOF",
+      "awk -f - <<'EOF'\ngit push origin main\nEOF",
+      "npx tsx <<'EOF'\nconsole.log(1)\n// npm install x\nEOF",
+      "mysql <<'EOF'\nselect 1;\n-- git push origin main\nEOF",
+      // A text consumer piped or chained into something else: the body may run.
+      "cat <<'EOF' | sh\ngit push origin main\nEOF",
+      "cat <<'EOF' |\ngit push origin main\nEOF\nsh",
+      "echo go; sh <<'EOF'\ngit push origin main\nEOF",
+      "cat <<'EOF' > /tmp/x && sh /tmp/x\ngit push origin main\nEOF",
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+  });
+
+  it('does not let a << inside quotes, or a here-string, hide the commands after it (#1464)', () => {
+    for (const command of [
+      "echo '<<EOF'\ngit push origin main\nEOF",
+      'echo "<<EOF"\ngit push origin main\nEOF',
+      'cat <<<"git push origin main"\ngit push origin main',
+    ]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+  });
+
+  it('accepts a script written from a heredoc and run later, an accepted limit of the guard (#1464)', () => {
+    // The body is text when it is written; the guard doesn't follow it into the file. The header of agent-guard.mjs says so.
+    expect(bashCall('acceptance-checker', "cat > /tmp/a.sh <<'EOF'\ngit push origin main\nEOF\nsh /tmp/a.sh").status).toBe(0);
+  });
+
   it('lets tee write into /tmp and the scratchpad like >, and refuses it anywhere else (#1461)', () => {
     const scratch = '/tmp/claude-0/s/abc123/scratchpad';
     const run = (command: string, dir: string | undefined = scratch) => agentGuard('advisor', 'Bash', { command }, dir);

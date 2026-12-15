@@ -35,12 +35,23 @@
 // The same goes for `tee`: it is found by name, so `/usr/bin/tee /x` and `tee -- -x` (a file called `-x`) pass, while
 // a quoted target (`tee "/tmp/a"`) is refused, because the empty token fails closed.
 //
+// Heredocs (#1464): the body of `cat > /tmp/x <<'EOF'` is text, so it is removed before the rules run, and the
+// command line around the `<<` (the redirect target) is still checked. Only a plain text consumer (cat, tee, head,
+// tail, wc, sort, uniq, grep, jq, diff, cut, tr, nl, fold, fmt, column, base64, xxd, md5sum, sha*sum) on a line with no
+// pipe, chain or substitution has its body removed: a body fed to a shell, an interpreter, `awk`, `mysql`, a
+// path-prefixed or piped runner, or any command not on that list is kept and scanned (so is a `<<` inside quotes, which
+// opens no heredoc). Accepted limits, pinned by "accepts a script written from a heredoc and run later": text written
+// to a file with `cat > /tmp/a.sh <<EOF` and run afterwards is not scanned, in the same class as the quoted-text limit
+// above; the tests "ignores a heredoc body that is only text" and "still scans a heredoc body that anything but a text
+// consumer reads" pin the rest.
+//
 // Exit 2 blocks the tool call; Claude Code shows the subagent the stderr message.
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ghBlockReason } from './agent-guard-gh.mjs';
 import { gitBlockReason } from './agent-guard-git.mjs';
+import { stripHeredocs } from './agent-guard-heredoc.mjs';
 
 const PROJECT_DIR = process.env.CLAUDE_PROJECT_DIR || process.cwd();
 
@@ -122,12 +133,12 @@ function checkFileEdit(mode, input) {
 }
 
 /**
- * Removes quoted strings so a pattern inside quotes (grep "git push") isn't read as a command.
+ * Removes heredoc bodies and quoted strings so a pattern inside them (grep "git push") isn't read as a command.
  * @param command the Bash command line
- * @returns the command with the contents of '…' and "…" removed
+ * @returns the command with the contents of '…' and "…" removed, after the heredoc bodies that are only text
  */
 function stripQuotes(command) {
-  return command.replace(/'[^']*'/g, "''").replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  return stripHeredocs(command).replace(/'[^']*'/g, "''").replace(/"(?:[^"\\]|\\.)*"/g, '""');
 }
 
 /**
