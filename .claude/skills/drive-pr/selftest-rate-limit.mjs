@@ -59,6 +59,12 @@ describe('a limit notice whose wait has passed (#1463)', () => {
     assert.doesNotMatch(render(s), /review limit reached/);
   });
 
+  it('counts the wait as spent exactly at its end and not a millisecond before', () => {
+    const ends = Date.parse('2026-12-15T10:12:00Z');
+    assert.equal(limited('50 minutes', ends - 1).coderabbit.waitSpent, false);
+    assert.equal(limited('50 minutes', ends).coderabbit.waitSpent, true);
+  });
+
   it('points the verdict at the next CodeRabbit request instead of telling the session to wait', () => {
     assert.match(mergeVerdict(limited('50 minutes', AFTER)), /\(the rate limit's stated wait has passed: post @coderabbitai review now\)/);
     assert.match(mergeVerdict(limited('50 minutes', AFTER, 'Moderate')), /post @coderabbitai full review now\)/);

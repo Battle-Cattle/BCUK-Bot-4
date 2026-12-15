@@ -68,7 +68,6 @@ export function isStale(named, head) {
   return named !== null && !head.startsWith(named) && !named.startsWith(head);
 }
 
-
 const WAIT_UNIT_MS = { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 };
 
 /**
