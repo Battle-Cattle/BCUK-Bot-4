@@ -79,7 +79,21 @@ export const SFX_FOLDER = process.env.SFX_FOLDER?.trim() || './sfx';
 export const UPLOAD_INCOMING_FOLDER = process.env.UPLOAD_INCOMING_FOLDER?.trim() || './upload-incoming';
 export const SFX_MAX_FILE_MB = parsePositiveIntEnv(process.env.SFX_MAX_FILE_MB, 10);
 export const OVERLAY_FOLDER = process.env.OVERLAY_FOLDER?.trim() || './overlay-videos';
-export const OVERLAY_MAX_FILE_MB = parsePositiveIntEnv(process.env.OVERLAY_MAX_FILE_MB, 500);
+/**
+ * Largest `OVERLAY_MAX_FILE_MB` that still fits the `size_bytes` column (`INT UNSIGNED`, at most
+ * 4294967295 bytes): 4096 MB is one byte too many. A bigger limit is clamped to this at startup, so a
+ * file the column can't hold is refused when the upload starts, not after it has been transcoded and hashed.
+ * A transcode can still make a stored WebM larger than the upload, so a file just under the cap may
+ * be refused at the end; that is the same clean failure as before.
+ */
+export const OVERLAY_MAX_FILE_MB_CEILING = 4095;
+const overlayMaxFileMbSetting = parsePositiveIntEnv(process.env.OVERLAY_MAX_FILE_MB, 500);
+if (overlayMaxFileMbSetting > OVERLAY_MAX_FILE_MB_CEILING) {
+  createLogger('Config').warn(
+    `OVERLAY_MAX_FILE_MB=${overlayMaxFileMbSetting} is above ${OVERLAY_MAX_FILE_MB_CEILING}, the most the stored size column can hold; using ${OVERLAY_MAX_FILE_MB_CEILING}`,
+  );
+}
+export const OVERLAY_MAX_FILE_MB = Math.min(overlayMaxFileMbSetting, OVERLAY_MAX_FILE_MB_CEILING);
 /**
  * Most megabytes of overlay video one streamer may store: their uploads (as stored, so after a
  * MOV's conversion) plus the videos they imported from the public library, each counted in full.
