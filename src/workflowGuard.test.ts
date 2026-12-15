@@ -1182,6 +1182,10 @@ EOF`,
     ]) {
       expect(bashCall('acceptance-checker', command).status, command).toBe(2);
     }
+    // A backslash at the end of the line BEFORE the heredoc line joins the two: `bash -s cat <<'EOF'` runs the body.
+    for (const command of ["bash -s \\\ncat <<'EOF'\ngit push origin main\nEOF", "sh -s \\\n  tee <<'EOF'\ngit push origin main\nEOF"]) {
+      expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
     // The same body behind a quoted tag is still only text.
     expect(bashCall('acceptance-checker', "cat > /tmp/x <<'EOF'\n$(git push origin main)\nEOF").status).toBe(0);
   });
