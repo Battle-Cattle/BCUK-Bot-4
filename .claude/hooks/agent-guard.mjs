@@ -36,11 +36,14 @@
 // a quoted target (`tee "/tmp/a"`) is refused, because the empty token fails closed.
 //
 // Heredocs (#1464): the body of `cat > /tmp/x <<'EOF'` is text, so it is removed before the rules run, and the
-// command line around the `<<` (the redirect target) is still checked. A body fed to a shell or interpreter
-// (`bash <<EOF`, `python3 - <<EOF`, `node`, `perl`, `ruby`, `php`, `source`, `eval`, `ssh`) runs, so it is kept and scanned.
-// An interpreter missing from that list (HEREDOC_RUNNERS) gets its body treated as text: an accepted limit, in the
-// same class as the quoted-text one above; the tests "ignores a heredoc body that is only text" and "still scans a
-// heredoc body that a shell or interpreter runs" pin both sides.
+// command line around the `<<` (the redirect target) is still checked. Only a plain text consumer (cat, tee, head,
+// tail, wc, sort, uniq, grep, jq, diff, cut, tr, nl, fold, fmt, column, base64, xxd, md5sum, sha*sum) on a line with no
+// pipe, chain or substitution has its body removed: a body fed to a shell, an interpreter, `awk`, `mysql`, a
+// path-prefixed or piped runner, or any command not on that list is kept and scanned (so is a `<<` inside quotes, which
+// opens no heredoc). Accepted limits, pinned by "accepts a script written from a heredoc and run later": text written
+// to a file with `cat > /tmp/a.sh <<EOF` and run afterwards is not scanned, in the same class as the quoted-text limit
+// above; the tests "ignores a heredoc body that is only text" and "still scans a heredoc body that anything but a text
+// consumer reads" pin the rest.
 //
 // Exit 2 blocks the tool call; Claude Code shows the subagent the stderr message.
 
@@ -128,21 +131,77 @@ function checkFileEdit(mode, input) {
   }
 }
 
-/** A command that runs what it reads from stdin, so a heredoc fed to it is a script, not text (shells, interpreters, `source`, `eval`, `ssh`). */
-const HEREDOC_RUNNERS = /(?:^|[\s;&|(])(?:(?:ba|z|da|k)?sh|ssh|python[\d.]*|node|deno|bun|perl|ruby|php|source|eval)\b/;
+/**
+ * Commands that only read their stdin as text, so a heredoc fed to one is notes or data, never a script. Anything
+ * else (a shell, an interpreter, `awk`, `mysql`, a command the guard has never heard of) keeps its body scanned.
+ */
+const HEREDOC_TEXT_CONSUMERS = /^\s*(?:\S*\/)?(?:cat|tee|head|tail|wc|sort|uniq|grep|jq|diff|cut|tr|nl|fold|fmt|column|base64|xxd|md5sum|sha\d*sum)(?=\s|$)/;
+
+/** Anything that chains, pipes, backgrounds or substitutes another command on the line that opens a heredoc. */
+const HEREDOC_CHAINING = /[;&|()`\n]|\$\(/;
 
 /**
- * Removes heredoc bodies, so notes or a script written with `cat > /tmp/x <<'EOF'` aren't read as
- * commands (#1464). A body fed to a shell or interpreter (`bash <<EOF`, `python3 - <<EOF`) is kept,
- * because that text runs. The command line around the `<<` stays, so the redirect target is still checked.
+ * Tells whether the line opening a heredoc is one plain text command, so its body can be dropped.
+ * @param before the text of the line before the `<<`
+ * @param rest the text of the line after the heredoc tag (a redirect such as `> /tmp/x`, or nothing)
+ * @returns true when the line is a single text consumer with no pipe, chain or substitution
+ */
+function feedsTextOnly(before, rest) {
+  return HEREDOC_TEXT_CONSUMERS.test(before) && !HEREDOC_CHAINING.test(before) && !HEREDOC_CHAINING.test(rest);
+}
+
+/** A heredoc at the current position: its tag, the rest of its opening line and its body up to the closing tag line. */
+const HEREDOC_AT = /<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\n|$)/y;
+
+/**
+ * Removes the body of each heredoc that only feeds text to a plain command, so notes or a script written with
+ * `cat > /tmp/x <<'EOF'` aren't read as commands (#1464). The scan walks the command and skips quoted
+ * strings, so a `<<` inside quotes opens nothing. A body fed to anything but a text consumer is kept, because
+ * that text may run, and the command line around the `<<` always stays, so the redirect target is still checked.
  * @param command the Bash command line
- * @returns the command with the text of each heredoc that only feeds a file or a plain command replaced by `<<heredoc`
+ * @returns the command with the body of each text-only heredoc replaced by `<<heredoc`
  */
 function stripHeredocs(command) {
-  return command.replace(/(?<!<)<<(?!<)-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\n|$)/g, (match, _quote, _tag, rest, offset) => {
-    const header = command.slice(command.lastIndexOf('\n', offset - 1) + 1, offset) + rest;
-    return HEREDOC_RUNNERS.test(header) ? match : `<<heredoc${rest}`;
-  });
+  let out = '';
+  let i = 0;
+  while (i < command.length) {
+    const ch = command[i];
+    if (ch === "'" || ch === '"') {
+      const end = ch === "'" ? command.indexOf("'", i + 1) : closingDoubleQuote(command, i);
+      const stop = end === -1 ? command.length : end + 1;
+      out += command.slice(i, stop);
+      i = stop;
+    } else if (ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<' && command[i - 1] !== '<') {
+      HEREDOC_AT.lastIndex = i;
+      const m = HEREDOC_AT.exec(command);
+      const before = command.slice(command.lastIndexOf('\n', i - 1) + 1, i);
+      if (m && feedsTextOnly(before, m[3] ?? '')) {
+        out += `<<heredoc${m[3]}`;
+        i += m[0].length;
+      } else {
+        out += '<<';
+        i += 2;
+      }
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Finds the quote that closes a double-quoted string, skipping backslash escapes.
+ * @param command the Bash command line
+ * @param open the index of the opening `"`
+ * @returns the index of the closing `"`, or -1 when it is never closed
+ */
+function closingDoubleQuote(command, open) {
+  for (let j = open + 1; j < command.length; j += 1) {
+    if (command[j] === '\\') j += 1;
+    else if (command[j] === '"') return j;
+  }
+  return -1;
 }
 
 /**
