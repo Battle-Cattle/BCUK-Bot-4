@@ -14,7 +14,10 @@ vi.mock('../twitch/twitchClips', async () => ({
   waitForClip: vi.fn(),
 }));
 
-import { executeClipForTwitch, registerClipRuntime, type ClipRequest } from './clipHandler';
+import {
+  executeClipForTwitch, registerClipRuntime, type ClipRequest,
+  CLIP_NOT_READABLE_REPLY, CLIP_RATE_LIMITED_REPLY, CLIP_CREATE_FAILED_REPLY,
+} from './clipHandler';
 import { getValidToken } from '../twitch/twitchUserTokens';
 import { getStreamerByTwitchUserId, getClipConfigForStreamer } from '../db';
 import { sendDiscordChannelMessage } from '../discord/discordApi';
@@ -78,16 +81,71 @@ describe('executeClipForTwitch — success', () => {
   });
 });
 
-describe('executeClipForTwitch — failures stay silent in chat', () => {
+describe('executeClipForTwitch — failures the viewer cannot see get one reply', () => {
+  it.each([
+    ['clip never appears', () => vi.mocked(waitForClip).mockResolvedValue(null), CLIP_NOT_READABLE_REPLY, 'warn'],
+    ['poll fails', () => vi.mocked(waitForClip).mockRejectedValue(new Error('boom')), CLIP_NOT_READABLE_REPLY, 'error'],
+    ['rate limit', () => vi.mocked(createClip).mockRejectedValue(new ClipRateLimitError('createClip')), CLIP_RATE_LIMITED_REPLY, 'warn'],
+    ['missing scope', () => vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(401)), CLIP_CREATE_FAILED_REPLY, 'warn'],
+    ['create call fails', () => vi.mocked(createClip).mockRejectedValue(new Error('boom')), CLIP_CREATE_FAILED_REPLY, 'error'],
+  ] as const)('%s: replies once, naming the viewer, logs at %s and posts nothing to Discord', async (_name, arrange, reply, level) => {
+    vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG, discord_channel_id: '800000000000000001' });
+    arrange();
+    await executeClipForTwitch(req());
+    expect(mockRuntime.send).toHaveBeenCalledExactlyOnceWith('chan', `@Name_v1 ${reply}`);
+    expect(mockLog[level]).toHaveBeenCalledTimes(1);
+    expect(sendDiscordChannelMessage).not.toHaveBeenCalled();
+  });
+
+  it('gives each kind of failure its own wording', () => {
+    expect(new Set([CLIP_NOT_READABLE_REPLY, CLIP_RATE_LIMITED_REPLY, CLIP_CREATE_FAILED_REPLY]).size).toBe(3);
+  });
+
+  it('a viewer repeating !clip after a failure gets no second reply and costs Twitch nothing', async () => {
+    vi.mocked(waitForClip).mockResolvedValue(null);
+    await executeClipForTwitch(req());
+    await executeClipForTwitch(req());
+    await executeClipForTwitch(req({ viewer: 'v2' })); // the channel cooldown still holds for others too
+    expect(mockRuntime.send).toHaveBeenCalledTimes(1);
+    expect(createClip).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs a reply that could not be sent, does not throw, and frees the channel for the next clip', async () => {
+    vi.mocked(waitForClip).mockResolvedValueOnce(null);
+    mockRuntime.send.mockRejectedValueOnce(new Error('chat down'));
+    await expect(executeClipForTwitch(req())).resolves.toBeUndefined();
+    expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('could not send the failure reply'), expect.any(Error));
+    vi.advanceTimersByTime(CHANNEL_MS + 1);
+    await executeClipForTwitch(req({ viewer: 'v2' }));
+    expect(mockRuntime.send).toHaveBeenLastCalledWith('chan', `@Name_v2 clip created: ${URL}`);
+  });
+
+  it('ends the run without waiting for a failure reply, and gives up on one that never sends', async () => {
+    vi.mocked(waitForClip).mockResolvedValueOnce(null);
+    mockRuntime.send.mockReturnValueOnce(new Promise(() => undefined));
+    // The run resolves at once, with no timers advanced, though the reply is still pending.
+    await expect(executeClipForTwitch(req())).resolves.toBeUndefined();
+    expect(mockLog.warn).not.toHaveBeenCalledWith(expect.stringContaining('giving up on it'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mockLog.warn).toHaveBeenCalledWith(expect.stringContaining('giving up on it'));
+    vi.advanceTimersByTime(CHANNEL_MS + 1);
+    await executeClipForTwitch(req({ viewer: 'v2' }));
+    expect(mockRuntime.send).toHaveBeenLastCalledWith('chan', `@Name_v2 clip created: ${URL}`);
+  });
+
+  it('does not tell the viewer the clip failed when only the success reply could not be sent', async () => {
+    mockRuntime.send.mockRejectedValueOnce(new Error('chat down'));
+    await executeClipForTwitch(req());
+    expect(mockRuntime.send).toHaveBeenCalledTimes(1);
+    expect(mockLog.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('executeClipForTwitch — failures that stay silent in chat', () => {
   it.each([
     ['channel offline', () => vi.mocked(createClip).mockRejectedValue(new ClipOfflineError()), 'info'],
-    ['missing scope', () => vi.mocked(createClip).mockRejectedValue(new ClipMissingScopeError(401)), 'warn'],
-    ['rate limit', () => vi.mocked(createClip).mockRejectedValue(new ClipRateLimitError('createClip')), 'warn'],
-    ['clip never appears', () => vi.mocked(waitForClip).mockResolvedValue(null), 'warn'],
     ['no streamer token', () => vi.mocked(getValidToken).mockResolvedValue(null), 'warn'],
     ['unknown streamer', () => vi.mocked(getStreamerByTwitchUserId).mockResolvedValue(null), 'warn'],
-    ['create call fails', () => vi.mocked(createClip).mockRejectedValue(new Error('boom')), 'error'],
-    ['poll fails', () => vi.mocked(waitForClip).mockRejectedValue(new Error('boom')), 'error'],
   ] as const)('%s: sends nothing to chat and logs at %s', async (_name, arrange, level) => {
     arrange();
     await executeClipForTwitch(req());
@@ -178,7 +236,10 @@ describe('executeClipForTwitch — in-flight guard', () => {
     await executeClipForTwitch(req({ viewer: 'a' }));
     vi.setSystemTime(mockNow + CHANNEL_MS + 1);
     await executeClipForTwitch(req({ viewer: 'b' }));
-    expect(mockRuntime.send).toHaveBeenCalledTimes(1);
+    expect(mockRuntime.send.mock.calls).toEqual([
+      ['chan', `@Name_a ${CLIP_CREATE_FAILED_REPLY}`],
+      ['chan', `@Name_b clip created: ${URL}`],
+    ]);
   });
 });
 

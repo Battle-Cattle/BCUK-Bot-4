@@ -5,7 +5,7 @@ import type { StreamerClipConfig } from '../db';
 import { sendDiscordChannelMessage } from '../discord/discordApi';
 import { getValidToken } from '../twitch/twitchUserTokens';
 import {
-  createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
+  createClip, waitForClip, resolveWithin, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
 import { resolveCommand, fireAndForget } from './commandUtils';
 import { hasRequiredRole } from './advancedCommands/advancedCommandGates';
@@ -24,11 +24,34 @@ const CLIP_COMMAND = '!clip';
 // Any chat member can run `!clip`, and each run creates a clip on the streamer's account and
 // spends Twitch's clip quota, so it's throttled per channel and per viewer. A failed attempt
 // counts against both, so repeating `!clip` in an offline channel doesn't keep calling Twitch.
-// A run can outlast the channel cooldown (token refresh, create and the 15s poll), so a second
+// A run can outlast the channel cooldown (token refresh, create and a poll of up to a minute), so a second
 // request for the same channel while one is running is also ignored.
 
 const CHANNEL_COOLDOWN_MS = 30_000;
 const VIEWER_COOLDOWN_SECONDS = 120;
+
+/**
+ * What a viewer is told, after their `@name`, when their `!clip` failed in a way they can't see. A
+ * channel that is offline, and a streamer with no connected token, get no reply on purpose: the
+ * first is expected, and the second is a setup problem for the streamer, not something to tell viewers.
+ */
+export const CLIP_NOT_READABLE_REPLY = "sorry, couldn't get that clip, try again in a moment";
+export const CLIP_RATE_LIMITED_REPLY = 'Twitch is limiting clips right now, try again shortly';
+export const CLIP_CREATE_FAILED_REPLY = "sorry, couldn't create that clip";
+
+/** Thrown when a clip was created but never became readable (or looking it up failed), so the viewer can be told. */
+class ClipNotReadableError extends Error {
+  /**
+   * @param clipId - Twitch ID of the clip that was created but could not be read.
+   */
+  constructor(clipId: string) {
+    super(`clip ${clipId} was created but could not be read`);
+    this.name = 'ClipNotReadableError';
+  }
+}
+
+/** How long a failure reply may take to send. It goes out after the poll has used its minute, so it must not hold the channel's in-flight guard on a chat connection that has hung. */
+const FAILURE_REPLY_TIMEOUT_MS = 5_000;
 
 const channelCooldown = createCooldownGate(CHANNEL_COOLDOWN_MS);
 const viewerCooldown = createPerViewerCooldown();
@@ -69,11 +92,14 @@ export interface ClipRequest {
 }
 
 /**
- * Logs why a clip attempt failed, at a level that fits the cause. Never touches chat: failures are silent there.
+ * Logs why a clip attempt failed, at a level that fits the cause. Never touches chat.
  * @param channel - Twitch channel the attempt was made in.
  * @param err - What the clip attempt threw.
  */
 function logClipFailure(channel: string, err: unknown): void {
+  if (err instanceof ClipNotReadableError) {
+    return; // already logged where it was thrown, with the clip ID
+  }
   if (err instanceof ClipOfflineError) {
     log.info(`[Twitch] !clip in ${channel}: channel is offline, no clip made`);
   } else if (err instanceof ClipMissingScopeError) {
@@ -89,10 +115,11 @@ function logClipFailure(channel: string, err: unknown): void {
  * Creates a clip of the channel with the streamer's stored OAuth token and waits for it to be readable.
  * @param channel - Twitch channel login, used in log lines.
  * @param broadcasterId - Twitch user ID of the channel.
- * @returns The clip's public URL, or null if the streamer has no usable token or the clip never appeared.
+ * @returns The clip's public URL, or null if the streamer has no usable token.
  * @throws {ClipOfflineError} If the channel isn't live.
  * @throws {ClipMissingScopeError} If Twitch refused the streamer's token.
  * @throws {ClipRateLimitError} If Twitch rate-limited the request.
+ * @throws {ClipNotReadableError} If the clip was created but never became readable, or looking it up failed.
  */
 async function makeClipUrl(channel: string, broadcasterId: string): Promise<string | null> {
   const streamer = await getStreamerByTwitchUserId(broadcasterId);
@@ -103,9 +130,68 @@ async function makeClipUrl(channel: string, broadcasterId: string): Promise<stri
   }
 
   const clipId = await createClip(broadcasterId, token);
-  const url = await waitForClip(clipId, token);
-  if (!url) log.warn(`[Twitch] !clip in ${channel}: clip ${clipId} did not become readable in time`);
+  let url: string | null;
+  try {
+    url = await waitForClip(clipId, token);
+  } catch (err) {
+    log.error(`[Twitch] !clip failed in ${channel}:`, err);
+    throw new ClipNotReadableError(clipId);
+  }
+  if (!url) {
+    log.warn(`[Twitch] !clip in ${channel}: clip ${clipId} did not become readable in time`);
+    throw new ClipNotReadableError(clipId);
+  }
   return url;
+}
+
+/**
+ * Picks what to tell the viewer about a failed clip attempt.
+ * @param err - What the attempt threw.
+ * @returns The reply text (without the `@name`), or null when the failure stays silent in chat (the channel being offline).
+ */
+function failureReply(err: unknown): string | null {
+  if (err instanceof ClipOfflineError) return null;
+  if (err instanceof ClipRateLimitError) return CLIP_RATE_LIMITED_REPLY;
+  if (err instanceof ClipNotReadableError) return CLIP_NOT_READABLE_REPLY;
+  return CLIP_CREATE_FAILED_REPLY;
+}
+
+/**
+ * Sends a failure reply, giving up on it after {@link FAILURE_REPLY_TIMEOUT_MS}. A failed or stalled
+ * send is logged, never thrown, so it is safe to run without awaiting.
+ * @param runtime - Chat runtime used to send the reply.
+ * @param channel - Twitch channel login.
+ * @param text - The full message, including the `@name`.
+ */
+async function sendFailureReply(runtime: ClipRuntime, channel: string, text: string): Promise<void> {
+  try {
+    const sent = await resolveWithin(runtime.send(channel, text), FAILURE_REPLY_TIMEOUT_MS);
+    if (sent === null) log.warn(`[Twitch] !clip in ${channel}: the failure reply took over ${FAILURE_REPLY_TIMEOUT_MS / 1000}s to send, giving up on it`);
+  } catch (err) {
+    log.warn(`[Twitch] !clip in ${channel}: could not send the failure reply:`, err);
+  }
+}
+
+/**
+ * Makes the clip, and when that fails logs why and tells the viewer in chat (one short message, no
+ * extra Twitch calls, so the cooldowns the attempt already claimed still bound how often it repeats).
+ * The reply is sent without being awaited, so it can never hold the in-flight guard past the poll's deadline;
+ * a failed or stalled send (given up after 5s) is logged, never thrown, and nothing is posted to Discord.
+ * @param runtime - Chat runtime used to send the failure reply.
+ * @param channel - Twitch channel login.
+ * @param broadcasterId - Twitch user ID of the channel.
+ * @param viewer - Display name of the viewer who asked, for the reply.
+ * @returns The clip's public URL, or null when there is none (the failure was logged and, where it should be, replied to).
+ */
+async function clipUrlOrReply(runtime: ClipRuntime, channel: string, broadcasterId: string, viewer: string): Promise<string | null> {
+  try {
+    return await makeClipUrl(channel, broadcasterId);
+  } catch (err) {
+    logClipFailure(channel, err);
+    const reply = failureReply(err);
+    if (reply) void sendFailureReply(runtime, channel, `@${viewer} ${reply}`);
+    return null;
+  }
 }
 
 /**
@@ -224,8 +310,10 @@ async function admitClip(key: string, request: ClipRequest, streamerId: number):
  * manager narrowed it; the broadcaster always may), and a guild can switch it off or have each
  * created clip posted to a Discord channel too. A disabled command or a turned-away viewer gets
  * no reply and costs the channel nothing. Throttled per channel (30s) and per viewer
- * (2 min), and only one clip runs per channel at a time. Only a success sends anything to chat:
- * every failure (offline, missing scope, rate limit, timeout, no token) is logged and the attempt
+ * (2 min), and only one clip runs per channel at a time. A success sends the link; a failure the
+ * viewer can't see (the clip never became readable, Twitch rate-limited the request, Create Clip
+ * failed or was refused) sends one short reply naming them, and posts nothing to Discord. A channel
+ * that is offline and a streamer with no connected token stay silent. Every failure is logged and
  * still counts against the cooldowns. No-ops for other commands, when no runtime is registered,
  * and when the broadcaster ID or streamer record is unknown (without using any cooldown).
  * Failures are logged, not thrown.
@@ -249,7 +337,7 @@ export async function executeClipForTwitch(request: ClipRequest): Promise<void> 
   // admitClip claimed the channel cooldown synchronously, so a request arriving before this mark is throttled.
   inFlightChannels.add(key);
   try {
-    const url = await makeClipUrl(channel, broadcasterId);
+    const url = await clipUrlOrReply(runtime, channel, broadcasterId, caller.name);
     if (!url) return;
     // Posted before the chat reply and not awaited: neither side waits on, or fails because of, the other.
     fireAndForget(postClipToDiscord(config, { channel, viewer: caller.name, url }), 'Clip Discord post error', log);

@@ -46,8 +46,18 @@ export interface TwitchClip {
   url: string;
 }
 
-const CLIP_POLL_INTERVAL_MS = 1_000;
-const CLIP_POLL_TIMEOUT_MS = 15_000;
+/**
+ * How long a new clip gets to become readable before {@link waitForClip} gives up. Twitch can take
+ * most of a minute to process a clip, and discards one that never finishes, so the warning for a
+ * clip that is still missing at this point stays.
+ */
+const CLIP_POLL_TIMEOUT_MS = 60_000;
+
+/** Waits before the first polls, in order: quick at first, since most clips are readable within seconds. */
+const CLIP_POLL_RAMP_MS = [1_000, 2_000, 3_000, 5_000, 5_000, 7_000];
+
+/** Wait before every later poll: the backoff stops growing here, which keeps a full run to about 9 lookups. */
+const CLIP_POLL_MAX_INTERVAL_MS = 10_000;
 
 /**
  * Creates a clip of the broadcaster's live stream via Helix Create Clip. Not retried: the call
@@ -101,7 +111,7 @@ export async function getClip(clipId: string, userToken: string): Promise<Twitch
  * @param ms Milliseconds to wait before giving up.
  * @returns The promise's result, or null on timeout.
  */
-async function resolveWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+export async function resolveWithin<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   promise.catch(() => undefined);
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
@@ -131,11 +141,21 @@ async function lookupOrNull(clipId: string, userToken: string, remaining: number
 }
 
 /**
- * Polls {@link getClip} every second until the clip is readable, giving up once 15 seconds
- * have elapsed (Twitch discards a clip that never becomes readable after about that long).
- * The sleep and each lookup are capped at the time remaining, so the call never returns later
- * than the deadline. A 429 on a poll is treated as not ready yet. Lookups are single requests with no retry, so a lookup abandoned at the
- * deadline cannot fire again afterwards.
+ * How long to wait before the poll with this (zero-based) number: the backoff ramp, then the longest step.
+ * @param attempt Zero-based number of the poll about to run.
+ * @returns Milliseconds to sleep first.
+ */
+function pollIntervalMs(attempt: number): number {
+  return CLIP_POLL_RAMP_MS[attempt] ?? CLIP_POLL_MAX_INTERVAL_MS;
+}
+
+/**
+ * Polls {@link getClip} with a growing wait (1s, 2s, 3s, 5s, 5s, 7s, then 10s) until the clip is
+ * readable, giving up once 60 seconds have elapsed (Twitch discards a clip that never becomes
+ * readable). The sleep and each lookup are capped at the time remaining, so the call never returns
+ * later than the deadline and never starts a lookup at it. A 429 on a poll is treated as not ready
+ * yet. Lookups are single requests with no retry, so a lookup abandoned at the deadline cannot
+ * fire again afterwards.
  * @param clipId Twitch clip ID returned by {@link createClip}.
  * @param userToken Broadcaster OAuth user token.
  * @returns The clip's public URL, or null if it never appeared in time.
@@ -143,10 +163,10 @@ async function lookupOrNull(clipId: string, userToken: string, remaining: number
  */
 export async function waitForClip(clipId: string, userToken: string): Promise<string | null> {
   const deadline = Date.now() + CLIP_POLL_TIMEOUT_MS;
-  for (;;) {
+  for (let attempt = 0; ; attempt++) {
     const untilDeadline = deadline - Date.now();
     if (untilDeadline <= 0) return null;
-    await sleep(Math.min(CLIP_POLL_INTERVAL_MS, untilDeadline));
+    await sleep(Math.min(pollIntervalMs(attempt), untilDeadline));
     const remaining = deadline - Date.now();
     if (remaining <= 0) return null;
     const clip = await lookupOrNull(clipId, userToken, remaining);

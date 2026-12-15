@@ -68,7 +68,7 @@
               <input class="input input-grow-180" type="text" name="discord_channel" value="<%= clipConfig.discord_channel_id ?? '' %>" placeholder="Discord channel ID for clip links (optional)" aria-label="Discord channel ID for clip links">
               <button type="submit" class="btn">Save</button>
             </div>
-            <p class="muted">Viewers type <code>!clip</code> in a streamer's Twitch chat and the bot replies with the link. The broadcaster can always use it. With a channel set, each clip is also posted there as plain text naming the streamer and the viewer, mentioning nobody. Leave the channel blank to post nothing.</p>
+            <p class="muted">Viewers type <code>!clip</code> in a streamer's Twitch chat and the bot replies with the link, or with a short message if it couldn't make the clip. The broadcaster can always use it. With a channel set, each clip is also posted there as plain text naming the streamer and the viewer, mentioning nobody. Leave the channel blank to post nothing.</p>
           </form>
         </div>
       </div>
