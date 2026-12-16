@@ -254,6 +254,7 @@ describe('getCustomReward', () => {
     const [url, init] = vi.mocked(globalThis.fetch).mock.calls[0]!;
     expect(String(url)).toContain('broadcaster_id=bc1');
     expect(String(url)).toContain('id=rwd1');
+    expect(String(url)).toContain('only_manageable_rewards=true');
     expect(init?.method).toBeUndefined();
     expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer user-token');
     expect(result).toEqual(reward);

@@ -37,6 +37,8 @@ import {
 import { getCustomReward, updateCustomReward } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { buildTestApp } from '../../test-utils/expressTestApp';
+import { deferred } from '../../test-utils/deferredPromise';
+import { waitFor } from '../../test-utils/waitFor';
 
 type SessionUser = { discordId: string; discordName: string; discordAvatar: string | null; accessLevel: 0 | 1 | 2 | 3; isOwner: boolean };
 const USER: SessionUser = { discordId: '100000000000000001', discordName: 'TestUser', discordAvatar: null, accessLevel: 0, isOwner: false };
@@ -153,7 +155,32 @@ describe('POST /rewards/:twitchRewardId', () => {
     vi.mocked(isCompanionConfirmationRequired).mockResolvedValue(true);
     await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
       .send({ ...UNCHANGED_EDIT_FORM, title: 'New', should_redemptions_skip_request_queue: 'on' });
-    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', { title: 'New' });
+    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', { title: 'New', should_redemptions_skip_request_queue: false });
+  });
+
+  it('still sends the queue flag off when the snapshot already shows the queue on (confirmation switched on since a skipping write)', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(isCompanionConfirmationRequired).mockResolvedValue(true);
+    vi.mocked(getCustomReward).mockResolvedValue({ ...CURRENT_REWARD, should_redemptions_skip_request_queue: false } as any);
+    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM);
+    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', { should_redemptions_skip_request_queue: false });
+  });
+
+  it('runs two edits of one reward one after the other, so the second reads what the first wrote', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    const gate = deferred();
+    const events: string[] = [];
+    vi.mocked(getCustomReward).mockImplementation(async () => { events.push('read'); return CURRENT_REWARD as any; });
+    vi.mocked(updatePricingCooldownForReward).mockImplementation(async () => { events.push('sync-start'); await gate.promise; events.push('sync-end'); });
+    const app = buildApp();
+    const first = supertest(app).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM).then((r) => r);
+    await waitFor(() => expect(events).toContain('sync-start'));
+    const second = supertest(app).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM).then((r) => r);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(events).toEqual(['read', 'sync-start']); // the second has not read yet
+    gate.resolve();
+    await Promise.all([first, second]);
+    expect(events.indexOf('sync-end')).toBeLessThan(events.lastIndexOf('read'));
   });
 
   it('still redirects to success when the best-effort cooldown sync throws', async () => {
