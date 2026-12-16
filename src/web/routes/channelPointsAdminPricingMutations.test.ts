@@ -209,6 +209,27 @@ describe('POST /rewards/:twitchRewardId/pricing', () => {
     expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, expect.objectContaining({ cooldown_seconds: 60 }));
   });
 
+  it('keeps the config as it is after the Twitch lookup, not as it was before it, for blank fields', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getPricingForReward)
+      .mockResolvedValueOnce({ base_cost: 80, max_multiplier: 3, curve: 2, cooldown_seconds: 120 } as any)
+      .mockResolvedValueOnce({ base_cost: 250, max_multiplier: 5, curve: 4, cooldown_seconds: 120 } as any);
+    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')
+      .send({ enabled: 'on', base_cost: '', max_multiplier: '', curve: '' });
+    expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, expect.objectContaining({ base_cost: 250, max_multiplier: 5, curve: 4 }));
+  });
+
+  it('keeps a cooldown mirrored during a failed Twitch lookup instead of the one read before it', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getCustomRewards).mockRejectedValueOnce(new Error('Twitch down'));
+    vi.mocked(getPricingForReward)
+      .mockResolvedValueOnce({ base_cost: 80, max_multiplier: 3, curve: 2, cooldown_seconds: 90 } as any)
+      .mockResolvedValueOnce({ base_cost: 80, max_multiplier: 3, curve: 2, cooldown_seconds: 600 } as any);
+    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')
+      .send({ base_cost: '200', max_multiplier: '4', curve: '1.5' });
+    expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, expect.objectContaining({ cooldown_seconds: 600 }));
+  });
+
   it('falls back to the existing pricing config cooldown when the live Twitch lookup throws', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     vi.mocked(getCustomRewards).mockRejectedValueOnce(new Error('Twitch down'));

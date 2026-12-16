@@ -21,29 +21,28 @@ const log = createLogger('ChannelPointsAdminPricingMutations');
 export const router = Router();
 
 /**
- * What the reward looks like on Twitch for saving a pricing config: the `cooldown_seconds` the
- * config should use, and the reward's current cost (the fallback for a blank base cost).
+ * What the reward looks like on Twitch for saving a pricing config: the live cooldown the
+ * config should mirror, and the reward's current cost (the fallback for a blank base cost).
  */
 interface RewardPricingBasics {
-  cooldownSeconds: number;
+  /** The reward's live Twitch global cooldown, or null when it couldn't be looked up. */
+  cooldownSeconds: number | null;
   /** The reward's current Twitch cost, or null when it couldn't be looked up. */
   rewardCost: number | null;
 }
 
 /**
  * Looks the reward up on Twitch for saving a pricing config. The cooldown is the reward's live
- * Twitch global cooldown when it can be looked up, otherwise the reward's existing pricing config
- * cooldown (if any), otherwise the fallback default — keeping pricing's cooldown mirroring the
- * reward's real Twitch cooldown instead of a separately-edited value. Never throws — a lookup
- * failure just falls through to the next source, so saving a pricing config never fails on a
- * Twitch hiccup.
+ * Twitch global cooldown, which keeps pricing's cooldown mirroring the reward's real Twitch
+ * cooldown instead of a separately-edited value. Never throws — a failed lookup returns null for
+ * both, so saving a pricing config never fails on a Twitch hiccup; the caller then keeps the
+ * config's stored cooldown, read after this call so a concurrent change isn't overwritten.
  * @param streamer - The requesting streamer, whose Twitch token is used for the reward lookup.
  * @param twitchRewardId - Twitch ID of the custom reward being priced.
- * @param existingCooldownSeconds - The reward's existing pricing config cooldown, if it has one: the fallback when the lookup fails.
- * @returns The cooldown in seconds to store on the pricing config, and the reward's Twitch cost when known.
+ * @returns The reward's live cooldown in seconds and its Twitch cost, each null when the lookup failed or the reward wasn't found.
  */
 async function resolveRewardForPricing(
-  streamer: DbStreamerEventSub, twitchRewardId: string, existingCooldownSeconds: number | undefined,
+  streamer: DbStreamerEventSub, twitchRewardId: string,
 ): Promise<RewardPricingBasics> {
   try {
     const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
@@ -55,7 +54,7 @@ async function resolveRewardForPricing(
   } catch (err) {
     log.warn('Failed to look up live Twitch cooldown while saving pricing config:', err);
   }
-  return { cooldownSeconds: existingCooldownSeconds ?? DEFAULT_PRICING_COOLDOWN_SECONDS, rewardCost: null };
+  return { cooldownSeconds: null, rewardCost: null };
 }
 
 /**
@@ -114,9 +113,13 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
     const existing = await getPricingForReward(streamer.id, twitchRewardId);
     // Validate the form first (a dummy cost stands in for the Twitch one), so an invalid submit costs no Twitch call.
     if (!parsePricingConfig(body, existing, 1)) return res.redirect('/channel-points?error=invalid_config');
-    const { cooldownSeconds, rewardCost } = await resolveRewardForPricing(streamer, twitchRewardId, existing?.cooldown_seconds);
-    const config = parsePricingConfig(body, existing, rewardCost);
+    const { cooldownSeconds: liveCooldown, rewardCost } = await resolveRewardForPricing(streamer, twitchRewardId);
+    // Read the config again now the Twitch call is over: a blank field and a failed lookup both keep
+    // the stored value, and another save or a reward edit may have changed it during that call.
+    const latest = await getPricingForReward(streamer.id, twitchRewardId);
+    const config = parsePricingConfig(body, latest, rewardCost);
     if (!config) return res.redirect('/channel-points?error=invalid_config');
+    const cooldownSeconds = liveCooldown ?? latest?.cooldown_seconds ?? DEFAULT_PRICING_COOLDOWN_SECONDS;
     const { baseCost, maxMultiplier, curve, roundToNearest } = config;
 
     const enabled = parseCheckboxField(body.enabled);

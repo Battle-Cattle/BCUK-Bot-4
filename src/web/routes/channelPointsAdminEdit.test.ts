@@ -71,6 +71,14 @@ describe('parseRewardEdit', () => {
       .toEqual({ is_global_cooldown_enabled: true, global_cooldown_seconds: 600 });
   });
 
+  it('sends the flag and the number together when a limit is switched on without changing its number', () => {
+    const withStoredNumber = { ...CURRENT, max_per_stream_setting: { is_enabled: false, max_per_stream: 5 } };
+    expect(parseRewardEdit({ ...UNCHANGED, is_max_per_stream_enabled: 'on', max_per_stream: '5' }, withStoredNumber))
+      .toEqual({ is_max_per_stream_enabled: true, max_per_stream: 5 });
+    expect(parseRewardEdit({ ...UNCHANGED, is_max_per_stream_enabled: 'on', max_per_stream: '' }, withStoredNumber))
+      .toEqual({ is_max_per_stream_enabled: true, max_per_stream: 5 });
+  });
+
   it('keeps the current number when a limit that is on has a blank number', () => {
     expect(parseRewardEdit({ ...UNCHANGED, max_per_user_per_stream: '', global_cooldown_seconds: '' }, CURRENT)).toEqual({});
   });

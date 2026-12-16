@@ -74,8 +74,8 @@ router.post('/rewards/:twitchRewardId', requireAuth, csrfProtection, async (req,
     // identical retry repairs a cooldown sync that failed after Twitch accepted the first edit.
     const updated = Object.keys(changes).length === 0 ? current : await updateCustomReward(streamer.twitch_user_id, twitchRewardId, token, changes);
 
-    // Best-effort: if the reward's Twitch cooldown changed, keep any existing pricing config's
-    // cooldown_seconds mirroring it (no-ops if no pricing config exists for this reward).
+    // Best-effort: keep any existing pricing config's cooldown_seconds mirroring the reward's Twitch
+    // cooldown, also when nothing changed (no-ops if no pricing config exists for this reward).
     try {
       await updatePricingCooldownForReward(streamer.id, twitchRewardId, effectiveCooldownSeconds(updated));
     } catch (err) {
