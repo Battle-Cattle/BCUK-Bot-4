@@ -35,7 +35,7 @@
     "@simplewebauthn/server": "^14.2.0",
     "@twurple/auth": "^8.2.0",
     "@twurple/chat": "^8.2.0",
-    "discord-api-types": "^0.38.62",
+    "discord-api-types": "^0.38.63",
     "discord.js": "^14.28.1",
     "dotenv": "^18.0.10",
     "ejs": "^7.0.2",
