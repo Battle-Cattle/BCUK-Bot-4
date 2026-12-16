@@ -203,6 +203,7 @@ function resolveLimitEdit(
   flag: string | string[] | undefined, valueRaw: string | string[] | undefined, current: { enabled: boolean; value: number },
 ): { enabled: boolean; value: number | undefined } | null {
   if (!parseCheckboxField(flag)) return { enabled: false, value: undefined };
+  if (Array.isArray(valueRaw)) return null; // repeated: malformed, not blank
   const supplied = parsePositiveIntId(valueRaw);
   if (supplied !== null) return { enabled: true, value: supplied };
   if (trimField(valueRaw) === '' && current.value > 0) return { enabled: true, value: current.value };
@@ -254,7 +255,8 @@ function parseLimitsEdit(body: FormBody, current: TwitchCustomReward): Partial<C
 
 /**
  * Parses an edit of an existing custom reward as a partial update. Unlike `parseRewardFields`
- * (create), a blank title, cost, prompt or colour keeps the reward's current value and a blank
+ * (create), a blank title, cost, prompt or colour keeps the reward's current value (so an edit
+ * cannot clear a prompt, as before: a blank prompt was always left out of the update) and a blank
  * limit number keeps that limit's current number, so changing one setting never forces the others
  * to be filled in. The checkboxes are always rendered with their current state, so an unticked
  * box means off. Twitch's own cross-field rules are checked against the merged state: viewer

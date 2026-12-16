@@ -286,6 +286,10 @@ describe('parseRewardEdit', () => {
     expect(parseRewardEdit({ ...UNCHANGED, global_cooldown_seconds: 'abc' }, CURRENT)).toBeNull();
   });
 
+  it('rejects a repeated limit number instead of reading it as blank', () => {
+    expect(parseRewardEdit({ ...UNCHANGED, max_per_user_per_stream: ['3', '4'] }, CURRENT)).toBeNull();
+  });
+
   it('ignores the number of a limit that is off', () => {
     expect(parseRewardEdit({ ...UNCHANGED, max_per_stream: 'abc' }, CURRENT)).toEqual({});
   });

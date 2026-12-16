@@ -143,6 +143,15 @@ describe('POST /rewards/:twitchRewardId/pricing', () => {
     expect(upsertPricingConfig).not.toHaveBeenCalled();
   });
 
+  it('rejects an invalid form before any Twitch lookup', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')
+      .send({ enabled: 'on', base_cost: '0', max_multiplier: '4', curve: '1.5' });
+    expect(res.headers.location).toBe('/channel-points?error=invalid_config');
+    expect(getValidToken).not.toHaveBeenCalled();
+    expect(getCustomRewards).not.toHaveBeenCalled();
+  });
+
   it('redirects with invalid_config for a repeated field instead of reading it as blank', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')

@@ -39,9 +39,12 @@ interface RewardPricingBasics {
  * Twitch hiccup.
  * @param streamer - The requesting streamer, whose Twitch token is used for the reward lookup.
  * @param twitchRewardId - Twitch ID of the custom reward being priced.
+ * @param existingCooldownSeconds - The reward's existing pricing config cooldown, if it has one: the fallback when the lookup fails.
  * @returns The cooldown in seconds to store on the pricing config, and the reward's Twitch cost when known.
  */
-async function resolveRewardForPricing(streamer: DbStreamerEventSub, twitchRewardId: string): Promise<RewardPricingBasics> {
+async function resolveRewardForPricing(
+  streamer: DbStreamerEventSub, twitchRewardId: string, existingCooldownSeconds: number | undefined,
+): Promise<RewardPricingBasics> {
   try {
     const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
     if (streamer.twitch_user_id && token) {
@@ -52,8 +55,7 @@ async function resolveRewardForPricing(streamer: DbStreamerEventSub, twitchRewar
   } catch (err) {
     log.warn('Failed to look up live Twitch cooldown while saving pricing config:', err);
   }
-  const existing = await getPricingForReward(streamer.id, twitchRewardId);
-  return { cooldownSeconds: existing?.cooldown_seconds ?? DEFAULT_PRICING_COOLDOWN_SECONDS, rewardCost: null };
+  return { cooldownSeconds: existingCooldownSeconds ?? DEFAULT_PRICING_COOLDOWN_SECONDS, rewardCost: null };
 }
 
 /**
@@ -109,8 +111,11 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
     if (twitchRewardId === null) return res.redirect('/channel-points?error=invalid_reward_id');
 
     const body = req.body as Record<string, string | string[] | undefined>;
-    const { cooldownSeconds, rewardCost } = await resolveRewardForPricing(streamer, twitchRewardId);
-    const config = parsePricingConfig(body, await getPricingForReward(streamer.id, twitchRewardId), rewardCost);
+    const existing = await getPricingForReward(streamer.id, twitchRewardId);
+    // Validate the form first (a dummy cost stands in for the Twitch one), so an invalid submit costs no Twitch call.
+    if (!parsePricingConfig(body, existing, 1)) return res.redirect('/channel-points?error=invalid_config');
+    const { cooldownSeconds, rewardCost } = await resolveRewardForPricing(streamer, twitchRewardId, existing?.cooldown_seconds);
+    const config = parsePricingConfig(body, existing, rewardCost);
     if (!config) return res.redirect('/channel-points?error=invalid_config');
     const { baseCost, maxMultiplier, curve, roundToNearest } = config;
 
