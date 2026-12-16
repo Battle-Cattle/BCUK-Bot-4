@@ -15,6 +15,7 @@ import {
   parseRoundToNearestField, effectiveCooldownSeconds, handleRewardDeleteAction,
   NOT_A_STREAMER_REDIRECT,
 } from './channelPointsAdminShared';
+import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 import { applyDecayTick, resetAndDeletePricing } from '../../twitch/pricing/rewardPricingService';
 
 const log = createLogger('ChannelPointsAdminPricingMutations');
@@ -90,6 +91,39 @@ function parsePricingConfig(
 }
 
 /**
+ * Validates and saves one reward's pricing config, then resyncs the reward's Twitch cost best-effort. Blank fields keep the
+ * stored value (read again after the Twitch lookup, which can take a while), then fall back to the reward's Twitch cost, 1 and 1.
+ * @param streamer - The streamer who owns the reward, with the token to look it up on Twitch.
+ * @param twitchRewardId - Twitch UUID of the reward.
+ * @param body - Parsed pricing form body.
+ * @returns `invalid_config` when a field is invalid, otherwise null once the config is saved.
+ */
+async function savePricing(streamer: DbStreamerEventSub, twitchRewardId: string, body: Record<string, string | string[] | undefined>): Promise<string | null> {
+  const existing = await getPricingForReward(streamer.id, twitchRewardId);
+  // Validate the form first (a dummy cost stands in for the Twitch one), so an invalid submit costs no Twitch call.
+  if (!parsePricingConfig(body, existing, 1)) return 'invalid_config';
+  const { cooldownSeconds: liveCooldown, rewardCost } = await resolveRewardForPricing(streamer, twitchRewardId);
+  // Read the config again now the Twitch call is over: a blank field and a failed lookup both keep the stored value.
+  const latest = await getPricingForReward(streamer.id, twitchRewardId);
+  const config = parsePricingConfig(body, latest, rewardCost);
+  if (!config) return 'invalid_config';
+  const cooldownSeconds = liveCooldown ?? latest?.cooldown_seconds ?? DEFAULT_PRICING_COOLDOWN_SECONDS;
+  const { baseCost, maxMultiplier, curve, roundToNearest } = config;
+  await upsertPricingConfig(streamer.id, twitchRewardId, {
+    enabled: parseCheckboxField(body.enabled), base_cost: baseCost, cooldown_seconds: cooldownSeconds, max_multiplier: maxMultiplier, curve,
+    round_to_nearest: roundToNearest,
+  });
+  // Best-effort immediate resync so the reward's Twitch-side cost reflects the new
+  // config right away instead of waiting for the next redemption/decay tick.
+  try {
+    await applyDecayTick(streamer.id, twitchRewardId);
+  } catch (err) {
+    log.warn('Immediate pricing resync after save failed:', err);
+  }
+  return null;
+}
+
+/**
  * POST /channel-points/rewards/:twitchRewardId/pricing — creates or updates a reward's dynamic
  * pricing config. `cooldown_seconds` is not a form field — it's always derived from the
  * reward's live Twitch global cooldown (see {@link resolveRewardForPricing}), so it
@@ -109,34 +143,9 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
     const twitchRewardId = parseRewardIdParam(req.params.twitchRewardId);
     if (twitchRewardId === null) return res.redirect('/channel-points?error=invalid_reward_id');
 
-    const body = req.body as Record<string, string | string[] | undefined>;
-    const existing = await getPricingForReward(streamer.id, twitchRewardId);
-    // Validate the form first (a dummy cost stands in for the Twitch one), so an invalid submit costs no Twitch call.
-    if (!parsePricingConfig(body, existing, 1)) return res.redirect('/channel-points?error=invalid_config');
-    const { cooldownSeconds: liveCooldown, rewardCost } = await resolveRewardForPricing(streamer, twitchRewardId);
-    // Read the config again now the Twitch call is over: a blank field and a failed lookup both keep
-    // the stored value, and another save or a reward edit may have changed it during that call.
-    const latest = await getPricingForReward(streamer.id, twitchRewardId);
-    const config = parsePricingConfig(body, latest, rewardCost);
-    if (!config) return res.redirect('/channel-points?error=invalid_config');
-    const cooldownSeconds = liveCooldown ?? latest?.cooldown_seconds ?? DEFAULT_PRICING_COOLDOWN_SECONDS;
-    const { baseCost, maxMultiplier, curve, roundToNearest } = config;
-
-    const enabled = parseCheckboxField(body.enabled);
-
-    await upsertPricingConfig(streamer.id, twitchRewardId, {
-      enabled, base_cost: baseCost, cooldown_seconds: cooldownSeconds, max_multiplier: maxMultiplier, curve,
-      round_to_nearest: roundToNearest,
-    });
-
-    // Best-effort immediate resync so the reward's Twitch-side cost reflects the new
-    // config right away instead of waiting for the next redemption/decay tick.
-    try {
-      await applyDecayTick(streamer.id, twitchRewardId);
-    } catch (err) {
-      log.warn('Immediate pricing resync after save failed:', err);
-    }
-
+    // One change of a reward at a time, so the config read below can't be replaced by a newer edit or delete before the upsert.
+    const failure = await runRewardExclusive(streamer.id, twitchRewardId, () => savePricing(streamer, twitchRewardId, req.body as Record<string, string | string[] | undefined>));
+    if (failure) return res.redirect(`/channel-points?error=${failure}`);
     res.redirect('/channel-points?success=pricing_saved');
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Pricing config save error:', err, basePath: '/channel-points', errorCode: 'save_failed' });
@@ -155,7 +164,7 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
 router.post('/rewards/:twitchRewardId/pricing/delete', requireAuth, csrfProtection, (req, res) =>
   handleRewardDeleteAction(
     req, res,
-    (streamer, twitchRewardId) => resetAndDeletePricing(streamer.id, twitchRewardId),
+    (streamer, twitchRewardId) => runRewardExclusive(streamer.id, twitchRewardId, () => resetAndDeletePricing(streamer.id, twitchRewardId)),
     { log, successCode: 'pricing_deleted', errorLogLabel: 'Pricing config delete error:', errorCode: 'delete_failed' },
   ));
 

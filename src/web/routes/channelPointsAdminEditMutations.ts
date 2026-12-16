@@ -1,5 +1,4 @@
 import { createLogger } from '../../shared/logger';
-import { createMutationQueue } from '../../shared/mutationQueue';
 import { withTimeout } from '../../shared/withTimeout';
 import { Router } from 'express';
 import { csrfProtection } from '../csrf';
@@ -13,12 +12,10 @@ import { requireStreamer } from './viewHelpers';
 import { logAndRedirectError, redirectWithError } from './errorHandling';
 import { effectiveCooldownSeconds, NOT_A_STREAMER_REDIRECT } from './channelPointsAdminShared';
 import { parseRewardEdit } from './channelPointsAdminEdit';
+import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 
 const log = createLogger('ChannelPointsAdminEditMutations');
 export const router = Router();
-
-/** Serialises edits of one reward, so an edit can't write a Twitch snapshot read before a newer edit finished (see the route). */
-const rewardEditQueue = createMutationQueue();
 
 /** Longest the best-effort pricing cooldown write may hold a reward's queue slot (the queue has no timeout of its own). */
 const COOLDOWN_SYNC_TIMEOUT_MS = 5000;
@@ -102,9 +99,9 @@ router.post('/rewards/:twitchRewardId', requireAuth, csrfProtection, async (req,
     const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
     if (!streamer.twitch_user_id || !token) return redirectWithError(res, '/channel-points', 'update_failed');
 
-    // One edit of a reward at a time: an edit that read the reward before a newer one finished must not
-    // mirror its stale cooldown into pricing afterwards.
-    const failure = await rewardEditQueue.run(`${streamer.id}:${twitchRewardId}`, () => applyRewardEdit(
+    // One change of a reward at a time (edits, pricing saves and deletes share the slot): an edit that read the
+    // reward before a newer one finished must not mirror its stale cooldown into pricing afterwards.
+    const failure = await runRewardExclusive(streamer.id, twitchRewardId, () => applyRewardEdit(
       { id: streamer.id, twitchUserId: streamer.twitch_user_id as string }, twitchRewardId, token, req.body as Record<string, string | string[] | undefined>,
     ));
     if (failure) return redirectWithError(res, '/channel-points', failure);

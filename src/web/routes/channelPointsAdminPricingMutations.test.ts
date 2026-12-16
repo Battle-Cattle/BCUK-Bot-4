@@ -42,6 +42,8 @@ import { getCustomRewards } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { applyDecayTick, resetAndDeletePricing } from '../../twitch/pricing/rewardPricingService';
 import { buildTestApp } from '../../test-utils/expressTestApp';
+import { deferred } from '../../test-utils/deferredPromise';
+import { waitFor } from '../../test-utils/waitFor';
 
 type SessionUser = { discordId: string; discordName: string; discordAvatar: string | null; accessLevel: 0 | 1 | 2 | 3; isOwner: boolean };
 const USER: SessionUser = { discordId: '100000000000000001', discordName: 'TestUser', discordAvatar: null, accessLevel: 0, isOwner: false };
@@ -268,6 +270,40 @@ describe('POST /rewards/:twitchRewardId/pricing', () => {
       .type('form')
       .send({ base_cost: '200', max_multiplier: '4', curve: '1.5' });
     expect(res.headers.location).toBe('/channel-points?error=save_failed');
+  });
+});
+
+describe('pricing saves and deletes of one reward share a slot', () => {
+  it('holds a second save until the first has written its config', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    const gate = deferred();
+    vi.mocked(upsertPricingConfig).mockImplementationOnce(() => gate.promise);
+    const form = { enabled: 'on', base_cost: '100', max_multiplier: '2', curve: '1' };
+    const app = buildApp();
+    const first = supertest(app).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send(form).then((r) => r);
+    await waitFor(() => expect(upsertPricingConfig).toHaveBeenCalledTimes(1));
+    const readsBefore = vi.mocked(getPricingForReward).mock.calls.length;
+    const second = supertest(app).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send(form).then((r) => r);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(getPricingForReward).toHaveBeenCalledTimes(readsBefore); // the second has not read the config yet
+    gate.resolve();
+    await Promise.all([first, second]);
+    expect(upsertPricingConfig).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a delete until an in-flight save has finished, so the save can\'t recreate the config afterwards', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    const gate = deferred();
+    vi.mocked(upsertPricingConfig).mockImplementationOnce(() => gate.promise);
+    const app = buildApp();
+    const save = supertest(app).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send({ enabled: 'on', base_cost: '100', max_multiplier: '2', curve: '1' }).then((r) => r);
+    await waitFor(() => expect(upsertPricingConfig).toHaveBeenCalledTimes(1));
+    const del = supertest(app).post(`/rewards/${VALID_REWARD_ID}/pricing/delete`).then((r) => r);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(resetAndDeletePricing).not.toHaveBeenCalled();
+    gate.resolve();
+    await Promise.all([save, del]);
+    expect(resetAndDeletePricing).toHaveBeenCalledTimes(1);
   });
 });
 
