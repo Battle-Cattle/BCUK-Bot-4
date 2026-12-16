@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
 import { setCompanionConfirmationRequired } from '../../db';
+import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 import { createCustomReward, updateCustomReward, TwitchRewardUnsupportedError } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { parseRewardIdParam, parseCheckboxField } from './validation';
@@ -84,12 +85,18 @@ router.post('/rewards/:twitchRewardId/companion-confirmation', requireAuth, csrf
     if (twitchRewardId === null) return redirectWithError(res, '/channel-points', 'invalid_reward_id');
 
     const required = parseCheckboxField((req.body as Record<string, string | string[] | undefined>).enabled);
-    if (required) {
-      const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
-      if (!streamer.twitch_user_id || !token) return redirectWithError(res, '/channel-points', 'confirmation_failed');
-      await updateCustomReward(streamer.twitch_user_id, twitchRewardId, token, { should_redemptions_skip_request_queue: false });
-    }
-    await setCompanionConfirmationRequired(streamer.id, twitchRewardId, required);
+    // Shares the reward's slot with edits, so an edit can't read the queue setting between the Twitch change and the saved
+    // requirement below, and put auto-fulfilment back on.
+    const saved = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
+      if (required) {
+        const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
+        if (!streamer.twitch_user_id || !token) return false;
+        await updateCustomReward(streamer.twitch_user_id, twitchRewardId, token, { should_redemptions_skip_request_queue: false });
+      }
+      await setCompanionConfirmationRequired(streamer.id, twitchRewardId, required);
+      return true;
+    });
+    if (!saved) return redirectWithError(res, '/channel-points', 'confirmation_failed');
 
     res.redirect('/channel-points?success=confirmation_saved');
   } catch (err) {

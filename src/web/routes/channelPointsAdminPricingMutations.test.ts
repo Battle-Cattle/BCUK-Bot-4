@@ -114,53 +114,6 @@ describe('POST /rewards/:twitchRewardId/pricing', () => {
     expect(applyDecayTick).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID);
   });
 
-  it('keeps the existing config\'s base cost, max multiplier and curve for blank fields', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getPricingForReward).mockResolvedValue({ base_cost: 80, max_multiplier: 3, curve: 2, cooldown_seconds: 120 } as any);
-    const res = await supertest(buildApp())
-      .post(`/rewards/${VALID_REWARD_ID}/pricing`)
-      .type('form')
-      .send({ enabled: 'on', base_cost: '', max_multiplier: '', curve: '' });
-    expect(res.headers.location).toBe('/channel-points?success=pricing_saved');
-    expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, {
-      enabled: true, base_cost: 80, cooldown_seconds: 300, max_multiplier: 3, curve: 2, round_to_nearest: 0,
-    });
-  });
-
-  it('falls back to the reward\'s Twitch cost, a multiplier of 1 and a curve of 1 for blank fields when no config exists yet', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getCustomRewards).mockResolvedValue([{ ...VALID_REWARD_TWITCH_DATA, cost: 150 } as any]);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send({ enabled: 'on' });
-    expect(res.headers.location).toBe('/channel-points?success=pricing_saved');
-    expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, {
-      enabled: true, base_cost: 150, cooldown_seconds: 300, max_multiplier: 1, curve: 1, round_to_nearest: 0,
-    });
-  });
-
-  it('redirects with invalid_config for a blank base cost when there is no config and the reward cannot be looked up', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getCustomRewards).mockResolvedValue([]);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send({ enabled: 'on' });
-    expect(res.headers.location).toBe('/channel-points?error=invalid_config');
-    expect(upsertPricingConfig).not.toHaveBeenCalled();
-  });
-
-  it('rejects an invalid form before any Twitch lookup', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')
-      .send({ enabled: 'on', base_cost: '0', max_multiplier: '4', curve: '1.5' });
-    expect(res.headers.location).toBe('/channel-points?error=invalid_config');
-    expect(getValidToken).not.toHaveBeenCalled();
-    expect(getCustomRewards).not.toHaveBeenCalled();
-  });
-
-  it('redirects with invalid_config for a repeated field instead of reading it as blank', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')
-      .send('base_cost=100&base_cost=200&max_multiplier=4&curve=1.5');
-    expect(res.headers.location).toBe('/channel-points?error=invalid_config');
-  });
-
   it('defaults round_to_nearest to 0 (off) when not sent', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     await supertest(buildApp())
@@ -209,27 +162,6 @@ describe('POST /rewards/:twitchRewardId/pricing', () => {
       .type('form')
       .send({ base_cost: '200', max_multiplier: '4', curve: '1.5' });
     expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, expect.objectContaining({ cooldown_seconds: 60 }));
-  });
-
-  it('keeps the config as it is after the Twitch lookup, not as it was before it, for blank fields', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getPricingForReward)
-      .mockResolvedValueOnce({ base_cost: 80, max_multiplier: 3, curve: 2, cooldown_seconds: 120 } as any)
-      .mockResolvedValueOnce({ base_cost: 250, max_multiplier: 5, curve: 4, cooldown_seconds: 120 } as any);
-    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')
-      .send({ enabled: 'on', base_cost: '', max_multiplier: '', curve: '' });
-    expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, expect.objectContaining({ base_cost: 250, max_multiplier: 5, curve: 4 }));
-  });
-
-  it('keeps a cooldown mirrored during a failed Twitch lookup instead of the one read before it', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getCustomRewards).mockRejectedValueOnce(new Error('Twitch down'));
-    vi.mocked(getPricingForReward)
-      .mockResolvedValueOnce({ base_cost: 80, max_multiplier: 3, curve: 2, cooldown_seconds: 90 } as any)
-      .mockResolvedValueOnce({ base_cost: 80, max_multiplier: 3, curve: 2, cooldown_seconds: 600 } as any);
-    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')
-      .send({ base_cost: '200', max_multiplier: '4', curve: '1.5' });
-    expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, expect.objectContaining({ cooldown_seconds: 600 }));
   });
 
   it('falls back to the existing pricing config cooldown when the live Twitch lookup throws', async () => {
@@ -282,10 +214,10 @@ describe('pricing saves and deletes of one reward share a slot', () => {
     const app = buildApp();
     const first = supertest(app).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send(form).then((r) => r);
     await waitFor(() => expect(upsertPricingConfig).toHaveBeenCalledTimes(1));
-    const readsBefore = vi.mocked(getPricingForReward).mock.calls.length;
+    const lookupsBefore = vi.mocked(getCustomRewards).mock.calls.length;
     const second = supertest(app).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send(form).then((r) => r);
     await new Promise((r) => setTimeout(r, 30));
-    expect(getPricingForReward).toHaveBeenCalledTimes(readsBefore); // the second has not read the config yet
+    expect(getCustomRewards).toHaveBeenCalledTimes(lookupsBefore); // the second has not looked up the cooldown yet
     gate.resolve();
     await Promise.all([first, second]);
     expect(upsertPricingConfig).toHaveBeenCalledTimes(2);

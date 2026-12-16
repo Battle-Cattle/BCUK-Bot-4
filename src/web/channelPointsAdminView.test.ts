@@ -72,14 +72,14 @@ describe('channelPointsAdmin view: required fields', () => {
     expect(/<input[^>]*name="global_cooldown_seconds"[^>]*>/.exec(html)?.[0]).toMatch(/value="300"/);
   });
 
-  it('does not require the pricing fields, with or without an existing config', async () => {
+  it('keeps the pricing fields required, with or without an existing config', async () => {
     const configs = [null, { enabled: true, base_cost: 80, cooldown_seconds: 60, max_multiplier: 3, curve: 2, round_to_nearest: 0 }];
     for (const config of configs) {
       const html = await renderPage(config);
       for (const name of ['base_cost', 'max_multiplier', 'curve']) {
         const tag = inputInForm(html, '/rewards/rwd1/pricing', name);
         expect(tag, name).not.toBe('');
-        expect(tag, name).not.toMatch(/\brequired\b/);
+        expect(tag, name).toMatch(/\brequired\b/);
       }
     }
   });

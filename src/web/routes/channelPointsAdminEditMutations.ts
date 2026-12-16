@@ -1,5 +1,4 @@
 import { createLogger } from '../../shared/logger';
-import { withTimeout } from '../../shared/withTimeout';
 import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
@@ -17,8 +16,6 @@ import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 const log = createLogger('ChannelPointsAdminEditMutations');
 export const router = Router();
 
-/** Longest the best-effort pricing cooldown write may hold a reward's queue slot (the queue has no timeout of its own). */
-const COOLDOWN_SYNC_TIMEOUT_MS = 5000;
 
 /**
  * Works out what an edit changes: reads the reward's current state from Twitch, merges the form over
@@ -64,9 +61,7 @@ async function applyRewardEdit(
   // Best-effort: keep any existing pricing config's cooldown_seconds mirroring the reward's Twitch
   // cooldown (no-ops if no pricing config exists for this reward).
   try {
-    await withTimeout(
-      updatePricingCooldownForReward(streamer.id, twitchRewardId, effectiveCooldownSeconds(updated)), COOLDOWN_SYNC_TIMEOUT_MS, 'pricing cooldown sync',
-    );
+    await updatePricingCooldownForReward(streamer.id, twitchRewardId, effectiveCooldownSeconds(updated));
   } catch (err) {
     log.warn('Failed to sync pricing cooldown after reward edit:', err);
   }

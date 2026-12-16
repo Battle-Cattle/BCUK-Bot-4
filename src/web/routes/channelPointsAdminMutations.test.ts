@@ -41,6 +41,9 @@ import { createCustomReward, updateCustomReward, TwitchRewardUnsupportedError } 
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { deleteRewardAndPricing } from '../../twitch/pricing/rewardPricingService';
 import { buildTestApp } from '../../test-utils/expressTestApp';
+import { deferred } from '../../test-utils/deferredPromise';
+import { waitFor } from '../../test-utils/waitFor';
+import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 
 type SessionUser = { discordId: string; discordName: string; discordAvatar: string | null; accessLevel: 0 | 1 | 2 | 3; isOwner: boolean };
 const USER: SessionUser = { discordId: '100000000000000001', discordName: 'TestUser', discordAvatar: null, accessLevel: 0, isOwner: false };
@@ -146,6 +149,22 @@ describe('POST /rewards/:twitchRewardId/companion-confirmation', () => {
   it('redirects with error when user is not a streamer', async () => {
     const res = await supertest(buildApp()).post(path).type('form').send({ enabled: 'on' });
     expect(res.headers.location).toBe('/channel-points?error=not_a_streamer');
+  });
+
+  it('waits for an edit of the same reward to finish, so the edit cannot put auto-fulfilment back on after the requirement is saved', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getValidToken).mockResolvedValue('user-token');
+    const gate = deferred();
+    const edit = runRewardExclusive(MOCK_STREAMER.id, VALID_REWARD_ID, () => gate.promise);
+    const request = supertest(buildApp()).post(path).type('form').send({ enabled: 'on' }).then((r) => r);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(updateCustomReward).not.toHaveBeenCalled();
+    expect(setCompanionConfirmationRequired).not.toHaveBeenCalled();
+    gate.resolve();
+    await edit;
+    const res = await request;
+    await waitFor(() => expect(setCompanionConfirmationRequired).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, true));
+    expect(res.headers.location).toBe('/channel-points?success=confirmation_saved');
   });
 
   it('redirects with error for an invalid reward id', async () => {

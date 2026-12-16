@@ -9,8 +9,6 @@ vi.mock('../../db', () => ({
   isCompanionConfirmationRequired: vi.fn(),
 }));
 
-vi.mock('../../shared/withTimeout', () => ({ withTimeout: vi.fn(async (promise: Promise<unknown>) => promise) }));
-
 vi.mock('../csrf', () => ({
   csrfProtection: (req: any, _res: any, next: any) => {
     req.csrfToken = () => 'test-csrf-token';
@@ -38,7 +36,6 @@ import {
 } from '../../db';
 import { getCustomReward, updateCustomReward } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
-import { withTimeout } from '../../shared/withTimeout';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { deferred } from '../../test-utils/deferredPromise';
 import { waitFor } from '../../test-utils/waitFor';
@@ -191,15 +188,6 @@ describe('POST /rewards/:twitchRewardId', () => {
     vi.mocked(updatePricingCooldownForReward).mockRejectedValueOnce(new Error('DB down'));
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send({ ...UNCHANGED_EDIT_FORM, cost: '150' });
     expect(res.headers.location).toBe('/channel-points?success=reward_updated');
-  });
-
-  it('bounds the cooldown sync, and still succeeds when it times out so the reward\'s queue slot is released', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(withTimeout).mockRejectedValueOnce(new Error('pricing cooldown sync timed out'));
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send({ ...UNCHANGED_EDIT_FORM, cost: '150' });
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
-    expect(vi.mocked(withTimeout).mock.calls[0]![1]).toBe(5000);
-    expect(vi.mocked(withTimeout).mock.calls[0]![2]).toBe('pricing cooldown sync');
   });
 
   it('redirects with reward_not_found when Twitch has no such reward, sending nothing', async () => {
