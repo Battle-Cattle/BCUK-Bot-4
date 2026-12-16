@@ -112,6 +112,44 @@ describe('POST /rewards/:twitchRewardId/pricing', () => {
     expect(applyDecayTick).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID);
   });
 
+  it('keeps the existing config\'s base cost, max multiplier and curve for blank fields', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getPricingForReward).mockResolvedValue({ base_cost: 80, max_multiplier: 3, curve: 2, cooldown_seconds: 120 } as any);
+    const res = await supertest(buildApp())
+      .post(`/rewards/${VALID_REWARD_ID}/pricing`)
+      .type('form')
+      .send({ enabled: 'on', base_cost: '', max_multiplier: '', curve: '' });
+    expect(res.headers.location).toBe('/channel-points?success=pricing_saved');
+    expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, {
+      enabled: true, base_cost: 80, cooldown_seconds: 300, max_multiplier: 3, curve: 2, round_to_nearest: 0,
+    });
+  });
+
+  it('falls back to the reward\'s Twitch cost, a multiplier of 1 and a curve of 1 for blank fields when no config exists yet', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getCustomRewards).mockResolvedValue([{ ...VALID_REWARD_TWITCH_DATA, cost: 150 } as any]);
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send({ enabled: 'on' });
+    expect(res.headers.location).toBe('/channel-points?success=pricing_saved');
+    expect(upsertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, {
+      enabled: true, base_cost: 150, cooldown_seconds: 300, max_multiplier: 1, curve: 1, round_to_nearest: 0,
+    });
+  });
+
+  it('redirects with invalid_config for a blank base cost when there is no config and the reward cannot be looked up', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getCustomRewards).mockResolvedValue([]);
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send({ enabled: 'on' });
+    expect(res.headers.location).toBe('/channel-points?error=invalid_config');
+    expect(upsertPricingConfig).not.toHaveBeenCalled();
+  });
+
+  it('redirects with invalid_config for a repeated field instead of reading it as blank', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form')
+      .send('base_cost=100&base_cost=200&max_multiplier=4&curve=1.5');
+    expect(res.headers.location).toBe('/channel-points?error=invalid_config');
+  });
+
   it('defaults round_to_nearest to 0 (off) when not sent', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     await supertest(buildApp())
