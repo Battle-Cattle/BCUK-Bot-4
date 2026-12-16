@@ -1,5 +1,6 @@
 import { createLogger } from '../../shared/logger';
 import { createMutationQueue } from '../../shared/mutationQueue';
+import { withTimeout } from '../../shared/withTimeout';
 import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
@@ -18,6 +19,9 @@ export const router = Router();
 
 /** Serialises edits of one reward, so an edit can't write a Twitch snapshot read before a newer edit finished (see the route). */
 const rewardEditQueue = createMutationQueue();
+
+/** Longest the best-effort pricing cooldown write may hold a reward's queue slot (the queue has no timeout of its own). */
+const COOLDOWN_SYNC_TIMEOUT_MS = 5000;
 
 /**
  * Works out what an edit changes: reads the reward's current state from Twitch, merges the form over
@@ -63,7 +67,9 @@ async function applyRewardEdit(
   // Best-effort: keep any existing pricing config's cooldown_seconds mirroring the reward's Twitch
   // cooldown (no-ops if no pricing config exists for this reward).
   try {
-    await updatePricingCooldownForReward(streamer.id, twitchRewardId, effectiveCooldownSeconds(updated));
+    await withTimeout(
+      updatePricingCooldownForReward(streamer.id, twitchRewardId, effectiveCooldownSeconds(updated)), COOLDOWN_SYNC_TIMEOUT_MS, 'pricing cooldown sync',
+    );
   } catch (err) {
     log.warn('Failed to sync pricing cooldown after reward edit:', err);
   }
