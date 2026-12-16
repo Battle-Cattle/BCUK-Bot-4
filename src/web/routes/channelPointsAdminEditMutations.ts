@@ -4,7 +4,7 @@ import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
 import { updatePricingCooldownForReward, isCompanionConfirmationRequired } from '../../db';
 import { getCustomReward, updateCustomReward } from '../../twitch/twitchRewardsApi';
-import type { CustomRewardInput } from '../../twitch/twitchRewardsApi';
+import type { CustomRewardInput, TwitchCustomReward } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { parseRewardIdParam } from './validation';
 import { requireStreamer } from './viewHelpers';
@@ -22,12 +22,12 @@ export const router = Router();
  * @param streamerId - Database ID of the streamer who owns the reward.
  * @param reward - The reward to edit: its broadcaster's Twitch user ID, its Twitch UUID and the broadcaster's user token.
  * @param body - Parsed edit form body.
- * @returns The fields to send to Twitch (empty when nothing changed), or the redirect error code when
+ * @returns The fields to send to Twitch (empty when nothing changed) with the reward's current state, or the redirect error code when
  *   the reward no longer exists (`reward_not_found`) or a supplied field is invalid (`invalid_reward_fields`).
  */
 async function prepareRewardEdit(
   streamerId: number, reward: { broadcasterId: string; twitchRewardId: string; token: string }, body: Record<string, string | string[] | undefined>,
-): Promise<{ changes: Partial<CustomRewardInput> } | { error: string }> {
+): Promise<{ changes: Partial<CustomRewardInput>; current: TwitchCustomReward } | { error: string }> {
   const current = await getCustomReward(reward.broadcasterId, reward.twitchRewardId, reward.token);
   if (!current) return { error: 'reward_not_found' };
   const changes = parseRewardEdit(body, current);
@@ -38,7 +38,7 @@ async function prepareRewardEdit(
     if (current.should_redemptions_skip_request_queue) changes.should_redemptions_skip_request_queue = false;
     else delete changes.should_redemptions_skip_request_queue;
   }
-  return { changes };
+  return { changes, current };
 }
 
 /**
@@ -50,7 +50,7 @@ async function prepareRewardEdit(
  * @param req - Express request; reads the `twitchRewardId` route param and the reward edit form
  *   fields (see `parseRewardEdit`) from `req.body`.
  * @param res - Express response; redirects to `/channel-points?success=reward_updated` on success
- *   (including when nothing changed, which sends no Twitch update), or to `/channel-points?error=<code>`
+ *   (including when nothing changed, which sends no Twitch update but still syncs the pricing cooldown), or to `/channel-points?error=<code>`
  *   if the requester isn't a streamer (`not_a_streamer`), the reward ID isn't a valid UUID
  *   (`invalid_reward_id`), a supplied field is invalid (`invalid_reward_fields`), Twitch has no such
  *   reward (`reward_not_found`), or reading or updating it fails (`update_failed`, including a 403
@@ -69,10 +69,10 @@ router.post('/rewards/:twitchRewardId', requireAuth, csrfProtection, async (req,
 
     const prepared = await prepareRewardEdit(streamer.id, { broadcasterId: streamer.twitch_user_id, twitchRewardId, token }, req.body as Record<string, string | string[] | undefined>);
     if ('error' in prepared) return redirectWithError(res, '/channel-points', prepared.error);
-    const { changes } = prepared;
-    if (Object.keys(changes).length === 0) return res.redirect('/channel-points?success=reward_updated');
-
-    const updated = await updateCustomReward(streamer.twitch_user_id, twitchRewardId, token, changes);
+    const { changes, current } = prepared;
+    // Nothing changed: send no update, but still sync pricing below from the reward as read, so an
+    // identical retry repairs a cooldown sync that failed after Twitch accepted the first edit.
+    const updated = Object.keys(changes).length === 0 ? current : await updateCustomReward(streamer.twitch_user_id, twitchRewardId, token, changes);
 
     // Best-effort: if the reward's Twitch cooldown changed, keep any existing pricing config's
     // cooldown_seconds mirroring it (no-ops if no pricing config exists for this reward).

@@ -108,7 +108,7 @@ describe('POST /rewards/:twitchRewardId', () => {
     expect(res.headers.location).toBe('/channel-points?success=reward_updated');
     expect(getCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token');
     expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', {
-      title: 'Cool Reward', global_cooldown_seconds: 600,
+      title: 'Cool Reward', is_global_cooldown_enabled: true, global_cooldown_seconds: 600,
     });
     expect(updatePricingCooldownForReward).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, 300);
   });
@@ -121,12 +121,19 @@ describe('POST /rewards/:twitchRewardId', () => {
     expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', { cost: 250 });
   });
 
-  it('sends no update, and no cooldown sync, when nothing changed', async () => {
+  it('sends no update when nothing changed, but still syncs the pricing cooldown from the reward as read', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM);
     expect(res.headers.location).toBe('/channel-points?success=reward_updated');
     expect(updateCustomReward).not.toHaveBeenCalled();
-    expect(updatePricingCooldownForReward).not.toHaveBeenCalled();
+    expect(updatePricingCooldownForReward).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, 300);
+  });
+
+  it('still redirects with success when the pricing cooldown sync fails (best-effort)', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(updatePricingCooldownForReward).mockRejectedValueOnce(new Error('db down'));
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM);
+    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
   });
 
   it('keeps redemptions in the request queue when the reward requires companion confirmation', async () => {

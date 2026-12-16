@@ -72,7 +72,8 @@ interface LimitKeys {
 
 /**
  * Resolves one limit of an edit from the form and returns the fields that differ from its current
- * state: the flag when it was switched on or off, and the number when a limit that is on has a new one.
+ * state: the flag when it was switched on or off, and the number when a limit that is on has a new one
+ * (sent together with the flag, which Twitch updates as a pair).
  * @param body - Parsed edit form body.
  * @param keys - The limit's Twitch field names, which are also its form field names (the flag is the `is_…_enabled` key).
  * @param current - The limit's current state on Twitch: whether it is on and its number.
@@ -84,6 +85,12 @@ function limitChanges(body: FormBody, keys: LimitKeys, current: { enabled: boole
   const changes: Partial<CustomRewardInput> = {};
   if (limit.enabled !== current.enabled) changes[keys.enabled] = limit.enabled;
   setIfChanged(changes, keys.value, limit.value, current.value);
+  // Twitch updates a limit's flag and number as a pair, so a limit that is on and changes at all
+  // sends both, rather than leaving Twitch to read a missing flag as off or a missing number as unset.
+  if (limit.enabled && (keys.enabled in changes || keys.value in changes)) {
+    changes[keys.enabled] = true;
+    changes[keys.value] = limit.value;
+  }
   return changes;
 }
 

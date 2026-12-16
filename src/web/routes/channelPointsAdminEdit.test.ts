@@ -64,7 +64,11 @@ describe('parseRewardEdit', () => {
       .toEqual({ is_max_per_stream_enabled: true, max_per_stream: 5 });
     const { is_global_cooldown_enabled: _off, ...withoutCooldown } = UNCHANGED;
     expect(parseRewardEdit(withoutCooldown, CURRENT)).toEqual({ is_global_cooldown_enabled: false });
-    expect(parseRewardEdit({ ...UNCHANGED, max_per_user_per_stream: '4' }, CURRENT)).toEqual({ max_per_user_per_stream: 4 });
+    // A limit that stays on with a new number sends its flag too: Twitch updates the pair together.
+    expect(parseRewardEdit({ ...UNCHANGED, max_per_user_per_stream: '4' }, CURRENT))
+      .toEqual({ is_max_per_user_per_stream_enabled: true, max_per_user_per_stream: 4 });
+    expect(parseRewardEdit({ ...UNCHANGED, global_cooldown_seconds: '600' }, CURRENT))
+      .toEqual({ is_global_cooldown_enabled: true, global_cooldown_seconds: 600 });
   });
 
   it('keeps the current number when a limit that is on has a blank number', () => {
