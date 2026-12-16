@@ -165,6 +165,8 @@ export interface CustomRewardInput {
   cost: number;
   prompt?: string;
   is_enabled?: boolean;
+  /** Pauses the reward (viewers can't redeem it) without disabling it; the offline pause uses this. */
+  is_paused?: boolean;
   background_color?: string;
   is_user_input_required?: boolean;
   is_max_per_stream_enabled?: boolean;

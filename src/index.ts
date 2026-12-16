@@ -44,6 +44,7 @@ import { pushPricingUpdate } from './web/routes/channelPointsEvents';
 import { pushDashboardEvent } from './web/routes/dashboardEvents';
 import { startCounterScheduler, stopCounterScheduler } from './commands/counterScheduler';
 import { startRewardPricingScheduler, stopRewardPricingScheduler } from './twitch/pricing/rewardPricingScheduler';
+import { startRewardOfflinePause, stopRewardOfflinePause } from './twitch/rewardOfflinePause';
 import { registerRewardPricingRuntime } from './twitch/pricing/rewardPricingService';
 import { startTimerCommandScheduler, stopTimerCommandScheduler, registerTimerCommandsRuntime } from './twitch/timers/timerCommandScheduler';
 import { createLogger, flushLogs } from './shared/logger';
@@ -232,6 +233,7 @@ async function teardown(): Promise<void> {
   await safeStop('raffles', stopAllRaffles);
   stopChannelReconciliationPoll();
   await safeStop('reward pricing scheduler', stopRewardPricingScheduler);
+  await safeStop('reward offline pause', stopRewardOfflinePause);
   await safeStop('timer command scheduler', stopTimerCommandScheduler);
   await safeStop('EventSub reconciliation', stopEventSubReconciliation);
   await safeStop('EventSub', () => stopEventSub());
@@ -450,6 +452,7 @@ async function main(): Promise<void> {
   startChannelReconciliationPoll();
   startCounterScheduler();
   startRewardPricingScheduler();
+  startRewardOfflinePause();
   startTimerCommandScheduler();
   startOverlayOrphanSweep();
   startDbHealthCheck();

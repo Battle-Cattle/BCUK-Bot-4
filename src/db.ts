@@ -129,6 +129,10 @@ export { recordStreamerEvent, getRecentStreamerEvents } from './db/eventLog';
 export { fitStreamerEventText } from './db/eventLogText';
 export type { RedemptionProgress, RedemptionEffect } from './db/redemptionLedger';
 export { getRedemptionProgress, markRedemptionEffect, pruneRedemptionLedger } from './db/redemptionLedger';
+export {
+  listPauseRewardsOfflineStreamerIds, isPauseRewardsOfflineEnabled, setPauseRewardsOffline,
+  listOfflinePauseOptedOutRewardIds, listBotPausedRewardIds, markRewardPausedByBot, clearRewardPausedByBot,
+} from './db/rewardOfflinePause';
 export type {
   RedemptionAckStatus, RedemptionRefundReason, PendingRedemptionAck,
 } from './db/redemptionCompanionAck';

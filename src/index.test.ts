@@ -116,6 +116,10 @@ vi.mock('./twitch/pricing/rewardPricingScheduler', () => ({
   startRewardPricingScheduler: vi.fn(),
   stopRewardPricingScheduler: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('./twitch/rewardOfflinePause', () => ({
+  startRewardOfflinePause: vi.fn(),
+  stopRewardOfflinePause: vi.fn(),
+}));
 vi.mock('./shared/debugLogging', () => ({
   restoreDebugLogging: vi.fn().mockResolvedValue(null),
   startDebugLogPruning: vi.fn(),
@@ -410,6 +414,7 @@ describe('startup — reward pricing scheduler', () => {
   it('starts the scheduler and continues startup through to startEventSub on a clean run', async () => {
     const { startOverlayOrphanSweep } = await import('./web/routes/overlayOrphanSweep.js');
     const { startRewardPricingScheduler } = await import('./twitch/pricing/rewardPricingScheduler.js');
+    const { startRewardOfflinePause } = await import('./twitch/rewardOfflinePause.js');
     const { startEventSub } = await import('./twitch/eventsub/twitchEventSub.js');
     const { startEventSubReconciliation } = await import('./twitch/eventsub/twitchEventSubReconciliation.js');
     const { startChannelReconciliationPoll } = await import('./twitch/twitchChannelReconciliationPoll.js');
@@ -425,6 +430,7 @@ describe('startup — reward pricing scheduler', () => {
     expect(vi.mocked(startDebugLogPruning)).toHaveBeenCalledOnce();
     expect(vi.mocked(startOverlayOrphanSweep)).toHaveBeenCalledOnce();
     expect(vi.mocked(startRewardPricingScheduler)).toHaveBeenCalledOnce();
+    expect(vi.mocked(startRewardOfflinePause)).toHaveBeenCalledOnce();
     expect(vi.mocked(startEventLoopMonitor)).toHaveBeenCalledOnce();
     expect(vi.mocked(startDiskSpaceMonitor)).toHaveBeenCalledOnce();
     expect(vi.mocked(checkUploadFolderPermissions)).toHaveBeenCalledExactlyOnceWith(vi.mocked(sendOwnerAlert));
@@ -659,6 +665,7 @@ describe('shutdown', () => {
   it('stops the reward pricing scheduler on SIGINT', async () => {
     const { stopOverlayOrphanSweep } = await import('./web/routes/overlayOrphanSweep.js');
     const { stopRewardPricingScheduler } = await import('./twitch/pricing/rewardPricingScheduler.js');
+    const { stopRewardOfflinePause } = await import('./twitch/rewardOfflinePause.js');
     const { stopEventSubReconciliation } = await import('./twitch/eventsub/twitchEventSubReconciliation.js');
     const { stopChannelReconciliationPoll } = await import('./twitch/twitchChannelReconciliationPoll.js');
     const { stopEventLoopMonitor } = await import('./shared/eventLoopMonitor.js');
@@ -672,6 +679,7 @@ describe('shutdown', () => {
     expect(vi.mocked(stopDebugLogPruning)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopOverlayOrphanSweep)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopRewardPricingScheduler)).toHaveBeenCalledOnce();
+    expect(vi.mocked(stopRewardOfflinePause)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopEventLoopMonitor)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopDiskSpaceMonitor)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopEventSubReconciliation)).toHaveBeenCalledOnce();

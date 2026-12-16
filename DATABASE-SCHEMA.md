@@ -161,6 +161,7 @@ Stores monitored Twitch streamers and their current Discord post state. Each row
 | `eventsub_refresh_token` | `TEXT` nullable | AES-256-GCM encrypted refresh token |
 | `eventsub_token_expiry` | `BIGINT` nullable | Token expiry as Unix milliseconds |
 | `eventsub_token_scopes` | `TEXT` nullable | OAuth scopes Twitch granted on the stored token, space-separated and sorted. `NULL` means not known yet (never "no scopes"); cleared with the token |
+| `pause_rewards_offline` | `TINYINT(1)` | Master switch for pausing the streamer's channel point rewards while their stream is offline (`reward_offline_pause`). Defaults to `0`, so nothing is paused until it is turned on |
 
 Expected constraints:
 
@@ -241,6 +242,18 @@ Channel-point rewards that wait for the streamer's companion app to confirm it r
 | `streamer_id` | `INT` | FK to `streamer.id` ON DELETE CASCADE. Part of the PK |
 | `twitch_reward_id` | `VARCHAR(255)` | Twitch reward UUID. Part of the PK |
 | `created_at` | `TIMESTAMP` | Defaults to `CURRENT_TIMESTAMP` |
+
+## `reward_offline_pause`
+
+The bot's ledger for pausing channel point rewards while a stream is offline (`src/twitch/rewardOfflinePause.ts`; only for streamers with `streamer.pause_rewards_offline` on). A reward is paused with Twitch's `is_paused`, not `is_enabled`, so a reward the streamer disabled or paused themselves is never touched. `paused_by_bot` is written before the Twitch call and cleared once the reward is unpaused, so a restart can unpause exactly the rewards the bot paused. A row for a reward with `paused_by_bot = 0` only records the streamer's per-reward opt-out.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `streamer_id` | `INT` | FK to `streamer.id` ON DELETE CASCADE. Part of the PK |
+| `twitch_reward_id` | `VARCHAR(255)` | Twitch reward UUID. Part of the PK |
+| `opted_out` | `TINYINT(1)` | `1` when the streamer excluded this reward from being paused. Defaults to `0` |
+| `paused_by_bot` | `TINYINT(1)` | `1` while the bot has this reward paused (or is about to). Defaults to `0` |
+| `paused_at` | `TIMESTAMP` nullable | When the bot paused it; `NULL` when it isn't paused |
 
 ## `redemption_companion_ack`
 
