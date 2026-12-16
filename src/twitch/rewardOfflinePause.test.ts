@@ -266,6 +266,25 @@ describe('processStatsUpdate: pausing', () => {
 });
 
 describe('processStatsUpdate: unpausing', () => {
+  it('warns about a reward it will retry at most once every ten minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(T0);
+      db.listBotPausedRewardIds.mockResolvedValue(['a']);
+      vi.mocked(updateCustomReward).mockRejectedValue(new Error('[TwitchAPI] updateCustomReward failed: 500'));
+      store.live = true;
+      await processStatsUpdate(['streamer'], T0);
+      vi.setSystemTime(T0 + MINUTE);
+      await processStatsUpdate(['streamer'], T0 + MINUTE);
+      expect(testLog.warn).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(T0 + 11 * MINUTE);
+      await processStatsUpdate(['streamer'], T0 + 11 * MINUTE);
+      expect(testLog.warn).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('unpauses what the bot paused when the stream goes live, and clears the ledger', async () => {
     db.listBotPausedRewardIds.mockResolvedValue(['a', 'b']);
     store.live = true;
@@ -381,5 +400,31 @@ describe('start and stop', () => {
     gate.resolve({});
     await Promise.all([update, stopping]);
     expect(stopped).toBe(true);
+  });
+
+  it('starts nothing when stopped while the streamer list was still being read', async () => {
+    const gate = deferred<unknown[]>();
+    db.listOfflinePauseStreamers.mockReturnValue(gate.promise);
+    db.listBotPausedRewardIds.mockResolvedValue(['a']);
+    store.live = true;
+    const update = processStatsUpdate(['streamer'], T0);
+    await stopRewardOfflinePause();
+    gate.resolve([STREAMER]);
+    await update;
+    expect(updateCustomReward).not.toHaveBeenCalled();
+  });
+
+  it('stops an unpause pass between rewards once stopped, keeping the rest of the ledger', async () => {
+    const gate = deferred<unknown>();
+    db.listBotPausedRewardIds.mockResolvedValue(['a', 'b', 'c']);
+    vi.mocked(updateCustomReward).mockReturnValue(gate.promise as never);
+    store.live = true;
+    const update = processStatsUpdate(['streamer'], T0);
+    await waitFor(() => expect(updateCustomReward).toHaveBeenCalledTimes(1));
+    const stopping = stopRewardOfflinePause();
+    gate.resolve({});
+    await Promise.all([update, stopping]);
+    expect(updateCustomReward).toHaveBeenCalledTimes(1);
+    expect(db.clearRewardPausedByBot).toHaveBeenCalledTimes(1); // only 'a', which was already sent
   });
 });

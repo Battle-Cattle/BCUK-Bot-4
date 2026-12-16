@@ -245,7 +245,7 @@ Channel-point rewards that wait for the streamer's companion app to confirm it r
 
 ## `reward_offline_pause`
 
-The bot's ledger for pausing channel point rewards while a stream is offline (`src/twitch/rewardOfflinePause.ts`; only for streamers with `streamer.pause_rewards_offline` on). A reward is paused with Twitch's `is_paused`, not `is_enabled`, so a reward the streamer disabled or paused themselves is never touched. `paused_by_bot` is written before the Twitch call and cleared once the reward is unpaused, so a restart can unpause exactly the rewards the bot paused. A row for a reward with `paused_by_bot = 0` only records the streamer's per-reward opt-out.
+The bot's ledger for pausing channel point rewards while a stream is offline (`src/twitch/rewardOfflinePause.ts`; rows are written only while a streamer has `streamer.pause_rewards_offline` on, but outlive the switch until the rewards are unpaused). A reward is paused with Twitch's `is_paused`, not `is_enabled`, so a reward the streamer disabled is never paused by the bot. A reward the streamer paused themselves is skipped too, unless the bot had already paused it: the next unpause then lifts it. `paused_by_bot` is written before the Twitch call and cleared once the reward is unpaused, so a restart can unpause exactly the rewards the bot paused. A row for a reward with `paused_by_bot = 0` only records the streamer's per-reward opt-out.
 
 | Column | Type | Notes |
 | --- | --- | --- |

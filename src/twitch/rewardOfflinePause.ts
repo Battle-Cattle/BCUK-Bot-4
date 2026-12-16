@@ -45,6 +45,8 @@ const states = new Map<string, LoginState>();
 const queue = createMutationQueue();
 const inFlight = new Set<Promise<void>>();
 let running = false;
+/** Last generation handed out. Module-wide, so a login dropped and re-added never reuses a number a queued pass still holds. */
+let lastGeneration = 0;
 /** Whether the stats listener is registered; it can't be removed, so it is added once and checks `running`. */
 let registered = false;
 
@@ -74,9 +76,20 @@ export function decidePauseAction(state: Pick<LoginState, 'offlineSince' | 'paus
  * @param now - Current time in epoch milliseconds.
  */
 function logPassFailure(login: string, state: LoginState, action: string, err: unknown, now: number): void {
-  if (now - state.lastErrorLoggedAt < ERROR_LOG_INTERVAL_MS) return;
-  state.lastErrorLoggedAt = now;
+  if (!claimLogSlot(state, now)) return;
   log.error(`Offline reward ${action} failed for ${login} (logged at most every ${ERROR_LOG_INTERVAL_MS / 60_000} minutes):`, err);
+}
+
+/**
+ * Takes the login's next log slot, so everything a login logs about its passes shares one limit.
+ * @param state - The login's state, which remembers when it last logged.
+ * @param now - Current time in epoch milliseconds.
+ * @returns True when enough time has passed since the last log, and the slot is now taken.
+ */
+function claimLogSlot(state: LoginState, now: number): boolean {
+  if (now - state.lastErrorLoggedAt < ERROR_LOG_INTERVAL_MS) return false;
+  state.lastErrorLoggedAt = now;
+  return true;
 }
 
 /**
@@ -91,10 +104,14 @@ function applyAction(login: string, streamer: DbOfflinePauseStreamer, action: 'p
   const pass = queue.run(login, async () => {
     const state = states.get(login);
     if (state?.generation !== generation) return;
+    const isCurrent = (): boolean => states.get(login)?.generation === generation;
+    const warn = (message: string, err: unknown): void => {
+      if (claimLogSlot(state, Date.now())) log.warn(`${message} (logged at most every ${ERROR_LOG_INTERVAL_MS / 60_000} minutes)`, err);
+    };
     try {
       const done = action === 'pause'
-        ? await pauseRewards(streamer, () => states.get(login)?.generation === generation)
-        : await unpauseRewards(streamer);
+        ? await pauseRewards(streamer, isCurrent, warn)
+        : await unpauseRewards(streamer, isCurrent, warn);
       if (states.get(login)?.generation === generation) {
         if (done) state.paused = action === 'pause';
         else logPassFailure(login, state, action, new Error('the pass did not finish: no usable token, or Twitch refused a call'), Date.now());
@@ -108,6 +125,14 @@ function applyAction(login: string, streamer: DbOfflinePauseStreamer, action: 'p
 }
 
 /**
+ * Whether the pause is running now. Read through a function so a check after an `await` isn't narrowed away.
+ * @returns True between start and stop.
+ */
+function isRunning(): boolean {
+  return running;
+}
+
+/**
  * Reacts to one batch of stream stats updates: decides per login and starts the passes.
  * @param logins - Lowercased logins whose stats were just written (or dropped).
  * @param now - Current time in epoch milliseconds.
@@ -116,7 +141,9 @@ function applyAction(login: string, streamer: DbOfflinePauseStreamer, action: 'p
 export async function processStatsUpdate(logins: string[], now: number = Date.now()): Promise<void> {
   if (!running) return;
   // Only streamers with the switch on or rewards still paused come back, so this is a small query on every poll.
-  const byLogin = new Map((await listOfflinePauseStreamers()).filter((s) => s.twitch_name).map((s) => [(s.twitch_name as string).toLowerCase(), s]));
+  const streamers = await listOfflinePauseStreamers();
+  if (!isRunning()) return; // stopped while the query was out: start nothing during teardown
+  const byLogin = new Map(streamers.filter((s) => s.twitch_name).map((s) => [(s.twitch_name as string).toLowerCase(), s]));
   const passes: Promise<void>[] = [];
   for (const login of logins) {
     const streamer = byLogin.get(login);
@@ -129,7 +156,7 @@ export async function processStatsUpdate(logins: string[], now: number = Date.no
     // A login no longer monitored has no stats: treat it as live, so its rewards are unpaused rather than left behind.
     const action = decidePauseAction(state, getStreamStats(login)?.live ?? true, streamer.pause_rewards_offline && streamer.bot_enabled, now);
     if (action === 'none') continue;
-    state.generation += 1;
+    state.generation = ++lastGeneration;
     // Not known to be unpaused any more, whatever it was: if the stream goes live mid-pass, the next update must unpause.
     if (action === 'pause') state.paused = null;
     passes.push(applyAction(login, streamer, action, state.generation));
