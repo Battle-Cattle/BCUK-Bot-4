@@ -17,6 +17,7 @@ import { renderPriceHistoryChart } from '../priceHistoryChart';
 import { filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { router as channelPointsMutationsRouter } from './channelPointsAdminMutations';
+import { router as channelPointsEditMutationsRouter } from './channelPointsAdminEditMutations';
 import { router as channelPointsPricingMutationsRouter } from './channelPointsAdminPricingMutations';
 import channelPointsEventsRouter from './channelPointsEvents';
 
@@ -236,6 +237,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
 
 router.use(channelPointsEventsRouter);
 router.use(channelPointsMutationsRouter);
+router.use(channelPointsEditMutationsRouter);
 router.use(channelPointsPricingMutationsRouter);
 
 export default router;

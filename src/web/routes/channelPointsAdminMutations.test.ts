@@ -5,8 +5,6 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 vi.mock('../../db', () => ({
   getStreamerByDiscordId: vi.fn(),
-  updatePricingCooldownForReward: vi.fn(),
-  isCompanionConfirmationRequired: vi.fn(),
   setCompanionConfirmationRequired: vi.fn(),
 }));
 
@@ -37,9 +35,9 @@ vi.mock('../../twitch/pricing/rewardPricingService', () => ({
 import supertest from 'supertest';
 import { router } from './channelPointsAdminMutations';
 import {
-  getStreamerByDiscordId, updatePricingCooldownForReward, isCompanionConfirmationRequired, setCompanionConfirmationRequired,
+  getStreamerByDiscordId, setCompanionConfirmationRequired,
 } from '../../db';
-import { createCustomReward, getCustomReward, updateCustomReward, TwitchRewardUnsupportedError } from '../../twitch/twitchRewardsApi';
+import { createCustomReward, updateCustomReward, TwitchRewardUnsupportedError } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { deleteRewardAndPricing } from '../../twitch/pricing/rewardPricingService';
 import { buildTestApp } from '../../test-utils/expressTestApp';
@@ -60,21 +58,6 @@ function buildApp(sessionUser: SessionUser = USER) {
   return buildTestApp({ router, bodyParser: 'urlencoded', sessionUser });
 }
 
-/** A reward as Twitch returns it, which an edit merges the form over. */
-const CURRENT_REWARD = {
-  id: VALID_REWARD_ID, title: 'Old Title', cost: 100, is_enabled: true, prompt: 'Old prompt', is_user_input_required: false,
-  background_color: '#00E5CB', should_redemptions_skip_request_queue: false,
-  max_per_stream_setting: { is_enabled: false, max_per_stream: 0 },
-  max_per_user_per_stream_setting: { is_enabled: false, max_per_user_per_stream: 0 },
-  global_cooldown_setting: { is_enabled: true, global_cooldown_seconds: 300 },
-};
-
-/** The edit form as a browser submits it for CURRENT_REWARD: every checkbox in its current state, text prefilled. */
-const UNCHANGED_EDIT_FORM = {
-  title: 'Old Title', cost: '100', prompt: 'Old prompt', background_color: '#00E5CB', is_enabled: 'on',
-  is_global_cooldown_enabled: 'on', global_cooldown_seconds: '300',
-};
-
 const VALID_REWARD_TWITCH_DATA = { id: VALID_REWARD_ID, global_cooldown_setting: { is_enabled: true, global_cooldown_seconds: 300 } };
 
 beforeEach(() => {
@@ -82,11 +65,7 @@ beforeEach(() => {
   vi.mocked(getStreamerByDiscordId).mockResolvedValue(null);
   vi.mocked(getValidToken).mockResolvedValue('user-token');
   vi.mocked(createCustomReward).mockResolvedValue(VALID_REWARD_TWITCH_DATA as any);
-  vi.mocked(getCustomReward).mockResolvedValue(CURRENT_REWARD as any);
-  vi.mocked(updateCustomReward).mockResolvedValue(VALID_REWARD_TWITCH_DATA as any);
-  vi.mocked(updatePricingCooldownForReward).mockResolvedValue(undefined);
   vi.mocked(deleteRewardAndPricing).mockResolvedValue(undefined);
-  vi.mocked(isCompanionConfirmationRequired).mockResolvedValue(false);
   vi.mocked(setCompanionConfirmationRequired).mockResolvedValue(undefined);
 });
 
@@ -131,113 +110,6 @@ describe('POST /rewards', () => {
     vi.mocked(createCustomReward).mockRejectedValueOnce(new Error('Twitch down'));
     const res = await supertest(buildApp()).post('/rewards').type('form').send(VALID_REWARD_FORM);
     expect(res.headers.location).toBe('/channel-points?error=create_failed');
-  });
-});
-
-describe('POST /rewards/:twitchRewardId', () => {
-  it('redirects with error when user is not a streamer', async () => {
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(VALID_REWARD_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=not_a_streamer');
-  });
-
-  it('redirects with error for an invalid reward id', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post('/rewards/not-a-uuid').type('form').send(VALID_REWARD_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=invalid_reward_id');
-  });
-
-  it('redirects with invalid_reward_fields for a supplied field that is invalid, sending nothing', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
-      .send({ ...UNCHANGED_EDIT_FORM, title: 'x'.repeat(46) });
-    expect(res.headers.location).toBe('/channel-points?error=invalid_reward_fields');
-    expect(updateCustomReward).not.toHaveBeenCalled();
-  });
-
-  it('sends only the fields that changed, and syncs the pricing cooldown to match', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
-      .send({ ...UNCHANGED_EDIT_FORM, title: 'Cool Reward', global_cooldown_seconds: '600' });
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
-    expect(getCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token');
-    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', {
-      title: 'Cool Reward', global_cooldown_seconds: 600,
-    });
-    expect(updatePricingCooldownForReward).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, 300);
-  });
-
-  it('accepts an edit that leaves every other field blank, keeping their current values', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
-      .send({ title: '', cost: '250', is_enabled: 'on', is_global_cooldown_enabled: 'on' });
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
-    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', { cost: 250 });
-  });
-
-  it('sends no update, and no cooldown sync, when nothing changed', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM);
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
-    expect(updateCustomReward).not.toHaveBeenCalled();
-    expect(updatePricingCooldownForReward).not.toHaveBeenCalled();
-  });
-
-  it('keeps redemptions in the request queue when the reward requires companion confirmation', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(isCompanionConfirmationRequired).mockResolvedValue(true);
-    vi.mocked(getCustomReward).mockResolvedValue({ ...CURRENT_REWARD, should_redemptions_skip_request_queue: true } as any);
-    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
-      .send({ ...UNCHANGED_EDIT_FORM, should_redemptions_skip_request_queue: 'on' });
-    expect(isCompanionConfirmationRequired).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID);
-    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', {
-      should_redemptions_skip_request_queue: false,
-    });
-  });
-
-  it('does not let the form turn the request queue off for a reward that requires companion confirmation', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(isCompanionConfirmationRequired).mockResolvedValue(true);
-    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
-      .send({ ...UNCHANGED_EDIT_FORM, title: 'New', should_redemptions_skip_request_queue: 'on' });
-    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', { title: 'New' });
-  });
-
-  it('still redirects to success when the best-effort cooldown sync throws', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(updatePricingCooldownForReward).mockRejectedValueOnce(new Error('DB down'));
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send({ ...UNCHANGED_EDIT_FORM, cost: '150' });
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
-  });
-
-  it('redirects with reward_not_found when Twitch has no such reward, sending nothing', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getCustomReward).mockResolvedValueOnce(null);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=reward_not_found');
-    expect(updateCustomReward).not.toHaveBeenCalled();
-  });
-
-  it('redirects with update_failed when the reward cannot be read, never falling back to a full update', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getCustomReward).mockRejectedValueOnce(new Error('Twitch down'));
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=update_failed');
-    expect(updateCustomReward).not.toHaveBeenCalled();
-  });
-
-  it('redirects with update_failed when no valid token is available', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getValidToken).mockResolvedValue(null);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=update_failed');
-    expect(getCustomReward).not.toHaveBeenCalled();
-  });
-
-  it('redirects with update_failed when updateCustomReward throws (e.g. a 403 for a reward this app did not create)', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(updateCustomReward).mockRejectedValueOnce(new Error('403'));
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send({ ...UNCHANGED_EDIT_FORM, cost: '150' });
-    expect(res.headers.location).toBe('/channel-points?error=update_failed');
   });
 });
 
