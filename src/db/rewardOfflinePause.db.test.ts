@@ -1,23 +1,28 @@
 import { describe, it, expect } from 'vitest';
 import {
-  isPauseRewardsOfflineEnabled, setPauseRewardsOffline, listPauseRewardsOfflineStreamerIds,
+  setPauseRewardsOffline,
   listBotPausedRewardIds, listOfflinePauseOptedOutRewardIds, markRewardPausedByBot, clearRewardPausedByBot,
 } from './rewardOfflinePause';
 import { getPool } from './pool';
+import { listOfflinePauseStreamers } from './eventSub';
 import { insertRow } from '../test-utils/realDbRows';
 
 // The offline reward pause against a real MySQL (npm run test:db): the column's default, the composite key's
 // row-alias upsert, the cascade from the streamer and the clear-then-drop pair, which a mocked pool can't show.
 
 describe('offline reward pause (real MySQL)', () => {
-  it('starts switched off and toggles', async () => {
+  it('lists a streamer only while the switch is on or the bot has paused one of their rewards', async () => {
     const streamerId = Number((await insertRow('streamer')).id);
-    await expect(isPauseRewardsOfflineEnabled(streamerId)).resolves.toBe(false);
+    const ids = async (): Promise<number[]> => (await listOfflinePauseStreamers()).map((s) => s.id);
+    expect(await ids()).not.toContain(streamerId); // the switch starts off
     await setPauseRewardsOffline(streamerId, true);
-    await expect(isPauseRewardsOfflineEnabled(streamerId)).resolves.toBe(true);
-    expect((await listPauseRewardsOfflineStreamerIds()).has(streamerId)).toBe(true);
+    expect(await ids()).toContain(streamerId);
     await setPauseRewardsOffline(streamerId, false);
-    expect((await listPauseRewardsOfflineStreamerIds()).has(streamerId)).toBe(false);
+    expect(await ids()).not.toContain(streamerId);
+    await markRewardPausedByBot(streamerId, 'rwd-0'); // switched off, but a paused reward still needs unpausing
+    expect(await ids()).toContain(streamerId);
+    await clearRewardPausedByBot(streamerId, 'rwd-0');
+    expect(await ids()).not.toContain(streamerId);
   });
 
   it('marks and clears a paused reward, and a second mark does not duplicate the row', async () => {

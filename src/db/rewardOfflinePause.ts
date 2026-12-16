@@ -3,26 +3,6 @@
 // ledger of what the bot paused, written before the Twitch call so a restart can unpause it again.
 import mysql from 'mysql2/promise';
 import { getPool } from './pool';
-import { fromBit } from './utils';
-
-/**
- * Lists the streamers that have the offline reward pause turned on.
- * @returns Their `streamer.id`s.
- */
-export async function listPauseRewardsOfflineStreamerIds(): Promise<Set<number>> {
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>('SELECT id FROM streamer WHERE pause_rewards_offline = 1');
-  return new Set(rows.map((r) => Number(r.id)));
-}
-
-/**
- * Whether one streamer has the offline reward pause turned on.
- * @param streamerId - The streamer's `streamer.id`.
- * @returns True when it is on; false when it is off or the streamer doesn't exist.
- */
-export async function isPauseRewardsOfflineEnabled(streamerId: number): Promise<boolean> {
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>('SELECT pause_rewards_offline FROM streamer WHERE id = ?', [streamerId]);
-  return rows.length > 0 && fromBit(rows[0]?.pause_rewards_offline);
-}
 
 /**
  * Turns the offline reward pause on or off for a streamer.

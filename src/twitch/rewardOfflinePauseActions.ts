@@ -11,7 +11,18 @@ import { getCustomRewards, updateCustomReward, TwitchRewardUnsupportedError, Twi
 const log = createLogger('RewardOfflinePause');
 
 /**
- * Whether an error means the reward is gone or can't be managed, so its ledger row can be dropped.
+ * Whether a failed call definitely wasn't applied by Twitch: it refused the request (401, 403 or another 4xx). Anything
+ * else (a network error, a 5xx, a lost response) may still have been applied, so its outcome is unknown.
+ * @param err - What a pause call threw.
+ * @returns True for a refusal.
+ */
+function isDefiniteRefusal(err: unknown): boolean {
+  if (err instanceof TwitchRewardUnsupportedError || err instanceof TwitchRewardAuthError) return true;
+  return err instanceof Error && /failed: 4\d\d$/.test(err.message);
+}
+
+/**
+ * Whether an unpause error means the reward is gone or can't be managed, so its ledger row can be dropped.
  * @param err - What an unpause call threw.
  * @returns True for Twitch's 403 (not this app's reward) or a 404 (deleted).
  */
@@ -21,7 +32,7 @@ function rewardIsGone(err: unknown): boolean {
 
 /**
  * Unpauses every reward the bot paused for a streamer. A reward that is gone or can't be managed has its row dropped;
- * a transient failure keeps the row, so the next live update tries again.
+ * any other failure keeps the row, so the next live update tries again, and an invalid token stops the pass.
  * @param streamer - The streamer, with the token to manage their rewards.
  * @returns True when every row was settled (nothing left to retry).
  */
@@ -36,8 +47,10 @@ export async function unpauseRewards(streamer: DbStreamerEventSub): Promise<bool
       await updateCustomReward(streamer.twitch_user_id, id, token, { is_paused: false });
       await clearRewardPausedByBot(streamer.id, id);
     } catch (err) {
-      if (rewardIsGone(err)) await clearRewardPausedByBot(streamer.id, id);
-      else { settled = false; log.warn(`Could not unpause reward ${id} for streamer ${streamer.id}, will retry:`, err); }
+      if (rewardIsGone(err)) { await clearRewardPausedByBot(streamer.id, id); continue; }
+      settled = false;
+      log.warn(`Could not unpause reward ${id} for streamer ${streamer.id}, will retry:`, err);
+      if (err instanceof TwitchRewardAuthError) break; // the token is no good for any of them
     }
   }
   return settled;
@@ -45,7 +58,8 @@ export async function unpauseRewards(streamer: DbStreamerEventSub): Promise<bool
 
 /**
  * Pauses the streamer's own rewards that are enabled and not already paused, skipping opted-out ones. The ledger row is
- * written before each call and removed again if the call fails.
+ * written before each call. It is removed again only when Twitch refused the call; when the outcome is unknown the row
+ * stays, so the next unpause still finds a reward that may have been paused (unpausing one that isn't does nothing).
  * @param streamer - The streamer, with the token to manage their rewards.
  * @param isCurrent - Whether this pass is still the latest decision; it stops early when not (the stream went live).
  * @returns True when the pass ran to the end, false when it stopped early or couldn't act (it is retried on the next poll).
@@ -64,7 +78,7 @@ export async function pauseRewards(streamer: DbStreamerEventSub, isCurrent: () =
     try {
       await updateCustomReward(streamer.twitch_user_id, reward.id, token, { is_paused: true });
     } catch (err) {
-      await clearRewardPausedByBot(streamer.id, reward.id);
+      if (isDefiniteRefusal(err)) await clearRewardPausedByBot(streamer.id, reward.id);
       log.warn(`Could not pause reward ${reward.id} for streamer ${streamer.id}:`, err);
       if (err instanceof TwitchRewardAuthError) return false;
     }

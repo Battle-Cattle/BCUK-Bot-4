@@ -17,6 +17,7 @@ import { getPool } from './pool';
 import { encryptToken, decryptToken } from '../shared/crypto';
 import {
   getAllEventSubStreamers,
+  listOfflinePauseStreamers,
   getEventSubConnectionStatusForGuild,
   getStreamerByDiscordId,
   getStreamerById,
@@ -101,6 +102,19 @@ describe('getEventSubConnectionStatusForGuild', () => {
     expect(sql).toMatch(/eventsub_access_token IS NOT NULL AS connected/);
     expect(params).toEqual(['900000000000000001']);
     expect(decryptToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('listOfflinePauseStreamers', () => {
+  it('selects the switch and the bot flag, and maps both to booleans', async () => {
+    const pool = makePool([makeRow({ pause_rewards_offline: 1, is_twitch_bot_enabled: 0 })]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    const [s] = await listOfflinePauseStreamers();
+    expect(s!.pause_rewards_offline).toBe(true);
+    expect(s!.bot_enabled).toBe(false);
+    const sql = String(pool.execute.mock.calls[0]![0]);
+    expect(sql).toContain('s.pause_rewards_offline = 1');
+    expect(sql).toContain('paused_by_bot = 1');
   });
 });
 
