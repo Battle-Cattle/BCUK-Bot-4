@@ -231,6 +231,43 @@ describe('processStatsUpdate: pausing', () => {
     expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: false });
   });
 
+  it('runs the passes of one streamer in order: an unpause waits for the pause pass before it', async () => {
+    const gate = deferred<unknown[]>();
+    vi.mocked(getCustomRewards).mockReturnValue(gate.promise as never);
+    store.live = false;
+    await processStatsUpdate(['streamer'], T0);
+    const events: string[] = [];
+    vi.mocked(updateCustomReward).mockImplementation((async (_u: string, id: string, _t: string, input: { is_paused?: boolean }) => {
+      events.push(`${input.is_paused ? 'pause' : 'unpause'}-${id}`);
+      return {};
+    }) as never);
+    const started: Promise<unknown>[] = [];
+    try {
+      started.push(processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS));
+      await waitFor(() => expect(getCustomRewards).toHaveBeenCalled());
+      store.live = true;
+      db.listBotPausedRewardIds.mockResolvedValue(['a']);
+      started.push(processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + 1));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(events).toEqual([]); // neither pass has touched Twitch while the first still reads
+    } finally {
+      gate.resolve([reward('a')]);
+      await Promise.allSettled(started);
+    }
+    expect(events).toEqual(['unpause-a']); // the pause pass saw the stream live and wrote nothing
+  });
+
+  it('unpauses the ledger when a stream that was offline across a restart goes live', async () => {
+    db.listBotPausedRewardIds.mockResolvedValue(['a']);
+    store.live = false;
+    await processStatsUpdate(['streamer'], T0); // state unknown after the restart: only the grace timer starts
+    expect(updateCustomReward).not.toHaveBeenCalled();
+    store.live = true;
+    await processStatsUpdate(['streamer'], T0 + MINUTE);
+    expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: false });
+    expect(db.clearRewardPausedByBot).toHaveBeenCalledWith(7, 'a');
+  });
+
   it('unpauses what a pass paused before it threw, when the stream goes live', async () => {
     store.live = true;
     await processStatsUpdate(['streamer'], T0);
