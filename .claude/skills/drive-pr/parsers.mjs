@@ -41,21 +41,78 @@ export function parseQltyCommit(body) {
 }
 
 /**
+ * Reads the Security architecture risk level and the commit it covers from a CodeRabbit walkthrough comment (#1494).
+ * @param body the comment text
+ * @returns the level, short commit sha and whether CodeRabbit marked its coverage partial, or null when the comment has no Security architecture risk line
+ */
+export function parseArchitectureRisk(body) {
+  const m = /\*\*Security architecture risk:\*\*\s*\*{0,2}\s*(?:\S+\s+)?(Minimal|Low|Moderate|High|Critical)\*{0,2}\s*·\s*up to\s*`([0-9a-f]{5,40})`/i.exec(body);
+  return m ? { level: m[1][0].toUpperCase() + m[1].slice(1).toLowerCase(), sha: m[2], partial: /architecture_review_partial_coverage/.test(body) } : null;
+}
+
+// A finding group's header in a review body: a severity badge and a count. The old layout is
+// `<summary><sub><picture>…</picture></sub> 2</summary>`; the `actionable-findings-layout:v1` layout
+// leads with `&nbsp;&nbsp;` and puts `· ` before the count. The picture is matched without crossing a
+// `</picture>`, so a nested finding's own summary (`· Architecture context`) never swallows the next header.
+const GROUP_HEADER = /<summary>(?:&nbsp;|\s)*<sub><picture>(?:(?!<\/picture>)[\s\S])*?alt="([^"]+)"(?:(?!<\/picture>)[^>])*\/><\/picture><\/sub>\s*(?:·\s*)?(\d+)<\/summary>/g;
+
+/**
+ * Reads the title of one finding in a review body's list: its bold title or its link text.
+ * @param item the markup of one list item
+ * @returns the title with inline markup removed, or "(untitled)" when the item has none
+ */
+function itemTitle(item) {
+  const raw = /<strong>([\s\S]*?)<\/strong>/.exec(item)?.[1] ?? /<a [^>]*>([^<]+)<\/a>/.exec(item)?.[1];
+  return raw ? raw.replace(/<[^>]+>/g, '').trim() : '(untitled)';
+}
+
+/**
+ * Reads the findings of one group in the v1 layout's Architecture Findings section: each is a badge
+ * line with a truncated title, and none has a review thread.
+ * @param segment the markup between this group's header and the next
+ * @returns the truncated titles, one per finding
+ */
+function architectureTitles(segment) {
+  return [...segment.matchAll(/<\/picture><\/sub>\s*·\s*([^\n<]+)/g)].map((t) => t[1].trim());
+}
+
+/**
  * Reads the finding groups from a CodeRabbit review body: each group has a badge label (Minor, Outside
  * diff, Nitpick, Duplicate, ...), a count and the title of each finding. Findings that sit in a diff
- * line link to their inline thread; the others (Outside diff and the like) exist only in this body.
+ * line link to their inline thread; the others (Outside diff, Architecture findings and the like) exist
+ * only in this body. Reads the old layout and the `actionable-findings-layout:v1` one (#1490).
  * @param body the review body text
- * @returns the groups, each with its label, count, titles and whether every finding has an inline thread
+ * @returns the groups, each with its label, count, titles, whether every finding has an inline thread and, for Architecture findings, `section: 'Architecture'`
  */
 export function parseReviewFindings(body) {
-  const groups = [];
-  const re = /<summary><sub><picture>[\s\S]*?alt="([^"]+)"[^>]*\/><\/picture><\/sub>\s*(\d+)<\/summary>([\s\S]*?)(?=<summary><sub><picture>|\n---\n|$)/g;
-  for (const m of body.matchAll(re)) {
-    const items = m[3].split('<li>').slice(1);
-    const titles = items.map((item) => /<strong>([^<]+)<\/strong>|<a [^>]*>([^<]+)<\/a>/.exec(item)).map((t) => (t ? (t[1] ?? t[2]).trim() : '(untitled)'));
-    groups.push({ label: m[1], count: Number(m[2]), titles, inThread: items.length > 0 && items.every((item) => item.includes('discussion_r')) });
-  }
-  return groups;
+  const headers = [...body.matchAll(GROUP_HEADER)];
+  return headers.map((m, i) => {
+    const segment = body.slice(m.index + m[0].length, headers[i + 1]?.index ?? body.length).split('\n---\n')[0];
+    const heading = [...body.slice(0, m.index).matchAll(/^#### (.+)$/gm)].at(-1)?.[1] ?? '';
+    if (/architecture/i.test(heading)) return { label: m[1], count: Number(m[2]), titles: architectureTitles(segment), inThread: false, section: 'Architecture' };
+    const items = segment.split('<li>').slice(1);
+    const hasThread = (item) => item.includes('discussion_r') || item.includes('actionable-inline:');
+    return { label: m[1], count: Number(m[2]), titles: items.map(itemTitle), inThread: items.length > 0 && items.every(hasThread) };
+  });
+}
+
+/** The `actionable-findings-layout` versions parseReviewFindings knows. */
+const KNOWN_LAYOUTS = new Set(['v1']);
+
+/**
+ * Says whether a review body is in a layout this parser can't be trusted to read: a layout version it
+ * doesn't know (CodeRabbit changed it, even if some groups still parse), or findings markup with no
+ * finding group recognised. Such a body must never read as "no findings", and the session raises an
+ * issue so the parser learns the new layout (#1490).
+ * @param body the review body text
+ * @returns true when the body must be read by hand
+ */
+export function reviewBodyUnreadable(body) {
+  if (/No actionable comments were generated/i.test(body)) return false;
+  const version = /actionable-findings-layout:(\w+)/.exec(body)?.[1];
+  if (version !== undefined && !KNOWN_LAYOUTS.has(version)) return true;
+  if (parseReviewFindings(body).length > 0) return false;
+  return version !== undefined || /^## Review comments|Actionable comments posted:\s*[1-9]/m.test(body);
 }
 
 /**

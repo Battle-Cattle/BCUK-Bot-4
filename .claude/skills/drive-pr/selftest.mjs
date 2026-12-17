@@ -12,6 +12,8 @@ import { parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindin
 import './selftest-other-prs.mjs';
 // So are the tests for a spent rate-limit notice (#1463).
 import './selftest-rate-limit.mjs';
+// And those for CodeRabbit's v1 review layout, its Security architecture risk and unknown layouts (#1490, #1494).
+import './selftest-review-layout.mjs';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const OLD = 'c8356aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

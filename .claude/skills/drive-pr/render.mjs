@@ -9,8 +9,11 @@ function renderReview(review) {
   if (!review) return ['CodeRabbit review body: none yet'];
   const named = review.sha ? review.sha.slice(0, 7) : 'unknown commit';
   const { findings } = review;
-  const head = `CodeRabbit review body (${named}${review.stale ? ' STALE (covers an older commit)' : ''}): ${findings.length ? findings.map((g) => `${g.label} ${g.count}`).join(', ') : 'no findings'}`;
-  const detail = findings.flatMap((g) => g.titles.map((t) => `  ${g.label}${g.inThread ? ' (inline thread)' : ' (BODY ONLY: no thread, read the review body)'}: ${t}`));
+  const name = (g) => (g.section ? `${g.section} ${g.label}` : g.label);
+  const prefix = `CodeRabbit review body (${named}${review.stale ? ' STALE (covers an older commit)' : ''}): `;
+  if (review.unreadable) return [`${prefix}findings: could not read the review body, read it by hand. CodeRabbit's layout has probably changed: raise an issue so parsers.mjs learns it (issue-management)`];
+  const head = `${prefix}${findings.length ? findings.map((g) => `${name(g)} ${g.count}`).join(', ') : 'no findings'}`;
+  const detail = findings.flatMap((g) => g.titles.map((t) => `  ${name(g)}${g.inThread ? ' (inline thread)' : ' (BODY ONLY: no thread, read the review body)'}: ${t}`));
   return [head, ...detail];
 }
 
@@ -48,7 +51,7 @@ function limitNote(waitSpent, waitEndsAt) {
  * @returns the report lines
  */
 function renderCodeRabbit(s) {
-  const { risk, limited, waitEndsAt, waitSpent, cleanAtHead, skipped, next } = s.coderabbit;
+  const { risk, archRisk, limited, waitEndsAt, waitSpent, cleanAtHead, skipped, next } = s.coderabbit;
   const missing = ['comments', 'reviews'].filter((part) => s.unavailable?.[part]);
   if (missing.length) return [`CodeRabbit review and Merge Risk: unavailable (${missing.map((part) => `${part}: ${s.unavailable[part]}`).join(', ')})`];
   if (skipped) return ['CodeRabbit review body: skipped (path filters)', 'CodeRabbit Merge Risk: skipped (path filters)'];
@@ -56,6 +59,7 @@ function renderCodeRabbit(s) {
   return [
     ...(cleanAtHead && !reviewCoversHead ? ['CodeRabbit review: clean at head (no actionable comments, no review body to read)'] : renderReview(s.review)),
     `CodeRabbit Merge Risk: ${risk ? `${risk.level} up to ${risk.sha}${risk.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}${limited ? limitNote(waitSpent, waitEndsAt) : ''}`,
+    ...(archRisk ? [`CodeRabbit Security architecture risk: ${archRisk.level} up to ${archRisk.sha}${archRisk.stale ? ' STALE (covers an older commit)' : ''}${archRisk.partial ? ' (partial coverage)' : ''}`] : []),
     `Next CodeRabbit request: ${next}`,
   ];
 }

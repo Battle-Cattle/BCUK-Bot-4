@@ -3,14 +3,17 @@
 //   node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk]
 //
 // Prints the head sha, each check's state, unresolved review threads, the findings in CodeRabbit's
-// latest review body (Outside diff, Nitpick, Duplicate and the like have no thread, so the thread
-// list never shows them), CodeRabbit's Merge Risk line and the commit it covers, and the commit
+// latest review body (Outside diff, Nitpick, Duplicate and Architecture findings have no thread, so
+// the thread list never shows them; a body in a layout the parser can't read says so and is never
+// "no findings"), CodeRabbit's Merge Risk and Security architecture risk lines and the commit each
+// covers, and the commit
 // Qlty's latest report is for, marking any comment that covers an older commit as STALE. A clean
 // re-review posts no review object, only a walkthrough edit, so that is read too. A PR CodeRabbit
 // skipped by path filters is reported as skipped, the CodeRabbit request to post next is named, a part
 // GitHub couldn't serve (a 5xx after retries) prints as unavailable while the rest still prints, and
 // the last line is a one-line `Mergeable: yes` or `Mergeable: no — <reasons>` verdict
-// (`--accepted-risk` records that the owner accepted a Moderate or higher Merge Risk). Reads through
+// (`--accepted-risk` records that the owner accepted a Moderate or higher Merge Risk or Security
+// architecture risk). Reads through
 // `gh api` (REST); `summarize` and `render` are pure so selftest.mjs runs them on recorded fixtures
 // with no network.
 
@@ -18,10 +21,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ghPages, readPart } from './ghFetch.mjs';
 import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
-import { isStale, otherReviewablePrs, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
+import { isStale, otherReviewablePrs, parseArchitectureRisk, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, reviewBodyUnreadable } from './parsers.mjs';
 import { render } from './render.mjs';
 
-export { otherReviewablePrs, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings } from './parsers.mjs';
+export { otherReviewablePrs, parseArchitectureRisk, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, reviewBodyUnreadable } from './parsers.mjs';
 export { render } from './render.mjs';
 
 const CODERABBIT = 'coderabbitai[bot]';
@@ -47,11 +50,12 @@ function skipsHead(body, head) {
 /**
  * Condenses the raw API answers into the facts drive-pr needs.
  * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, `otherOpen`: the numbers of the other open non-draft PRs, `unavailable`: the parts that couldn't be read, by name, with why, and `now`: the current time in milliseconds (a parameter so the self-tests can fix the clock)
- * @returns the head sha, check states, unresolved threads, CodeRabbit's review-body findings, Merge Risk, whether CodeRabbit's limit notice is still in force and when its stated wait ends, the next CodeRabbit request, whether CodeRabbit skipped the PR by path filters, Qlty's commit, the other open non-draft PRs and the unavailable parts
+ * @returns the head sha, check states, unresolved threads, CodeRabbit's review-body findings, Merge Risk, its Security architecture risk, whether CodeRabbit's limit notice is still in force and when its stated wait ends, the next CodeRabbit request, whether CodeRabbit skipped the PR by path filters, Qlty's commit, the other open non-draft PRs and the unavailable parts
  */
 export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], otherOpen = [], unavailable = {}, now = Date.now() }) {
   const coderabbit = comments.filter((c) => c.user?.login === CODERABBIT);
   const risk = coderabbit.map((c) => parseMergeRisk(c.body)).findLast(Boolean) ?? null;
+  const archRisk = coderabbit.map((c) => parseArchitectureRisk(c.body)).findLast(Boolean) ?? null;
   const coverage = coderabbit.map((c) => parseReviewCoverage(c.body)).findLast(Boolean) ?? null;
   const cleanAtHead = Boolean(coverage?.clean) && !isStale(coverage.sha, head);
   const at = (t) => Date.parse(t ?? '') || 0;
@@ -69,10 +73,10 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
     head,
     unavailable,
     otherOpen,
-    review: review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? '') },
+    review: review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? ''), unreadable: reviewBodyUnreadable(review.body ?? '') },
     checks: checkRuns.map((r) => ({ name: r.name, state: r.status === 'completed' ? (r.conclusion ?? 'unknown') : r.status })),
     threads: threads.filter((t) => !t.resolved).map((t) => ({ path: t.path, line: t.line, outdated: t.outdated })),
-    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, skipped, next: nextCodeRabbitRequest(risk) },
+    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, skipped, next: nextCodeRabbitRequest(risk, archRisk) },
     qlty: { sha: qltyCommit, stale: isStale(qltyCommit, head) },
   };
 }
