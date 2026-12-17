@@ -173,13 +173,17 @@ describe('POST /rewards/:twitchRewardId', () => {
     vi.mocked(getCustomReward).mockImplementation(async () => { events.push('read'); return CURRENT_REWARD as any; });
     vi.mocked(updatePricingCooldownForReward).mockImplementation(async () => { events.push('sync-start'); await gate.promise; events.push('sync-end'); });
     const app = buildApp();
-    const first = supertest(app).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM).then((r) => r);
-    await waitFor(() => expect(events).toContain('sync-start'));
-    const second = supertest(app).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM).then((r) => r);
-    await new Promise((r) => setTimeout(r, 30));
-    expect(events).toEqual(['read', 'sync-start']); // the second has not read yet
-    gate.resolve();
-    await Promise.all([first, second]);
+    const started: Promise<unknown>[] = [];
+    try {
+      started.push(supertest(app).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM).then((r) => r));
+      await waitFor(() => expect(events).toContain('sync-start'));
+      started.push(supertest(app).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM).then((r) => r));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(events).toEqual(['read', 'sync-start']); // the second has not read yet
+    } finally {
+      gate.resolve();
+      await Promise.allSettled(started);
+    }
     expect(events.indexOf('sync-end')).toBeLessThan(events.lastIndexOf('read'));
   });
 

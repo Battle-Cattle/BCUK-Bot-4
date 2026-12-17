@@ -84,6 +84,12 @@ describe('channelPointsAdmin view: required fields', () => {
     }
   });
 
+  it('marks the pricing form of an existing config, and only that one', async () => {
+    const config = { enabled: true, base_cost: 80, cooldown_seconds: 60, max_multiplier: 3, curve: 2, round_to_nearest: 0 };
+    expect(inputInForm(await renderPage(config), '/rewards/rwd1/pricing', 'config_exists')).toMatch(/value="1"/);
+    expect(inputInForm(await renderPage(null), '/rewards/rwd1/pricing', 'config_exists')).toBe('');
+  });
+
   it('keeps the pricing settings fields required, since both are always needed', async () => {
     const html = await renderPage(null);
     for (const name of ['half_life_minutes', 'time_to_max_multiplier']) {

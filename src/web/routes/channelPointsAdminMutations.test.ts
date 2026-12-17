@@ -157,11 +157,14 @@ describe('POST /rewards/:twitchRewardId/companion-confirmation', () => {
     const gate = deferred();
     const edit = runRewardExclusive(MOCK_STREAMER.id, VALID_REWARD_ID, () => gate.promise);
     const request = supertest(buildApp()).post(path).type('form').send({ enabled: 'on' }).then((r) => r);
-    await new Promise((r) => setTimeout(r, 30));
-    expect(updateCustomReward).not.toHaveBeenCalled();
-    expect(setCompanionConfirmationRequired).not.toHaveBeenCalled();
-    gate.resolve();
-    await edit;
+    try {
+      await new Promise((r) => setTimeout(r, 30));
+      expect(updateCustomReward).not.toHaveBeenCalled();
+      expect(setCompanionConfirmationRequired).not.toHaveBeenCalled();
+    } finally {
+      gate.resolve();
+      await Promise.allSettled([edit, request]);
+    }
     const res = await request;
     await waitFor(() => expect(setCompanionConfirmationRequired).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, true));
     expect(res.headers.location).toBe('/channel-points?success=confirmation_saved');
