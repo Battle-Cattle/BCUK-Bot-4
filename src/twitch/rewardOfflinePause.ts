@@ -190,13 +190,14 @@ function noteLiveReadings(logins: string[]): void {
  * @param login - Lowercased Twitch login.
  * @param streamer - The streamer behind the login.
  * @param now - Current time in epoch milliseconds.
+ * @param live - Whether the login was live in the reading taken at `now` (not a later one: the lookup may have been slow).
  * @returns The pass, or null when nothing needs starting.
  */
-function startPassFor(login: string, streamer: DbOfflinePauseStreamer, now: number): Promise<void> | null {
+function startPassFor(login: string, streamer: DbOfflinePauseStreamer, now: number, live: boolean): Promise<void> | null {
   const state = states.get(login) ?? { offlineSince: null, paused: null, generation: 0, pending: null, scannedAt: 0, lastErrorLoggedAt: 0 };
   states.set(login, state);
   // A login no longer monitored has no stats: treat it as live, so its rewards are unpaused rather than left behind.
-  const action = decidePauseAction(state, getStreamStats(login)?.live ?? true, streamer.pause_rewards_offline && streamer.bot_enabled, now);
+  const action = decidePauseAction(state, live, streamer.pause_rewards_offline && streamer.bot_enabled, now);
   if (action === 'none' || state.pending === action) return null;
   state.generation = ++lastGeneration;
   state.pending = action;
@@ -215,6 +216,9 @@ function startPassFor(login: string, streamer: DbOfflinePauseStreamer, now: numb
 export async function processStatsUpdate(logins: string[], now: number = Date.now()): Promise<void> {
   if (!running) return;
   noteLiveReadings(logins);
+  // Read now, with `now`: after the lookup a newer poll may have replaced the stats, and an older timestamp must not
+  // start an offline stretch from a newer reading (the grace period would be cut short).
+  const readings = new Map(logins.map((login) => [login, getStreamStats(login)?.live ?? true]));
   // Only streamers with the switch on or rewards still paused come back, so this is a small query on every poll.
   const streamers = await listOfflinePauseStreamers();
   if (!isRunning()) return; // stopped while the query was out: start nothing during teardown
@@ -228,7 +232,7 @@ export async function processStatsUpdate(logins: string[], now: number = Date.no
       states.delete(login);
       continue;
     }
-    const pass = startPassFor(login, streamer, now);
+    const pass = startPassFor(login, streamer, now, readings.get(login) ?? true);
     if (pass) passes.push(pass);
   }
   await Promise.all(passes);

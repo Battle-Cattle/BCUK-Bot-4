@@ -503,6 +503,21 @@ describe('processStatsUpdate: retries and rescans', () => {
     expect(getCustomRewards).not.toHaveBeenCalled();
   });
 
+  it('decides from the reading taken with the update, so a slow lookup cannot start the offline stretch early', async () => {
+    store.live = true;
+    await processStatsUpdate(['streamer'], T0); // known live
+    const gate = deferred<unknown>();
+    db.listOfflinePauseStreamers.mockReturnValueOnce(gate.promise as never);
+    const slow = processStatsUpdate(['streamer'], T0 + 4 * MINUTE); // a live update stuck on the lookup
+    store.live = false; // an offline poll replaces the stats meanwhile
+    gate.resolve([STREAMER]);
+    await slow;
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
+    await processStatsUpdate(['streamer'], T0 + 6 * MINUTE); // offline since here, not since minute 4
+    await processStatsUpdate(['streamer'], T0 + 9 * MINUTE); // only 3 minutes offline
+    expect(getCustomRewards).not.toHaveBeenCalled();
+  });
+
   it('does not send the pause call of a pass that was superseded while its ledger row was written', async () => {
     const gate = deferred<unknown>();
     db.markRewardPausedByBot.mockReturnValue(gate.promise);
