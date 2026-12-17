@@ -5,22 +5,53 @@
 const NEEDS_ACCEPTANCE = new Set(['Moderate', 'High', 'Critical']);
 
 /**
- * Names the CodeRabbit request to post next, from the latest Merge Risk (#1414).
+ * Names the CodeRabbit request to post next, from the latest Merge Risk and Security architecture risk (#1414, #1494).
  * @param risk the latest Merge Risk `{ level, sha }`, or null when there is none yet
- * @returns the comment to post: a full review after Moderate or higher, otherwise a plain review
+ * @param archRisk the latest Security architecture risk `{ level, sha }`, or null when the walkthrough has none
+ * @returns the comment to post: a full review after either risk was Moderate or higher, otherwise a plain review
  */
-export function nextCodeRabbitRequest(risk) {
-  return risk && NEEDS_ACCEPTANCE.has(risk.level) ? '@coderabbitai full review' : '@coderabbitai review';
+export function nextCodeRabbitRequest(risk, archRisk = null) {
+  return [risk, archRisk].some((r) => r && NEEDS_ACCEPTANCE.has(r.level)) ? '@coderabbitai full review' : '@coderabbitai review';
+}
+
+/**
+ * Lists why CodeRabbit's Security architecture risk blocks the PR (#1494). It follows the same rule as
+ * Merge Risk: Moderate or higher must be fixed or explicitly accepted. A walkthrough with no such line
+ * adds no reason.
+ * @param archRisk the `archRisk` of a summary's `coderabbit` part: `{ level, sha, stale, partial }`, or null
+ * @param head the PR's head sha
+ * @param accepted whether the owner has explicitly accepted a Moderate or higher risk
+ * @returns the reasons, empty when the risk is below Moderate or accepted
+ */
+function architectureReasons(archRisk, head, accepted) {
+  if (!archRisk || !NEEDS_ACCEPTANCE.has(archRisk.level)) return [];
+  if (archRisk.stale) return [`CodeRabbit's Security architecture risk is ${archRisk.level} for ${archRisk.sha}, not the head ${head.slice(0, 7)}: post the next CodeRabbit request`];
+  return accepted ? [] : [`Security architecture risk is ${archRisk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`];
+}
+
+/**
+ * Lists why the findings in CodeRabbit's review body block the PR.
+ * @param review the `review` of a summary: `{ stale, findings, unreadable }`
+ * @param accepted whether the owner has explicitly accepted review-body findings
+ * @returns the reasons: findings with no thread, or a body this tooling could not read
+ */
+function reviewBodyReasons(review, accepted) {
+  if (!review || review.stale || accepted) return [];
+  const out = [];
+  if (review.unreadable) out.push('CodeRabbit review body could not be read (its layout has probably changed; raise an issue so parsers.mjs learns it): read it by hand, fix its findings or have the owner accept them and pass --accepted-risk');
+  const bodyOnly = review.findings.filter((g) => !g.inThread).reduce((n, g) => n + g.count, 0);
+  if (bodyOnly) out.push(`${bodyOnly} CodeRabbit review-body finding${bodyOnly === 1 ? '' : 's'} with no thread (fix them, or have the owner accept them and pass --accepted-risk)`);
+  return out;
 }
 
 /**
  * Lists why CodeRabbit's review or Merge Risk doesn't yet cover the PR's head.
  * @param s the summary `summarize` returns
- * @param accepted whether the owner has explicitly accepted a Moderate or higher Merge Risk, or review-body findings
+ * @param accepted whether the owner has explicitly accepted a Moderate or higher Merge Risk or Security architecture risk, or review-body findings
  * @returns the reasons, empty when CodeRabbit is satisfied (or skipped the PR by path filters)
  */
 function codeRabbitReasons(s, accepted) {
-  const { risk, limited, waitSpent, next, cleanAtHead, skipped } = s.coderabbit;
+  const { risk, archRisk, limited, waitSpent, next, cleanAtHead, skipped } = s.coderabbit;
   if (skipped) return [];
   const out = [];
   const reviewAtHead = s.review && !s.review.stale;
@@ -29,15 +60,14 @@ function codeRabbitReasons(s, accepted) {
   else if (risk.stale) out.push(`CodeRabbit's Merge Risk covers ${risk.sha}, not the head ${s.head.slice(0, 7)}`);
   if (out.length && limited) out[out.length - 1] += waitSpent ? ` (the rate limit's stated wait has passed: post ${next} now)` : ' (CodeRabbit is rate-limited: schedule the send_later wake-up now)';
   if (risk && !risk.stale && NEEDS_ACCEPTANCE.has(risk.level) && !accepted) out.push(`Merge Risk is ${risk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`);
-  const bodyOnly = reviewAtHead ? s.review.findings.filter((g) => !g.inThread).reduce((n, g) => n + g.count, 0) : 0;
-  if (bodyOnly && !accepted) out.push(`${bodyOnly} CodeRabbit review-body finding${bodyOnly === 1 ? '' : 's'} with no thread (fix them, or have the owner accept them and pass --accepted-risk)`);
+  out.push(...architectureReasons(archRisk, s.head, accepted), ...reviewBodyReasons(s.review, accepted));
   return out;
 }
 
 /**
  * Decides whether the PR may be called ready to merge.
  * @param s the summary `summarize` returns
- * @param options `acceptedRisk`: the owner has explicitly accepted a Moderate or higher Merge Risk
+ * @param options `acceptedRisk`: the owner has explicitly accepted a Moderate or higher Merge Risk or Security architecture risk
  * @returns `Mergeable: yes`, or `Mergeable: no — <reasons>`
  */
 export function mergeVerdict(s, { acceptedRisk = false } = {}) {
