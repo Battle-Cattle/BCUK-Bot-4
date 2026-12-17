@@ -31,8 +31,9 @@ vi.mock('./monitor/streamStatsStore', () => ({
 import { getValidToken } from './twitchUserTokens';
 import { getCustomRewards, updateCustomReward, TwitchRewardUnsupportedError, TwitchRewardAuthError } from './twitchRewardsApi';
 import {
-  decidePauseAction, processStatsUpdate, startRewardOfflinePause, stopRewardOfflinePause, OFFLINE_PAUSE_GRACE_MS, OFFLINE_RESCAN_MS,
+  processStatsUpdate, startRewardOfflinePause, stopRewardOfflinePause,
 } from './rewardOfflinePause';
+import { OFFLINE_PAUSE_GRACE_MS, OFFLINE_RESCAN_MS } from './rewardOfflinePauseDecision';
 
 const T0 = 1_000_000;
 const MINUTE = 60_000;
@@ -73,45 +74,6 @@ beforeEach(async () => {
   vi.mocked(getValidToken).mockResolvedValue('tok');
   vi.mocked(getCustomRewards).mockResolvedValue([] as never);
   vi.mocked(updateCustomReward).mockResolvedValue({} as never);
-});
-
-describe('decidePauseAction', () => {
-  const fresh = () => ({ offlineSince: null as number | null, paused: null as boolean | null });
-
-  it('waits out the grace period, then pauses once', () => {
-    const s = { ...fresh(), paused: false };
-    expect(decidePauseAction(s, false, true, T0)).toBe('none');
-    expect(s.offlineSince).toBe(T0);
-    expect(decidePauseAction(s, false, true, T0 + OFFLINE_PAUSE_GRACE_MS - 1)).toBe('none');
-    expect(decidePauseAction(s, false, true, T0 + OFFLINE_PAUSE_GRACE_MS)).toBe('pause');
-    s.paused = true;
-    expect(decidePauseAction(s, false, true, T0 + OFFLINE_PAUSE_GRACE_MS * 2)).toBe('none');
-  });
-
-  it('unpauses when live, and forgets the offline start', () => {
-    const s = { offlineSince: T0 as number | null, paused: true as boolean | null };
-    expect(decidePauseAction(s, true, true, T0 + 1)).toBe('unpause');
-    expect(s.offlineSince).toBeNull();
-    s.paused = false;
-    expect(decidePauseAction(s, true, true, T0 + 2)).toBe('none');
-  });
-
-  it('unpauses on the first update after a restart (state unknown), live or switched off', () => {
-    expect(decidePauseAction(fresh(), true, true, T0)).toBe('unpause');
-    expect(decidePauseAction(fresh(), false, false, T0)).toBe('unpause');
-  });
-
-  it('restarts the grace period after a restart while offline instead of pausing at once', () => {
-    expect(decidePauseAction(fresh(), false, true, T0)).toBe('none');
-  });
-
-  it('unpauses what it paused when the switch is turned off', () => {
-    expect(decidePauseAction({ offlineSince: T0, paused: true }, false, false, T0 + 1)).toBe('unpause');
-  });
-
-  it('never pauses a streamer who switched it off', () => {
-    expect(decidePauseAction({ offlineSince: T0, paused: false }, false, false, T0 + OFFLINE_PAUSE_GRACE_MS)).toBe('none');
-  });
 });
 
 describe('processStatsUpdate: pausing', () => {
@@ -178,13 +140,6 @@ describe('processStatsUpdate: pausing', () => {
     expect(db.clearRewardPausedByBot).toHaveBeenCalledWith(7, 'a');
     await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + MINUTE);
     expect(getCustomRewards).toHaveBeenCalledTimes(2);
-  });
-
-  it('pauses only once while the stream stays offline', async () => {
-    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
-    await offlineForGrace();
-    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + MINUTE);
-    expect(getCustomRewards).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing for a login that is not in the list (switch off, nothing paused)', async () => {

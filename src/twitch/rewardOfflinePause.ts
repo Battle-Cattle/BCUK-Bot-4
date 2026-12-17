@@ -17,14 +17,9 @@ import { createMutationQueue } from '../shared/mutationQueue';
 import { listOfflinePauseStreamers, type DbOfflinePauseStreamer } from '../db';
 import { pauseRewards, unpauseRewards } from './rewardOfflinePauseActions';
 import { getStreamStats, onStreamStatsUpdated } from './monitor/streamStatsStore';
+import { decidePauseAction, type PauseDecisionState } from './rewardOfflinePauseDecision';
 
 const log = createLogger('RewardOfflinePause');
-
-/** How long a stream must keep reading offline before its rewards are paused (matches the monitor's `OFFLINE_GRACE_MS`). */
-export const OFFLINE_PAUSE_GRACE_MS = 5 * 60 * 1000;
-
-/** How often an offline stretch is scanned again for rewards the streamer enabled or created after the last pause pass. */
-export const OFFLINE_RESCAN_MS = 10 * 60 * 1000;
 
 /** The longest shutdown waits for passes under way: a hung Twitch request must not use up the 25s shutdown deadline. */
 const STOP_WAIT_MS = 5000;
@@ -33,23 +28,16 @@ const STOP_WAIT_MS = 5000;
 const ERROR_LOG_INTERVAL_MS = 10 * 60 * 1000;
 
 /** What the bot has applied to one login's rewards, as far as this process knows. */
-interface LoginState {
-  /** When the stream was first seen offline in the current stretch, or null while live (or not yet seen). */
-  offlineSince: number | null;
-  /** True once the rewards are paused, false once unpaused, null when this process hasn't applied either yet (a restart) or a pass is under way. */
-  paused: boolean | null;
+interface LoginState extends PauseDecisionState {
+  /** When a pause pass last ran to the end, so the offline stretch is scanned again for rewards enabled or created since. */
+  scannedAt: number;
   /** Bumped by each pause or unpause decision, so a pass that is no longer the latest stops early. */
   generation: number;
   /** Which pass is queued or running for this login, so a repeated live poll doesn't start (and cancel) another unpause. */
   pending: 'pause' | 'unpause' | null;
-  /** When a pause pass last ran to the end, so the offline stretch is scanned again for rewards enabled or created since. */
-  scannedAt: number;
   /** When a failure was last logged for this login. */
   lastErrorLoggedAt: number;
 }
-
-/** What to do for one login after a stats update. */
-export type PauseAction = 'pause' | 'unpause' | 'none';
 
 const states = new Map<string, LoginState>();
 const queue = createMutationQueue();
@@ -63,39 +51,6 @@ let lastUpdate = 0;
 const latestUpdate = new Map<string, number>();
 /** Whether the stats listener is registered; it can't be removed, so it is added once and checks `running`. */
 let registered = false;
-
-/**
- * Decides what an update means for one login, and updates its offline timer.
- * @param state - The login's state; `offlineSince` is set or cleared here.
- * @param live - Whether the stream is live now.
- * @param enabled - Whether the streamer has the offline pause turned on (and their bot is enabled).
- * @param now - Current time in epoch milliseconds.
- * @returns `unpause` when live or switched off and the rewards may still be paused (or it isn't known yet), `pause` once
- *   the stream has been offline for the grace period and they aren't paused, or again every rescan interval while they are
- *   (a reward enabled or created since is then picked up), otherwise `none`.
- */
-export function decidePauseAction(
-  state: Pick<LoginState, 'offlineSince' | 'paused'> & { scannedAt?: number }, live: boolean, enabled: boolean, now: number,
-): PauseAction {
-  if (live) state.offlineSince = null;
-  else state.offlineSince ??= now;
-  if (live || !enabled) return state.paused !== false ? 'unpause' : 'none';
-  return offlineDecision(state, now);
-}
-
-/**
- * Decides for a stream that is offline with the switch on: pause after the grace period, or scan again while paused.
- * @param state - The login's state, with `offlineSince` already set.
- * @param now - Current time in epoch milliseconds.
- * @returns `pause` when due, otherwise `none`.
- */
-function offlineDecision(state: Pick<LoginState, 'offlineSince' | 'paused'> & { scannedAt?: number }, now: number): PauseAction {
-  // The grace period of this offline stretch comes first: after a partly failed unpause `paused` is still true, and the
-  // last scan belongs to the stretch before.
-  if (now - (state.offlineSince ?? now) < OFFLINE_PAUSE_GRACE_MS) return 'none';
-  if (state.paused === true) return now - (state.scannedAt ?? now) >= OFFLINE_RESCAN_MS ? 'pause' : 'none';
-  return 'pause';
-}
 
 /**
  * Logs a failed pass at most once per interval for a login.
