@@ -95,11 +95,11 @@ export type {
 // ─── EventSub ────────────────────────────────────────────────────────────────
 
 export {
-  getAllEventSubStreamers, getEventSubConnectionStatusForGuild, getStreamerByDiscordId, getStreamerById, getStreamerByTwitchUserId,
+  getAllEventSubStreamers, listOfflinePauseStreamers, getEventSubConnectionStatusForGuild, getStreamerByDiscordId, getStreamerById, getStreamerByTwitchUserId,
   saveStreamerToken, saveStreamerScopesIfUnknown, getStreamersWithUnknownScopes, clearStreamerToken, clearStreamerTokenIfRefreshToken, initEventConfig, saveEventConfig,
   DEFAULT_EVENT_CONFIG,
 } from './db/eventSub';
-export type { DbStreamerEventSub, EventSubConfig } from './db/eventSub';
+export type { DbStreamerEventSub, DbOfflinePauseStreamer, EventSubConfig } from './db/eventSub';
 
 // ─── Clip settings ───────────────────────────────────────────────────────────
 
@@ -129,6 +129,9 @@ export { recordStreamerEvent, getRecentStreamerEvents } from './db/eventLog';
 export { fitStreamerEventText } from './db/eventLogText';
 export type { RedemptionProgress, RedemptionEffect } from './db/redemptionLedger';
 export { getRedemptionProgress, markRedemptionEffect, pruneRedemptionLedger } from './db/redemptionLedger';
+export {
+  setPauseRewardsOffline, listOfflinePauseOptedOutRewardIds, listBotPausedRewardIds, markRewardPausedByBot, clearRewardPausedByBot,
+} from './db/rewardOfflinePause';
 export type {
   RedemptionAckStatus, RedemptionRefundReason, PendingRedemptionAck,
 } from './db/redemptionCompanionAck';

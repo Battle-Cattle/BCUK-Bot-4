@@ -131,6 +131,32 @@ export async function getEventSubConnectionStatusForGuild(guildId: string): Prom
   return new Map(rows.map((r) => [Number(r.id), Number(r.connected) === 1]));
 }
 
+/** A streamer the offline reward pause (#1485) has to look at: the switch is on, or the bot has rewards of theirs paused. */
+export interface DbOfflinePauseStreamer extends DbStreamerEventSub {
+  /** Whether the streamer's master switch for pausing rewards while offline is on. */
+  pause_rewards_offline: boolean;
+  /** Whether the streamer's Twitch bot is enabled; a disabled one is still listed while rewards of theirs are paused. */
+  bot_enabled: boolean;
+}
+
+/**
+ * Lists the streamers whose rewards the offline pause may need to touch: those with the switch on, and those with a
+ * reward the bot still has paused (so switching the pause off, or disabling the Twitch bot, doesn't strand them).
+ * Unlike {@link getAllEventSubStreamers} it doesn't drop a streamer whose Twitch bot is disabled.
+ * @returns The streamers, with their EventSub tokens, the switch and the bot flag.
+ */
+export async function listOfflinePauseStreamers(): Promise<DbOfflinePauseStreamer[]> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT ${EVENT_SUB_SELECT}, s.pause_rewards_offline, u.is_twitch_bot_enabled
+     FROM streamer s
+     JOIN \`user\` u ON u.discord_id = s.discord_id
+     LEFT JOIN streamer_event_config c ON c.streamer_id = s.id
+     WHERE s.pause_rewards_offline = 1
+        OR EXISTS (SELECT 1 FROM reward_offline_pause p WHERE p.streamer_id = s.id AND p.paused_by_bot = 1)`,
+  );
+  return rows.map((r) => ({ ...mapStreamerEventSub(r), pause_rewards_offline: fromBit(r.pause_rewards_offline), bot_enabled: fromBit(r.is_twitch_bot_enabled) }));
+}
+
 /**
  * Look up a streamer by their Discord snowflake ID. Returns null if not found.
  *
