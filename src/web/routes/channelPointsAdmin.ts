@@ -17,6 +17,7 @@ import { renderPriceHistoryChart } from '../priceHistoryChart';
 import { filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { router as channelPointsMutationsRouter } from './channelPointsAdminMutations';
+import { router as channelPointsEditMutationsRouter } from './channelPointsAdminEditMutations';
 import { router as channelPointsPricingMutationsRouter } from './channelPointsAdminPricingMutations';
 import channelPointsEventsRouter from './channelPointsEvents';
 
@@ -26,7 +27,7 @@ const router = Router();
 const KNOWN_ERRORS = new Set([
   'not_a_streamer', 'invalid_reward_id', 'invalid_config', 'save_failed',
   'delete_failed', 'invalid_settings', 'invalid_reward_fields', 'create_failed', 'update_failed',
-  'confirmation_failed', 'confirmation_unsupported',
+  'confirmation_failed', 'confirmation_unsupported', 'reward_not_found', 'pricing_removed',
 ]);
 const KNOWN_SUCCESSES = new Set([
   'pricing_saved', 'pricing_deleted', 'pricing_settings_saved', 'reward_created', 'reward_updated', 'reward_deleted',
@@ -236,6 +237,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
 
 router.use(channelPointsEventsRouter);
 router.use(channelPointsMutationsRouter);
+router.use(channelPointsEditMutationsRouter);
 router.use(channelPointsPricingMutationsRouter);
 
 export default router;

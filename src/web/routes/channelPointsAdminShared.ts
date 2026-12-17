@@ -87,8 +87,8 @@ export function effectiveCooldownSeconds(reward: Pick<TwitchCustomReward, 'globa
     : DEFAULT_PRICING_COOLDOWN_SECONDS;
 }
 
-const TITLE_MAX_LENGTH = 45; // Twitch's own limit for a custom reward's title
-const PROMPT_MAX_LENGTH = 200; // Twitch's own limit for a custom reward's prompt
+export const TITLE_MAX_LENGTH = 45; // Twitch's own limit for a custom reward's title
+export const PROMPT_MAX_LENGTH = 200; // Twitch's own limit for a custom reward's prompt
 
 /**
  * True unless `condition` holds without `requirement` also holding — e.g. a limit's checkbox is checked but its numeric field is missing.

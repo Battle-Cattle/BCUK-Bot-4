@@ -80,6 +80,28 @@ export async function getCustomRewards(
   return data.data;
 }
 
+/**
+ * Reads one custom reward's current state from Twitch via Helix, so an edit can merge the fields a
+ * form supplied over the values the reward really has. Not wrapped in fetchHelixWithRetry: this is
+ * the first step of a synchronous admin action, so a failure is surfaced to the streamer rather
+ * than retried in the background.
+ * @param broadcasterId - Twitch user ID of the reward's broadcaster.
+ * @param rewardId - Twitch reward UUID to read.
+ * @param userToken - Broadcaster OAuth user token with the channel:manage:redemptions scope.
+ * @returns The reward as Twitch returned it, or null when Twitch has no reward with that id that this app manages (404, or an empty list).
+ * @throws {TwitchRewardUnsupportedError} When Twitch returns 403 (channel points aren't available for the broadcaster).
+ * @throws {TwitchRewardAuthError} When Twitch returns 401 (invalid token, or missing the
+ *   channel:manage:redemptions scope).
+ */
+export async function getCustomReward(broadcasterId: string, rewardId: string, userToken: string): Promise<TwitchCustomReward | null> {
+  // Only a reward this app manages, the same set an update can change: any other comes back empty.
+  const res = await twitchFetch(`${customRewardUrl(broadcasterId, rewardId)}&only_manageable_rewards=true`, { headers: authHeaders(userToken) });
+  if (res.status === 404) return null;
+  throwForRewardManagementFailure(res, 'getCustomReward', rewardId);
+  const data = await res.json() as { data: TwitchCustomReward[] };
+  return data.data[0] ?? null;
+}
+
 /** A single channel-points redemption, as returned by Twitch's Get Custom Reward Redemptions endpoint. */
 export interface TwitchRewardRedemption {
   id: string;

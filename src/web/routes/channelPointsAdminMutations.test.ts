@@ -5,8 +5,6 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 vi.mock('../../db', () => ({
   getStreamerByDiscordId: vi.fn(),
-  updatePricingCooldownForReward: vi.fn(),
-  isCompanionConfirmationRequired: vi.fn(),
   setCompanionConfirmationRequired: vi.fn(),
 }));
 
@@ -23,7 +21,7 @@ vi.mock('../middleware', () => ({
 
 vi.mock('../../twitch/twitchRewardsApi', () => {
   class TwitchRewardUnsupportedError extends Error {}
-  return { createCustomReward: vi.fn(), updateCustomReward: vi.fn(), TwitchRewardUnsupportedError };
+  return { createCustomReward: vi.fn(), getCustomReward: vi.fn(), updateCustomReward: vi.fn(), TwitchRewardUnsupportedError };
 });
 
 vi.mock('../../twitch/twitchUserTokens', () => ({
@@ -37,12 +35,15 @@ vi.mock('../../twitch/pricing/rewardPricingService', () => ({
 import supertest from 'supertest';
 import { router } from './channelPointsAdminMutations';
 import {
-  getStreamerByDiscordId, updatePricingCooldownForReward, isCompanionConfirmationRequired, setCompanionConfirmationRequired,
+  getStreamerByDiscordId, setCompanionConfirmationRequired,
 } from '../../db';
 import { createCustomReward, updateCustomReward, TwitchRewardUnsupportedError } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { deleteRewardAndPricing } from '../../twitch/pricing/rewardPricingService';
 import { buildTestApp } from '../../test-utils/expressTestApp';
+import { deferred } from '../../test-utils/deferredPromise';
+import { waitFor } from '../../test-utils/waitFor';
+import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 
 type SessionUser = { discordId: string; discordName: string; discordAvatar: string | null; accessLevel: 0 | 1 | 2 | 3; isOwner: boolean };
 const USER: SessionUser = { discordId: '100000000000000001', discordName: 'TestUser', discordAvatar: null, accessLevel: 0, isOwner: false };
@@ -67,10 +68,7 @@ beforeEach(() => {
   vi.mocked(getStreamerByDiscordId).mockResolvedValue(null);
   vi.mocked(getValidToken).mockResolvedValue('user-token');
   vi.mocked(createCustomReward).mockResolvedValue(VALID_REWARD_TWITCH_DATA as any);
-  vi.mocked(updateCustomReward).mockResolvedValue(VALID_REWARD_TWITCH_DATA as any);
-  vi.mocked(updatePricingCooldownForReward).mockResolvedValue(undefined);
   vi.mocked(deleteRewardAndPricing).mockResolvedValue(undefined);
-  vi.mocked(isCompanionConfirmationRequired).mockResolvedValue(false);
   vi.mocked(setCompanionConfirmationRequired).mockResolvedValue(undefined);
 });
 
@@ -118,67 +116,6 @@ describe('POST /rewards', () => {
   });
 });
 
-describe('POST /rewards/:twitchRewardId', () => {
-  it('redirects with error when user is not a streamer', async () => {
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(VALID_REWARD_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=not_a_streamer');
-  });
-
-  it('redirects with error for an invalid reward id', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post('/rewards/not-a-uuid').type('form').send(VALID_REWARD_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=invalid_reward_id');
-  });
-
-  it('redirects with invalid_reward_fields for an invalid field', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send({ ...VALID_REWARD_FORM, title: '' });
-    expect(res.headers.location).toBe('/channel-points?error=invalid_reward_fields');
-  });
-
-  it('updates the reward, syncs the pricing cooldown to match, and redirects to success', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(VALID_REWARD_FORM);
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
-    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', expect.objectContaining({
-      title: 'Cool Reward', cost: 200,
-    }));
-    expect(updatePricingCooldownForReward).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, 300);
-  });
-
-  it('keeps redemptions in the request queue when the reward requires companion confirmation', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(isCompanionConfirmationRequired).mockResolvedValue(true);
-    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
-      .send({ ...VALID_REWARD_FORM, should_redemptions_skip_request_queue: 'on' });
-    expect(isCompanionConfirmationRequired).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID);
-    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', expect.objectContaining({
-      should_redemptions_skip_request_queue: false,
-    }));
-  });
-
-  it('still redirects to success when the best-effort cooldown sync throws', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(updatePricingCooldownForReward).mockRejectedValueOnce(new Error('DB down'));
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(VALID_REWARD_FORM);
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
-  });
-
-  it('redirects with update_failed when no valid token is available', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getValidToken).mockResolvedValue(null);
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(VALID_REWARD_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=update_failed');
-  });
-
-  it('redirects with update_failed when updateCustomReward throws (e.g. a 403 for a reward this app did not create)', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(updateCustomReward).mockRejectedValueOnce(new Error('403'));
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(VALID_REWARD_FORM);
-    expect(res.headers.location).toBe('/channel-points?error=update_failed');
-  });
-});
-
 describe('POST /rewards/:twitchRewardId/delete', () => {
   it('redirects with error when user is not a streamer', async () => {
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/delete`);
@@ -212,6 +149,25 @@ describe('POST /rewards/:twitchRewardId/companion-confirmation', () => {
   it('redirects with error when user is not a streamer', async () => {
     const res = await supertest(buildApp()).post(path).type('form').send({ enabled: 'on' });
     expect(res.headers.location).toBe('/channel-points?error=not_a_streamer');
+  });
+
+  it('waits for an edit of the same reward to finish, so the edit cannot put auto-fulfilment back on after the requirement is saved', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getValidToken).mockResolvedValue('user-token');
+    const gate = deferred();
+    const edit = runRewardExclusive(MOCK_STREAMER.id, VALID_REWARD_ID, () => gate.promise);
+    const request = supertest(buildApp()).post(path).type('form').send({ enabled: 'on' }).then((r) => r);
+    try {
+      await new Promise((r) => setTimeout(r, 30));
+      expect(updateCustomReward).not.toHaveBeenCalled();
+      expect(setCompanionConfirmationRequired).not.toHaveBeenCalled();
+    } finally {
+      gate.resolve();
+      await Promise.allSettled([edit, request]);
+    }
+    const res = await request;
+    await waitFor(() => expect(setCompanionConfirmationRequired).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, true));
+    expect(res.headers.location).toBe('/channel-points?success=confirmation_saved');
   });
 
   it('redirects with error for an invalid reward id', async () => {
