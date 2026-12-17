@@ -2,17 +2,23 @@
      edit form. Expects locals: idPrefix (string, unique per form instance) and values
      (an object shaped like TwitchCustomReward — title/cost/prompt/is_enabled/background_color/
      is_user_input_required/should_redemptions_skip_request_queue/max_per_stream_setting/
-     max_per_user_per_stream_setting/global_cooldown_setting). %>
+     max_per_user_per_stream_setting/global_cooldown_setting). Optional local: isEdit (true on an
+     edit form, where a blank field keeps the reward's current value, so title and cost aren't
+     required; the create form keeps them required). A limit number that Twitch reports as 0 (the
+     limit is off) renders empty, because 0 is below the inputs' min and would stop the browser
+     submitting the form. %>
+<% const required = locals.isEdit ? '' : 'required';
+   const limitValue = (n) => (n > 0 ? n : ''); %>
 <div class="form-row-wrap items-end">
   <div>
     <label class="hint hint-compact" for="title-<%= idPrefix %>">Title</label>
     <input id="title-<%= idPrefix %>" class="input w-14rem" type="text" name="title" maxlength="45"
-      value="<%= values.title %>" required>
+      value="<%= values.title %>" <%= required %>>
   </div>
   <div>
     <label class="hint hint-compact" for="cost-<%= idPrefix %>">Cost</label>
     <input id="cost-<%= idPrefix %>" class="input w-7rem" type="number" min="1" step="1" name="cost"
-      value="<%= values.cost %>" required>
+      value="<%= values.cost %>" <%= required %>>
   </div>
   <label class="checkbox-input-label">
     <input type="checkbox" name="is_enabled" <%= values.is_enabled ? 'checked' : '' %>>
@@ -47,19 +53,19 @@
     Limit per stream
   </label>
   <input class="input w-6rem" type="number" min="1" step="1" name="max_per_stream" aria-label="Max redemptions per stream"
-    value="<%= values.max_per_stream_setting.max_per_stream %>">
+    value="<%= limitValue(values.max_per_stream_setting.max_per_stream) %>">
 
   <label class="checkbox-input-label">
     <input type="checkbox" name="is_max_per_user_per_stream_enabled" <%= values.max_per_user_per_stream_setting.is_enabled ? 'checked' : '' %>>
     Limit per user per stream
   </label>
   <input class="input w-6rem" type="number" min="1" step="1" name="max_per_user_per_stream" aria-label="Max redemptions per user per stream"
-    value="<%= values.max_per_user_per_stream_setting.max_per_user_per_stream %>">
+    value="<%= limitValue(values.max_per_user_per_stream_setting.max_per_user_per_stream) %>">
 
   <label class="checkbox-input-label">
     <input type="checkbox" name="is_global_cooldown_enabled" <%= values.global_cooldown_setting.is_enabled ? 'checked' : '' %>>
     Global cooldown (s)
   </label>
   <input class="input w-6rem" type="number" min="1" step="1" name="global_cooldown_seconds" aria-label="Global cooldown in seconds"
-    value="<%= values.global_cooldown_setting.global_cooldown_seconds %>">
+    value="<%= limitValue(values.global_cooldown_setting.global_cooldown_seconds) %>">
 </div>

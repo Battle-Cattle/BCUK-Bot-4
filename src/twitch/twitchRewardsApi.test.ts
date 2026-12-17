@@ -9,7 +9,7 @@ vi.mock('../shared/config', () => ({
 
 import { getAppToken } from './twitchApi';
 import {
-  getCustomRewards, updateRewardCost, createCustomReward, updateCustomReward, deleteCustomReward,
+  getCustomRewards, getCustomReward, updateRewardCost, createCustomReward, updateCustomReward, deleteCustomReward,
   getRewardRedemptions, updateRedemptionStatus,
   TwitchRewardUnsupportedError, TwitchRewardAuthError, TwitchRedemptionNotFoundError,
 } from './twitchRewardsApi';
@@ -241,6 +241,42 @@ describe('createCustomReward', () => {
   it('throws when a 200 response carries no reward', async () => {
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(200, { data: [] }));
     await expect(createCustomReward('bc1', 'user-token', input)).rejects.toThrow('createCustomReward returned empty data');
+  });
+});
+
+describe('getCustomReward', () => {
+  it('reads one reward with the broadcaster_id and id query params and the user token', async () => {
+    const reward = { id: 'rwd1', title: 'Title' };
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(200, { data: [reward] }));
+
+    const result = await getCustomReward('bc1', 'rwd1', 'user-token');
+
+    const [url, init] = vi.mocked(globalThis.fetch).mock.calls[0]!;
+    expect(String(url)).toContain('broadcaster_id=bc1');
+    expect(String(url)).toContain('id=rwd1');
+    expect(String(url)).toContain('only_manageable_rewards=true');
+    expect(init?.method).toBeUndefined();
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer user-token');
+    expect(result).toEqual(reward);
+  });
+
+  it('returns null on a 404 or when Twitch returns no reward', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(404, {}));
+    await expect(getCustomReward('bc1', 'rwd1', 'user-token')).resolves.toBeNull();
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(200, { data: [] }));
+    await expect(getCustomReward('bc1', 'rwd1', 'user-token')).resolves.toBeNull();
+  });
+
+  it('throws TwitchRewardUnsupportedError on a 403 and TwitchRewardAuthError on a 401', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(403, {}));
+    await expect(getCustomReward('bc1', 'rwd1', 'user-token')).rejects.toBeInstanceOf(TwitchRewardUnsupportedError);
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(401, {}));
+    await expect(getCustomReward('bc1', 'rwd1', 'user-token')).rejects.toBeInstanceOf(TwitchRewardAuthError);
+  });
+
+  it('throws a generic error for other non-OK statuses', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(500, {}));
+    await expect(getCustomReward('bc1', 'rwd1', 'user-token')).rejects.toThrow('getCustomReward failed: 500');
   });
 });
 

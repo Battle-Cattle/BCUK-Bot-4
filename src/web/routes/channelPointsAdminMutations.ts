@@ -2,14 +2,15 @@ import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
-import { updatePricingCooldownForReward, isCompanionConfirmationRequired, setCompanionConfirmationRequired } from '../../db';
+import { setCompanionConfirmationRequired } from '../../db';
+import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 import { createCustomReward, updateCustomReward, TwitchRewardUnsupportedError } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { parseRewardIdParam, parseCheckboxField } from './validation';
 import { requireStreamer } from './viewHelpers';
 import { logAndRedirectError, redirectWithError } from './errorHandling';
 import {
-  parseRewardFields, effectiveCooldownSeconds, handleRewardDeleteAction,
+  parseRewardFields, handleRewardDeleteAction,
   NOT_A_STREAMER_REDIRECT,
 } from './channelPointsAdminShared';
 import { deleteRewardAndPricing } from '../../twitch/pricing/rewardPricingService';
@@ -41,51 +42,6 @@ router.post('/rewards', requireAuth, csrfProtection, async (req, res) => {
     res.redirect('/channel-points?success=reward_created');
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Reward create error:', err, basePath: '/channel-points', errorCode: 'create_failed' });
-  }
-});
-
-/**
- * POST /channel-points/rewards/:twitchRewardId — updates an existing custom reward's fields
- * on Twitch. Only succeeds for rewards created by this app — Twitch returns 403 otherwise. A
- * reward that requires companion confirmation always keeps its redemptions in the request queue.
- * @param req - Express request; reads the `twitchRewardId` route param and the full reward
- *   field set (see `parseRewardFields`) from `req.body`.
- * @param res - Express response; redirects to `/channel-points?success=reward_updated` on success,
- *   or to `/channel-points?error=<code>` if the requester isn't a streamer (`not_a_streamer`),
- *   the reward ID isn't a valid UUID (`invalid_reward_id`), a field is invalid
- *   (`invalid_reward_fields`), or the update fails (`update_failed`, including a 403 for a
- *   reward this app didn't create, or a 401 needing reconnection).
- */
-router.post('/rewards/:twitchRewardId', requireAuth, csrfProtection, async (req, res) => {
-  try {
-    const streamer = await requireStreamer(req, res, NOT_A_STREAMER_REDIRECT);
-    if (!streamer) return;
-
-    const twitchRewardId = parseRewardIdParam(req.params.twitchRewardId);
-    if (twitchRewardId === null) return redirectWithError(res, '/channel-points', 'invalid_reward_id');
-
-    const input = parseRewardFields(req.body as Record<string, string | string[] | undefined>);
-    if (!input) return redirectWithError(res, '/channel-points', 'invalid_reward_fields');
-    // Twitch can only refund a redemption still in the request queue, so a reward that requires
-    // companion confirmation must never skip it.
-    if (await isCompanionConfirmationRequired(streamer.id, twitchRewardId)) input.should_redemptions_skip_request_queue = false;
-
-    const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
-    if (!streamer.twitch_user_id || !token) return redirectWithError(res, '/channel-points', 'update_failed');
-
-    const updated = await updateCustomReward(streamer.twitch_user_id, twitchRewardId, token, input);
-
-    // Best-effort: if the reward's Twitch cooldown changed, keep any existing pricing config's
-    // cooldown_seconds mirroring it (no-ops if no pricing config exists for this reward).
-    try {
-      await updatePricingCooldownForReward(streamer.id, twitchRewardId, effectiveCooldownSeconds(updated));
-    } catch (err) {
-      log.warn('Failed to sync pricing cooldown after reward edit:', err);
-    }
-
-    res.redirect('/channel-points?success=reward_updated');
-  } catch (err) {
-    logAndRedirectError({ res, log, logLabel: 'Reward update error:', err, basePath: '/channel-points', errorCode: 'update_failed' });
   }
 });
 
@@ -129,12 +85,18 @@ router.post('/rewards/:twitchRewardId/companion-confirmation', requireAuth, csrf
     if (twitchRewardId === null) return redirectWithError(res, '/channel-points', 'invalid_reward_id');
 
     const required = parseCheckboxField((req.body as Record<string, string | string[] | undefined>).enabled);
-    if (required) {
-      const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
-      if (!streamer.twitch_user_id || !token) return redirectWithError(res, '/channel-points', 'confirmation_failed');
-      await updateCustomReward(streamer.twitch_user_id, twitchRewardId, token, { should_redemptions_skip_request_queue: false });
-    }
-    await setCompanionConfirmationRequired(streamer.id, twitchRewardId, required);
+    // Shares the reward's slot with edits, so an edit can't read the queue setting between the Twitch change and the saved
+    // requirement below, and put auto-fulfilment back on.
+    const saved = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
+      if (required) {
+        const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
+        if (!streamer.twitch_user_id || !token) return false;
+        await updateCustomReward(streamer.twitch_user_id, twitchRewardId, token, { should_redemptions_skip_request_queue: false });
+      }
+      await setCompanionConfirmationRequired(streamer.id, twitchRewardId, required);
+      return true;
+    });
+    if (!saved) return redirectWithError(res, '/channel-points', 'confirmation_failed');
 
     res.redirect('/channel-points?success=confirmation_saved');
   } catch (err) {

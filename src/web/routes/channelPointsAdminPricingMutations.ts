@@ -15,6 +15,7 @@ import {
   parseRoundToNearestField, effectiveCooldownSeconds, handleRewardDeleteAction,
   NOT_A_STREAMER_REDIRECT,
 } from './channelPointsAdminShared';
+import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 import { applyDecayTick, resetAndDeletePricing } from '../../twitch/pricing/rewardPricingService';
 
 const log = createLogger('ChannelPointsAdminPricingMutations');
@@ -56,7 +57,7 @@ async function resolveCooldownSecondsForPricing(streamer: DbStreamerEventSub, tw
  * @param res - Express response; redirects to `/channel-points?success=pricing_saved` on success,
  *   or to `/channel-points?error=<code>` if the requester isn't a streamer (`not_a_streamer`),
  *   the reward ID isn't a valid UUID (`invalid_reward_id`), any config field is invalid
- *   (`invalid_config`), or saving fails (`save_failed`).
+ *   (`invalid_config`), or saving fails (`save_failed`), or the form edited a config that Disable Pricing removed meanwhile (`pricing_removed`).
  */
 router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, async (req, res) => {
   try {
@@ -76,21 +77,30 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
     }
 
     const enabled = parseCheckboxField(body.enabled);
-    const cooldownSeconds = await resolveCooldownSecondsForPricing(streamer, twitchRewardId);
+    // The form of an existing config says so (`config_exists`), so a save from a form opened before Disable Pricing
+    // can be refused instead of quietly creating a new enabled config.
+    const editsExisting = body.config_exists === '1';
+    // One change of a reward at a time (edits, pricing saves and deletes share the slot), so a save can't write a
+    // cooldown read before a newer reward edit landed, or recreate a config that Disable Pricing just removed.
+    const removed = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
+      if (editsExisting && !(await getPricingForReward(streamer.id, twitchRewardId))) return true;
+      const cooldownSeconds = await resolveCooldownSecondsForPricing(streamer, twitchRewardId);
+      await upsertPricingConfig(streamer.id, twitchRewardId, {
+        enabled, base_cost: baseCost, cooldown_seconds: cooldownSeconds, max_multiplier: maxMultiplier, curve,
+        round_to_nearest: roundToNearest,
+      });
 
-    await upsertPricingConfig(streamer.id, twitchRewardId, {
-      enabled, base_cost: baseCost, cooldown_seconds: cooldownSeconds, max_multiplier: maxMultiplier, curve,
-      round_to_nearest: roundToNearest,
+      // Best-effort immediate resync so the reward's Twitch-side cost reflects the new
+      // config right away instead of waiting for the next redemption/decay tick.
+      try {
+        await applyDecayTick(streamer.id, twitchRewardId);
+      } catch (err) {
+        log.warn('Immediate pricing resync after save failed:', err);
+      }
+      return false;
     });
 
-    // Best-effort immediate resync so the reward's Twitch-side cost reflects the new
-    // config right away instead of waiting for the next redemption/decay tick.
-    try {
-      await applyDecayTick(streamer.id, twitchRewardId);
-    } catch (err) {
-      log.warn('Immediate pricing resync after save failed:', err);
-    }
-
+    if (removed) return res.redirect('/channel-points?error=pricing_removed');
     res.redirect('/channel-points?success=pricing_saved');
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Pricing config save error:', err, basePath: '/channel-points', errorCode: 'save_failed' });
@@ -109,7 +119,7 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
 router.post('/rewards/:twitchRewardId/pricing/delete', requireAuth, csrfProtection, (req, res) =>
   handleRewardDeleteAction(
     req, res,
-    (streamer, twitchRewardId) => resetAndDeletePricing(streamer.id, twitchRewardId),
+    (streamer, twitchRewardId) => runRewardExclusive(streamer.id, twitchRewardId, () => resetAndDeletePricing(streamer.id, twitchRewardId)),
     { log, successCode: 'pricing_deleted', errorLogLabel: 'Pricing config delete error:', errorCode: 'delete_failed' },
   ));
 

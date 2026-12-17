@@ -10,7 +10,9 @@
       <% const errorMessages = {
         not_a_streamer:        'You are not configured as a monitored streamer.',
         invalid_reward_id:     'Invalid reward ID format.',
-        invalid_reward_fields: 'Please check the reward fields — title and cost are required, a prompt is required when viewer input is required, and any enabled limit needs a value.',
+        invalid_reward_fields: 'Please check the reward fields — a new reward needs a title (up to 45 characters) and a cost, a prompt is required when viewer input is required, and any enabled limit needs a number.',
+        pricing_removed:       'Dynamic pricing was disabled for that reward while you were editing — nothing was saved. Reload the page to set it up again.',
+        reward_not_found:      'That reward no longer exists on Twitch — reload the page.',
         create_failed:         'Failed to create the reward — please try again, or reconnect Twitch if this keeps happening.',
         update_failed:         'Failed to update the reward — Twitch only allows the app that created a reward to edit it.',
         invalid_config:        'Base cost and curve must be positive numbers, max multiplier must be zero or greater, and round to nearest must be Off, 5, or 10.',
@@ -183,7 +185,7 @@
             <summary class="hint hint-compact disclosure-toggle">Edit reward</summary>
             <form method="POST" action="/channel-points/rewards/<%= r.rewardId %>" class="mt-05">
               <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-              <%- include('partials/rewardFields', { idPrefix: r.rewardId, values: r.twitchReward }) %>
+              <%- include('partials/rewardFields', { idPrefix: r.rewardId, values: r.twitchReward, isEdit: true }) %>
               <div class="mt-075">
                 <button type="submit" class="btn">Save Changes</button>
               </div>
@@ -226,6 +228,7 @@
             </div>
             <form method="POST" action="/channel-points/rewards/<%= r.rewardId %>/pricing" class="mt-05">
               <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <% if (r.config) { %><input type="hidden" name="config_exists" value="1"><% } %>
               <div class="form-row-wrap items-end">
                 <label class="checkbox-input-label">
                   <input type="checkbox" name="enabled" <%= r.config && r.config.enabled ? 'checked' : '' %>>
