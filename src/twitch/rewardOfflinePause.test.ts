@@ -595,6 +595,25 @@ describe('processStatsUpdate: live readings and new stretches', () => {
     expect(updateCustomReward).not.toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: true });
   });
 
+  it('leaves an unpause that is running alone when another live reading arrives and the lookup fails', async () => {
+    db.listBotPausedRewardIds.mockResolvedValue(['a', 'b']);
+    const gate = deferred<unknown>();
+    vi.mocked(updateCustomReward).mockReturnValueOnce(gate.promise as never).mockResolvedValue({} as never);
+    store.live = true;
+    const started: Promise<unknown>[] = [];
+    try {
+      started.push(processStatsUpdate(['streamer'], T0));
+      await waitFor(() => expect(updateCustomReward).toHaveBeenCalledTimes(1));
+      db.listOfflinePauseStreamers.mockRejectedValueOnce(new Error('db down'));
+      started.push(processStatsUpdate(['streamer'], T0 + MINUTE));
+    } finally {
+      gate.resolve({});
+      await Promise.allSettled(started);
+    }
+    expect(vi.mocked(updateCustomReward).mock.calls.map((c) => c[1])).toEqual(['a', 'b']);
+    expect(db.clearRewardPausedByBot).toHaveBeenCalledWith(7, 'b');
+  });
+
   it('applies the grace period to a new offline stretch even when the last unpause only partly worked', async () => {
     vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
     await offlineForGrace(); // paused, scanned at T0 + grace
