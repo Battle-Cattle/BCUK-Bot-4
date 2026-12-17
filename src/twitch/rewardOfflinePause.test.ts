@@ -574,6 +574,44 @@ describe('processStatsUpdate: retries and rescans', () => {
   });
 });
 
+describe('processStatsUpdate: live readings and new stretches', () => {
+  it('stops a pause that is under way when a live reading arrives, even if the streamer lookup then fails', async () => {
+    const gate = deferred<unknown>();
+    db.markRewardPausedByBot.mockReturnValue(gate.promise);
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
+    store.live = false;
+    await processStatsUpdate(['streamer'], T0);
+    const started: Promise<unknown>[] = [];
+    try {
+      started.push(processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS));
+      await waitFor(() => expect(db.markRewardPausedByBot).toHaveBeenCalled());
+      store.live = true;
+      db.listOfflinePauseStreamers.mockRejectedValueOnce(new Error('db down'));
+      started.push(processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + 1));
+    } finally {
+      gate.resolve(undefined);
+      await Promise.allSettled(started);
+    }
+    expect(updateCustomReward).not.toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: true });
+  });
+
+  it('applies the grace period to a new offline stretch even when the last unpause only partly worked', async () => {
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
+    await offlineForGrace(); // paused, scanned at T0 + grace
+    db.listBotPausedRewardIds.mockResolvedValue(['a', 'b']);
+    vi.mocked(updateCustomReward).mockRejectedValueOnce(new Error('[TwitchAPI] updateCustomReward failed: 500')).mockResolvedValue({} as never);
+    store.live = true;
+    const liveAt = T0 + OFFLINE_PAUSE_GRACE_MS + OFFLINE_RESCAN_MS;
+    await processStatsUpdate(['streamer'], liveAt); // 'a' fails: not settled, `paused` stays true
+    vi.mocked(getCustomRewards).mockClear();
+    store.live = false;
+    await processStatsUpdate(['streamer'], liveAt + MINUTE); // a new stretch starts; the old scan is long past
+    expect(getCustomRewards).not.toHaveBeenCalled();
+    await processStatsUpdate(['streamer'], liveAt + MINUTE + OFFLINE_PAUSE_GRACE_MS);
+    expect(getCustomRewards).toHaveBeenCalled();
+  });
+});
+
 describe('start and stop', () => {
   it('reacts to stats updates through the listener once started, and ignores them once stopped', async () => {
     db.listBotPausedRewardIds.mockResolvedValue(['a']);

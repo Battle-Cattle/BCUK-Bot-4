@@ -90,8 +90,11 @@ export function decidePauseAction(
  * @returns `pause` when due, otherwise `none`.
  */
 function offlineDecision(state: Pick<LoginState, 'offlineSince' | 'paused'> & { scannedAt?: number }, now: number): PauseAction {
+  // The grace period of this offline stretch comes first: after a partly failed unpause `paused` is still true, and the
+  // last scan belongs to the stretch before.
+  if (now - (state.offlineSince ?? now) < OFFLINE_PAUSE_GRACE_MS) return 'none';
   if (state.paused === true) return now - (state.scannedAt ?? now) >= OFFLINE_RESCAN_MS ? 'pause' : 'none';
-  return now - (state.offlineSince ?? now) >= OFFLINE_PAUSE_GRACE_MS ? 'pause' : 'none';
+  return 'pause';
 }
 
 /**
@@ -178,13 +181,19 @@ function isRunning(): boolean {
 
 /**
  * Notes a live reading before the streamer lookup is awaited, so a failed or slow lookup can't leave an old offline
- * start in place (the next offline update would then pause one minute into a new stretch).
+ * start in place (the next offline update would then pause one minute into a new stretch) or let a pause that is queued
+ * or running go on while the stream is live. An unpause that is running is left alone.
  * @param logins - Lowercased logins whose stats were just written (or dropped).
  */
 function noteLiveReadings(logins: string[]): void {
   for (const login of logins) {
     const state = states.get(login);
-    if (state && (getStreamStats(login)?.live ?? true)) state.offlineSince = null;
+    if (!state || !(getStreamStats(login)?.live ?? true)) continue;
+    state.offlineSince = null;
+    if (state.pending === 'pause') {
+      state.generation = ++lastGeneration; // the pass stops at its next check; its ledger rows stay for the unpause to clear
+      state.pending = null;
+    }
   }
 }
 
