@@ -34,6 +34,7 @@ A failure or gap found while working on something else (a `ui-check` run, the `a
 
 1. **Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue covers it, comment there with the new evidence (page, fixture, ratio, PR) instead of opening a duplicate. If a closed one covers it, say so in a new issue that links it.
 2. **Otherwise open one**: a title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label, a `severity:*` label and an `area:*` label. Don't fix it in the PR that found it, or in a PR of its own, until the user prioritises it or asks for the fix.
+   A finding deferred out of a PR on CodeRabbit's advice also gets the `coderabbit:deferred` label, plus `coderabbit:security-architecture` when it came from the Security architecture risk or Architecture Findings, so the owner can plan the deferred work.
 3. **Set Priority and Effort** yourself on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
 4. Name each issue, and each comment added to an existing one, in the PR description's out-of-scope list and in the reply to the user.
 

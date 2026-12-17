@@ -36,4 +36,8 @@ This is the procedure behind `CLAUDE.md`'s "ALWAYS: Before Committing". CI remai
 
 5. If a migration or a DB module's SQL changed and Docker is available, also run `npm run test:db`; otherwise say it's left to CI.
 
+6. **Race and ordering tests:** prove a new test of ordering, queueing or races fails with the fix removed (mutate it and run it once). A one-microtask wait passed without the queue until it became a macrotask wait (#1486).
+
+7. **Qlty complexity beyond the warning:** the script's warning threshold (55) is above Qlty's real limit (#1488), so a file near 50 can still be flagged. To check by hand, use the Qlty CLI: make a scratch dir with `git init` and `.qlty/qlty.toml`, copy in the non-test files, `git add -A`, then run `qlty smells --all --no-upgrade-check --quiet` (no output means no smells). When a Qlty comment names no file, run it rather than asking the owner.
+
 Report the scope the script chose and each check's result in one or two lines.
