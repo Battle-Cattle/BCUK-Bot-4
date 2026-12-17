@@ -36,7 +36,7 @@ import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonito
 import { getDiscordClient } from '../../discord/discordClientStore';
 import * as twitchMonitorAnnouncements from './twitchMonitorAnnouncements';
 import { getHealthSnapshot } from '../../shared/healthStore';
-import { getStreamStats, resetStreamStatsForTests } from './streamStatsStore';
+import { getStreamStats, resetStreamStatsForTests, onStreamStatsUpdated } from './streamStatsStore';
 
 function makeTextChannel(msgOverrides: Record<string, unknown> = {}) {
   const message = { id: 'msg1', channelId: '111', delete: vi.fn().mockResolvedValue(undefined), edit: vi.fn().mockResolvedValue(undefined), ...msgOverrides };
@@ -332,6 +332,15 @@ describe('60s poll interval with no resolved user IDs', () => {
     const snapshot = getHealthSnapshot();
     expect(snapshot.monitor.lastPollOk).toBe(false);
     expect(snapshot.monitor.lastError).toBe('No Twitch user IDs resolved for any configured streamer.');
+  });
+
+  it('still ticks the stats listeners, with no logins, so retries that run on every poll are not stranded', async () => {
+    const listener = vi.fn();
+    onStreamStatsUpdated(listener);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(listener).toHaveBeenCalledWith([]);
   });
 });
 

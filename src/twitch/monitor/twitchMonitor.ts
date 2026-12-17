@@ -19,7 +19,7 @@ import { handlePollStreamer, dispatchStreamerPolls } from './twitchMonitorPoll';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
-import { recordStreamStatsPoll, dropUnmonitoredStreamStats } from './streamStatsStore';
+import { recordStreamStatsPoll, dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
 
 const log = createLogger('TwitchMonitor');
 
@@ -55,6 +55,8 @@ async function pollStreams(): Promise<void> {
         // e.g. every configured twitch_name is currently invalid, or getUsers failed at startup/reload.
         // Record this as a failed poll so the ops dashboard's health signal doesn't go stale/silent.
         recordMonitorPoll(false, 'No Twitch user IDs resolved for any configured streamer.');
+        // Nothing was written, but listeners that retry on every poll (the offline reward pause) still need the tick.
+        notifyStreamStatsPollWithoutStats();
         return;
       }
 

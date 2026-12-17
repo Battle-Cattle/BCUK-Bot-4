@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-  recordStreamStatsPoll, getStreamStats, dropUnmonitoredStreamStats, onStreamStatsUpdated, resetStreamStatsForTests,
+  recordStreamStatsPoll, getStreamStats, dropUnmonitoredStreamStats, onStreamStatsUpdated, resetStreamStatsForTests, notifyStreamStatsPollWithoutStats,
 } from './streamStatsStore';
 import type { TwitchStream } from '../twitchApi';
 
@@ -62,6 +62,13 @@ describe('recordStreamStatsPoll', () => {
     listener.mockClear();
     recordStreamStatsPoll(new Map(), new Map(), NOW);
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('can tick the listeners with no logins, for a poll that wrote nothing', () => {
+    const listener = vi.fn();
+    onStreamStatsUpdated(listener);
+    notifyStreamStatsPollWithoutStats();
+    expect(listener).toHaveBeenCalledExactlyOnceWith([]);
   });
 
   it('keeps stats per login, so one channel never reads another\'s', () => {

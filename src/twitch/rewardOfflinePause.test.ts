@@ -480,6 +480,17 @@ describe('processStatsUpdate: retries and rescans', () => {
     expect(db.clearRewardPausedByBot).toHaveBeenCalledWith(7, 'a');
   });
 
+  it('retries the unpause on a poll that wrote no stats at all (no login resolved)', async () => {
+    db.listBotPausedRewardIds.mockResolvedValue(['a']);
+    vi.mocked(updateCustomReward).mockRejectedValueOnce(new Error('[TwitchAPI] updateCustomReward failed: 500')).mockResolvedValue({} as never);
+    store.live = undefined;
+    await processStatsUpdate(['streamer'], T0);
+    expect(updateCustomReward).toHaveBeenCalledTimes(1);
+    await processStatsUpdate([], T0 + MINUTE); // the monitor's empty tick
+    expect(updateCustomReward).toHaveBeenCalledTimes(2);
+    expect(db.clearRewardPausedByBot).toHaveBeenCalledWith(7, 'a');
+  });
+
   it('notes a live reading even when the streamer lookup fails, so the offline timer restarts', async () => {
     store.live = false;
     await processStatsUpdate(['streamer'], T0); // offline since T0
