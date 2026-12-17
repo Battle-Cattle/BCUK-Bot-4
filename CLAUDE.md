@@ -109,7 +109,7 @@ A PreToolUse hook (`.claude/hooks/agent-guard.mjs`, wired in `.claude/settings.j
 - before splitting a large issue or starting a cross-module feature;
 - before pushing a migration or a change to the auth middleware or startup sequence;
 - after two failed attempts at the same CI failure;
-- when choosing how to split a file Qlty flags for "High total complexity". The split also trims: remove old tests whose assertions the new module's tests now make directly, keeping at least one integration test per behaviour path, and confirm Qlty diff coverage is unchanged. The issue's Tests line must say the split trims, since CodeRabbit's Linked Issues check reads it: if it says "pass unchanged", update the issue before the PR is opened, and never restore the tests to satisfy a bot.
+- when choosing how to split a file Qlty flags for "High total complexity". A small trim (moving a couple of exports to a new module) needs no consult if the issue already names it. The split also trims: remove old tests whose assertions the new module's tests now make directly, keeping at least one integration test per behaviour path, and confirm Qlty diff coverage is unchanged. The issue's Tests line must say the split trims, since CodeRabbit's Linked Issues check reads it: if it says "pass unchanged", update the issue before the PR is opened, and never restore the tests to satisfy a bot.
 
 ## PR reviews and issues
 
