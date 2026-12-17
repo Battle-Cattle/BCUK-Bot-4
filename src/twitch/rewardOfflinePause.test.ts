@@ -31,7 +31,7 @@ vi.mock('./monitor/streamStatsStore', () => ({
 import { getValidToken } from './twitchUserTokens';
 import { getCustomRewards, updateCustomReward, TwitchRewardUnsupportedError, TwitchRewardAuthError } from './twitchRewardsApi';
 import {
-  decidePauseAction, processStatsUpdate, startRewardOfflinePause, stopRewardOfflinePause, OFFLINE_PAUSE_GRACE_MS,
+  decidePauseAction, processStatsUpdate, startRewardOfflinePause, stopRewardOfflinePause, OFFLINE_PAUSE_GRACE_MS, OFFLINE_RESCAN_MS,
 } from './rewardOfflinePause';
 
 const T0 = 1_000_000;
@@ -128,11 +128,23 @@ describe('processStatsUpdate: pausing', () => {
     expect(vi.mocked(updateCustomReward).mock.calls.map((c) => [c[1], c[3]])).toEqual([['a', { is_paused: true }], ['b', { is_paused: true }]]);
   });
 
-  it('writes the ledger row before the Twitch call', async () => {
+  it('writes the ledger row before the Twitch call, and waits for the write to finish', async () => {
+    const gate = deferred<unknown>();
+    db.markRewardPausedByBot.mockReturnValue(gate.promise);
     vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
-    await offlineForGrace();
-    expect(db.markRewardPausedByBot.mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(updateCustomReward).mock.invocationCallOrder[0]!);
-    expect(db.markRewardPausedByBot).toHaveBeenCalledWith(7, 'a');
+    const started: Promise<unknown>[] = [];
+    try {
+      store.live = false;
+      await processStatsUpdate(['streamer'], T0);
+      started.push(processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS));
+      await waitFor(() => expect(db.markRewardPausedByBot).toHaveBeenCalledWith(7, 'a'));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(updateCustomReward).not.toHaveBeenCalled(); // the row is still being written
+    } finally {
+      gate.resolve(undefined);
+      await Promise.allSettled(started);
+    }
+    expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: true });
   });
 
   it('drops the ledger row of a pause Twitch refused (a 4xx, 403 or 401) and carries on with the next reward', async () => {
@@ -406,6 +418,100 @@ describe('processStatsUpdate: unpausing', () => {
   });
 });
 
+describe('processStatsUpdate: retries and rescans', () => {
+  it('tries a reward again on the next poll when Twitch failed it without refusing, and keeps its ledger row', async () => {
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a'), reward('b')] as never);
+    vi.mocked(updateCustomReward).mockRejectedValueOnce(new Error('[TwitchAPI] updateCustomReward failed: 503')).mockResolvedValue({} as never);
+    await offlineForGrace();
+    expect(db.clearRewardPausedByBot).not.toHaveBeenCalled();
+    expect(updateCustomReward).toHaveBeenCalledTimes(2); // a failed, b paused
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a'), reward('b', { is_paused: true })] as never);
+    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + MINUTE);
+    expect(vi.mocked(updateCustomReward).mock.calls.map((c) => c[1])).toEqual(['a', 'b', 'a']);
+    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + 2 * MINUTE);
+    expect(updateCustomReward).toHaveBeenCalledTimes(3); // done now: nothing more until the rescan
+  });
+
+  it('does not retry a reward Twitch refused', async () => {
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
+    vi.mocked(updateCustomReward).mockRejectedValue(new Error('[TwitchAPI] updateCustomReward failed: 400'));
+    await offlineForGrace();
+    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + MINUTE);
+    expect(updateCustomReward).toHaveBeenCalledTimes(1);
+  });
+
+  it('scans the offline stretch again after the rescan interval, to catch a reward enabled or created since', async () => {
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a'), reward('late', { is_enabled: false })] as never);
+    await offlineForGrace();
+    expect(updateCustomReward).toHaveBeenCalledTimes(1);
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a', { is_paused: true }), reward('late')] as never);
+    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + OFFLINE_RESCAN_MS - 1);
+    expect(getCustomRewards).toHaveBeenCalledTimes(1);
+    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + OFFLINE_RESCAN_MS);
+    expect(vi.mocked(updateCustomReward).mock.calls.map((c) => c[1])).toEqual(['a', 'late']);
+  });
+
+  it('does not start a second unpause while one is still running, so a slow one reaches its later rewards', async () => {
+    const gate = deferred<unknown>();
+    db.listBotPausedRewardIds.mockResolvedValue(['a', 'b']);
+    vi.mocked(updateCustomReward).mockReturnValueOnce(gate.promise as never).mockResolvedValue({} as never);
+    store.live = true;
+    const started: Promise<unknown>[] = [];
+    try {
+      started.push(processStatsUpdate(['streamer'], T0));
+      await waitFor(() => expect(updateCustomReward).toHaveBeenCalledTimes(1));
+      started.push(processStatsUpdate(['streamer'], T0 + MINUTE)); // another live poll while 'a' is out
+      started.push(processStatsUpdate(['streamer'], T0 + 2 * MINUTE));
+    } finally {
+      gate.resolve({});
+      await Promise.allSettled(started);
+    }
+    expect(vi.mocked(updateCustomReward).mock.calls.map((c) => c[1])).toEqual(['a', 'b']);
+  });
+
+  it('retries the unpause of a streamer whose login no longer gets stats, on every poll', async () => {
+    db.listBotPausedRewardIds.mockResolvedValue(['a']);
+    vi.mocked(updateCustomReward).mockRejectedValueOnce(new Error('[TwitchAPI] updateCustomReward failed: 500')).mockResolvedValue({} as never);
+    store.live = undefined; // the login stopped resolving: no stats
+    await processStatsUpdate(['streamer'], T0);
+    expect(updateCustomReward).toHaveBeenCalledTimes(1);
+    await processStatsUpdate(['someone-else'], T0 + MINUTE); // a later poll that doesn't name this login
+    expect(updateCustomReward).toHaveBeenCalledTimes(2);
+    expect(db.clearRewardPausedByBot).toHaveBeenCalledWith(7, 'a');
+  });
+
+  it('notes a live reading even when the streamer lookup fails, so the offline timer restarts', async () => {
+    store.live = false;
+    await processStatsUpdate(['streamer'], T0); // offline since T0
+    store.live = true;
+    db.listOfflinePauseStreamers.mockRejectedValueOnce(new Error('db down'));
+    await expect(processStatsUpdate(['streamer'], T0 + 4 * MINUTE)).rejects.toThrow('db down');
+    store.live = false;
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
+    await processStatsUpdate(['streamer'], T0 + 6 * MINUTE); // 6 minutes after T0, but only 0 after the live reading
+    expect(getCustomRewards).not.toHaveBeenCalled();
+  });
+
+  it('does not send the pause call of a pass that was superseded while its ledger row was written', async () => {
+    const gate = deferred<unknown>();
+    db.markRewardPausedByBot.mockReturnValue(gate.promise);
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
+    store.live = false;
+    await processStatsUpdate(['streamer'], T0);
+    const started: Promise<unknown>[] = [];
+    try {
+      started.push(processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS));
+      await waitFor(() => expect(db.markRewardPausedByBot).toHaveBeenCalled());
+      store.live = true;
+      started.push(processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + 1));
+    } finally {
+      gate.resolve(undefined);
+      await Promise.allSettled(started);
+    }
+    expect(updateCustomReward).not.toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: true });
+  });
+});
+
 describe('start and stop', () => {
   it('reacts to stats updates through the listener once started, and ignores them once stopped', async () => {
     db.listBotPausedRewardIds.mockResolvedValue(['a']);
@@ -423,20 +529,52 @@ describe('start and stop', () => {
     await waitFor(() => expect(testLog.error).toHaveBeenCalled());
   });
 
-  it('waits for a pass under way before it finishes stopping', async () => {
-    const gate = deferred<unknown>();
+  it('waits for a pass under way before it finishes stopping, through the ledger cleanup', async () => {
+    const patch = deferred<unknown>();
+    const cleanup = deferred<unknown>();
     db.listBotPausedRewardIds.mockResolvedValue(['a']);
-    vi.mocked(updateCustomReward).mockReturnValue(gate.promise as never);
+    vi.mocked(updateCustomReward).mockReturnValue(patch.promise as never);
+    db.clearRewardPausedByBot.mockReturnValue(cleanup.promise);
     store.live = true;
     const update = processStatsUpdate(['streamer'], T0);
     await waitFor(() => expect(updateCustomReward).toHaveBeenCalled());
     let stopped = false;
     const stopping = stopRewardOfflinePause().then(() => { stopped = true; });
-    await Promise.resolve();
-    expect(stopped).toBe(false);
-    gate.resolve({});
-    await Promise.all([update, stopping]);
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      expect(stopped).toBe(false); // held by the PATCH
+      patch.resolve({});
+      await waitFor(() => expect(db.clearRewardPausedByBot).toHaveBeenCalled());
+      await new Promise((r) => setTimeout(r, 20));
+      expect(stopped).toBe(false); // and then by the ledger cleanup
+    } finally {
+      patch.resolve({});
+      cleanup.resolve(undefined);
+      await Promise.all([update, stopping]);
+    }
     expect(stopped).toBe(true);
+  });
+
+  it('stops waiting for a pass that is stuck on Twitch, so shutdown keeps its deadline', async () => {
+    vi.useFakeTimers();
+    const stuck = deferred<unknown[]>();
+    try {
+      vi.mocked(getCustomRewards).mockReturnValue(stuck.promise as never);
+      store.live = false;
+      await processStatsUpdate(['streamer'], T0);
+      void processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS);
+      await vi.advanceTimersByTimeAsync(10);
+      let stopped = false;
+      const stopping = stopRewardOfflinePause().then(() => { stopped = true; });
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(stopped).toBe(false);
+      await vi.advanceTimersByTimeAsync(1500);
+      await stopping;
+      expect(stopped).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      stuck.resolve([]);
+    }
   });
 
   it('starts nothing when stopped while the streamer list was still being read', async () => {

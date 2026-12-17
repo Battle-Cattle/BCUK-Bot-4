@@ -66,7 +66,8 @@ export async function unpauseRewards(streamer: DbStreamerEventSub, isCurrent: ()
  * @param streamer - The streamer, with the token to manage their rewards.
  * @param isCurrent - Whether this pass is still the latest decision; it stops early when not (the stream went live).
  * @param warn - Reports a failed call (the caller limits how often it is logged).
- * @returns True when the pass ran to the end, false when it stopped early or couldn't act (it is retried on the next poll).
+ * @returns True when every eligible reward was paused; false when the pass stopped early, couldn't act, or a call failed
+ *   without a refusal (a later poll tries again: rewards already paused are skipped). A refused reward is not retried.
  */
 export async function pauseRewards(streamer: DbStreamerEventSub, isCurrent: () => boolean, warn: WarnFn): Promise<boolean> {
   const token = await getValidToken(streamer);
@@ -75,17 +76,40 @@ export async function pauseRewards(streamer: DbStreamerEventSub, isCurrent: () =
     getCustomRewards(streamer.twitch_user_id, token, { onlyManageable: true }),
     listOfflinePauseOptedOutRewardIds(streamer.id),
   ]);
+  let complete = true;
   for (const reward of rewards) {
     if (reward.is_paused || !reward.is_enabled || optedOut.has(reward.id)) continue;
-    if (!isCurrent()) return false;
-    await markRewardPausedByBot(streamer.id, reward.id);
-    try {
-      await updateCustomReward(streamer.twitch_user_id, reward.id, token, { is_paused: true });
-    } catch (err) {
-      if (isDefiniteRefusal(err)) await clearRewardPausedByBot(streamer.id, reward.id);
-      warn(`Could not pause reward ${reward.id} for streamer ${streamer.id}:`, err);
-      if (err instanceof TwitchRewardAuthError) return false;
-    }
+    const outcome = await pauseOne(streamer, token, reward.id, isCurrent, warn);
+    if (outcome === 'stop') return false;
+    if (outcome === 'owed') complete = false; // a 5xx or a lost response: a later poll tries this reward again
   }
-  return true;
+  return complete;
+}
+
+/**
+ * Pauses one reward: ledger row first, then the Twitch call.
+ * @param streamer - The streamer, with the Twitch user id the reward belongs to.
+ * @param token - The streamer's Twitch user token.
+ * @param rewardId - Twitch reward UUID.
+ * @param isCurrent - Whether the pass is still the latest decision.
+ * @param warn - Reports a failed call.
+ * @returns `paused` when done or refused for good, `owed` when it failed without a refusal (retry later), `stop` when the
+ *   pass was superseded or the token is no good, so the pass must end.
+ */
+async function pauseOne(
+  streamer: DbStreamerEventSub, token: string, rewardId: string, isCurrent: () => boolean, warn: WarnFn,
+): Promise<'paused' | 'owed' | 'stop'> {
+  if (!isCurrent()) return 'stop';
+  await markRewardPausedByBot(streamer.id, rewardId);
+  if (!isCurrent()) return 'stop'; // superseded while the ledger was written: leave the row, the unpause that follows clears it
+  try {
+    await updateCustomReward(streamer.twitch_user_id as string, rewardId, token, { is_paused: true }); // twitch_user_id was checked by the caller
+    return 'paused';
+  } catch (err) {
+    const refused = isDefiniteRefusal(err);
+    if (refused) await clearRewardPausedByBot(streamer.id, rewardId);
+    warn(`Could not pause reward ${rewardId} for streamer ${streamer.id}:`, err);
+    if (err instanceof TwitchRewardAuthError) return 'stop';
+    return refused ? 'paused' : 'owed';
+  }
 }

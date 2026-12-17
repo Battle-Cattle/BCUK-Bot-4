@@ -23,6 +23,12 @@ const log = createLogger('RewardOfflinePause');
 /** How long a stream must keep reading offline before its rewards are paused (matches the monitor's `OFFLINE_GRACE_MS`). */
 export const OFFLINE_PAUSE_GRACE_MS = 5 * 60 * 1000;
 
+/** How often an offline stretch is scanned again for rewards the streamer enabled or created after the last pause pass. */
+export const OFFLINE_RESCAN_MS = 10 * 60 * 1000;
+
+/** The longest shutdown waits for passes under way: a hung Twitch request must not use up the 25s shutdown deadline. */
+const STOP_WAIT_MS = 5000;
+
 /** The least time between two logged failures for one login, so a broken token doesn't log on every 60s poll. */
 const ERROR_LOG_INTERVAL_MS = 10 * 60 * 1000;
 
@@ -34,6 +40,10 @@ interface LoginState {
   paused: boolean | null;
   /** Bumped by each pause or unpause decision, so a pass that is no longer the latest stops early. */
   generation: number;
+  /** Which pass is queued or running for this login, so a repeated live poll doesn't start (and cancel) another unpause. */
+  pending: 'pause' | 'unpause' | null;
+  /** When a pause pass last ran to the end, so the offline stretch is scanned again for rewards enabled or created since. */
+  scannedAt: number;
   /** When a failure was last logged for this login. */
   lastErrorLoggedAt: number;
 }
@@ -57,13 +67,26 @@ let registered = false;
  * @param enabled - Whether the streamer has the offline pause turned on (and their bot is enabled).
  * @param now - Current time in epoch milliseconds.
  * @returns `unpause` when live or switched off and the rewards may still be paused (or it isn't known yet), `pause` once
- *   the stream has been offline for the grace period and they aren't paused, otherwise `none`.
+ *   the stream has been offline for the grace period and they aren't paused, or again every rescan interval while they are
+ *   (a reward enabled or created since is then picked up), otherwise `none`.
  */
-export function decidePauseAction(state: Pick<LoginState, 'offlineSince' | 'paused'>, live: boolean, enabled: boolean, now: number): PauseAction {
+export function decidePauseAction(
+  state: Pick<LoginState, 'offlineSince' | 'paused'> & { scannedAt?: number }, live: boolean, enabled: boolean, now: number,
+): PauseAction {
   if (live) state.offlineSince = null;
   else state.offlineSince ??= now;
-  if ((live || !enabled) && state.paused !== false) return 'unpause';
-  if (live || !enabled || state.paused === true) return 'none';
+  if (live || !enabled) return state.paused !== false ? 'unpause' : 'none';
+  return offlineDecision(state, now);
+}
+
+/**
+ * Decides for a stream that is offline with the switch on: pause after the grace period, or scan again while paused.
+ * @param state - The login's state, with `offlineSince` already set.
+ * @param now - Current time in epoch milliseconds.
+ * @returns `pause` when due, otherwise `none`.
+ */
+function offlineDecision(state: Pick<LoginState, 'offlineSince' | 'paused'> & { scannedAt?: number }, now: number): PauseAction {
+  if (state.paused === true) return now - (state.scannedAt ?? now) >= OFFLINE_RESCAN_MS ? 'pause' : 'none';
   return now - (state.offlineSince ?? now) >= OFFLINE_PAUSE_GRACE_MS ? 'pause' : 'none';
 }
 
@@ -93,14 +116,32 @@ function claimLogSlot(state: LoginState, now: number): boolean {
 }
 
 /**
+ * Records how a pass ended on the login's state.
+ * @param login - Lowercased Twitch login.
+ * @param state - The login's state.
+ * @param action - Which pass ran.
+ * @param done - Whether it ran to the end.
+ * @param now - Current time in epoch milliseconds, when the pass was decided.
+ */
+function recordOutcome(login: string, state: LoginState, action: 'pause' | 'unpause', done: boolean, now: number): void {
+  if (!done) {
+    logPassFailure(login, state, action, new Error('the pass did not finish: no usable token, or Twitch refused a call'), Date.now());
+    return;
+  }
+  state.paused = action === 'pause';
+  if (action === 'pause') state.scannedAt = now;
+}
+
+/**
  * Runs one pause or unpause for a login, serialised with the others for that login, and records the outcome.
  * @param login - Lowercased Twitch login.
  * @param streamer - The streamer behind the login.
  * @param action - Which pass to run.
  * @param generation - The login's generation when this was decided.
+ * @param now - Current time in epoch milliseconds, when the pass was decided.
  * @returns Resolves once the pass has finished (it never rejects).
  */
-function applyAction(login: string, streamer: DbOfflinePauseStreamer, action: 'pause' | 'unpause', generation: number): Promise<void> {
+function applyAction(login: string, streamer: DbOfflinePauseStreamer, action: 'pause' | 'unpause', generation: number, now: number): Promise<void> {
   const pass = queue.run(login, async () => {
     const state = states.get(login);
     if (state?.generation !== generation) return;
@@ -112,12 +153,11 @@ function applyAction(login: string, streamer: DbOfflinePauseStreamer, action: 'p
       const done = action === 'pause'
         ? await pauseRewards(streamer, isCurrent, warn)
         : await unpauseRewards(streamer, isCurrent, warn);
-      if (states.get(login)?.generation === generation) {
-        if (done) state.paused = action === 'pause';
-        else logPassFailure(login, state, action, new Error('the pass did not finish: no usable token, or Twitch refused a call'), Date.now());
-      }
+      if (states.get(login)?.generation === generation) recordOutcome(login, state, action, done, now);
     } catch (err) {
       logPassFailure(login, state, action, err, Date.now());
+    } finally {
+      if (state.generation === generation) state.pending = null; // a failed pass is decided again on the next poll
     }
   }).finally(() => { inFlight.delete(pass); });
   inFlight.add(pass);
@@ -133,33 +173,63 @@ function isRunning(): boolean {
 }
 
 /**
- * Reacts to one batch of stream stats updates: decides per login and starts the passes.
+ * Notes a live reading before the streamer lookup is awaited, so a failed or slow lookup can't leave an old offline
+ * start in place (the next offline update would then pause one minute into a new stretch).
+ * @param logins - Lowercased logins whose stats were just written (or dropped).
+ */
+function noteLiveReadings(logins: string[]): void {
+  for (const login of logins) {
+    const state = states.get(login);
+    if (state && (getStreamStats(login)?.live ?? true)) state.offlineSince = null;
+  }
+}
+
+/**
+ * Starts the pass a decision calls for, unless an unpause is already queued or running for the login (it must not be
+ * cancelled and restarted by every live poll, or a slow one would never reach its later rewards).
+ * @param login - Lowercased Twitch login.
+ * @param streamer - The streamer behind the login.
+ * @param now - Current time in epoch milliseconds.
+ * @returns The pass, or null when nothing needs starting.
+ */
+function startPassFor(login: string, streamer: DbOfflinePauseStreamer, now: number): Promise<void> | null {
+  const state = states.get(login) ?? { offlineSince: null, paused: null, generation: 0, pending: null, scannedAt: 0, lastErrorLoggedAt: 0 };
+  states.set(login, state);
+  // A login no longer monitored has no stats: treat it as live, so its rewards are unpaused rather than left behind.
+  const action = decidePauseAction(state, getStreamStats(login)?.live ?? true, streamer.pause_rewards_offline && streamer.bot_enabled, now);
+  if (action === 'none' || state.pending === action) return null;
+  state.generation = ++lastGeneration;
+  state.pending = action;
+  // Not known to be unpaused any more, whatever it was: if the stream goes live mid-pass, the next update must unpause.
+  if (action === 'pause') state.paused = null;
+  return applyAction(login, streamer, action, state.generation, now);
+}
+
+/**
+ * Reacts to one batch of stream stats updates: decides per login and starts the passes. A streamer listed with no stats
+ * at all (its login stopped resolving) is decided too, so an unpause that failed once is retried on every poll.
  * @param logins - Lowercased logins whose stats were just written (or dropped).
  * @param now - Current time in epoch milliseconds.
  * @returns Resolves once every pass this batch started has settled.
  */
 export async function processStatsUpdate(logins: string[], now: number = Date.now()): Promise<void> {
   if (!running) return;
+  noteLiveReadings(logins);
   // Only streamers with the switch on or rewards still paused come back, so this is a small query on every poll.
   const streamers = await listOfflinePauseStreamers();
   if (!isRunning()) return; // stopped while the query was out: start nothing during teardown
   const byLogin = new Map(streamers.filter((s) => s.twitch_name).map((s) => [(s.twitch_name as string).toLowerCase(), s]));
+  const targets = new Set(logins);
+  for (const login of byLogin.keys()) if (!getStreamStats(login)) targets.add(login);
   const passes: Promise<void>[] = [];
-  for (const login of logins) {
+  for (const login of targets) {
     const streamer = byLogin.get(login);
     if (!streamer) {
       states.delete(login);
       continue;
     }
-    const state = states.get(login) ?? { offlineSince: null, paused: null, generation: 0, lastErrorLoggedAt: 0 };
-    states.set(login, state);
-    // A login no longer monitored has no stats: treat it as live, so its rewards are unpaused rather than left behind.
-    const action = decidePauseAction(state, getStreamStats(login)?.live ?? true, streamer.pause_rewards_offline && streamer.bot_enabled, now);
-    if (action === 'none') continue;
-    state.generation = ++lastGeneration;
-    // Not known to be unpaused any more, whatever it was: if the stream goes live mid-pass, the next update must unpause.
-    if (action === 'pause') state.paused = null;
-    passes.push(applyAction(login, streamer, action, state.generation));
+    const pass = startPassFor(login, streamer, now);
+    if (pass) passes.push(pass);
   }
   await Promise.all(passes);
 }
@@ -180,10 +250,16 @@ export function startRewardOfflinePause(): void {
 /**
  * Stops reacting to updates and waits for the passes under way. Rewards the bot paused stay paused (a shutdown isn't a
  * stream going live) and are unpaused by the next live update after a restart.
- * @returns Resolves once the passes that were running have finished.
+ * @returns Resolves once the passes that were running have finished, or after a few seconds if one is stuck on Twitch.
  */
 export async function stopRewardOfflinePause(): Promise<void> {
   running = false;
   states.clear();
-  await Promise.allSettled([...inFlight]);
+  // A pass is cut short at its next reward (its generation is gone), but one Twitch call can take ~36s to time out, so
+  // the wait is bounded: the shutdown deadline is 25s. A call still out then finishes into a login nobody tracks.
+  let timer: NodeJS.Timeout | undefined;
+  const bound = new Promise<void>((resolve) => { timer = setTimeout(resolve, STOP_WAIT_MS); timer.unref(); });
+  await Promise.race([Promise.allSettled([...inFlight]), bound]);
+  clearTimeout(timer);
+  inFlight.clear(); // a stuck pass is abandoned, so it isn't waited for again
 }
