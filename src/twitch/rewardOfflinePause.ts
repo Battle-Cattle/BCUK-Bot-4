@@ -169,8 +169,9 @@ function startPassFor(login: string, streamer: DbOfflinePauseStreamer, now: numb
   if (action === 'none' || state.pending === action) return null;
   state.generation = ++lastGeneration;
   state.pending = action;
-  // Not known to be unpaused any more, whatever it was: if the stream goes live mid-pass, the next update must unpause.
-  if (action === 'pause') state.paused = null;
+  // The last outcome no longer holds once a pass starts, whichever pass it is: a pause may be cut short by the stream going
+  // live, and an unpause that changes only some rewards must not leave the previous stretch's scan time ruling the next one.
+  state.paused = null;
   return applyAction(login, streamer, action, state.generation, now);
 }
 

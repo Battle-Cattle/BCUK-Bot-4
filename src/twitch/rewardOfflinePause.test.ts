@@ -584,6 +584,21 @@ describe('processStatsUpdate: live readings and new stretches', () => {
     await processStatsUpdate(['streamer'], liveAt + MINUTE + OFFLINE_PAUSE_GRACE_MS);
     expect(getCustomRewards).toHaveBeenCalled();
   });
+
+  it('rechecks after the grace period of the next stretch when an unpause changed only some rewards shortly after a scan', async () => {
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
+    await offlineForGrace(); // paused, scanned at T0 + grace
+    db.listBotPausedRewardIds.mockResolvedValue(['a', 'b']);
+    vi.mocked(updateCustomReward).mockRejectedValueOnce(new Error('[TwitchAPI] updateCustomReward failed: 500')).mockResolvedValue({} as never);
+    store.live = true;
+    const liveAt = T0 + OFFLINE_PAUSE_GRACE_MS + MINUTE;
+    await processStatsUpdate(['streamer'], liveAt); // fails part way, a minute after the scan
+    vi.mocked(getCustomRewards).mockClear();
+    store.live = false;
+    await processStatsUpdate(['streamer'], liveAt + MINUTE); // a new stretch starts
+    await processStatsUpdate(['streamer'], liveAt + MINUTE + OFFLINE_PAUSE_GRACE_MS); // grace over; the old scan is under the rescan interval
+    expect(getCustomRewards).toHaveBeenCalled();
+  });
 });
 
 describe('start and stop', () => {
