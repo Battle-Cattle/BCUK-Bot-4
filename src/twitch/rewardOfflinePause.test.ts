@@ -440,6 +440,27 @@ describe('processStatsUpdate: retries and rescans', () => {
     expect(updateCustomReward).toHaveBeenCalledTimes(1);
   });
 
+  it('tries a reward again when Twitch asked for the call to be repeated (408 or 429), not as a refusal', async () => {
+    vi.mocked(getCustomRewards).mockResolvedValue([reward('a')] as never);
+    vi.mocked(updateCustomReward).mockRejectedValueOnce(new Error('[TwitchAPI] updateCustomReward failed: 429')).mockResolvedValue({} as never);
+    await offlineForGrace();
+    expect(db.clearRewardPausedByBot).not.toHaveBeenCalled();
+    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + MINUTE);
+    expect(updateCustomReward).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes on unpausing the later rewards when clearing the row of a gone one fails', async () => {
+    db.listBotPausedRewardIds.mockResolvedValue(['gone', 'next']);
+    vi.mocked(updateCustomReward)
+      .mockRejectedValueOnce(new Error('[TwitchAPI] updateCustomReward failed: 404'))
+      .mockResolvedValue({} as never);
+    db.clearRewardPausedByBot.mockRejectedValueOnce(new Error('db down')).mockResolvedValue(undefined as never);
+    store.live = true;
+    await processStatsUpdate(['streamer'], T0);
+    expect(updateCustomReward).toHaveBeenCalledTimes(2);
+    expect(db.clearRewardPausedByBot).toHaveBeenCalledWith(7, 'next');
+  });
+
   it('scans the offline stretch again after the rescan interval, to catch a reward enabled or created since', async () => {
     vi.mocked(getCustomRewards).mockResolvedValue([reward('a'), reward('late', { is_enabled: false })] as never);
     await offlineForGrace();

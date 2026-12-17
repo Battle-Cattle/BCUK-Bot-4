@@ -12,13 +12,14 @@ export type WarnFn = (message: string, err: unknown) => void;
 
 /**
  * Whether a failed call definitely wasn't applied by Twitch: it refused the request (401, 403 or another 4xx). Anything
- * else (a network error, a 5xx, a lost response) may still have been applied, so its outcome is unknown.
+ * else (a network error, a 5xx, a lost response, a 408 or a 429, which ask for the call to be repeated) may still have
+ * been applied or is worth trying again, so its outcome is unknown.
  * @param err - What a pause call threw.
  * @returns True for a refusal.
  */
 function isDefiniteRefusal(err: unknown): boolean {
   if (err instanceof TwitchRewardUnsupportedError || err instanceof TwitchRewardAuthError) return true;
-  return err instanceof Error && /failed: 4\d\d$/.test(err.message);
+  return err instanceof Error && /failed: (?!408$|429$)4\d\d$/.test(err.message);
 }
 
 /**
@@ -50,13 +51,35 @@ export async function unpauseRewards(streamer: DbStreamerEventSub, isCurrent: ()
       await updateCustomReward(streamer.twitch_user_id, id, token, { is_paused: false });
       await clearRewardPausedByBot(streamer.id, id);
     } catch (err) {
-      if (rewardIsGone(err)) { await clearRewardPausedByBot(streamer.id, id); continue; }
-      settled = false;
-      warn(`Could not unpause reward ${id} for streamer ${streamer.id}, will retry:`, err);
-      if (err instanceof TwitchRewardAuthError) break; // the token is no good for any of them
+      const outcome = await settleFailedUnpause(streamer.id, id, err, warn);
+      if (outcome !== 'done') settled = false;
+      if (outcome === 'stop') break; // the token is no good for any of them
     }
   }
   return settled;
+}
+
+/**
+ * Handles one failed unpause: drops the row of a reward that is gone or can't be managed, and otherwise keeps it for the
+ * next live update. A failed ledger write is reported and leaves the row, so it never ends the pass.
+ * @param streamerId - Database id of the streamer.
+ * @param rewardId - Twitch reward UUID.
+ * @param err - What the unpause call (or its ledger clear) threw.
+ * @param warn - Reports a failure that will be retried.
+ * @returns `done` when the row was dropped, `retry` when it stays for a later try, `stop` when the token is invalid.
+ */
+async function settleFailedUnpause(streamerId: number, rewardId: string, err: unknown, warn: WarnFn): Promise<'done' | 'retry' | 'stop'> {
+  if (rewardIsGone(err)) {
+    try {
+      await clearRewardPausedByBot(streamerId, rewardId);
+      return 'done';
+    } catch (clearErr) {
+      warn(`Could not clear the ledger row of reward ${rewardId} for streamer ${streamerId}, will retry:`, clearErr);
+      return 'retry';
+    }
+  }
+  warn(`Could not unpause reward ${rewardId} for streamer ${streamerId}, will retry:`, err);
+  return err instanceof TwitchRewardAuthError ? 'stop' : 'retry';
 }
 
 /**
