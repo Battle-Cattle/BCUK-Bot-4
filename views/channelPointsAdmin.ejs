@@ -21,6 +21,7 @@
         invalid_settings:      'Half-life and time-to-max-demand multiplier must both be positive numbers.',
         confirmation_failed:   'Failed to save companion confirmation — please try again, or reconnect Twitch if this keeps happening.',
         confirmation_unsupported: 'Companion confirmation only works for rewards created by the bot — Twitch only lets the app that created a reward refund its redemptions.',
+        offline_pause_failed:  'Failed to save the offline pause setting — please try again.',
       }; %>
       <%= errorMessages[error] ?? `An error occurred (${error}).` %>
     </div>
@@ -36,6 +37,7 @@
         pricing_deleted:        'Dynamic pricing disabled.',
         pricing_settings_saved: 'Pricing settings saved.',
         confirmation_saved:     'Companion confirmation saved.',
+        offline_pause_saved:    'Offline pause setting saved.',
       }; %>
       <%= successMessages[success] ?? 'Done.' %>
     </div>
@@ -54,6 +56,8 @@
         <a href="/user/settings/twitch-connect" class="btn btn-sm ml-1">Reconnect Twitch</a>
       </div>
     </section>
+    <%# Shown while disconnected too, so a streamer can always turn the pause off. %>
+    <%- include('partials/offlinePauseSettings') %>
     <% } else { %>
 
     <%# ── Pricing Settings ────────────────────────────────────────── %>
@@ -85,6 +89,8 @@
         </div>
       </div>
     </section>
+
+    <%- include('partials/offlinePauseSettings') %>
 
     <%# ── Create Reward ───────────────────────────────────────────── %>
     <section class="section">
@@ -143,7 +149,7 @@
               <% if (r.twitchReward) { %>
               <strong><%= r.twitchReward.title %></strong>
               <p class="hint hint-compact">
-                Cost: <%= r.twitchReward.cost.toLocaleString() %> pts<%= r.twitchReward.is_enabled ? '' : ' · disabled' %><%= r.twitchReward.is_paused ? ' · paused' : '' %>
+                Cost: <%= r.twitchReward.cost.toLocaleString() %> pts<%= r.twitchReward.is_enabled ? '' : ' · disabled' %><%= r.twitchReward.is_paused ? ' · paused' : '' %><%= offlinePause.botPaused.includes(r.rewardId) ? ' · paused by the bot while offline' : '' %>
               </p>
               <% if (r.twitchReward.prompt) { %><p class="hint hint-compact"><%= r.twitchReward.prompt %></p><% } %>
               <% } else { %>
@@ -207,6 +213,22 @@
               <label class="checkbox-input-label">
                 <input type="checkbox" name="enabled" <%= r.companionConfirmation ? 'checked' : '' %>>
                 Require confirmation
+              </label>
+              <div>
+                <button type="submit" class="btn">Save</button>
+              </div>
+            </form>
+          </div>
+
+          <%# Offline pause sub-section %>
+          <div class="subsection-divider">
+            <strong class="hint hint-compact">Offline pause</strong>
+            <p class="hint hint-compact">Pause this reward while you're offline (needs the setting above to be on).</p>
+            <form method="POST" action="/channel-points/rewards/<%= r.rewardId %>/offline-pause" class="form-row-wrap items-end mt-05">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <label class="checkbox-input-label">
+                <input type="checkbox" name="pause" <%= offlinePause.optedOut.includes(r.rewardId) ? '' : 'checked' %>>
+                Pause while offline
               </label>
               <div>
                 <button type="submit" class="btn">Save</button>

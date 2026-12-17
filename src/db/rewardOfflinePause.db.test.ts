@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   setPauseRewardsOffline,
   listBotPausedRewardIds, listOfflinePauseOptedOutRewardIds, markRewardPausedByBot, clearRewardPausedByBot,
+  setRewardOfflinePauseOptOut, getRewardOfflinePauseRow, getOfflinePauseSettings, deleteRewardOfflinePauseRow,
 } from './rewardOfflinePause';
 import { getPool } from './pool';
 import { listOfflinePauseStreamers } from './eventSub';
@@ -56,5 +57,33 @@ describe('offline reward pause (real MySQL)', () => {
       'SELECT COUNT(*) AS n FROM reward_offline_pause WHERE streamer_id = ?', [streamerId],
     );
     expect(Number(rows[0]!.n)).toBe(0); // COUNT(*) of one streamer's rows: a bounded small number
+  });
+
+  it('opts a reward out and back in without losing a bot pause, and deletes a row outright', async () => {
+    const streamerId = Number((await insertRow('streamer')).id);
+    await setRewardOfflinePauseOptOut(streamerId, 'rwd-4', true);
+    await setRewardOfflinePauseOptOut(streamerId, 'rwd-4', true); // the upsert is repeatable
+    await markRewardPausedByBot(streamerId, 'rwd-4');
+    await setRewardOfflinePauseOptOut(streamerId, 'rwd-4', false); // still paused: the row must stay
+    await expect(getRewardOfflinePauseRow(streamerId, 'rwd-4')).resolves.toEqual({ optedOut: false, pausedByBot: true });
+    await clearRewardPausedByBot(streamerId, 'rwd-4'); // neither flag left: gone
+    await expect(getRewardOfflinePauseRow(streamerId, 'rwd-4')).resolves.toBeNull();
+    await setRewardOfflinePauseOptOut(streamerId, 'rwd-5', true);
+    await setRewardOfflinePauseOptOut(streamerId, 'rwd-5', false); // nothing else needs it: dropped
+    await expect(getRewardOfflinePauseRow(streamerId, 'rwd-5')).resolves.toBeNull();
+    await markRewardPausedByBot(streamerId, 'rwd-6');
+    await deleteRewardOfflinePauseRow(streamerId, 'rwd-6');
+    await expect(getRewardOfflinePauseRow(streamerId, 'rwd-6')).resolves.toBeNull();
+  });
+
+  it('reads the page settings: the switch off by default, then the ledger sets', async () => {
+    const streamerId = Number((await insertRow('streamer')).id);
+    await expect(getOfflinePauseSettings(streamerId)).resolves.toMatchObject({ enabled: false, optedOut: new Set(), botPaused: new Set() });
+    await setPauseRewardsOffline(streamerId, true);
+    await setRewardOfflinePauseOptOut(streamerId, 'rwd-7', true);
+    await markRewardPausedByBot(streamerId, 'rwd-8');
+    await expect(getOfflinePauseSettings(streamerId)).resolves.toMatchObject({
+      enabled: true, optedOut: new Set(['rwd-7']), botPaused: new Set(['rwd-8']),
+    });
   });
 });

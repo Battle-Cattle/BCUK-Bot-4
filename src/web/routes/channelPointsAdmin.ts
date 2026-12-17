@@ -6,6 +6,7 @@ import { getSessionUser } from '../session';
 import { getStreamerByDiscordId } from '../../db';
 import {
   getPricingConfigsForStreamer, getPricingSettingsForStreamer, getPricingHistoryForRewards, listCompanionConfirmationRewardIds,
+  getOfflinePauseSettings,
 } from '../../db';
 import type { RewardPricingRow, StreamerPricingSettings } from '../../db';
 import type { TwitchCustomReward } from '../../twitch/twitchRewardsApi';
@@ -19,6 +20,7 @@ import { renderError, renderView } from './viewHelpers';
 import { router as channelPointsMutationsRouter } from './channelPointsAdminMutations';
 import { router as channelPointsEditMutationsRouter } from './channelPointsAdminEditMutations';
 import { router as channelPointsPricingMutationsRouter } from './channelPointsAdminPricingMutations';
+import { router as channelPointsOfflinePauseRouter } from './channelPointsAdminOfflinePause';
 import channelPointsEventsRouter from './channelPointsEvents';
 
 const log = createLogger('ChannelPointsAdmin');
@@ -27,11 +29,11 @@ const router = Router();
 const KNOWN_ERRORS = new Set([
   'not_a_streamer', 'invalid_reward_id', 'invalid_config', 'save_failed',
   'delete_failed', 'invalid_settings', 'invalid_reward_fields', 'create_failed', 'update_failed',
-  'confirmation_failed', 'confirmation_unsupported', 'reward_not_found', 'pricing_removed',
+  'confirmation_failed', 'confirmation_unsupported', 'reward_not_found', 'pricing_removed', 'offline_pause_failed',
 ]);
 const KNOWN_SUCCESSES = new Set([
   'pricing_saved', 'pricing_deleted', 'pricing_settings_saved', 'reward_created', 'reward_updated', 'reward_deleted',
-  'confirmation_saved',
+  'confirmation_saved', 'offline_pause_saved',
 ]);
 
 /** Selectable "last N hours" ranges for the price history chart; streams here typically run ~3h. */
@@ -154,6 +156,13 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       ])
       : [[], [], null, new Set<string>()];
 
+    // Read for any streamer, connected or not, so the switch can always be turned off.
+    const offlinePauseSettings = streamer ? await getOfflinePauseSettings(streamer.id) : null;
+    // Arrays, not Sets: the view checks `.includes`, and the ui-check fixtures are plain JSON.
+    const offlinePause = offlinePauseSettings
+      ? { ...offlinePauseSettings, optedOut: [...offlinePauseSettings.optedOut], botPaused: [...offlinePauseSettings.botPaused] }
+      : null;
+
     const historyHours = parseHistoryHours(req.query.hours);
     const rangeEndMs = Date.now();
     const rangeStartMs = rangeEndMs - historyHours * 60 * 60 * 1000;
@@ -224,6 +233,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       needsReconnect,
       rewards,
       pricingSettings,
+      offlinePause,
       historyHours,
       historyHourOptions: HISTORY_HOUR_OPTIONS,
       error: filterQueryParam(req.query.error, KNOWN_ERRORS),
@@ -239,5 +249,6 @@ router.use(channelPointsEventsRouter);
 router.use(channelPointsMutationsRouter);
 router.use(channelPointsEditMutationsRouter);
 router.use(channelPointsPricingMutationsRouter);
+router.use(channelPointsOfflinePauseRouter);
 
 export default router;

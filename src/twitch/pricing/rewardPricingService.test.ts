@@ -13,6 +13,7 @@ vi.mock('../../db', () => ({
   getStreamerById: vi.fn(),
   getRedemptionProgress: vi.fn(),
   markRedemptionEffect: vi.fn(),
+  deleteRewardOfflinePauseRow: vi.fn(),
 }));
 
 vi.mock('../twitchUserTokens', () => ({ getValidToken: vi.fn() }));
@@ -26,7 +27,7 @@ vi.mock('../twitchRewardsApi', () => {
 
 import {
   getPricingForReward, recordPricingUpdate, recordPricingHistory, markPricingUnsupported, deletePricingConfig,
-  getPricingSettingsForStreamer, getStreamerById, getRedemptionProgress, markRedemptionEffect,
+  getPricingSettingsForStreamer, getStreamerById, getRedemptionProgress, markRedemptionEffect, deleteRewardOfflinePauseRow,
 } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
 import { updateRewardCost, deleteCustomReward, TwitchRewardUnsupportedError, TwitchRewardAuthError } from '../twitchRewardsApi';
@@ -581,6 +582,19 @@ describe('deleteRewardAndPricing', () => {
     expect(deleteRewardOrder).toBeLessThan(deleteConfigOrder!);
   });
 
+  it('also deletes the reward\'s offline pause ledger row, after the Twitch delete', async () => {
+    vi.mocked(getPricingForReward).mockResolvedValue(null);
+    await deleteRewardAndPricing(1, 'rwd1');
+    expect(deleteRewardOfflinePauseRow).toHaveBeenCalledWith(1, 'rwd1');
+    expect(vi.mocked(deleteCustomReward).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(deleteRewardOfflinePauseRow).mock.invocationCallOrder[0]!);
+  });
+
+  it('still succeeds when the ledger row cannot be deleted (the reward is already gone from Twitch)', async () => {
+    vi.mocked(getPricingForReward).mockResolvedValue(null);
+    vi.mocked(deleteRewardOfflinePauseRow).mockRejectedValueOnce(new Error('db down'));
+    await expect(deleteRewardAndPricing(1, 'rwd1')).resolves.toBeUndefined();
+  });
+
   it('deletes the reward on Twitch without touching the local config when none exists', async () => {
     vi.mocked(getPricingForReward).mockResolvedValue(null);
     await deleteRewardAndPricing(1, 'rwd1');
@@ -595,10 +609,11 @@ describe('deleteRewardAndPricing', () => {
     expect(deletePricingConfig).not.toHaveBeenCalled();
   });
 
-  it('propagates a 403 from Twitch (reward not created by this app) without deleting the local config', async () => {
+  it('propagates a 403 from Twitch (reward not created by this app) without deleting the local config or ledger row', async () => {
     vi.mocked(deleteCustomReward).mockRejectedValueOnce(new TwitchRewardUnsupportedError('403'));
     await expect(deleteRewardAndPricing(1, 'rwd1')).rejects.toBeInstanceOf(TwitchRewardUnsupportedError);
     expect(deletePricingConfig).not.toHaveBeenCalled();
+    expect(deleteRewardOfflinePauseRow).not.toHaveBeenCalled();
   });
 
   it('serializes with a concurrent applyRedemptionPricing on the same reward key', async () => {

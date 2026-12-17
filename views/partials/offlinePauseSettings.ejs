@@ -1,0 +1,26 @@
+<%# The offline pause switch on the Channel Points page. Needs csrfToken and offlinePause ({ enabled, botEnabled, optedOut, botPaused }). %>
+<section class="section">
+  <h2 class="section-title">Pause rewards while offline</h2>
+  <p class="hint mb-075">
+    When your stream has been offline for 5 minutes, the bot pauses your enabled rewards so viewers can't spend points while nobody is live.
+    It unpauses them when you go live, or as soon as you turn this off. Only rewards the bot created can be paused, and a reward you
+    paused or disabled yourself is left as you set it. Each reward can be left out in its own settings.
+  </p>
+  <div class="card">
+    <div class="card-body">
+      <form method="POST" action="/channel-points/settings/offline-pause" class="form-row-wrap items-end">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <label class="checkbox-input-label">
+          <input type="checkbox" name="enabled" <%= offlinePause.enabled ? 'checked' : '' %>>
+          Pause my rewards while I'm offline
+        </label>
+        <div>
+          <button type="submit" class="btn">Save</button>
+        </div>
+      </form>
+      <% if (offlinePause.enabled && !offlinePause.botEnabled) { %>
+      <p class="hint hint-compact text-danger mt-05">Your Twitch bot is turned off, so nothing is paused until you turn it back on.</p>
+      <% } %>
+    </div>
+  </div>
+</section>

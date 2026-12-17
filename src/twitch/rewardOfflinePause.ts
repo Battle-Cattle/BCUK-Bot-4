@@ -223,6 +223,22 @@ export async function processStatsUpdate(logins: string[], now: number = Date.no
   await Promise.all(passes);
 }
 
+/**
+ * Runs a task in a login's queue, after any pass already under way for it, and tracks it so shutdown waits for it. Doesn't
+ * touch the login's generation or pending pass, so a pass that is running goes on. Does nothing while stopped.
+ * @param login - Lowercased Twitch login.
+ * @param task - The work to run; a failure is logged, never thrown.
+ * @param label - What the task does, for the log line when it fails.
+ */
+export function runInLoginQueue(login: string, task: () => Promise<unknown>, label: string): void {
+  if (!running) return;
+  const pass = queue.run(login, async () => {
+    if (isRunning()) await task();
+  }).catch((err: unknown) => { log.error(`${label} failed for ${login}:`, err); })
+    .finally(() => { inFlight.delete(pass); });
+  inFlight.add(pass);
+}
+
 /** Starts reacting to stream stats updates. No-ops when already running. */
 export function startRewardOfflinePause(): void {
   if (running) return;

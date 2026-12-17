@@ -8,6 +8,7 @@ vi.mock('../../db', () => ({
   getPricingSettingsForStreamer: vi.fn(),
   getPricingHistoryForRewards: vi.fn(),
   listCompanionConfirmationRewardIds: vi.fn(),
+  getOfflinePauseSettings: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 
@@ -46,6 +47,11 @@ vi.mock('./channelPointsAdminPricingMutations', async () => {
   return { router: Router() };
 });
 
+vi.mock('./channelPointsAdminOfflinePause', async () => {
+  const { Router } = await import('express');
+  return { router: Router() };
+});
+
 vi.mock('./channelPointsEvents', async () => {
   const { Router } = await import('express');
   return { default: Router() };
@@ -55,7 +61,7 @@ import supertest from 'supertest';
 import router from './channelPointsAdmin';
 import {
   getStreamerByDiscordId, getPricingConfigsForStreamer, getPricingSettingsForStreamer, getPricingHistoryForRewards,
-  listCompanionConfirmationRewardIds,
+  listCompanionConfirmationRewardIds, getOfflinePauseSettings,
 } from '../../db';
 import { getCustomRewards } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
@@ -86,6 +92,7 @@ beforeEach(() => {
   vi.mocked(getPricingSettingsForStreamer).mockResolvedValue({ half_life_seconds: 1800, time_to_max_multiplier: 2 });
   vi.mocked(getPricingHistoryForRewards).mockResolvedValue(new Map());
   vi.mocked(listCompanionConfirmationRewardIds).mockResolvedValue(new Set());
+  vi.mocked(getOfflinePauseSettings).mockResolvedValue({ enabled: false, botEnabled: true, optedOut: new Set(), botPaused: new Set() });
 });
 
 describe('GET /', () => {
@@ -93,6 +100,36 @@ describe('GET /', () => {
     const res = await supertest(buildApp()).get('/');
     expect(res.status).toBe(200);
     expect(res.body.streamer).toBeNull();
+  });
+
+  it('passes no offline pause settings to the view when the user is not a streamer', async () => {
+    const res = await supertest(buildApp()).get('/');
+    expect(getOfflinePauseSettings).not.toHaveBeenCalled();
+    expect(res.body.offlinePause).toBeNull();
+  });
+
+  it('reads the offline pause settings of a streamer even when their Twitch connection is missing, so the switch can be turned off', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ ...MOCK_STREAMER, eventsub_access_token: null } as any);
+    vi.mocked(getOfflinePauseSettings).mockResolvedValue({ enabled: true, botEnabled: true, optedOut: new Set(), botPaused: new Set() });
+    const res = await supertest(buildApp()).get('/');
+    expect(getOfflinePauseSettings).toHaveBeenCalledWith(MOCK_STREAMER.id);
+    expect(res.body.isConnected).toBe(false);
+    expect(res.body.offlinePause.enabled).toBe(true);
+  });
+
+  it('passes the opted-out and bot-paused reward ids to the view as arrays', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getOfflinePauseSettings).mockResolvedValue({ enabled: true, botEnabled: false, optedOut: new Set(['a']), botPaused: new Set(['b', 'c']) });
+    const res = await supertest(buildApp()).get('/');
+    expect(res.body.offlinePause).toEqual({ enabled: true, botEnabled: false, optedOut: ['a'], botPaused: ['b', 'c'] });
+  });
+
+  it('accepts the offline pause result codes from the redirect', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    const saved = await supertest(buildApp()).get('/?success=offline_pause_saved');
+    expect(saved.body.success).toBe('offline_pause_saved');
+    const failed = await supertest(buildApp()).get('/?error=offline_pause_failed');
+    expect(failed.body.error).toBe('offline_pause_failed');
   });
 
   it('returns 500 when getStreamerByDiscordId throws', async () => {

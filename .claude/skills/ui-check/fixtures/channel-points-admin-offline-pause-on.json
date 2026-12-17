@@ -1,0 +1,48 @@
+{
+  "_comment": "Illustrative data for ui-check only. The offline pause switch is on and the one reward is paused by the bot, so the 'paused by the bot while offline' hint shows.",
+  "extends": "channel-points-admin.json",
+  "locals": {
+    "offlinePause": {
+      "enabled": true,
+      "botEnabled": true,
+      "optedOut": [],
+      "botPaused": [
+        "rwd1"
+      ]
+    },
+    "rewards": [
+      {
+        "rewardId": "rwd1",
+        "twitchReward": {
+          "id": "rwd1",
+          "title": "Hydrate",
+          "cost": 200,
+          "is_enabled": true,
+          "is_paused": true,
+          "prompt": "Drink some water",
+          "background_color": "#9147FF",
+          "is_user_input_required": false,
+          "should_redemptions_skip_request_queue": false,
+          "global_cooldown_setting": {
+            "is_enabled": false,
+            "global_cooldown_seconds": 0
+          },
+          "max_per_stream_setting": {
+            "is_enabled": false,
+            "max_per_stream": 0
+          },
+          "max_per_user_per_stream_setting": {
+            "is_enabled": false,
+            "max_per_user_per_stream": 0
+          }
+        },
+        "config": null,
+        "previewPrice": 200,
+        "historyChartSafeHtml": "",
+        "simulationChartSafeHtml": "",
+        "simulationSummary": "",
+        "companionConfirmation": false
+      }
+    ]
+  }
+}

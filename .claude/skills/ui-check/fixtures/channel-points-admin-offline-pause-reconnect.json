@@ -1,0 +1,15 @@
+{
+  "_comment": "Illustrative data for ui-check only. The streamer's Twitch connection needs reconnecting: the page shows the reconnect prompt and still offers the offline pause switch, so it can be turned off.",
+  "extends": "channel-points-admin.json",
+  "locals": {
+    "needsReconnect": true,
+    "offlinePause": {
+      "enabled": true,
+      "botEnabled": true,
+      "optedOut": [],
+      "botPaused": [
+        "rwd1"
+      ]
+    }
+  }
+}
