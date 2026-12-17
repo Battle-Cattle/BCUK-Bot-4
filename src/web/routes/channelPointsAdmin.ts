@@ -27,7 +27,7 @@ const router = Router();
 const KNOWN_ERRORS = new Set([
   'not_a_streamer', 'invalid_reward_id', 'invalid_config', 'save_failed',
   'delete_failed', 'invalid_settings', 'invalid_reward_fields', 'create_failed', 'update_failed',
-  'confirmation_failed', 'confirmation_unsupported', 'reward_not_found',
+  'confirmation_failed', 'confirmation_unsupported', 'reward_not_found', 'pricing_removed',
 ]);
 const KNOWN_SUCCESSES = new Set([
   'pricing_saved', 'pricing_deleted', 'pricing_settings_saved', 'reward_created', 'reward_updated', 'reward_deleted',
