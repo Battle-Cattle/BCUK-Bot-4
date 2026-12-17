@@ -57,6 +57,10 @@ const inFlight = new Set<Promise<void>>();
 let running = false;
 /** Last generation handed out. Module-wide, so a login dropped and re-added never reuses a number a queued pass still holds. */
 let lastGeneration = 0;
+/** Last update number handed out, in the order updates arrived. */
+let lastUpdate = 0;
+/** The newest update number that named each login, so an older update stuck on its lookup can't apply after a newer one. */
+const latestUpdate = new Map<string, number>();
 /** Whether the stats listener is registered; it can't be removed, so it is added once and checks `running`. */
 let registered = false;
 
@@ -207,6 +211,25 @@ function startPassFor(login: string, streamer: DbOfflinePauseStreamer, now: numb
 }
 
 /**
+ * Starts the pass for one login named by an update, or forgets the login when it is no longer in the list. An update that
+ * a newer one has overtaken while its lookup was out starts nothing: the newer one decides.
+ * @param login - Lowercased Twitch login.
+ * @param streamer - The listed streamer behind the login, or undefined when it isn't listed.
+ * @param update - Number of the update that is deciding.
+ * @param live - Whether the login was live in the reading taken with that update.
+ * @param now - Current time in epoch milliseconds.
+ * @returns The pass, or null when nothing needs starting.
+ */
+function startPassForTarget(login: string, streamer: DbOfflinePauseStreamer | undefined, update: number, live: boolean, now: number): Promise<void> | null {
+  if (!streamer) {
+    states.delete(login);
+    return null;
+  }
+  if ((latestUpdate.get(login) ?? 0) > update) return null;
+  return startPassFor(login, streamer, now, live);
+}
+
+/**
  * Reacts to one batch of stream stats updates: decides per login and starts the passes. A streamer listed with no stats
  * at all (its login stopped resolving) is decided too, so an unpause that failed once is retried on every poll.
  * @param logins - Lowercased logins whose stats were just written (or dropped).
@@ -216,6 +239,8 @@ function startPassFor(login: string, streamer: DbOfflinePauseStreamer, now: numb
 export async function processStatsUpdate(logins: string[], now: number = Date.now()): Promise<void> {
   if (!running) return;
   noteLiveReadings(logins);
+  const update = ++lastUpdate;
+  for (const login of logins) latestUpdate.set(login, update);
   // Read now, with `now`: after the lookup a newer poll may have replaced the stats, and an older timestamp must not
   // start an offline stretch from a newer reading (the grace period would be cut short).
   const readings = new Map(logins.map((login) => [login, getStreamStats(login)?.live ?? true]));
@@ -227,12 +252,7 @@ export async function processStatsUpdate(logins: string[], now: number = Date.no
   for (const login of byLogin.keys()) if (!getStreamStats(login)) targets.add(login);
   const passes: Promise<void>[] = [];
   for (const login of targets) {
-    const streamer = byLogin.get(login);
-    if (!streamer) {
-      states.delete(login);
-      continue;
-    }
-    const pass = startPassFor(login, streamer, now, readings.get(login) ?? true);
+    const pass = startPassForTarget(login, byLogin.get(login), update, readings.get(login) ?? true, now);
     if (pass) passes.push(pass);
   }
   await Promise.all(passes);
@@ -243,6 +263,7 @@ export function startRewardOfflinePause(): void {
   if (running) return;
   running = true;
   states.clear();
+  latestUpdate.clear();
   if (!registered) {
     registered = true;
     onStreamStatsUpdated((logins) => {
@@ -259,6 +280,7 @@ export function startRewardOfflinePause(): void {
 export async function stopRewardOfflinePause(): Promise<void> {
   running = false;
   states.clear();
+  latestUpdate.clear();
   // A pass is cut short at its next reward (its generation is gone), but one Twitch call can take ~36s to time out, so
   // the wait is bounded: the shutdown deadline is 25s. A call still out then finishes into a login nobody tracks.
   let timer: NodeJS.Timeout | undefined;
