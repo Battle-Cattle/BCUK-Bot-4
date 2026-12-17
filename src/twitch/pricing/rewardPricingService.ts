@@ -1,7 +1,7 @@
 import { createMutationQueue } from '../../shared/mutationQueue';
 import {
   getPricingForReward, recordPricingUpdate, recordPricingHistory, deletePricingConfig,
-  getPricingSettingsForStreamer, getRedemptionProgress, markRedemptionEffect,
+  getPricingSettingsForStreamer, getRedemptionProgress, markRedemptionEffect, deleteRewardOfflinePauseRow,
   type StreamerPricingSettings, type RewardPricingRow,
 } from '../../db';
 import { updateRewardCost, deleteCustomReward } from '../twitchRewardsApi';
@@ -321,7 +321,7 @@ export async function resetAndDeletePricing(streamerId: number, twitchRewardId: 
  * `applyRedemptionPricing`/`applyDecayTick`/`resetAndDeletePricing` for this reward, so a
  * concurrent redemption or decay tick can't race a reward being deleted. Unlike
  * `resetAndDeletePricing`, this does not attempt a cost reset first — the reward won't exist
- * to have a cost once this completes.
+ * to have a cost once this completes. Also drops the reward's offline-pause ledger row (a failure there is only logged).
  *
  * @param streamerId - DB row ID of the owning streamer.
  * @param twitchRewardId - Twitch reward UUID to delete.
@@ -339,5 +339,12 @@ export async function deleteRewardAndPricing(streamerId: number, twitchRewardId:
     const row = await getPricingForReward(streamerId, twitchRewardId);
     if (row) await deletePricingConfig(row.id, streamerId);
     clearRewardPushRecord(streamerId, twitchRewardId);
+    // The reward is gone, so its offline-pause ledger row (opt-out or bot pause) has nothing left to refer to. A failure here
+    // must not report the delete as failed (a retry would only get a 404): the row is dropped by the next unpause instead.
+    try {
+      await deleteRewardOfflinePauseRow(streamerId, twitchRewardId);
+    } catch (err) {
+      log.warn(`Failed to delete the offline pause ledger row of deleted reward ${twitchRewardId}:`, err);
+    }
   });
 }

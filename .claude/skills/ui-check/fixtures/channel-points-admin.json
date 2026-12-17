@@ -62,7 +62,13 @@
       72
     ],
     "error": null,
-    "success": null
+    "success": null,
+    "offlinePause": {
+      "enabled": false,
+      "botEnabled": true,
+      "optedOut": [],
+      "botPaused": []
+    }
   },
   "waitMs": 300
 }

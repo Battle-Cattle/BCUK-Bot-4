@@ -1,0 +1,14 @@
+{
+  "_comment": "Illustrative data for ui-check only. The switch is on, the Twitch bot is off (the warning shows) and the reward is opted out of the pause.",
+  "extends": "channel-points-admin.json",
+  "locals": {
+    "offlinePause": {
+      "enabled": true,
+      "botEnabled": false,
+      "optedOut": [
+        "rwd1"
+      ],
+      "botPaused": []
+    }
+  }
+}

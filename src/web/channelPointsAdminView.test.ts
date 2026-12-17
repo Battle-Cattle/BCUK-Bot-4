@@ -13,8 +13,11 @@ const REWARD_WITH_LIMITS_OFF = {
   max_per_user_per_stream_setting: { is_enabled: false, max_per_user_per_stream: 0 },
 };
 
+/** The offline pause state of a streamer who has not touched the setting. */
+const NO_OFFLINE_PAUSE = { enabled: false, botEnabled: true, optedOut: [] as string[], botPaused: [] as string[] };
+
 /** Renders the Channel Points admin page for a connected streamer with one reward. */
-function renderPage(config: Record<string, unknown> | null) {
+function renderPage(config: Record<string, unknown> | null, offlinePause: Partial<typeof NO_OFFLINE_PAUSE> = {}, page: Record<string, unknown> = {}) {
   return ejs.renderFile(VIEW_PATH, {
     user: { discordId: '1', discordName: 'Streamer', accessLevel: 0, isOwner: false, currentGuildId: null, guilds: [] },
     csrfToken: 'tok',
@@ -26,10 +29,12 @@ function renderPage(config: Record<string, unknown> | null) {
       historyChartSafeHtml: '', simulationChartSafeHtml: '', simulationSummary: '', companionConfirmation: false,
     }],
     pricingSettings: { half_life_seconds: 1800, time_to_max_multiplier: 2 },
+    offlinePause: { ...NO_OFFLINE_PAUSE, ...offlinePause },
     historyHours: 24,
     historyHourOptions: [6, 24, 72],
     error: null,
     success: null,
+    ...page,
   });
 }
 
@@ -95,5 +100,51 @@ describe('channelPointsAdmin view: required fields', () => {
     for (const name of ['half_life_minutes', 'time_to_max_multiplier']) {
       expect(inputInForm(html, '/settings/pricing', name), name).toMatch(/\brequired\b/);
     }
+  });
+});
+
+describe('channelPointsAdmin view: offline pause', () => {
+  it('renders the switch unchecked by default, posting to the settings route', async () => {
+    const html = await renderPage(null);
+    expect(inputInForm(html, '/settings/offline-pause', 'enabled')).not.toMatch(/\bchecked\b/);
+    expect(inputInForm(html, '/settings/offline-pause', '_csrf')).toContain('value="tok"');
+  });
+
+  it('shows the switch checked once it is on, and warns when the Twitch bot is off', async () => {
+    const on = await renderPage(null, { enabled: true });
+    expect(inputInForm(on, '/settings/offline-pause', 'enabled')).toMatch(/\bchecked\b/);
+    expect(on).not.toContain('Your Twitch bot is turned off');
+    const botOff = await renderPage(null, { enabled: true, botEnabled: false });
+    expect(botOff).toContain('Your Twitch bot is turned off');
+    const switchedOff = await renderPage(null, { enabled: false, botEnabled: false });
+    expect(switchedOff).not.toContain('Your Twitch bot is turned off');
+  });
+
+  it('shows each reward as paused while offline unless it is opted out', async () => {
+    const included = await renderPage(null);
+    expect(inputInForm(included, '/rewards/rwd1/offline-pause', 'pause')).toMatch(/\bchecked\b/);
+    const optedOut = await renderPage(null, { optedOut: ['rwd1'] });
+    expect(inputInForm(optedOut, '/rewards/rwd1/offline-pause', 'pause')).not.toMatch(/\bchecked\b/);
+  });
+
+  it('renders the paused-by-the-bot hint only for a reward in the ledger as bot-paused', async () => {
+    const hint = 'paused by the bot while offline';
+    const plain = await renderPage(null);
+    expect(plain).not.toContain(hint);
+    const pausedByStreamer = await renderPage(null, {}, { rewards: [{
+      rewardId: 'rwd1', twitchReward: { ...REWARD_WITH_LIMITS_OFF, is_paused: true }, config: null, previewPrice: 200,
+      historyChartSafeHtml: '', simulationChartSafeHtml: '', simulationSummary: '', companionConfirmation: false,
+    }] });
+    expect(pausedByStreamer).toContain(' · paused');
+    expect(pausedByStreamer).not.toContain(hint); // paused on Twitch, but the bot has no ledger row for it
+    const pausedByBot = await renderPage(null, { botPaused: ['rwd1'] });
+    expect(pausedByBot).toContain(hint);
+  });
+
+  it('still shows the switch to a streamer whose Twitch connection needs reconnecting, so it can be turned off', async () => {
+    const html = await renderPage(null, { enabled: true }, { needsReconnect: true });
+    expect(html).toContain('Reconnect Twitch');
+    expect(inputInForm(html, '/settings/offline-pause', 'enabled')).toMatch(/\bchecked\b/);
+    expect(html).not.toContain('/rewards/rwd1/offline-pause');
   });
 });

@@ -2,7 +2,8 @@
 // the bot paused. Kept apart from `rewardOfflinePause.ts`, which decides when to do it. The ledger row is written
 // before each pause call and cleared once the reward is unpaused, so a restart can unpause what the bot paused.
 import {
-  listOfflinePauseOptedOutRewardIds, listBotPausedRewardIds, markRewardPausedByBot, clearRewardPausedByBot, type DbStreamerEventSub,
+  listOfflinePauseOptedOutRewardIds, listBotPausedRewardIds, markRewardPausedByBot, clearRewardPausedByBot, getRewardOfflinePauseRow,
+  type DbStreamerEventSub,
 } from '../db';
 import { getValidToken } from './twitchUserTokens';
 import { getCustomRewards, updateCustomReward, TwitchRewardUnsupportedError, TwitchRewardAuthError } from './twitchRewardsApi';
@@ -57,6 +58,28 @@ export async function unpauseRewards(streamer: DbStreamerEventSub, isCurrent: ()
     }
   }
   return settled;
+}
+
+/**
+ * Unpauses one reward the streamer has just opted out, when the bot is the one that paused it. The ledger row is read
+ * here, not taken from the request that opted the reward out, so a reward the streamer paused themselves is never touched.
+ * @param streamer - The streamer, with the token to manage their rewards.
+ * @param rewardId - Twitch reward UUID.
+ * @param warn - Reports a failure that leaves the row for the next unpause.
+ * @returns True when there was nothing to do or the reward was settled; false when it stays paused for a later try.
+ */
+export async function unpauseOptedOutReward(streamer: DbStreamerEventSub, rewardId: string, warn: WarnFn): Promise<boolean> {
+  const row = await getRewardOfflinePauseRow(streamer.id, rewardId);
+  if (!row?.pausedByBot || !row.optedOut) return true;
+  const token = await getValidToken(streamer);
+  if (!token || !streamer.twitch_user_id) return false;
+  try {
+    await updateCustomReward(streamer.twitch_user_id, rewardId, token, { is_paused: false });
+    await clearRewardPausedByBot(streamer.id, rewardId);
+    return true;
+  } catch (err) {
+    return (await settleFailedUnpause(streamer.id, rewardId, err, warn)) === 'done';
+  }
 }
 
 /**

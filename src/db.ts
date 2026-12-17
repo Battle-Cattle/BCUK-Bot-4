@@ -131,7 +131,9 @@ export type { RedemptionProgress, RedemptionEffect } from './db/redemptionLedger
 export { getRedemptionProgress, markRedemptionEffect, pruneRedemptionLedger } from './db/redemptionLedger';
 export {
   setPauseRewardsOffline, listOfflinePauseOptedOutRewardIds, listBotPausedRewardIds, markRewardPausedByBot, clearRewardPausedByBot,
+  getOfflinePauseSettings, getRewardOfflinePauseRow, setRewardOfflinePauseOptOut, deleteRewardOfflinePauseRow,
 } from './db/rewardOfflinePause';
+export type { OfflinePauseSettings } from './db/rewardOfflinePause';
 export type {
   RedemptionAckStatus, RedemptionRefundReason, PendingRedemptionAck,
 } from './db/redemptionCompanionAck';
