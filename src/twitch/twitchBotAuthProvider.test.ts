@@ -271,6 +271,21 @@ describe('buildBotAuthProvider', () => {
       expect(vi.mocked(sendOwnerAlert)).toHaveBeenCalledWith(expect.stringContaining(BOT_AUTH_CONNECT_URL));
     });
 
+    it('waits 5s, 10s, 20s then 40s between attempts, with no wait before the first', async () => {
+      vi.useFakeTimers();
+      const startedAt = Date.now();
+      const attemptedAt: number[] = [];
+      const restart = vi.fn(async () => {
+        attemptedAt.push(Date.now() - startedAt);
+        throw new Error('reconnect failed');
+      });
+      buildBotAuthProvider(STORED_BOT_TOKEN as any, restart);
+
+      await runRefreshFailureHandler('bot-uid', transientError);
+
+      expect(attemptedAt).toEqual([0, 5_000, 15_000, 35_000, 75_000]);
+    });
+
     it('abandons the rebuild without restarting if a newer connection has since been saved', async () => {
       const restart = vi.fn().mockResolvedValue(undefined);
       buildBotAuthProvider(STORED_BOT_TOKEN as any, restart);
