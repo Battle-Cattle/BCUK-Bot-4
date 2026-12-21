@@ -2,7 +2,8 @@ import { createLogger } from '../../shared/logger';
 import { getSharedVideo, listSharedVideosWithoutDigest, setSharedVideoDigestIfMissing } from '../../db';
 import type { SharedVideoWithoutDigest } from '../../db';
 import { digestFile } from './overlayFileDigest';
-import { resolveSharedVideoPath } from './sharedOverlayVideoFiles';
+import { resolveSharedVideoPath, MAX_RECORDED_SIZE } from './sharedOverlayVideoFiles';
+import { errnoCode } from '../../shared/errnoCode';
 
 // Fills in the hash and size of shared overlay videos uploaded before they were recorded at
 // upload time (#1158, part 2/6 of #1157). Run by the orphan sweep (`overlayOrphanSweep.ts`) after
@@ -13,9 +14,6 @@ import { resolveSharedVideoPath } from './sharedOverlayVideoFiles';
 // next run records it again.
 
 const log = createLogger('SharedOverlayBackfill');
-
-/** Largest size the `size_bytes` column (`INT UNSIGNED`) holds; a bigger file is skipped. */
-const MAX_RECORDED_SIZE = 0xffffffff;
 
 /**
  * Logs the inconsistencies the NULL-only filter would otherwise hide: a size already recorded for
@@ -58,7 +56,7 @@ async function backfillOne(row: SharedVideoWithoutDigest): Promise<boolean> {
   try {
     content = await digestFile(filePath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (errnoCode(err) === 'ENOENT') {
       log.warn(`Shared video ${row.id} (${row.filename}): file is missing; skipped`);
       return false;
     }

@@ -4,6 +4,7 @@ import { createLogger } from '../../shared/logger';
 import { transcodeToWebm, type ProgressListener } from './overlayVideoTranscode';
 import { detectVideoType } from './uploadFileTypes';
 import { readFileHeader, sweepStaleTempFiles } from './overlayFiles';
+import { errnoCode } from '../../shared/errnoCode';
 
 const log = createLogger('OverlayMovConversion');
 
@@ -72,7 +73,7 @@ async function assertWebmOutput(fullPath: string): Promise<void> {
  * @returns An Error carrying the code for the route's redirect.
  */
 function conversionError(err: unknown): Error {
-  const busy = err instanceof Error && (err as NodeJS.ErrnoException).code === 'transcode_busy';
+  const busy = errnoCode(err) === 'transcode_busy';
   return Object.assign(new Error(busy ? 'Video conversion queue full' : 'Video conversion failed'), {
     code: busy ? 'transcode_busy' : 'transcode_failed',
   });

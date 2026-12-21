@@ -15,6 +15,7 @@ import { router as mutationsRouter } from './sharedOverlayAdminMutations';
 import { router as uploadRouter } from './sharedOverlayAdminUpload';
 import { router as pushRouter } from './sharedOverlayAdminPush';
 import { router as readinessRouter } from './sharedOverlayReadinessStream';
+import { parseDigitsField } from './validation';
 
 // The Manager+ settings page of the shared video overlay (#917), mounted at /overlay/shared/settings.
 // `settings` is a reserved login, so this path can't collide with a streamer's shared overlay.
@@ -41,7 +42,7 @@ router.use(requireAuth, requireGuildContext, requireManager);
  * @returns A whole number from 0 to 9999 (plenty for a handful of overlays), or 0 if it is not one.
  */
 function parsePushedCount(raw: unknown): number {
-  return typeof raw === 'string' && /^\d{1,4}$/.test(raw) ? Number(raw) : 0;
+  return parseDigitsField(raw, 4) ?? 0;
 }
 
 /**

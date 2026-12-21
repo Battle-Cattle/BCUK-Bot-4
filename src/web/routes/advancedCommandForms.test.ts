@@ -79,6 +79,9 @@ describe('parseEffectsForm', () => {
     expect(parseEffectsForm({ alert_enabled: 'on', alert_message: 'x', alert_duration_seconds: 'abc' }, []).alert?.durationMs).toBe(6000);
     expect(parseEffectsForm({ alert_enabled: 'on', alert_message: 'x', alert_duration_seconds: '' }, []).alert?.durationMs).toBe(6000);
     expect(parseEffectsForm({ alert_enabled: 'on', alert_message: 'x', alert_duration_seconds: '0' }, []).alert?.durationMs).toBe(1000);
+    for (const value of ['1e1', '0x10', ' 7 ', ['7', '7']]) {
+      expect(parseEffectsForm({ alert_enabled: 'on', alert_message: 'x', alert_duration_seconds: value }, []).alert?.durationMs).toBe(6000);
+    }
     expect(parseEffectsForm({ alert_message: 'x' }, []).alert).toBeNull();
   });
 });

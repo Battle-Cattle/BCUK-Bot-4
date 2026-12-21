@@ -118,7 +118,7 @@ function parseAlert(body: FormBody): AdvancedCommandEffectsInput['alert'] {
   return {
     messageTemplate: text(body, 'alert_message'),
     // Same blank-means-default and 1–60s clamp the event alerts settings page applies.
-    durationMs: parseAlertDurationMs(text(body, 'alert_duration_seconds')),
+    durationMs: parseAlertDurationMs(body.alert_duration_seconds),
     textAnimation: ALERT_TEXT_ANIMATIONS.includes(animation) ? animation : 'none',
   };
 }

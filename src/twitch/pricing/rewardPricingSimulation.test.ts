@@ -119,3 +119,14 @@ describe('simulateConstantUsageCycle', () => {
     expect(result.points.length).toBeLessThan(500);
   });
 });
+
+describe('simulateConstantUsageCycle golden output', () => {
+  // Pins every plotted point, so a refactor of the simulation can't move one unnoticed.
+  it.each([
+    ['gentle, asymptotes below 100%', config],
+    ['clamps at 100%', { ...config, cooldownSeconds: 600, halfLifeSeconds: 600, timeToMaxMultiplier: 0.5 }],
+    ['more redemptions than rendered teeth', { ...config, cooldownSeconds: 10 }],
+  ])('%s', (_name, input) => {
+    expect(simulateConstantUsageCycle(input)).toMatchSnapshot();
+  });
+});

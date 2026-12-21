@@ -181,6 +181,42 @@ function applyCommandSessionCooldown(
 }
 
 /**
+ * Groups this tick's layer 1 survivors by the channel they'd post in.
+ * @param picks - Rows that cleared layer 1.
+ * @returns The rows per channel, keeping their order.
+ */
+function groupByChannel(picks: readonly PickedRow[]): Map<string, PickedRow[]> {
+  const byChannel = new Map<string, PickedRow[]>();
+  for (const picked of picks) {
+    const group = byChannel.get(picked.row.channel);
+    if (group) group.push(picked); else byChannel.set(picked.row.channel, [picked]);
+  }
+  return byChannel;
+}
+
+/**
+ * Chooses which of one channel's rows may post now. While the channel's floor is active only a
+ * repeat of the last poster may; otherwise whichever row has waited longest wins.
+ * @param picks - One channel's rows that cleared layer 1 (at least one).
+ * @param lastPoster - The channel's last post, if it has had one.
+ * @param now - Current time in epoch ms.
+ * @param lastFiredAtOf - Resolves a row's current `lastFiredAt`, for the longest-waiting tie-break.
+ * @returns The winning pick, or undefined when the floor defers the whole channel.
+ */
+function pickChannelWinner(
+  picks: readonly PickedRow[],
+  lastPoster: { firedAt: number; timerId: number } | undefined,
+  now: number,
+  lastFiredAtOf: LastFiredAtLookup,
+): PickedRow | undefined {
+  if (lastPoster && now - lastPoster.firedAt < CHANNEL_MIN_SPACING_MS) {
+    return picks.find((p) => p.row.id === lastPoster.timerId);
+  }
+  const longestWaiting = pickLongestWaiting(picks.map((p) => p.row), lastFiredAtOf);
+  return picks.find((p) => p.row === longestWaiting);
+}
+
+/**
  * Layer 2 of {@link pickRowsToFire}: groups whatever survived layer 1 by channel. While the
  * channel's floor is active (its last post was within {@link CHANNEL_MIN_SPACING_MS}), only a
  * repeat of that *same* timer may post now — the floor exists to space out *different* commands,
@@ -198,28 +234,18 @@ function applyCommandSessionCooldown(
  */
 function applyChannelFloor(layer1Survivors: readonly PickedRow[], now: number, lastFiredAtOf: LastFiredAtLookup): PickedRow[] {
   const toFire: PickedRow[] = [];
-  const byChannel = new Map<string, PickedRow[]>();
-  for (const picked of layer1Survivors) {
-    const group = byChannel.get(picked.row.channel);
-    if (group) group.push(picked); else byChannel.set(picked.row.channel, [picked]);
-  }
 
-  for (const [channel, picks] of byChannel) {
-    const lastPoster = channelLastFiredAt.get(channel);
-    const floorActive = !!lastPoster && now - lastPoster.firedAt < CHANNEL_MIN_SPACING_MS;
-
-    const candidatePick = floorActive
-      ? picks.find((p) => p.row.id === lastPoster.timerId)
-      : picks.find((p) => p.row === pickLongestWaiting(picks.map((p2) => p2.row), lastFiredAtOf));
+  for (const [channel, picks] of groupByChannel(layer1Survivors)) {
+    const winner = pickChannelWinner(picks, channelLastFiredAt.get(channel), now, lastFiredAtOf);
 
     for (const pick of picks) {
-      if (pick !== candidatePick) releaseCommandSessionReservation(pick.sessionKey, now);
+      if (pick !== winner) releaseCommandSessionReservation(pick.sessionKey, now);
     }
 
-    if (!candidatePick) continue; // floor active and no eligible repeat of the last poster this tick
+    if (!winner) continue; // floor active and no eligible repeat of the last poster this tick
 
-    channelLastFiredAt.set(channel, { firedAt: now, timerId: candidatePick.row.id }); // provisional — released on failure
-    toFire.push(candidatePick);
+    channelLastFiredAt.set(channel, { firedAt: now, timerId: winner.row.id }); // provisional — released on failure
+    toFire.push(winner);
   }
 
   return toFire;

@@ -11,6 +11,7 @@ import {
   type BotChatToken,
 } from '../db';
 import { sleep } from '../shared/sleep';
+import { backoffDelayMs } from '../shared/backoff';
 
 const log = createLogger('Twitch');
 
@@ -114,7 +115,8 @@ async function rebuildAfterTransientRefreshFailure(userId: string, connectionId:
   try {
     for (let attempt = 1; attempt <= MAX_TRANSIENT_REBUILD_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        const backoffMs = Math.min(DEFAULT_REFRESH_FAILURE_BACKOFF_MS * 2 ** (attempt - 2), DEFAULT_REFRESH_FAILURE_MAX_BACKOFF_MS);
+        // attempt 2 is the first one that waits.
+        const backoffMs = backoffDelayMs(attempt - 2, DEFAULT_REFRESH_FAILURE_BACKOFF_MS, DEFAULT_REFRESH_FAILURE_MAX_BACKOFF_MS);
         await sleep(backoffMs);
       }
 

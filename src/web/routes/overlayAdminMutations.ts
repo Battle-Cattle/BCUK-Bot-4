@@ -29,6 +29,7 @@ import { streamerFolder, videoFileSize } from './overlayVideoLibraryFiles';
 import { withInFlightVideoFile } from './overlayInFlightFiles';
 import { createUploadSlots } from './uploadSlots';
 import { exceedsStreamerStorage, isStreamerStorageFull, withStreamerQuota } from './overlayStorageQuota';
+import { uploadDisplayName, redirectKnownUploadError } from './uploadHelpers';
 
 const log = createLogger('OverlayAdmin');
 
@@ -206,12 +207,11 @@ async function handleVideoUpload(req: Request, res: Response): Promise<void> {
     const streamer = await requireStreamer(req, res, NOT_A_STREAMER_REDIRECT);
     if (!streamer) return;
     if (!req.file) return res.redirect('/overlay/settings?error=invalid_file');
-    const name = (typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '') || req.file.originalname.trim().slice(0, 100);
+    const name = uploadDisplayName(req.body?.name, req.file.originalname);
     await saveVideoFile(streamer, req.file, name, parseUploadId(req.get('x-upload-id')));
     res.redirect('/overlay/settings?success=video_uploaded');
   } catch (err: unknown) {
-    const code = err instanceof Error ? (err as NodeJS.ErrnoException).code : undefined;
-    if (code && UPLOAD_ERROR_CODES.has(code)) return res.redirect(`/overlay/settings?error=${code}`);
+    if (redirectKnownUploadError(res, '/overlay/settings', err, UPLOAD_ERROR_CODES)) return;
     logAndRedirectError({ res, log, logLabel: 'Overlay video upload error:', err, basePath: '/overlay/settings', errorCode: 'upload_failed' });
   }
 }

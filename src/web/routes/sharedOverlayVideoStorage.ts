@@ -6,7 +6,7 @@ import { createLogger } from '../../shared/logger';
 import { addSharedVideo } from '../../db';
 import { storeMovAsWebm } from './overlayMovConversion';
 import type { ProgressListener } from './overlayVideoTranscode';
-import { SHARED_FOLDER, resolveSharedVideoPath } from './sharedOverlayVideoFiles';
+import { SHARED_FOLDER, resolveSharedVideoPath, MAX_RECORDED_SIZE } from './sharedOverlayVideoFiles';
 import { withInFlightVideoFile } from './overlayInFlightFiles';
 import { digestFile } from './overlayFileDigest';
 
@@ -50,9 +50,6 @@ export async function removeSharedVideoFile(filename: string): Promise<void> {
     log.error(`Failed to remove shared overlay video ${filePath}:`, err);
   }
 }
-
-/** Largest size the `size_bytes` column (`INT UNSIGNED`) holds; a bigger file would be clamped or rejected. */
-const MAX_RECORDED_SIZE = 0xffffffff;
 
 /**
  * Records a stored shared video in the DB with the SHA-256 and size of the final file on disk,

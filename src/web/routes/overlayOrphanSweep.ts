@@ -10,6 +10,7 @@ import { LIBRARY_FOLDER, removeVideoFile, type OverlayVideoLocation } from './ov
 import { SHARED_FOLDER, SHARED_VIDEO_FILENAME_RE } from './sharedOverlayVideoFiles';
 import { removeSharedVideoFile } from './sharedOverlayVideoStorage';
 import { backfillSharedVideoDigests } from './sharedOverlayBackfill';
+import { errnoCode } from '../../shared/errnoCode';
 
 // Sweeps overlay video files that no DB row refers to (#966). Every write creates its file before
 // its row (upload, library publish and import, shared video upload and import) and every delete
@@ -91,7 +92,7 @@ async function listOldVideoFiles(dir: string, pattern: RegExp, now: number): Pro
       const { ctimeMs } = await fs.promises.lstat(path.join(dir, entry.name));
       if (now - ctimeMs > ORPHAN_MIN_AGE_MS) old.push(entry.name);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; // removed meanwhile: nothing to sweep
+      if (errnoCode(err) !== 'ENOENT') throw err; // removed meanwhile: nothing to sweep
     }
   }
   return old;
@@ -184,7 +185,7 @@ async function listSweptFolders(): Promise<string[]> {
   try {
     entries = await fs.promises.readdir(OVERLAY_FOLDER, { withFileTypes: true });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []; // nothing uploaded yet
+    if (errnoCode(err) === 'ENOENT') return []; // nothing uploaded yet
     throw err;
   }
   return entries.filter(isSweptFolder).map((entry) => entry.name);

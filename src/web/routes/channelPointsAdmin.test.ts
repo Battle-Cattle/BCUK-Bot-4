@@ -346,6 +346,14 @@ describe('GET /', () => {
       expect(res.body.historyHours).toBe(3);
     });
 
+    it.each(['hours=6e0', 'hours=0x6', 'hours=%206%20', 'hours=', 'hours=6&hours=6'])(
+      'falls back to the default for %s',
+      async (query) => {
+        const res = await supertest(buildApp()).get(`/?${query}`);
+        expect(res.body.historyHours).toBe(3);
+      },
+    );
+
     it('renders a chart string for a reward with a config (with points, and without), and null without a config', async () => {
       vi.mocked(getPricingHistoryForRewards).mockResolvedValue(new Map([[1, [{ recorded_at: '1700000000000', cost: 300, demand: 0.5 }]]]));
       const res = await supertest(buildApp()).get('/');

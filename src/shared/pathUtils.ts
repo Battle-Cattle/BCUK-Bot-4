@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { errnoCode } from './errnoCode';
 
 /**
  * Resolves `parts` relative to `base` and returns the absolute path, or null
@@ -36,7 +37,7 @@ export async function realPathWithin(base: string, candidate: string): Promise<s
   try {
     [realBase, real] = await Promise.all([fs.promises.realpath(base), fs.promises.realpath(candidate)]);
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
+    const code = errnoCode(err);
     if (code === 'ENOENT' || code === 'ENOTDIR') return null;
     throw err;
   }

@@ -7,6 +7,7 @@ import ffmpegPath from 'ffmpeg-static';
 import { SFX_FOLDER } from '../shared/config';
 import { isReady, startPlayback } from './audioPlayer';
 import { safeResolve } from '../shared/pathUtils';
+import { errnoCode } from '../shared/errnoCode';
 
 const log = createLogger('SFXPlayer');
 
@@ -86,7 +87,7 @@ export async function playFile(filePath: string, guildId: string): Promise<void>
   try {
     resolved = await fs.promises.realpath(candidatePath);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (errnoCode(err) === 'ENOENT') {
       throw new Error(`Sound file not found: ${candidatePath}`, { cause: err });
     }
     throw err;

@@ -16,6 +16,9 @@ export const SHARED_FOLDER = 'shared';
  */
 export const SHARED_VIDEO_FILENAME_RE = /^[\w-]+\.(webm)$/i;
 
+/** Largest size the `size_bytes` column (`INT UNSIGNED`) can record. */
+export const MAX_RECORDED_SIZE = 0xffffffff;
+
 /**
  * Resolves a shared video's stored filename to its absolute path, refusing anything that is not
  * a single path segment or would leave the shared folder.

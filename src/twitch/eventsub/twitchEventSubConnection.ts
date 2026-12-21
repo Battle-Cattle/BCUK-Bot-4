@@ -4,6 +4,7 @@ import { type StreamerEventSubData } from './twitchEventSubSubscriptions';
 import { removeStreamerFromMap } from './twitchEventSubDispatch';
 import { SubscribePassRunner } from './twitchEventSubSubscribePass';
 import { buildReconnectUrl, rejectionReason, routeEventSubMessage, type EventSubMessage } from './twitchEventSubMessages';
+import { backoffDelayMs } from '../../shared/backoff';
 
 const log = createLogger('EventSub');
 
@@ -414,7 +415,7 @@ export class StreamerConnection {
    */
   private scheduleReconnect(): void {
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); }
-    const delay = Math.min(RECONNECT_BACKOFF_MAX_MS, 1_000 * Math.pow(2, this.reconnectAttempts));
+    const delay = backoffDelayMs(this.reconnectAttempts, 1_000, RECONNECT_BACKOFF_MAX_MS);
     this.reconnectAttempts++;
     log.info(`[${this.name}] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`);
     recordEventSubReconnectAttempt(this.name);

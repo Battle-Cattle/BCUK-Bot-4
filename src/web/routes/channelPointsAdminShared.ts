@@ -3,7 +3,7 @@ import type { Logger } from 'winston';
 import { DEFAULT_PRICING_COOLDOWN_SECONDS } from '../../db';
 import type { DbStreamerEventSub } from '../../db';
 import type { CustomRewardInput, TwitchCustomReward } from '../../twitch/twitchRewardsApi';
-import { trimField, parsePositiveIntId, parseRewardIdParam, parseCheckboxField } from './validation';
+import { trimField, parsePositiveIntId, parseRewardIdParam, parseCheckboxField, parseIntField } from './validation';
 import { requireStreamer } from './viewHelpers';
 import { logAndRedirectError } from './errorHandling';
 
@@ -70,8 +70,8 @@ const VALID_ROUND_TO_NEAREST = new Set([0, 5, 10]);
 export function parseRoundToNearestField(value: string | string[] | undefined): number | null {
   if (Array.isArray(value)) return null;
   if (typeof value !== 'string' || value.trim() === '') return 0;
-  const n = Number(value);
-  return VALID_ROUND_TO_NEAREST.has(n) ? n : null;
+  const n = parseIntField(value, 0);
+  return n !== null && VALID_ROUND_TO_NEAREST.has(n) ? n : null;
 }
 
 /**

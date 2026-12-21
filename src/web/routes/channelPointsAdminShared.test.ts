@@ -96,6 +96,10 @@ describe('parseHexColorField', () => {
 });
 
 describe('parseRoundToNearestField', () => {
+  it('rejects number forms other than plain digits', () => {
+    for (const value of ['1e1', '0x5', ' 5 ', '5.0', '-0']) expect(parseRoundToNearestField(value)).toBeNull();
+  });
+
   it('accepts 0 (off)', () => {
     expect(parseRoundToNearestField('0')).toBe(0);
   });

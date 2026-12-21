@@ -12,6 +12,7 @@ import { safeResolve } from '../../shared/pathUtils';
 import { parsePositiveIntId, parsePositiveBigIntId, parseCheckboxField } from './validation';
 import { detectAudioType } from './uploadFileTypes';
 import type { UploadedFile } from '../uploadedFile';
+import { errnoCode } from '../../shared/errnoCode';
 
 const log = createLogger('Web');
 const router = Router();
@@ -63,7 +64,7 @@ async function writeUniqueSound(name: string, buffer: Buffer): Promise<string | 
       await fs.promises.writeFile(fullPath, buffer, { flag: 'wx' });
       return candidate;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+      if (errnoCode(err) === 'EEXIST') continue;
       throw err;
     }
   }

@@ -7,6 +7,7 @@ import { OVERLAY_FOLDER } from '../../shared/config';
 import { createLogger } from '../../shared/logger';
 import { detectVideoType } from './uploadFileTypes';
 import { readFileHeader, sweepStaleTempFiles } from './overlayFiles';
+import { errnoCode } from '../../shared/errnoCode';
 
 // Where finished overlay video uploads wait to be checked and stored (their chunked-upload
 // sessions live in `chunked/` inside it). Overlay videos can be hundreds of megabytes (a
@@ -76,7 +77,7 @@ export async function placeUpload(file: UploadedFile, destPath: string): Promise
     storedUploads.delete(file.filename);
     return;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    if (errnoCode(err) !== 'EXDEV') throw err;
   }
   try {
     await fs.promises.copyFile(sourcePath, destPath);

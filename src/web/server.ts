@@ -11,9 +11,6 @@ import type { Server } from 'http';
 import { WEB_HOST, WEB_PORT, SESSION_SECRET } from '../shared/config';
 import { getSessionPool } from '../db';
 
-const log = createLogger('Web');
-
-const isProduction = process.env.NODE_ENV === 'production';
 import serviceWorkerRouter from './routes/serviceWorker';
 import streamdeckPluginDownloadRouter from './routes/streamdeckPluginDownload';
 import { mountRoutes } from './routes/index';
@@ -36,6 +33,10 @@ import {
   sessionLimiterSkip,
   streamdeckLimiterKey,
 } from './rateLimits';
+
+const log = createLogger('Web');
+
+const isProduction = process.env.NODE_ENV === 'production';
 
 const app = express();
 

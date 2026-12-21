@@ -144,6 +144,12 @@ describe('POST /settings/:eventType', () => {
     expect(vi.mocked(saveAlertConfig)).toHaveBeenLastCalledWith(MOCK_STREAMER.id, 'follow', expect.objectContaining({ duration_ms: 6000 }));
   });
 
+  it.each(['1e1', '0x10', '%207%20', '7&duration_seconds=7'])('saves the 6s default for duration_seconds=%s', async (value) => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    await supertest(buildApp()).post('/settings/follow').send(`message_template=hi&duration_seconds=${value}`);
+    expect(vi.mocked(saveAlertConfig)).toHaveBeenCalledWith(MOCK_STREAMER.id, 'follow', expect.objectContaining({ duration_ms: 6000 }));
+  });
+
   it('clamps duration_seconds to the 1-60 second range before converting to ms', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     await supertest(buildApp()).post('/settings/follow').send('message_template=hi&duration_seconds=999');

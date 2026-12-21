@@ -122,6 +122,37 @@ interface SubscriptionResult {
 
 
 /**
+ * The result for a streamer nothing is subscribed for (bot not in their channel, or no token).
+ * @returns A fresh, empty {@link SubscriptionResult}.
+ */
+function emptySubscriptionResult(): SubscriptionResult {
+  return { desired: new Set(), created: new Map(), live: 0, transientFailures: 0, ownSubscriptions: [] };
+}
+
+/**
+ * Makes one spec live on `sessionId`, reusing or replacing whatever Twitch already holds for it.
+ * @param sessionId - ID of the live EventSub WebSocket session.
+ * @param spec - The subscription wanted.
+ * @param token - Streamer's user access token.
+ * @param name - Streamer's Twitch login, for logging.
+ * @param ownSubscriptions - The streamer's subscriptions as listed at the start of the round.
+ * @returns The attempt's outcome, and the id of the existing subscription it deleted (or null).
+ */
+async function reconcileSpec(
+  sessionId: string,
+  spec: Parameters<typeof ensureSubscription>[1],
+  token: string,
+  name: string,
+  ownSubscriptions: Awaited<ReturnType<typeof listOwnSubscriptions>>,
+): Promise<{ result: SubscribeAttempt; deletedId: string | null }> {
+  const match = ownSubscriptions.find(
+    (sub) => sub.type === spec.type && conditionsEqual(sub.condition, spec.condition),
+  );
+  const { result, deleted } = await ensureSubscription(sessionId, spec, token, name, match);
+  return { result, deletedId: deleted && match ? match.id : null };
+}
+
+/**
  * Creates all desired EventSub subscriptions for a single streamer. Before creating each spec,
  * checks whether Twitch already has a subscription matching both its type *and* condition
  * exactly: if it's bound to the live `sessionId` and `enabled`, it's kept as-is (no redundant
@@ -150,12 +181,12 @@ async function createSubscriptionsForStreamer(
   // unnormalized key that would just fail the same `.has()` check anyway.
   if (normalizedName === null || !getActiveChannels().has(normalizedName)) {
     log.info(`Skipping EventSub subscriptions for ${name} — bot not in channel`);
-    return { desired: new Set(), created: new Map(), live: 0, transientFailures: 0, ownSubscriptions: [] };
+    return emptySubscriptionResult();
   }
 
+  if (!token) return emptySubscriptionResult();
   const desired = new Set<string>();
   const created = new Map<string, string>();
-  if (!token) return { desired, created, live: 0, transientFailures: 0, ownSubscriptions: [] };
   // Per-outcome count of this round's specs (see SubscribeAttempt).
   const tally: Record<SubscribeAttempt['kind'], number> = { live: 0, auth: 0, transient: 0 };
 
@@ -169,11 +200,8 @@ async function createSubscriptionsForStreamer(
     if (!isGroupEnabled(group, config, enabledAlerts)) continue;
     for (const spec of group.specs(uid)) {
       desired.add(spec.type);
-      const match = ownSubscriptions.find(
-        (sub) => sub.type === spec.type && conditionsEqual(sub.condition, spec.condition),
-      );
-      const { result, deleted } = await ensureSubscription(sessionId, spec, token, name, match);
-      if (deleted && match) deletedThisRound.add(match.id);
+      const { result, deletedId } = await reconcileSpec(sessionId, spec, token, name, ownSubscriptions);
+      if (deletedId !== null) deletedThisRound.add(deletedId);
       if (result.kind === 'live' && result.id !== null) created.set(spec.type, result.id);
       tally[result.kind]++;
     }

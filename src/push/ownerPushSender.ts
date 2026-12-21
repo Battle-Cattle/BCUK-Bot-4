@@ -42,19 +42,6 @@ const MAX_PAYLOAD_BYTES = 3_000;
 const RETRY_PAYLOAD_BYTES = 800;
 /** Cap on the Topic header: 32 URL-safe base64 characters. */
 const MAX_TOPIC_LENGTH = 32;
-
-
-
-/**
- * Whether owner alerts can also go out as Web Push (all three VAPID settings are set and valid).
- * @returns True when {@link sendOwnerPush} can send.
- */
-export function ownerPushEnabled(): boolean {
-  return WEB_PUSH_ENABLED;
-}
-
-
-
 /** Longest title, in characters, sent in a payload. */
 const MAX_TITLE_CHARS = 120;
 /** Longest tag, in characters, sent in a payload. */
@@ -63,6 +50,14 @@ const MAX_TAG_CHARS = 64;
 const MAX_URL_CHARS = 512;
 /** Title kept by the last-resort payload. */
 const FALLBACK_TITLE_CHARS = 40;
+
+/**
+ * Whether owner alerts can also go out as Web Push (all three VAPID settings are set and valid).
+ * @returns True when {@link sendOwnerPush} can send.
+ */
+export function ownerPushEnabled(): boolean {
+  return WEB_PUSH_ENABLED;
+}
 
 /**
  * Cuts text to at most `max` code points, never in the middle of a surrogate pair.
@@ -258,7 +253,6 @@ function stillRelevant(alert: OwnerPushAlert | (() => OwnerPushAlert | null)): b
  *   drops the alert as no longer relevant (not a failure).
  * @returns True when at least one push service accepted the alert; false when push is off, there are no subscriptions
  *   for the current VAPID key, the alert went stale, or every send failed.
- * @public Called by `sendOwnerAlert` once it is wired to push.
  */
 export async function sendOwnerPush(alert: OwnerPushAlert | (() => OwnerPushAlert | null)): Promise<boolean> {
   if (!WEB_PUSH_ENABLED) return false;

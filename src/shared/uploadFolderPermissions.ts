@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { ALERT_ASSETS_FOLDER, OVERLAY_FOLDER, SFX_FOLDER, UPLOAD_INCOMING_FOLDER } from './config';
 import { createLogger } from './logger';
+import { errnoCode } from './errnoCode';
 
 // The files the web panel serves from these folders are checked for containment (realpath) and
 // then opened again by sendFile/createReadStream, so a path component swapped for a symlink in
@@ -72,7 +73,7 @@ async function checkFolder(
   try {
     stats = await stat(target);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log.warn(`Couldn't check the permissions of ${name} (${target}):`, err);
+    if (errnoCode(err) !== 'ENOENT') log.warn(`Couldn't check the permissions of ${name} (${target}):`, err);
     return null;
   }
   const problems = describePermissionProblems(stats, uid);
