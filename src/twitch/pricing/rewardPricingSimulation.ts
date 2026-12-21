@@ -125,7 +125,8 @@ function sampleRampTeeth(ramp: RampShape, config: SimulationConfig, pushPoint: P
  */
 function sampleCooldownTail(ramp: RampShape, halfLifeSeconds: number, pushPoint: PushPoint): void {
   const { peakAtMs, peakDemand } = ramp;
-  if (peakDemand <= CONVERGENCE_RATIO) return;
+  // NaN (a zero cooldown or half-life) plots no tail either.
+  if (Number.isNaN(peakDemand) || peakDemand <= CONVERGENCE_RATIO) return;
   const cooldownDurationSeconds = halfLifeSeconds * Math.log2(1 / CONVERGENCE_RATIO);
   for (let i = 1; i <= SAMPLE_COUNT; i++) {
     const elapsedSeconds = (cooldownDurationSeconds * i) / SAMPLE_COUNT;

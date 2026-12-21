@@ -408,6 +408,7 @@ describe('parseAlertDurationMs', () => {
     for (const v of ['1e3', '0x10', ' 7 ', '-5', '+5', 'Infinity', '.']) expect(parseAlertDurationMs(v)).toBe(6000);
     expect(parseAlertDurationMs('.5')).toBe(1000);
     expect(parseAlertDurationMs('7.')).toBe(7000);
+    expect(parseAlertDurationMs('9'.repeat(400))).toBe(6000);
   });
 });
 

@@ -247,5 +247,6 @@ const PLAIN_DECIMAL_RE = /^(\d+(\.\d*)?|\.\d+)$/;
 export function parseAlertDurationMs(value: unknown): number {
   if (typeof value !== 'string' || !PLAIN_DECIMAL_RE.test(value)) return DEFAULT_ALERT_DURATION_MS;
   const seconds = Number(value);
+  if (!Number.isFinite(seconds)) return DEFAULT_ALERT_DURATION_MS; // hundreds of digits overflow
   return Math.round(Math.min(60, Math.max(1, seconds)) * 1000);
 }
