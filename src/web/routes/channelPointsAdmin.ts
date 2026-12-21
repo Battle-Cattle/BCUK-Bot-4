@@ -15,7 +15,7 @@ import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
 import { computePrice } from '../../twitch/pricing/rewardPricingMath';
 import { simulateConstantUsageCycle } from '../../twitch/pricing/rewardPricingSimulation';
 import { renderPriceHistoryChart } from '../priceHistoryChart';
-import { filterQueryParam } from './validation';
+import { filterQueryParam, parseIntField } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { router as channelPointsMutationsRouter } from './channelPointsAdminMutations';
 import { router as channelPointsEditMutationsRouter } from './channelPointsAdminEditMutations';
@@ -111,11 +111,11 @@ function buildSimulationChart(config: RewardPricingRow, settings: StreamerPricin
 /**
  * Parses the `hours` query param against the allowed range options, defaulting when missing/invalid.
  * @param value - Raw `hours` query param.
- * @returns One of `HISTORY_HOUR_OPTIONS`, or `DEFAULT_HISTORY_HOURS` when missing or not an allowed option.
+ * @returns One of `HISTORY_HOUR_OPTIONS`, or `DEFAULT_HISTORY_HOURS` when missing, repeated or not an allowed option.
  */
 function parseHistoryHours(value: unknown): number {
-  const n = Number(value);
-  return (HISTORY_HOUR_OPTIONS as readonly number[]).includes(n) ? n : DEFAULT_HISTORY_HOURS;
+  const n = parseIntField(value, 0);
+  return n !== null && (HISTORY_HOUR_OPTIONS as readonly number[]).includes(n) ? n : DEFAULT_HISTORY_HOURS;
 }
 
 /**

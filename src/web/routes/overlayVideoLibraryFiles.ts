@@ -5,6 +5,7 @@ import { OVERLAY_FOLDER } from '../../shared/config';
 import { createLogger } from '../../shared/logger';
 import { safeResolve, realPathWithin } from '../../shared/pathUtils';
 import { withInFlightVideoFile } from './overlayInFlightFiles';
+import { errnoCode } from '../../shared/errnoCode';
 
 // File operations for the public overlay video library (#907): copying a video between a
 // streamer's folder and the library folder, both under OVERLAY_FOLDER, as a hard link where the
@@ -74,7 +75,7 @@ async function linkOrCopy(source: string, dest: string): Promise<void> {
   try {
     await fs.promises.link(source, dest);
   } catch (err) {
-    log.debug(`Hard link ${source} -> ${dest} failed (${(err as NodeJS.ErrnoException).code}); copying instead`);
+    log.debug(`Hard link ${source} -> ${dest} failed (${errnoCode(err)}); copying instead`);
     await fs.promises.copyFile(source, dest, fs.constants.COPYFILE_EXCL);
   }
 }
@@ -139,7 +140,7 @@ export async function videoFileSize(location: OverlayVideoLocation): Promise<num
   try {
     return (await fs.promises.stat(realPath)).size;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (errnoCode(err) === 'ENOENT') return null;
     throw err;
   }
 }

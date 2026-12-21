@@ -70,6 +70,9 @@ describe('GET /', () => {
     expect((await supertest(app()).get('/?success=video_pushed&pushed=3')).body.pushedCount).toBe(3);
     expect((await supertest(app()).get('/?pushed=abc')).body.pushedCount).toBe(0);
     expect((await supertest(app()).get('/?pushed=99999')).body.pushedCount).toBe(0);
+    for (const query of ['pushed=1e3', 'pushed=0x10', 'pushed=%207%20', 'pushed=', 'pushed=3&pushed=3']) {
+      expect((await supertest(app()).get(`/?${query}`)).body.pushedCount).toBe(0);
+    }
   });
 
   it('shows no own videos for a Manager who is not a streamer', async () => {

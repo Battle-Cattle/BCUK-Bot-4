@@ -1,4 +1,5 @@
 import { createLogger } from '../shared/logger';
+import { backoffDelayMs } from '../shared/backoff';
 
 const log = createLogger('DB');
 
@@ -124,9 +125,9 @@ class CacheManager<TCache extends RefreshingLookupCache> implements ManagedLooku
   private applyRefreshError(requestVersion: number, err: unknown): void {
     if (requestVersion === this.version) {
       this.refreshFailureCount += 1;
-      const backoffMultiplier = 2 ** Math.max(0, this.refreshFailureCount - 1);
-      const retryDelayMs = Math.min(
-        this.options.refreshFailureBackoffMs * backoffMultiplier,
+      const retryDelayMs = backoffDelayMs(
+        Math.max(0, this.refreshFailureCount - 1),
+        this.options.refreshFailureBackoffMs,
         this.options.refreshFailureMaxBackoffMs,
       );
       this.applyRefreshFailure(retryDelayMs);

@@ -15,6 +15,7 @@ import {
   parseRewardIdParam,
   toStringArray,
   parseAlertDurationMs,
+  parseDigitsField,
 } from './validation';
 
 describe('parseCheckboxField', () => {
@@ -401,5 +402,23 @@ describe('parseAlertDurationMs', () => {
 
   it('uses the 6s default for a blank, whitespace, missing or non-numeric value, not 1s', () => {
     for (const v of ['', '   ', undefined, null, 'abc', ['5']]) expect(parseAlertDurationMs(v)).toBe(6000);
+  });
+
+  it('rejects number forms other than a plain decimal', () => {
+    for (const v of ['1e3', '0x10', ' 7 ', '-5', '+5', 'Infinity', '.']) expect(parseAlertDurationMs(v)).toBe(6000);
+    expect(parseAlertDurationMs('.5')).toBe(1000);
+    expect(parseAlertDurationMs('7.')).toBe(7000);
+  });
+});
+
+describe('parseDigitsField', () => {
+  it('accepts plain digits up to the length cap, leading zeros counting towards it', () => {
+    expect(parseDigitsField('0', 4)).toBe(0);
+    expect(parseDigitsField('9999', 4)).toBe(9999);
+    expect(parseDigitsField('00001', 4)).toBeNull();
+  });
+
+  it('rejects other number forms, blanks and repeated fields', () => {
+    for (const v of ['1e3', '0x10', ' 7 ', '', '-1', ['1'], 7, undefined]) expect(parseDigitsField(v, 15)).toBeNull();
   });
 });

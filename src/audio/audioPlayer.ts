@@ -21,6 +21,7 @@ import {
   releasePreviousConnection,
   cleanupFailedConnect,
 } from './audioConnectionHandlers';
+import { backoffDelayMs } from '../shared/backoff';
 
 // ─── Per-guild voice state ──────────────────────────────────────────────────
 //
@@ -115,7 +116,7 @@ function scheduleReconnect(state: GuildVoiceState, reason: string): void {
   if (!state.shouldAutoReconnect || !state.client || state.reconnectTimer || state.connection) return;
 
   const scheduledAttemptId = state.currentAttemptId;
-  const delay = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** state.reconnectAttempts, RECONNECT_MAX_DELAY_MS);
+  const delay = backoffDelayMs(state.reconnectAttempts, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS);
   state.reconnectAttempts += 1;
 
   log.warn(`Scheduling voice rejoin for guild ${state.guildId} in ${delay}ms (${reason}).`);

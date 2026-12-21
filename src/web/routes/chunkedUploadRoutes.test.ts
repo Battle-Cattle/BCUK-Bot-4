@@ -65,6 +65,7 @@ describe('parseOffset', () => {
     expect(parseOffset('-1')).toBeNull();
     expect(parseOffset('1.5')).toBeNull();
     expect(parseOffset(undefined)).toBeNull();
+    for (const v of ['1e3', '0x10', ' 7 ', '', ['1', '1'], '1'.repeat(16)]) expect(parseOffset(v)).toBeNull();
   });
 });
 

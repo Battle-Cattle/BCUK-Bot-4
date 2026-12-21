@@ -41,8 +41,7 @@ export function pkceS256Challenge(codeVerifier: string): string {
  * Marks a companion OAuth code hash used (if it exists, hasn't expired, and hasn't
  * already been consumed) and returns the Discord ID it was issued for. The UPDATE's
  * `used_at IS NULL AND expires_at > NOW()` guard makes this safe against the same code
- * being redeemed twice concurrently. Shared by `createCode`'s expiry check and
- * `exchangeCodeForToken` (within a transaction), so both run identical mark-used-then-lookup SQL.
+ * being redeemed twice concurrently. Called by `exchangeCodeForToken` within a transaction.
  *
  * A code issued with a PKCE challenge only matches when `verifierChallenge` equals it, and a code
  * issued without one only matches when no verifier was sent (RFC 9700 §4.8.2: a verifier with no

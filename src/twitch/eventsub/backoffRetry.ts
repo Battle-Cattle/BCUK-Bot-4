@@ -1,3 +1,5 @@
+import { backoffDelayMs } from '../../shared/backoff';
+
 /**
  * A single pending retry with capped exponential backoff and a maximum number of consecutive
  * attempts. Owns the timer and the attempt counter so a caller only decides when to schedule,
@@ -43,7 +45,7 @@ export class BackoffRetry {
   schedule(run: () => void): number | null {
     this.cancel();
     if (this.attemptCount >= this.maxAttempts) return null;
-    const delay = Math.min(this.maxMs, this.baseMs * Math.pow(2, this.attemptCount));
+    const delay = backoffDelayMs(this.attemptCount, this.baseMs, this.maxMs);
     this.attemptCount++;
     this.timer = setTimeout(() => {
       this.timer = null;

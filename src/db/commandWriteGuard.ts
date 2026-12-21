@@ -28,7 +28,7 @@ interface SqlExistsCheckPlan {
 function buildCustomCommandExistsCheckPlan(
   placeholders: string,
   normalizedCommands: string[],
-  options?: { excludeCustomCommandId?: number; excludeCounterId?: number },
+  options?: { excludeCustomCommandId?: number },
 ): SqlExistsCheckPlan {
   let sql = `SELECT 1 FROM custom_command WHERE trigger_string IN (${placeholders})`;
   const params: Array<string | number> = [...normalizedCommands];
@@ -57,7 +57,7 @@ function buildCustomCommandExistsCheckPlan(
 function buildCounterExistsCheckPlan(
   placeholders: string,
   normalizedCommands: string[],
-  options?: { excludeCustomCommandId?: number; excludeCounterId?: number; guildId?: string },
+  options?: { excludeCounterId?: number; guildId?: string },
 ): SqlExistsCheckPlan {
   let sql = `SELECT 1 FROM counter WHERE (trigger_command IN (${placeholders}) OR check_command IN (${placeholders}))`;
   const params: Array<string | number> = [...normalizedCommands, ...normalizedCommands];
@@ -100,7 +100,8 @@ export interface CommandCollisionChecks {
 }
 
 /**
- * Runs an exists-check plan built by {@link buildCustomCommandExistsCheckPlan}/{@link buildCounterExistsCheckPlan} and reports whether any row matched.
+ * Runs an exists-check plan built by {@link buildCustomCommandExistsCheckPlan}, {@link buildCounterExistsCheckPlan} or
+ * {@link buildAdvancedCommandExistsCheckPlan} and reports whether any row matched.
  * @param executor - Query executor to run the plan on.
  * @param plan - The SQL and params to execute.
  * @returns True if the query matched at least one row.

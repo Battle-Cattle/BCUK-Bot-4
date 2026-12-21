@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { createLogger, setDebugLogFile, LOG_DIR, DEBUG_LOG_RETENTION_DAYS } from './logger';
+import { errnoCode } from './errnoCode';
 
 const log = createLogger('DebugLogging');
 
@@ -95,7 +96,7 @@ export async function disableDebugLogging(): Promise<void> {
 export async function restoreDebugLogging(nowMs = Date.now()): Promise<Date | null> {
   try {
     const raw = await fs.readFile(DEBUG_LOGGING_STATE_FILE, 'utf8').catch((err: unknown) => {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      if (errnoCode(err) === 'ENOENT') return null;
       throw err;
     });
     if (raw === null) return null;

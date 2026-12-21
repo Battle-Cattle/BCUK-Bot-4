@@ -12,6 +12,7 @@ import {
   recordShardActivity, setGatewayConnected, clearWatchdogRecovery, startGatewayWatchdog, stopGatewayWatchdog,
   type GatewayWatchdogHooks,
 } from './discordGatewayWatchdog';
+import { backoffDelayMs } from '../shared/backoff';
 
 const log = createLogger('Discord');
 
@@ -67,7 +68,7 @@ function clearReconnectTimer(): void {
  */
 function scheduleReconnect(reason: string): void {
   if (reconnectTimer) return;
-  const delay = Math.min(RECONNECT_BASE_DELAY_MS * 2 ** reconnectAttempts, RECONNECT_MAX_DELAY_MS);
+  const delay = backoffDelayMs(reconnectAttempts, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS);
   reconnectAttempts += 1;
   log.warn(`Scheduling Discord reconnect in ${delay}ms (${reason}).`);
   reconnectTimer = setTimeout(() => {

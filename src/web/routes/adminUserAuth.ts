@@ -4,6 +4,21 @@
 import { findUser, getMemberAccessLevel, getEffectiveAccessLevelForUser, getGuildsForMember, AccessLevel } from '../../db';
 
 /**
+ * Re-reads the acting user's owner flag and their access level in a guild from the DB, so a check
+ * never trusts what the session cached.
+ * @param discordId - Discord snowflake of the acting user.
+ * @param guildId - Discord snowflake of the guild the level applies to.
+ * @returns Whether they are a bot owner, and their level (`USER`, not owner, when they have no user row).
+ */
+async function resolveActorLevel(discordId: string, guildId: string): Promise<{ isOwner: boolean; accessLevel: number }> {
+  const actingUser = await findUser(discordId);
+  return {
+    isOwner: actingUser?.is_owner ?? false,
+    accessLevel: actingUser ? await getEffectiveAccessLevelForUser(guildId, actingUser) : AccessLevel.USER,
+  };
+}
+
+/**
  * Authorizes a Manager/Admin editing a user's access level within a guild.
  * Returns an error code string, or null when the edit is permitted.
  *
@@ -40,9 +55,7 @@ export async function checkManagerEditAuth(
   guildId: string,
 ): Promise<string | null> {
   if (targetDiscordId === sessionUser.discordId) return 'self_edit_forbidden';
-  const actingUser = await findUser(sessionUser.discordId);
-  const actingIsOwner = actingUser?.is_owner ?? false;
-  const actingAccessLevel = actingUser ? await getEffectiveAccessLevelForUser(guildId, actingUser) : AccessLevel.USER;
+  const { isOwner: actingIsOwner, accessLevel: actingAccessLevel } = await resolveActorLevel(sessionUser.discordId, guildId);
   // Bot owners are global super-admins — only another owner may touch them.
   const existingUser = await findUser(targetDiscordId);
   if (existingUser?.is_owner && !actingIsOwner) return 'target_above_level';
@@ -79,8 +92,7 @@ export async function checkRemoveAuth(
   sessionUser: { discordId: string },
   guildId: string,
 ): Promise<string | null> {
-  const actingUser = await findUser(sessionUser.discordId);
-  const actingAccessLevel = actingUser ? await getEffectiveAccessLevelForUser(guildId, actingUser) : AccessLevel.USER;
+  const { accessLevel: actingAccessLevel } = await resolveActorLevel(sessionUser.discordId, guildId);
   if (actingAccessLevel < AccessLevel.ADMIN) return 'target_above_level';
   return null;
 }
@@ -169,9 +181,7 @@ export async function checkToggleTwitchAuth(
 ): Promise<string | null> {
   const memberLevel = await getMemberAccessLevel(guildId, targetDiscordId);
   if (memberLevel === null) return 'target_above_level';
-  const actingUser = await findUser(sessionUser.discordId);
-  const actingIsOwner = actingUser?.is_owner ?? false;
-  const actingAccessLevel = actingUser ? await getEffectiveAccessLevelForUser(guildId, actingUser) : AccessLevel.USER;
+  const { isOwner: actingIsOwner, accessLevel: actingAccessLevel } = await resolveActorLevel(sessionUser.discordId, guildId);
   // Bot owners are global super-admins — only another owner may touch them, even an Admin.
   const existingUser = await findUser(targetDiscordId);
   if (existingUser?.is_owner && !actingIsOwner) return 'target_above_level';

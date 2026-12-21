@@ -10,6 +10,7 @@ import {
 } from '../chunkedUploadStore';
 import { parseDeclaration, type ChunkedUploadDeclaration } from '../chunkedUploadDeclaration';
 import type { UploadedFile } from '../uploadedFile';
+import { parseDigitsField } from './validation';
 
 // The routes of a chunked, resumable upload (issue #912), mounted once per upload area under
 // that area's upload path. The page starts an upload, sends it in pieces of at most
@@ -119,8 +120,7 @@ function jsonRoute(log: Logger, label: string, handler: JsonHandler): RequestHan
  * @returns The offset as a whole, non-negative number, or null when malformed.
  */
 export function parseOffset(raw: unknown): number | null {
-  if (typeof raw !== 'string' || !/^\d{1,15}$/.test(raw)) return null;
-  return Number(raw);
+  return parseDigitsField(raw, 15);
 }
 
 /**

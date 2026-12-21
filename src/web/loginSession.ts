@@ -101,13 +101,13 @@ function buildSessionUser(
   accessibleGuilds: DbGuild[],
   guildAndAccessLevel: { currentGuildId: string | null; accessLevel: SessionUser['accessLevel'] },
 ): SessionUser {
-  const rawAvatar = profile.avatar
+  const discordAvatar = profile.avatar
     ? `https://cdn.discordapp.com/avatars/${profile.id}/${profile.avatar}.png`
     : null;
   return {
     discordId: profile.id,
     discordName: syncedDiscordName,
-    discordAvatar: rawAvatar?.startsWith('https://cdn.discordapp.com/') ? rawAvatar : null,
+    discordAvatar,
     isOwner: dbUser.is_owner,
     ...guildAndAccessLevel,
     guilds: accessibleGuilds.map((g) => ({ guildId: g.guild_id, name: g.name })),

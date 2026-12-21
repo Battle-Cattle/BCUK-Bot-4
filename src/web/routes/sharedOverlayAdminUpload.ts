@@ -16,6 +16,7 @@ import { storeAndRecordSharedVideo } from './sharedOverlayVideoStorage';
 import { createUploadSlots } from './uploadSlots';
 import { broadcastSharedVideoList } from './sharedOverlaySource';
 import { SHARED_SETTINGS_PATH, SHARED_PROGRESS_KEY } from './sharedOverlayAdminShared';
+import { uploadDisplayName, redirectKnownUploadError } from './uploadHelpers';
 
 // Chunked, resumable uploads of shared overlay videos (#917). Every upload, whatever its type,
 // is converted to WebM. Mounted by sharedOverlayAdmin.ts behind the Manager gate.
@@ -85,13 +86,12 @@ async function convertAndRecord(req: Request, name: string): Promise<void> {
 async function handleSharedUpload(req: Request, res: Response): Promise<void> {
   try {
     if (!req.file) return res.redirect(`${SHARED_SETTINGS_PATH}?error=invalid_file`);
-    const name = (typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '') || req.file.originalname.trim().slice(0, 100);
+    const name = uploadDisplayName(req.body?.name, req.file.originalname);
     await convertAndRecord(req, name);
     await broadcastSharedVideoList().catch((err: unknown) => log.error('Failed to broadcast shared video list:', err));
     res.redirect(`${SHARED_SETTINGS_PATH}?success=video_uploaded`);
   } catch (err: unknown) {
-    const code = err instanceof Error ? (err as NodeJS.ErrnoException).code : undefined;
-    if (code && UPLOAD_ERROR_CODES.has(code)) return res.redirect(`${SHARED_SETTINGS_PATH}?error=${code}`);
+    if (redirectKnownUploadError(res, SHARED_SETTINGS_PATH, err, UPLOAD_ERROR_CODES)) return;
     logAndRedirectError({ res, log, logLabel: 'Shared video upload error:', err, basePath: SHARED_SETTINGS_PATH, errorCode: 'upload_failed' });
   } finally {
     if (req.file) await discardUpload(req.file);

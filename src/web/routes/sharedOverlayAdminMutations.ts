@@ -16,6 +16,8 @@ import { broadcastSharedVideoList } from './sharedOverlaySource';
 import { isWebmTranscodeQueueFull } from './overlayVideoTranscode';
 import { SHARED_SETTINGS_PATH } from './sharedOverlayAdminShared';
 import { notifyReadinessChange } from './sharedOverlayReadiness';
+import { cleanDisplayName } from './uploadHelpers';
+import { errnoCode } from '../../shared/errnoCode';
 
 // Rename, enable/disable, delete and import for shared overlay videos (#917). Mounted by
 // sharedOverlayAdmin.ts behind the Manager gate (requireAuth → requireGuildContext → requireManager).
@@ -47,7 +49,7 @@ router.post('/:id/rename', csrfProtection, async (req, res) => {
   try {
     const id = parsePositiveIntId(req.params.id);
     if (id === null) return res.redirect(`${SHARED_SETTINGS_PATH}?error=invalid_id`);
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 100) : '';
+    const name = cleanDisplayName(req.body?.name);
     if (!name) return res.redirect(`${SHARED_SETTINGS_PATH}?error=invalid_name`);
     if (!await renameSharedVideo(id, name)) return res.redirect(`${SHARED_SETTINGS_PATH}?error=not_found`);
     await broadcastListQuietly();
@@ -166,7 +168,7 @@ router.post('/import/:videoId', csrfProtection, async (req, res) => {
     if (!streamer) return res.redirect(`${SHARED_SETTINGS_PATH}?error=not_a_streamer`);
     res.redirect(await importOwnVideo(streamer.id, videoId, discordId));
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
+    const code = errnoCode(err);
     if (code === 'transcode_busy' || code === 'transcode_failed') return res.redirect(`${SHARED_SETTINGS_PATH}?error=${code}`);
     logAndRedirectError({ res, log, logLabel: 'Shared video import error:', err, basePath: SHARED_SETTINGS_PATH, errorCode: 'save_failed' });
   }

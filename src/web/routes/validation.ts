@@ -15,13 +15,13 @@ export const MAX_INT_COLUMN_VALUE = 2_147_483_647;
  * Parses a whole-number form field: plain decimal digits only (no sign, spaces, fraction or
  * `0x`/`e` forms), within `[min, max]`. A repeated field (arriving as an array) is rejected rather
  * than silently taking the first value, so a duplicated/tampered value can't slip past validation.
- * @param value - Raw form value (an array when repeated).
+ * @param value - Raw form or query value, of any type (an array when repeated).
  * @param min - Smallest allowed value, inclusive.
  * @param max - Largest allowed value, inclusive; defaults to `Number.MAX_SAFE_INTEGER`.
  * @returns The parsed integer, or null when missing, not a whole number, repeated, or out of range.
  */
 export function parseIntField(
-  value: string | string[] | undefined,
+  value: unknown,
   min: number,
   max: number = Number.MAX_SAFE_INTEGER,
 ): number | null {
@@ -29,6 +29,17 @@ export function parseIntField(
   if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : null;
+}
+
+/**
+ * {@link parseIntField} from 0, for a value whose text is also capped in length (leading zeros
+ * count towards it).
+ * @param value - Raw query value, of any type.
+ * @param maxDigits - Most characters the value may have.
+ * @returns The parsed integer, or null when not plain digits or longer than `maxDigits`.
+ */
+export function parseDigitsField(value: unknown, maxDigits: number): number | null {
+  return typeof value === 'string' && value.length <= maxDigits ? parseIntField(value, 0) : null;
 }
 
 /** Lower bound for {@link parseDecimalField}. */
@@ -223,16 +234,18 @@ export function toStringArray(value: string | string[] | undefined): string[] {
 /** Default alert display time in ms, used when the duration field is blank or not a number. */
 const DEFAULT_ALERT_DURATION_MS = 6000;
 
+/** A plain non-negative decimal: digits with an optional fraction, or a bare fraction such as `.5`. */
+const PLAIN_DECIMAL_RE = /^(\d+(\.\d*)?|\.\d+)$/;
+
 /**
  * Parses an alert duration form field given in seconds, clamped to 1-60s in 0.01s steps. A blank
- * or non-numeric value means the default, not 1s: `Number('')` is 0, which the clamp would
- * otherwise raise to a 1s alert.
+ * value, or anything that isn't a plain decimal (a sign, spaces, `1e3`, `0x10`, a repeated field),
+ * means the default, not 1s: `Number('')` is 0, which the clamp would otherwise raise to a 1s alert.
  * @param value - Raw form value (seconds), of any type.
  * @returns The duration in milliseconds.
  */
 export function parseAlertDurationMs(value: unknown): number {
-  if (typeof value !== 'string' || value.trim() === '') return DEFAULT_ALERT_DURATION_MS;
+  if (typeof value !== 'string' || !PLAIN_DECIMAL_RE.test(value)) return DEFAULT_ALERT_DURATION_MS;
   const seconds = Number(value);
-  if (!Number.isFinite(seconds)) return DEFAULT_ALERT_DURATION_MS;
   return Math.round(Math.min(60, Math.max(1, seconds)) * 1000);
 }

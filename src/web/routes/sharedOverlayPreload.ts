@@ -6,7 +6,7 @@ import { OVERLAY_FOLDER, SHARED_OVERLAY_PRELOAD_KB_PER_SECOND } from '../../shar
 import { createLogger } from '../../shared/logger';
 import { resolveSharedFile } from './streamerFileServing';
 import { createByteBudget, createThrottle } from './sharedOverlayPreloadThrottle';
-import { SHARED_FOLDER } from './sharedOverlayVideoFiles';
+import { SHARED_FOLDER, SHARED_VIDEO_FILENAME_RE } from './sharedOverlayVideoFiles';
 import { lookUpSharedVideoEtag, ifNoneMatchMatches, ifRangeAllowsRange, SHARED_VIDEO_CACHE_CONTROL } from './sharedVideoHttpCache';
 import { createSseConnectionPool, releasePoolSlot, tryReservePoolSlot } from './sseConnectionPool';
 
@@ -94,7 +94,7 @@ export async function servePreloadVideo(req: Request, res: Response): Promise<vo
   if (!claimPreloadSlot(req, res)) return;
   // POSIX join, like safeResolve (which resolveSharedFile uses on it) and the bot's Linux target.
   const folder = path.posix.join(OVERLAY_FOLDER, SHARED_FOLDER);
-  const file = await resolveSharedFile(res, folder, String(req.params.filename), /^[\w-]+\.(webm)$/i);
+  const file = await resolveSharedFile(res, folder, String(req.params.filename), SHARED_VIDEO_FILENAME_RE);
   if (!file) return;
   let size: number;
   try {
