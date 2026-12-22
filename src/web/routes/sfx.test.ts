@@ -168,6 +168,19 @@ describe('GET /sfx/file/:id/audio', () => {
     expect(Buffer.isBuffer(res.body) ? res.body.toString() : res.text).toBe('fake-audio-bytes');
   });
 
+  it.each<[number, Record<string, string>]>([
+    [416, { Range: 'bytes=99999999-' }],
+    [412, { 'If-Match': '"other"' }],
+  ])('keeps a %i from send without the caching headers', async (status, headers) => {
+    fs.writeFileSync(path.join(SFX_FOLDER_MOCK, 'clap.mp3'), 'fake-audio-bytes');
+    vi.mocked(getSfxFileById).mockResolvedValue({ file: 'clap.mp3' });
+
+    const res = await supertest(buildAudioApp()).get('/sfx/file/1/audio').set(headers);
+    expect(res.status).toBe(status);
+    expect(res.headers.etag).toBeUndefined();
+    expect(res.headers['cache-control']).toBeUndefined();
+  });
+
   it('returns 404 when sending the resolved path fails (it is a directory, not a file)', async () => {
     fs.mkdirSync(path.join(SFX_FOLDER_MOCK, 'not-a-file.mp3'), { recursive: true });
     vi.mocked(getSfxFileById).mockResolvedValue({ file: 'not-a-file.mp3' });

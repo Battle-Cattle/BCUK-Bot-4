@@ -512,7 +512,6 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 .live-meta-value { color: var(--text); overflow-wrap: break-word; }
 .live-link-row { display: flex; gap: .75rem; align-items: flex-start; margin-top: .9rem; padding-top: .9rem; border-top: 1px solid var(--border); }
 .live-link-row .live-meta-value { min-width: 0; overflow-wrap: anywhere; }
-.live-footer-state { margin-top: .75rem; }
 
 .discord-message-box { display: grid; gap: .85rem; }
 .discord-message-content { white-space: pre-wrap; overflow-wrap: break-word; padding: .8rem .9rem; background: rgba(17, 20, 33, .96); border: 1px solid rgba(255,255,255,.05); border-radius: 8px; }
@@ -558,7 +557,6 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
 .card-alert-warning { margin-bottom: 1rem; border-left: 3px solid var(--warning); padding: .75rem 1rem; }
 .card-alert-muted { margin-bottom: 1rem; border-left: 3px solid var(--muted); padding: .75rem 1rem; }
 .card-alert-primary { margin-bottom: 1rem; border-left: 3px solid var(--primary); padding: .75rem 1rem; }
-.card-body-muted { color: var(--muted); font-size: .85rem; }
 .text-danger { color: var(--danger); }
 .text-success { color: var(--success); }
 .text-warning { color: var(--warning); }
@@ -602,8 +600,6 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
 .command-assignment-title { font-size: .9rem; margin-bottom: .65rem; }
 .inline-form-compact { padding: 0; margin-bottom: .75rem; }
 .stack-gap-sm { display: flex; flex-direction: column; gap: .5rem; }
-.card-body-row { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
-.ml-auto { margin-left: auto; }
 .align-right-row { display: flex; justify-content: flex-end; margin-bottom: 1rem; }
 .hint-inline-row { display: flex; align-items: center; gap: .4rem; white-space: nowrap; }
 .btn-disabled-muted { opacity: .55; }
@@ -761,7 +757,6 @@ details[open] > .disclosure-toggle::before { transform: rotate(90deg); }
 .items-center     { align-items: center; }
 .items-end        { align-items: flex-end; }
 .justify-between  { justify-content: space-between; }
-.justify-center   { justify-content: center; }
 .flex-wrap { flex-wrap: wrap; }
 .gap-04  { gap: .4rem; }
 .gap-05  { gap: .5rem; }

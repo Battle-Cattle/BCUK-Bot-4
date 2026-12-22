@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { adjustBalance, MAX_BALANCE } from './loyaltyPoints';
+import { adjustBalance, getLeaderboard, MAX_BALANCE } from './loyaltyPoints';
 import { insertRow } from '../test-utils/realDbRows';
 
 // adjustBalance's upsert against a real MySQL (npm run test:db): the first adjustment inserts the
@@ -31,5 +31,17 @@ describe('adjustBalance (real MySQL)', () => {
 
     expect(await adjustBalance(second, 'viewer', 1)).toBe(1);
     expect(await adjustBalance(first, 'other', 2)).toBe(2);
+  });
+});
+
+// getLeaderboard binds LIMIT ? through execute(), which only a real server accepts or rejects (#1527).
+describe('getLeaderboard (real MySQL)', () => {
+  it('returns the highest balances, up to the bound limit', async () => {
+    const streamerId = Number((await insertRow('streamer')).id);
+    await adjustBalance(streamerId, 'low', 1);
+    await adjustBalance(streamerId, 'high', 30);
+    await adjustBalance(streamerId, 'middle', 20);
+
+    expect((await getLeaderboard(streamerId, 2)).map((e) => e.twitchUsername)).toEqual(['high', 'middle']);
   });
 });

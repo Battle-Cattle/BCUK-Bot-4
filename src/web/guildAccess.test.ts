@@ -5,11 +5,12 @@ vi.mock('../db', () => ({
   getAllGuilds: vi.fn(),
   getGuildsForMember: vi.fn(),
   getEffectiveAccessLevelForUser: vi.fn(),
+  findUser: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 
-import { fetchLiveGuildsForUser, resolveAccessLevelForGuild } from './guildAccess';
-import { getAllGuilds, getGuildsForMember, getEffectiveAccessLevelForUser, AccessLevel } from '../db';
+import { fetchLiveGuildsForUser, readCurrentAccessLevel, resolveAccessLevelForGuild } from './guildAccess';
+import { getAllGuilds, getGuildsForMember, getEffectiveAccessLevelForUser, findUser, AccessLevel } from '../db';
 import type { DbUser } from '../db';
 
 function makeDbUser(overrides: Partial<DbUser> = {}): DbUser {
@@ -87,5 +88,27 @@ describe('resolveAccessLevelForGuild', () => {
 
     expect(getEffectiveAccessLevelForUser).toHaveBeenCalledWith('g1', owner);
     expect(level).toBe(AccessLevel.ADMIN);
+  });
+});
+
+describe('readCurrentAccessLevel', () => {
+  it('returns the level the database holds now for a member', async () => {
+    vi.mocked(findUser).mockResolvedValue(makeDbUser());
+    vi.mocked(getGuildsForMember).mockResolvedValue([{ guild_id: 'g1', name: 'Guild 1', access_level: AccessLevel.MANAGER }] as any);
+
+    await expect(readCurrentAccessLevel('user-1', 'g1')).resolves.toBe(AccessLevel.MANAGER);
+  });
+
+  it('returns null for a guild the user no longer belongs to', async () => {
+    vi.mocked(findUser).mockResolvedValue(makeDbUser());
+    vi.mocked(getGuildsForMember).mockResolvedValue([] as any);
+
+    await expect(readCurrentAccessLevel('user-1', 'g1')).resolves.toBeNull();
+  });
+
+  it('returns null when the user row is gone', async () => {
+    vi.mocked(findUser).mockResolvedValue(null);
+
+    await expect(readCurrentAccessLevel('user-1', 'g1')).resolves.toBeNull();
   });
 });
