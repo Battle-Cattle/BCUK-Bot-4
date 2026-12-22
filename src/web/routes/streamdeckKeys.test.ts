@@ -44,7 +44,6 @@ import {
 import { AccessLevel } from '../../db';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { runUserMutation } from '../../shared/userMutationQueue';
-import { TimeoutError } from '../../shared/withTimeout';
 
 const GUILD_ID = '900000000000000001';
 const SESSION_USER = {
@@ -599,51 +598,5 @@ describe('admin key forms rendered for a guild the session has since left', () =
     expect(approveApiKey).not.toHaveBeenCalled();
     expect(denyApiKey).not.toHaveBeenCalled();
     expect(revokeApiKey).not.toHaveBeenCalled();
-  });
-});
-
-describe('POST /streamdeck-key/revoke queueing', () => {
-  it('waits for a rotation in progress, then revokes', async () => {
-    const order: string[] = [];
-    let finishRotate!: () => void;
-    vi.mocked(hasApiKey).mockResolvedValue(true);
-    vi.mocked(rotateApiKey).mockImplementation(async () => {
-      order.push('rotate-start');
-      await new Promise<void>((resolve) => { finishRotate = resolve; });
-      order.push('rotate-end');
-      return { plain: 'b'.repeat(64), version: 'version-of-bbbb' } as any;
-    });
-    vi.mocked(revokeApiKey).mockImplementation(async () => { order.push('revoke'); });
-    const app = buildApp();
-    const rotate = supertest(app).post('/streamdeck-key/rotate').then((r) => r);
-    await waitFor(() => expect(order).toContain('rotate-start'));
-    const revoke = supertest(app).post('/streamdeck-key/revoke').then((r) => r);
-    await waitFor(() => expect(runUserMutation).toHaveBeenCalledTimes(2));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(order).toEqual(['rotate-start']);
-
-    finishRotate();
-    await Promise.all([rotate, revoke]);
-    expect(order).toEqual(['rotate-start', 'rotate-end', 'revoke']);
-  });
-
-  it('keeps the just-rotated key, which other guilds still use, so a repeated rotate does not replace it', async () => {
-    vi.mocked(hasApiKey).mockResolvedValue(true);
-    const app = buildApp();
-    await supertest(app).post('/streamdeck-key/rotate');
-    await supertest(app).post('/streamdeck-key/revoke');
-    await supertest(app).post('/streamdeck-key/rotate');
-    expect(rotateApiKey).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('POST /streamdeck-key/revoke outcome', () => {
-  it.each([
-    ['revoke_pending', new TimeoutError('User mutation timed out')],
-    ['revoke_failed', new Error('db down')],
-  ])('redirects with %s', async (code, err) => {
-    vi.mocked(runUserMutation).mockRejectedValueOnce(err);
-    const res = await supertest(buildApp()).post('/streamdeck-key/revoke');
-    expect(res.headers.location).toBe(`/streamdeck-key?error=${code}`);
   });
 });

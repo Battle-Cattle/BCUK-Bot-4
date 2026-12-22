@@ -22,7 +22,6 @@ import { normalizeDiscordId, filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { logAndRedirectError } from './errorHandling';
 import { runUserMutation } from '../../shared/userMutationQueue';
-import { TimeoutError } from '../../shared/withTimeout';
 
 const log = createLogger('Web');
 const router = Router();
@@ -68,7 +67,7 @@ class KeyAlreadyRotatedError extends Error {}
 
 // ─── User routes (any authenticated user) ────────────────────────────────────
 
-const USER_KNOWN_ERRORS = new Set(['request_failed', 'request_denied', 'rotate_failed', 'already_rotated', 'revoke_failed', 'revoke_pending']);
+const USER_KNOWN_ERRORS = new Set(['request_failed', 'request_denied', 'rotate_failed', 'already_rotated', 'revoke_failed']);
 
 /**
  * Renders the current user's Streamdeck API key status page for their current guild.
@@ -282,23 +281,17 @@ router.post('/streamdeck-key/rotate', csrfProtection, async (req, res) => {
 
 /**
  * Revokes the current user's own Streamdeck access for their current guild only — other guilds' approvals are unaffected.
- * Runs in the user's mutation queue, so it can't interleave with a request or rotation. The dedupe
- * cache is kept on purpose: the key itself stays valid for the user's other guilds, so forgetting
- * it would let a repeated rotate submit from one of them replace a key already in use.
  * @param req - Express request; reads `req.session.user` (discordId, currentGuildId).
  * @param res - Express response; redirects to `/streamdeck-key` on success, or
- *   `/streamdeck-key?error=revoke_failed` on failure, or `?error=revoke_pending` when the wait
- *   timed out, as the queued revoke still runs.
+ *   `/streamdeck-key?error=revoke_failed` on failure.
  * @returns A promise that resolves once the redirect has been issued.
  */
 router.post('/streamdeck-key/revoke', csrfProtection, async (req, res) => {
   try {
-    const { discordId } = getSessionUser(req);
-    const guildId = getCurrentGuildId(req);
-    await runUserMutation(discordId, () => revokeApiKey(discordId, guildId));
+    await revokeApiKey(getSessionUser(req).discordId, getCurrentGuildId(req));
     res.redirect('/streamdeck-key');
   } catch (err) {
-    logAndRedirectError({ res, log, logLabel: 'Streamdeck key revoke error:', err, basePath: '/streamdeck-key', errorCode: err instanceof TimeoutError ? 'revoke_pending' : 'revoke_failed' });
+    logAndRedirectError({ res, log, logLabel: 'Streamdeck key revoke error:', err, basePath: '/streamdeck-key', errorCode: 'revoke_failed' });
   }
 });
 
