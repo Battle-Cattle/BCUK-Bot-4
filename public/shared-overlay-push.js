@@ -47,12 +47,13 @@ function queueWithout(queue, url) {
  * Deletes a legacy cached copy whose size was needed to check it against the list but couldn't be
  * read, so a push downloads it afresh rather than taking it on trust.
  * @param {object} s - The syncer's state.
- * @param {string} url - The video's URL path.
+ * @param {{url: string, size: number|null}} stored - The cached copy as first read.
  * @returns {Promise<boolean>} True when the copy was deleted.
  */
-async function dropUnmeasuredCopy(s, url) {
+async function dropUnmeasuredCopy(s, stored) {
+  const url = stored.url;
   const listed = s.listed.get(url);
-  if (!listed || listed.size === null || s.legacySizes.has(url)) return false;
+  if (stored.size !== null || !listed || listed.size === null || s.legacySizes.has(url)) return false;
   const copy = await findStoredCopy(s, url); // it may have been replaced by a checked copy meanwhile
   if (!copy || copy.size !== null) return false;
   await s.deps.storage.deleteVideo(url);
@@ -70,7 +71,7 @@ async function dropUnmeasuredCopy(s, url) {
 async function fetchSyncNow(s, entry) {
   const removedBefore = s.removals.get(entry.url) || 0;
   const stored = await findStoredCopy(s, entry.url);
-  if (stored && await storedCopyAgrees(s, stored) && !(await dropUnmeasuredCopy(s, entry.url))) return 'ignored';
+  if (stored && await storedCopyAgrees(s, stored) && !(await dropUnmeasuredCopy(s, stored))) return 'ignored';
   // The video left the list while the storage was being read: the push is stale, and adding the
   // video back would keep (and download) something the latest list removed.
   if ((s.removals.get(entry.url) || 0) !== removedBefore) return 'ignored';
