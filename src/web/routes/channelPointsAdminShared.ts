@@ -25,7 +25,7 @@ export const NOT_A_STREAMER_REDIRECT = '/channel-points?error=not_a_streamer';
 export async function handleRewardDeleteAction(
   req: Request,
   res: Response,
-  action: (streamer: DbStreamerEventSub, twitchRewardId: string) => Promise<void>,
+  action: (streamer: DbStreamerEventSub, twitchRewardId: string) => Promise<string | void>,
   opts: { log: Logger; successCode: string; errorLogLabel: string; errorCode: string },
 ): Promise<void> {
   try {
@@ -35,7 +35,8 @@ export async function handleRewardDeleteAction(
     const twitchRewardId = parseRewardIdParam(req.params.twitchRewardId);
     if (twitchRewardId === null) return res.redirect('/channel-points?error=invalid_reward_id');
 
-    await action(streamer, twitchRewardId);
+    const refused = await action(streamer, twitchRewardId);
+    if (refused) return res.redirect(`/channel-points?error=${refused}`);
 
     res.redirect(`/channel-points?success=${opts.successCode}`);
   } catch (err) {

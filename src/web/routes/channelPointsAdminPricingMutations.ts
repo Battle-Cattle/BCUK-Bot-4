@@ -3,10 +3,10 @@ import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
 import {
-  upsertPricingConfig, savePricingSettingsForStreamer, getPricingForReward,
-  DEFAULT_PRICING_COOLDOWN_SECONDS, DbStreamerEventSub,
+  updatePricingConfigById, insertPricingConfig, savePricingSettingsForStreamer,
+  DEFAULT_PRICING_COOLDOWN_SECONDS, DbStreamerEventSub, RewardPricingRow,
 } from '../../db';
-import { getCustomRewards } from '../../twitch/twitchRewardsApi';
+import { getCustomReward } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { parsePositiveIntId, parseRewardIdParam, parseCheckboxField, parseDecimalField } from './validation';
 import { requireStreamer } from './viewHelpers';
@@ -22,42 +22,70 @@ const log = createLogger('ChannelPointsAdminPricingMutations');
 export const router = Router();
 
 /**
- * Determines the `cooldown_seconds` a saved pricing config should use: the reward's live Twitch
- * global cooldown when it can be looked up, otherwise the reward's existing pricing config
- * cooldown (if any), otherwise the fallback default. Never throws — a lookup failure just
- * falls through to the next source, so saving a pricing config never fails on a Twitch hiccup.
- * Keeps pricing's cooldown mirroring the reward's real Twitch cooldown instead of a
- * separately-edited value.
+ * Looks up the reward's live Twitch global cooldown, so pricing's cooldown mirrors it rather than being a separate
+ * setting. Never throws: saving a pricing config never fails on a Twitch hiccup.
  * @param streamer - The requesting streamer, whose Twitch token is used for the reward lookup.
  * @param twitchRewardId - Twitch ID of the custom reward being priced.
- * @returns The cooldown in seconds to store on the pricing config.
+ * @returns The cooldown in seconds, or null when it couldn't be read (no connection, a failed call, or no such reward).
  */
-async function resolveCooldownSecondsForPricing(streamer: DbStreamerEventSub, twitchRewardId: string): Promise<number> {
+async function lookupCooldownSeconds(streamer: DbStreamerEventSub, twitchRewardId: string): Promise<number | null> {
   try {
     const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
     if (streamer.twitch_user_id && token) {
-      const rewards = await getCustomRewards(streamer.twitch_user_id, token);
-      const reward = rewards.find((r) => r.id === twitchRewardId);
+      const reward = await getCustomReward(streamer.twitch_user_id, twitchRewardId, token);
       if (reward) return effectiveCooldownSeconds(reward);
     }
   } catch (err) {
     log.warn('Failed to look up live Twitch cooldown while saving pricing config:', err);
   }
-  const existing = await getPricingForReward(streamer.id, twitchRewardId);
-  return existing?.cooldown_seconds ?? DEFAULT_PRICING_COOLDOWN_SECONDS;
+  return null;
+}
+
+/** The config fields a pricing form submits. */
+type PricingFormConfig = Pick<RewardPricingRow, 'enabled' | 'base_cost' | 'max_multiplier' | 'curve' | 'round_to_nearest'>;
+
+/** Why a pricing save was refused: its config is gone, or the page it came from no longer matches what is stored. */
+type SaveRefusal = 'pricing_removed' | 'pricing_changed';
+
+/**
+ * Saves a pricing form against the configuration it was opened on: `config_id` edits that row only, `config_create`
+ * sets up a reward that had none. A form with neither is from before this marker and is refused, so a stale page can
+ * stop pricing but never start it.
+ * @param streamer - The requesting streamer.
+ * @param twitchRewardId - Twitch ID of the custom reward being priced.
+ * @param config - The submitted config fields.
+ * @param body - Parsed form body, for the `config_id` / `config_create` marker.
+ * @returns Null when saved, otherwise the error code to redirect with.
+ */
+async function savePricingForm(
+  streamer: DbStreamerEventSub, twitchRewardId: string, config: PricingFormConfig,
+  body: Record<string, string | string[] | undefined>,
+): Promise<SaveRefusal | null> {
+  const configId = parsePositiveIntId(body.config_id);
+  if (configId === null && body.config_create !== '1') return 'pricing_changed';
+  const cooldown = await lookupCooldownSeconds(streamer, twitchRewardId);
+  if (configId !== null) {
+    const updated = await updatePricingConfigById(configId, streamer.id, twitchRewardId, { ...config, cooldown_seconds: cooldown });
+    return updated ? null : 'pricing_removed';
+  }
+  const inserted = await insertPricingConfig(streamer.id, twitchRewardId, {
+    ...config, cooldown_seconds: cooldown ?? DEFAULT_PRICING_COOLDOWN_SECONDS,
+  });
+  return inserted ? null : 'pricing_changed';
 }
 
 /**
  * POST /channel-points/rewards/:twitchRewardId/pricing — creates or updates a reward's dynamic
  * pricing config. `cooldown_seconds` is not a form field — it's always derived from the
- * reward's live Twitch global cooldown (see {@link resolveCooldownSecondsForPricing}), so it
+ * reward's live Twitch global cooldown (see {@link lookupCooldownSeconds}), so it
  * can never drift from the reward's actual Twitch-enforced cooldown.
- * @param req - Express request; reads the `twitchRewardId` route param and `enabled`,
+ * @param req - Express request; reads the `twitchRewardId` route param and `config_id` or `config_create`, `enabled`,
  *   `base_cost`, `max_multiplier`, `curve`, `round_to_nearest` from `req.body`.
  * @param res - Express response; redirects to `/channel-points?success=pricing_saved` on success,
  *   or to `/channel-points?error=<code>` if the requester isn't a streamer (`not_a_streamer`),
  *   the reward ID isn't a valid UUID (`invalid_reward_id`), any config field is invalid
- *   (`invalid_config`), or saving fails (`save_failed`), or the form edited a config that Disable Pricing removed meanwhile (`pricing_removed`).
+ *   (`invalid_config`), saving fails (`save_failed`), the config the form edited was removed or replaced
+ *   (`pricing_removed`), or the page is out of date for a setup (`pricing_changed`).
  */
 router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, async (req, res) => {
   try {
@@ -76,19 +104,15 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
       return res.redirect('/channel-points?error=invalid_config');
     }
 
-    const enabled = parseCheckboxField(body.enabled);
-    // The form of an existing config says so (`config_exists`), so a save from a form opened before Disable Pricing
-    // can be refused instead of quietly creating a new enabled config.
-    const editsExisting = body.config_exists === '1';
+    const config = {
+      enabled: parseCheckboxField(body.enabled), base_cost: baseCost, max_multiplier: maxMultiplier, curve,
+      round_to_nearest: roundToNearest,
+    };
     // One change of a reward at a time (edits, pricing saves and deletes share the slot), so a save can't write a
-    // cooldown read before a newer reward edit landed, or recreate a config that Disable Pricing just removed.
-    const removed = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
-      if (editsExisting && !(await getPricingForReward(streamer.id, twitchRewardId))) return true;
-      const cooldownSeconds = await resolveCooldownSecondsForPricing(streamer, twitchRewardId);
-      await upsertPricingConfig(streamer.id, twitchRewardId, {
-        enabled, base_cost: baseCost, cooldown_seconds: cooldownSeconds, max_multiplier: maxMultiplier, curve,
-        round_to_nearest: roundToNearest,
-      });
+    // cooldown read before a newer reward edit landed.
+    const refused = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
+      const refusal = await savePricingForm(streamer, twitchRewardId, config, body);
+      if (refusal) return refusal;
 
       // Best-effort immediate resync so the reward's Twitch-side cost reflects the new
       // config right away instead of waiting for the next redemption/decay tick.
@@ -97,10 +121,10 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
       } catch (err) {
         log.warn('Immediate pricing resync after save failed:', err);
       }
-      return false;
+      return null;
     });
 
-    if (removed) return res.redirect('/channel-points?error=pricing_removed');
+    if (refused) return res.redirect(`/channel-points?error=${refused}`);
     res.redirect('/channel-points?success=pricing_saved');
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Pricing config save error:', err, basePath: '/channel-points', errorCode: 'save_failed' });
@@ -111,15 +135,21 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
  * POST /channel-points/rewards/:twitchRewardId/pricing/delete — turns off dynamic pricing for
  * a reward while keeping the reward itself on Twitch (see `resetAndDeletePricing`, which
  * best-effort resets the Twitch-side cost back to `base_cost` first).
- * @param req - Express request; reads the `twitchRewardId` route param.
- * @param res - Express response; redirects to `/channel-points?success=pricing_deleted` on success,
- *   or to `/channel-points?error=<code>` if the requester isn't a streamer (`not_a_streamer`),
- *   the reward ID isn't a valid UUID (`invalid_reward_id`), or the delete fails (`delete_failed`).
+ * @param req - Express request; reads the `twitchRewardId` route param and the `config_id` the form showed.
+ * @param res - Express response; redirects to `/channel-points?success=pricing_deleted` on success (also when pricing
+ *   was already off), or to `/channel-points?error=<code>` if the requester isn't a streamer (`not_a_streamer`),
+ *   the reward ID isn't a valid UUID (`invalid_reward_id`), the reward now has a different config
+ *   (`pricing_changed`), or the delete fails (`delete_failed`).
  */
 router.post('/rewards/:twitchRewardId/pricing/delete', requireAuth, csrfProtection, (req, res) =>
   handleRewardDeleteAction(
     req, res,
-    (streamer, twitchRewardId) => runRewardExclusive(streamer.id, twitchRewardId, () => resetAndDeletePricing(streamer.id, twitchRewardId)),
+    async (streamer, twitchRewardId) => {
+      // A form without the id disables whatever is there: turning pricing off is the safe direction.
+      const configId = parsePositiveIntId((req.body as { config_id?: string | string[] } | undefined)?.config_id) ?? undefined;
+      const disabled = await runRewardExclusive(streamer.id, twitchRewardId, () => resetAndDeletePricing(streamer.id, twitchRewardId, configId));
+      return disabled ? undefined : 'pricing_changed';
+    },
     { log, successCode: 'pricing_deleted', errorLogLabel: 'Pricing config delete error:', errorCode: 'delete_failed' },
   ));
 

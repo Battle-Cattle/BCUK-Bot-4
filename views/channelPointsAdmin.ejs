@@ -12,6 +12,7 @@
         invalid_reward_id:     'Invalid reward ID format.',
         invalid_reward_fields: 'Please check the reward fields — a new reward needs a title (up to 45 characters) and a cost, a prompt is required when viewer input is required, and any enabled limit needs a number.',
         pricing_removed:       'Dynamic pricing was disabled for that reward while you were editing — nothing was saved. Reload the page to set it up again.',
+        pricing_changed:       'Dynamic pricing for that reward changed since this page was loaded — nothing was changed. Reload the page and try again.',
         reward_not_found:      'That reward no longer exists on Twitch — reload the page.',
         create_failed:         'Failed to create the reward — please try again, or reconnect Twitch if this keeps happening.',
         update_failed:         'Failed to update the reward — Twitch only allows the app that created a reward to edit it.',
@@ -244,13 +245,15 @@
               <% if (r.config) { %>
               <form method="POST" action="/channel-points/rewards/<%= r.rewardId %>/pricing/delete" class="m-0">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <input type="hidden" name="config_id" value="<%= r.config.id %>">
                 <button type="submit" class="btn btn-ghost btn-sm">Disable Pricing</button>
               </form>
               <% } %>
             </div>
             <form method="POST" action="/channel-points/rewards/<%= r.rewardId %>/pricing" class="mt-05">
               <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-              <% if (r.config) { %><input type="hidden" name="config_exists" value="1"><% } %>
+              <%# config_exists is read only by the release before config_id: after a rollback it stops an open page recreating disabled pricing. %>
+              <% if (r.config) { %><input type="hidden" name="config_id" value="<%= r.config.id %>"><input type="hidden" name="config_exists" value="1"><% } else { %><input type="hidden" name="config_create" value="1"><% } %>
               <div class="form-row-wrap items-end">
                 <label class="checkbox-input-label">
                   <input type="checkbox" name="enabled" <%= r.config && r.config.enabled ? 'checked' : '' %>>

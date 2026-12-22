@@ -89,12 +89,6 @@ describe('channelPointsAdmin view: required fields', () => {
     }
   });
 
-  it('marks the pricing form of an existing config, and only that one', async () => {
-    const config = { enabled: true, base_cost: 80, cooldown_seconds: 60, max_multiplier: 3, curve: 2, round_to_nearest: 0 };
-    expect(inputInForm(await renderPage(config), '/rewards/rwd1/pricing', 'config_exists')).toMatch(/value="1"/);
-    expect(inputInForm(await renderPage(null), '/rewards/rwd1/pricing', 'config_exists')).toBe('');
-  });
-
   it('keeps the pricing settings fields required, since both are always needed', async () => {
     const html = await renderPage(null);
     for (const name of ['half_life_minutes', 'time_to_max_multiplier']) {
@@ -146,5 +140,35 @@ describe('channelPointsAdmin view: offline pause', () => {
     expect(html).toContain('Reconnect Twitch');
     expect(inputInForm(html, '/settings/offline-pause', 'enabled')).toMatch(/\bchecked\b/);
     expect(html).not.toContain('/rewards/rwd1/offline-pause');
+  });
+});
+
+describe('channelPointsAdmin view: which configuration a form is for', () => {
+  const config = { id: 42, enabled: true, base_cost: 80, cooldown_seconds: 60, max_multiplier: 3, curve: 2, round_to_nearest: 0 };
+
+  it('names the config on the pricing and Disable Pricing forms', async () => {
+    const html = await renderPage(config);
+    for (const action of ['/rewards/rwd1/pricing', '/rewards/rwd1/pricing/delete']) {
+      expect(inputInForm(html, action, 'config_id'), action).toContain('value="42"');
+    }
+    expect(inputInForm(html, '/rewards/rwd1/pricing', 'config_create')).toBe('');
+    // The previous release's edit marker, so a rollback does not read this form as a first setup.
+    expect(inputInForm(html, '/rewards/rwd1/pricing', 'config_exists')).toContain('value="1"');
+  });
+
+  it('marks the form of a reward without a config as a setup', async () => {
+    const html = await renderPage(null);
+    expect(inputInForm(html, '/rewards/rwd1/pricing', 'config_create')).toContain('value="1"');
+    expect(inputInForm(html, '/rewards/rwd1/pricing', 'config_id')).toBe('');
+  });
+
+  it('sends the cost the edit form showed, and nothing on the create form', async () => {
+    const html = await renderPage(null);
+    expect(inputInForm(html, '/channel-points/rewards/rwd1', 'original_cost')).toContain('value="200"');
+    expect(html.match(/name="original_cost"/g)).toHaveLength(1);
+  });
+
+  it('explains a refused save of an out-of-date page', async () => {
+    await expect(renderPage(config, {}, { error: 'pricing_changed' })).resolves.toContain('changed since this page was loaded');
   });
 });

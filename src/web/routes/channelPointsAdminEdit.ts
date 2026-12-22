@@ -29,7 +29,7 @@ function setIfChanged<K extends keyof CustomRewardInput>(
  */
 function parseTextEdit(body: FormBody, current: TwitchCustomReward): Partial<CustomRewardInput> | null {
   // A repeated field is malformed, not blank: trimField would read it as blank and silently keep the current value.
-  if ([body.title, body.cost, body.prompt].some(Array.isArray)) return null;
+  if ([body.title, body.cost, body.original_cost, body.prompt].some(Array.isArray)) return null;
   const title = trimField(body.title);
   const cost = trimField(body.cost) === '' ? undefined : parsePositiveIntId(body.cost);
   const prompt = trimField(body.prompt);
@@ -38,7 +38,9 @@ function parseTextEdit(body: FormBody, current: TwitchCustomReward): Partial<Cus
 
   const changes: Partial<CustomRewardInput> = {};
   setIfChanged(changes, 'title', title || undefined, current.title);
-  setIfChanged(changes, 'cost', cost, current.cost);
+  // The form echoes the cost it showed, which may be a dynamic price that has moved since: only a change the streamer
+  // made counts. A form without `original_cost` is compared with the reward's cost alone.
+  setIfChanged(changes, 'cost', cost === parsePositiveIntId(body.original_cost) ? undefined : cost, current.cost);
   setIfChanged(changes, 'prompt', prompt || undefined, current.prompt);
   // Twitch reports the colour in upper case; the form echoes it back, so compare ignoring case.
   setIfChanged(changes, 'background_color', color?.toLowerCase() === current.background_color.toLowerCase() ? undefined : color, current.background_color);

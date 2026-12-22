@@ -187,7 +187,7 @@ export {
 export type { RewardPricingRow, StreamerPricingSettings } from './db/rewardPricing';
 export {
   getPricingForReward, getPricingConfigsForStreamer, getAllEnabledPricingRows,
-  upsertPricingConfig, recordPricingUpdate, deletePricingConfig, markPricingUnsupported,
+  updatePricingConfigById, insertPricingConfig, recordPricingUpdate, deletePricingConfig, markPricingUnsupported,
   updatePricingCooldownForReward, getPricingSettingsForStreamer, getPricingSettingsForStreamers, savePricingSettingsForStreamer,
   DEFAULT_PRICING_COOLDOWN_SECONDS,
 } from './db/rewardPricing';

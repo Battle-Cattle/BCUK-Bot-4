@@ -160,36 +160,64 @@ export async function getAllEnabledPricingRows(): Promise<RewardPricingRow[]> {
 }
 
 /**
- * Create or update a reward's pricing config. Only touches the config columns
- * (enabled/base_cost/cooldown_seconds/max_multiplier/curve/round_to_nearest) — demand,
- * demand_updated_at, and last_pushed_cost are left untouched on an update so editing config
- * never resets in-flight demand state. New rows start at demand=0 with demand_updated_at=now.
- * Always clears `twitch_unsupported`, since an explicit save is the streamer opting back
- * in and deserves another attempt (e.g. after recreating the reward via the bot).
+ * The config columns of a save, in the order both save statements bind them.
+ * @param input - The fields being saved.
+ * @returns The bound values.
+ */
+function configValues(input: Omit<RewardPricingInput, 'cooldown_seconds'> & { cooldown_seconds: number | null }): (number | null)[] {
+  return [input.enabled ? 1 : 0, input.base_cost, input.cooldown_seconds, input.max_multiplier, input.curve, input.round_to_nearest];
+}
+
+/**
+ * Updates the config a pricing form was opened on, and only that one: the row id is never reused, so a form from before
+ * Disable Pricing can't change (or recreate) a config set up since. Demand, demand_updated_at and last_pushed_cost are
+ * left alone, so editing config never resets in-flight demand state. Clears `twitch_unsupported`, since an explicit
+ * save is the streamer opting back in.
+ *
+ * @param id - Primary key of the row the form showed.
+ * @param streamerId - DB row ID of the owning streamer.
+ * @param twitchRewardId - Twitch reward UUID.
+ * @param input - The config fields to save; a null `cooldown_seconds` keeps the stored one.
+ * @returns False when that row is gone or was replaced, so nothing was saved.
+ */
+export async function updatePricingConfigById(
+  id: number,
+  streamerId: number,
+  twitchRewardId: string,
+  input: Omit<RewardPricingInput, 'cooldown_seconds'> & { cooldown_seconds: number | null },
+): Promise<boolean> {
+  // mysql2 connects with FOUND_ROWS, so affectedRows counts matched rows: saving identical values still counts.
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE reward_pricing
+     SET enabled = ?, base_cost = ?, cooldown_seconds = COALESCE(?, cooldown_seconds), max_multiplier = ?, curve = ?,
+       round_to_nearest = ?, twitch_unsupported = 0
+     WHERE id = ? AND streamer_id = ? AND twitch_reward_id = ?`,
+    [...configValues(input), id, streamerId, twitchRewardId],
+  );
+  return result.affectedRows > 0;
+}
+
+/**
+ * Sets up a reward's first pricing config, starting at demand=0 with demand_updated_at=now.
  *
  * @param streamerId - DB row ID of the owning streamer.
  * @param twitchRewardId - Twitch reward UUID.
  * @param input - The config fields to save.
+ * @returns False when the reward already has a config, which is left as it is.
  */
-export async function upsertPricingConfig(
-  streamerId: number,
-  twitchRewardId: string,
-  input: RewardPricingInput,
-): Promise<void> {
-  await getPool().execute(
-    `INSERT INTO reward_pricing
-       (streamer_id, twitch_reward_id, enabled, base_cost, cooldown_seconds, max_multiplier, curve, round_to_nearest, demand_updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) AS new_row
-     ON DUPLICATE KEY UPDATE
-       enabled=new_row.enabled, base_cost=new_row.base_cost, cooldown_seconds=new_row.cooldown_seconds,
-       max_multiplier=new_row.max_multiplier, curve=new_row.curve, round_to_nearest=new_row.round_to_nearest,
-       twitch_unsupported=0`,
-    [
-      streamerId, twitchRewardId,
-      input.enabled ? 1 : 0, input.base_cost, input.cooldown_seconds, input.max_multiplier, input.curve,
-      input.round_to_nearest, Date.now(),
-    ],
-  );
+export async function insertPricingConfig(streamerId: number, twitchRewardId: string, input: RewardPricingInput): Promise<boolean> {
+  try {
+    await getPool().execute(
+      `INSERT INTO reward_pricing
+         (streamer_id, twitch_reward_id, enabled, base_cost, cooldown_seconds, max_multiplier, curve, round_to_nearest, demand_updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [streamerId, twitchRewardId, ...configValues(input), Date.now()],
+    );
+    return true;
+  } catch (err) {
+    if ((err as { code?: string }).code === 'ER_DUP_ENTRY') return false;
+    throw err;
+  }
 }
 
 /**
@@ -232,7 +260,7 @@ export interface PricingUpdateFields {
 /**
  * Persist a recalculated demand value (and, if it changed, the last cost pushed to Twitch).
  * Shared by the redemption hook and the periodic decay scheduler — the only writer of
- * demand state, keeping it separate from config edits (see upsertPricingConfig). When
+ * demand state, keeping it separate from config edits (see updatePricingConfigById). When
  * `fields.pricingAppliedRedemptionId` is set, also marks that redemption's pricing as applied in
  * the `redemption_handled` ledger, in the same transaction.
  *

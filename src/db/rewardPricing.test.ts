@@ -28,7 +28,8 @@ import {
   getPricingConfigById,
   getPricingConfigsForStreamer,
   getAllEnabledPricingRows,
-  upsertPricingConfig,
+  updatePricingConfigById,
+  insertPricingConfig,
   recordPricingUpdate,
   deletePricingConfig,
   markPricingUnsupported,
@@ -151,59 +152,44 @@ describe('getAllEnabledPricingRows', () => {
   });
 });
 
-describe('upsertPricingConfig', () => {
-  it('uses the row-alias ON DUPLICATE KEY UPDATE form', async () => {
-    const pool = makePool();
+const config = { enabled: true, base_cost: 200, cooldown_seconds: 300, max_multiplier: 4, curve: 1.5, round_to_nearest: 0 };
+
+describe('updatePricingConfigById', () => {
+  it('updates only the row the form showed, keeping the stored cooldown when none was read', async () => {
+    const pool = makePool([], { affectedRows: 1 });
+    pool.execute.mockResolvedValue([{ affectedRows: 1 }, undefined] as never);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await upsertPricingConfig(7, 'rwd-abc', { enabled: true, base_cost: 200, cooldown_seconds: 300, max_multiplier: 4, curve: 1.5, round_to_nearest: 0 });
-    const sql: string = pool.execute.mock.calls[0]![0];
-    expect(sql).toContain('AS new_row');
-    expect(sql).toContain('ON DUPLICATE KEY UPDATE');
+    await expect(updatePricingConfigById(9, 7, 'rwd-abc', { ...config, cooldown_seconds: null })).resolves.toBe(true);
+    const [sql, params] = pool.execute.mock.calls[0]!;
+    expect(sql).toContain('cooldown_seconds = COALESCE(?, cooldown_seconds)');
+    expect(sql).toContain('WHERE id = ? AND streamer_id = ? AND twitch_reward_id = ?');
+    expect(sql).not.toContain('demand');
+    expect(params).toEqual([1, 200, null, 4, 1.5, 0, 9, 7, 'rwd-abc']);
   });
 
-  it('does not touch demand, demand_updated_at, or last_pushed_cost in the SET list', async () => {
+  it('reports a row that is gone or was replaced', async () => {
+    const pool = makePool();
+    pool.execute.mockResolvedValue([{ affectedRows: 0 }, undefined] as never);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await expect(updatePricingConfigById(9, 7, 'rwd-abc', config)).resolves.toBe(false);
+  });
+});
+
+describe('insertPricingConfig', () => {
+  it('inserts a first config', async () => {
     const pool = makePool();
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await upsertPricingConfig(7, 'rwd-abc', { enabled: true, base_cost: 200, cooldown_seconds: 300, max_multiplier: 4, curve: 1.5, round_to_nearest: 0 });
-    const sql: string = pool.execute.mock.calls[0]![0];
-    const setClause = sql.split('ON DUPLICATE KEY UPDATE')[1];
-    expect(setClause).not.toContain('demand=');
-    expect(setClause).not.toContain('demand_updated_at=');
-    expect(setClause).not.toContain('last_pushed_cost=');
+    await expect(insertPricingConfig(7, 'rwd-abc', config)).resolves.toBe(true);
+    expect(pool.execute.mock.calls[0]![0]).not.toContain('ON DUPLICATE KEY');
   });
 
-  it('clears twitch_unsupported in the SET list, so an explicit save gives the reward another attempt', async () => {
+  it('reports a config that exists already, and passes other failures on', async () => {
     const pool = makePool();
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await upsertPricingConfig(7, 'rwd-abc', { enabled: true, base_cost: 200, cooldown_seconds: 300, max_multiplier: 4, curve: 1.5, round_to_nearest: 0 });
-    const sql: string = pool.execute.mock.calls[0]![0];
-    const setClause = sql.split('ON DUPLICATE KEY UPDATE')[1];
-    expect(setClause).toContain('twitch_unsupported=0');
-  });
-
-  it('includes round_to_nearest in both the column list and the SET list', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await upsertPricingConfig(7, 'rwd-abc', { enabled: true, base_cost: 200, cooldown_seconds: 300, max_multiplier: 4, curve: 1.5, round_to_nearest: 5 });
-    const sql: string = pool.execute.mock.calls[0]![0];
-    expect(sql).toContain('round_to_nearest');
-    const setClause = sql.split('ON DUPLICATE KEY UPDATE')[1];
-    expect(setClause).toContain('round_to_nearest=new_row.round_to_nearest');
-  });
-
-  it('passes converted enabled boolean and config fields', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await upsertPricingConfig(7, 'rwd-abc', { enabled: false, base_cost: 100, cooldown_seconds: 60, max_multiplier: 2, curve: 1, round_to_nearest: 10 });
-    const params: unknown[] = pool.execute.mock.calls[0]![1];
-    expect(params[0]).toBe(7);
-    expect(params[1]).toBe('rwd-abc');
-    expect(params[2]).toBe(0);
-    expect(params[3]).toBe(100);
-    expect(params[4]).toBe(60);
-    expect(params[5]).toBe(2);
-    expect(params[6]).toBe(1);
-    expect(params[7]).toBe(10);
+    pool.execute.mockRejectedValueOnce(Object.assign(new Error('duplicate'), { code: 'ER_DUP_ENTRY' }));
+    await expect(insertPricingConfig(7, 'rwd-abc', config)).resolves.toBe(false);
+    pool.execute.mockRejectedValueOnce(new Error('DB down'));
+    await expect(insertPricingConfig(7, 'rwd-abc', config)).rejects.toThrow('DB down');
   });
 });
 
