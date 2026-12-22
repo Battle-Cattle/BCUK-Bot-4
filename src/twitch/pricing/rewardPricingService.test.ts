@@ -532,10 +532,24 @@ describe('resetAndDeletePricing', () => {
     expect(deletePricingConfig).not.toHaveBeenCalled();
   });
 
+  it('removes only the named config, leaving one set up since alone', async () => {
+    vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ id: 43 }));
+    await expect(resetAndDeletePricing(1, 'rwd1', 42)).resolves.toBe(false);
+    expect(updateRewardCost).not.toHaveBeenCalled();
+    expect(deletePricingConfig).not.toHaveBeenCalled();
+    await expect(resetAndDeletePricing(1, 'rwd1', 43)).resolves.toBe(true);
+    expect(deletePricingConfig).toHaveBeenCalledWith(43, 1);
+  });
+
+  it('succeeds when a named config is already gone', async () => {
+    vi.mocked(getPricingForReward).mockResolvedValue(null);
+    await expect(resetAndDeletePricing(1, 'rwd1', 42)).resolves.toBe(true);
+  });
+
   it('still deletes when the Twitch reset fails', async () => {
     vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ id: 42 }));
     vi.mocked(updateRewardCost).mockRejectedValueOnce(new Error('twitch down'));
-    await expect(resetAndDeletePricing(1, 'rwd1')).resolves.toBeUndefined();
+    await expect(resetAndDeletePricing(1, 'rwd1')).resolves.toBe(true);
     expect(deletePricingConfig).toHaveBeenCalledWith(42, 1);
   });
 

@@ -25,6 +25,13 @@ describe('parseRewardEdit', () => {
     expect(parseRewardEdit(UNCHANGED, CURRENT)).toEqual({});
   });
 
+  it('counts only a cost the streamer changed from the one the form showed', () => {
+    const echoed = { ...UNCHANGED, cost: '900', original_cost: '900' };
+    expect(parseRewardEdit(echoed, CURRENT)).toEqual({});
+    expect(parseRewardEdit({ ...echoed, cost: '250' }, CURRENT)).toEqual({ cost: 250 });
+    expect(parseRewardEdit({ ...echoed, original_cost: ['900', '900'] }, CURRENT)).toBeNull();
+  });
+
   it('keeps the current value for every blank text field', () => {
     expect(parseRewardEdit({ ...UNCHANGED, title: '', cost: '', prompt: '', background_color: '' }, CURRENT)).toEqual({});
   });

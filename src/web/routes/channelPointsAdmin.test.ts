@@ -224,6 +224,7 @@ describe('GET /', () => {
     expect((await supertest(buildApp()).get('/?error=reward_not_found')).body.error).toBe('reward_not_found');
     // pricing_removed is what the pricing save redirects with when Disable Pricing removed the form's config first.
     expect((await supertest(buildApp()).get('/?error=pricing_removed')).body.error).toBe('pricing_removed');
+    expect((await supertest(buildApp()).get('/?error=pricing_changed')).body.error).toBe('pricing_changed');
     expect((await supertest(buildApp()).get('/?error=made_up_code')).body.error).toBeNull();
   });
 

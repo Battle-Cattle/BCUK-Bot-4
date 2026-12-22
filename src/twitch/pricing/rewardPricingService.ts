@@ -294,11 +294,14 @@ export async function applyDecayTick(streamerId: number, twitchRewardId: string,
  *
  * @param streamerId - DB row ID of the owning streamer.
  * @param twitchRewardId - Twitch reward UUID.
+ * @param configId - `reward_pricing.id` of the config to remove; any config of the reward when omitted.
+ * @returns False when the reward has a different config, which is left alone.
  */
-export async function resetAndDeletePricing(streamerId: number, twitchRewardId: string): Promise<void> {
-  await pricingQueue.run(rewardKey(streamerId, twitchRewardId), async () => {
+export async function resetAndDeletePricing(streamerId: number, twitchRewardId: string, configId?: number): Promise<boolean> {
+  return pricingQueue.run(rewardKey(streamerId, twitchRewardId), async () => {
     const row = await getPricingForReward(streamerId, twitchRewardId);
-    if (!row) return;
+    if (!row) return true;
+    if (configId !== undefined && row.id !== configId) return false;
     if (!row.twitch_unsupported) {
       try {
         const resolved = await resolveBroadcasterToken(streamerId);
@@ -311,6 +314,7 @@ export async function resetAndDeletePricing(streamerId: number, twitchRewardId: 
     }
     await deletePricingConfig(row.id, streamerId);
     clearRewardPushRecord(streamerId, twitchRewardId);
+    return true;
   });
 }
 

@@ -19,6 +19,7 @@
     <label class="hint hint-compact" for="cost-<%= idPrefix %>">Cost</label>
     <input id="cost-<%= idPrefix %>" class="input w-7rem" type="number" min="1" step="1" name="cost"
       value="<%= values.cost %>" <%= required %>>
+    <% if (locals.isEdit) { %><input type="hidden" name="original_cost" value="<%= values.cost %>"><% } %>
   </div>
   <label class="checkbox-input-label">
     <input type="checkbox" name="is_enabled" <%= values.is_enabled ? 'checked' : '' %>>
