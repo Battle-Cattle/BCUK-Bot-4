@@ -44,6 +44,7 @@ import {
 import { AccessLevel } from '../../db';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { runUserMutation } from '../../shared/userMutationQueue';
+import { TimeoutError } from '../../shared/withTimeout';
 
 const GUILD_ID = '900000000000000001';
 const SESSION_USER = {
@@ -633,5 +634,16 @@ describe('POST /streamdeck-key/revoke queueing', () => {
     await supertest(app).post('/streamdeck-key/revoke');
     await supertest(app).post('/streamdeck-key/rotate');
     expect(rotateApiKey).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('POST /streamdeck-key/revoke outcome', () => {
+  it.each([
+    ['revoke_pending', new TimeoutError('User mutation timed out')],
+    ['revoke_failed', new Error('db down')],
+  ])('redirects with %s', async (code, err) => {
+    vi.mocked(runUserMutation).mockRejectedValueOnce(err);
+    const res = await supertest(buildApp()).post('/streamdeck-key/revoke');
+    expect(res.headers.location).toBe(`/streamdeck-key?error=${code}`);
   });
 });

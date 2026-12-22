@@ -22,6 +22,7 @@ import { normalizeDiscordId, filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { logAndRedirectError } from './errorHandling';
 import { runUserMutation } from '../../shared/userMutationQueue';
+import { TimeoutError } from '../../shared/withTimeout';
 
 const log = createLogger('Web');
 const router = Router();
@@ -67,7 +68,7 @@ class KeyAlreadyRotatedError extends Error {}
 
 // ─── User routes (any authenticated user) ────────────────────────────────────
 
-const USER_KNOWN_ERRORS = new Set(['request_failed', 'request_denied', 'rotate_failed', 'already_rotated', 'revoke_failed']);
+const USER_KNOWN_ERRORS = new Set(['request_failed', 'request_denied', 'rotate_failed', 'already_rotated', 'revoke_failed', 'revoke_pending']);
 
 /**
  * Renders the current user's Streamdeck API key status page for their current guild.
@@ -286,7 +287,8 @@ router.post('/streamdeck-key/rotate', csrfProtection, async (req, res) => {
  * it would let a repeated rotate submit from one of them replace a key already in use.
  * @param req - Express request; reads `req.session.user` (discordId, currentGuildId).
  * @param res - Express response; redirects to `/streamdeck-key` on success, or
- *   `/streamdeck-key?error=revoke_failed` on failure.
+ *   `/streamdeck-key?error=revoke_failed` on failure, or `?error=revoke_pending` when the wait
+ *   timed out, as the queued revoke still runs.
  * @returns A promise that resolves once the redirect has been issued.
  */
 router.post('/streamdeck-key/revoke', csrfProtection, async (req, res) => {
@@ -296,7 +298,7 @@ router.post('/streamdeck-key/revoke', csrfProtection, async (req, res) => {
     await runUserMutation(discordId, () => revokeApiKey(discordId, guildId));
     res.redirect('/streamdeck-key');
   } catch (err) {
-    logAndRedirectError({ res, log, logLabel: 'Streamdeck key revoke error:', err, basePath: '/streamdeck-key', errorCode: 'revoke_failed' });
+    logAndRedirectError({ res, log, logLabel: 'Streamdeck key revoke error:', err, basePath: '/streamdeck-key', errorCode: err instanceof TimeoutError ? 'revoke_pending' : 'revoke_failed' });
   }
 });
 

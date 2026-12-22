@@ -1930,6 +1930,19 @@ describe('re-checking cached copies against the list', () => {
     expect(logs).toContain('Shared video size check failed: /a');
   });
 
+  it('downloads again on a push when the legacy copy cannot be measured', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    storage.videoSize.mockRejectedValue(new Error('boom'));
+    const fetchRange = fakeFetch(250);
+    const syncer = createSharedSyncer(deps(storage, fetchRange, { log: () => {} }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.idle();
+    expect(fetchRange).not.toHaveBeenCalled(); // a list update leaves it alone
+    expect(await syncer.fetchNow({ url: '/a' })).toBe('fetching');
+    await syncer.idle();
+    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
+  });
+
   it('keeps the active replacement download\'s chunks when a list update arrives meanwhile, ending with one verified copy', async () => {
     const storage = withCopy(250, 'ff'.repeat(32));
     const holder: { syncer?: any } = {};
