@@ -3,8 +3,11 @@
 import {
   listBotPausedRewardIds, clearRewardPausedByBot, getRewardOfflinePauseRow, deleteRewardOfflinePauseRow, type DbStreamerEventSub,
 } from '../db';
+import { createLogger } from '../shared/logger';
 import { getValidToken } from './twitchUserTokens';
 import { getCustomReward, updateCustomReward, TwitchRewardUnsupportedError, TwitchRewardAuthError } from './twitchRewardsApi';
+
+const log = createLogger('RewardOfflinePause');
 
 /** Reports a failure a pass carries on after; the caller decides how often to log it. */
 export type WarnFn = (message: string, err: unknown) => void;
@@ -91,6 +94,8 @@ async function settleFailedUnpause(failed: FailedUnpause, err: unknown, warn: Wa
     return outcome;
   }
   try {
+    // An error, so no log level hides the id: after an account replacement it may be paused on the former account.
+    log.error(`Dropping the record of reward ${rewardId} for streamer ${streamerId}: Twitch says it is gone or not this app's`);
     await deleteRewardOfflinePauseRow(streamerId, rewardId); // an opt-out of a reward that is gone goes with it
     return 'done';
   } catch (deleteErr) {

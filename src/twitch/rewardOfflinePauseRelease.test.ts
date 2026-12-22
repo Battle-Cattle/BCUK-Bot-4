@@ -12,6 +12,7 @@ const db = vi.hoisted(() => ({
   markRewardPausedByBot: vi.fn(),
   clearRewardPausedByBot: vi.fn(),
   getStreamerById: vi.fn(),
+  deleteRewardOfflinePauseRow: vi.fn(),
 }));
 vi.mock('../db', () => db);
 
@@ -76,13 +77,13 @@ describe('withRewardsReleased', () => {
     const released = withRewardsReleased([7], change);
     await vi.advanceTimersByTimeAsync(2000);
     await expect(released).resolves.toBe(true);
-    expect(testLog.warn).toHaveBeenCalledWith('Could not list the rewards still paused for streamer 7:', expect.any(Error));
+    expect(testLog.error).toHaveBeenCalledWith('Could not list the rewards still paused for streamer 7:', expect.any(Error));
   });
 
   it('still makes the change when the stranded ids cannot be listed', async () => {
     db.listBotPausedRewardIds.mockRejectedValue(new Error('DB down'));
     await expect(withRewardsReleased([7], async (recorded: boolean) => recorded)).resolves.toBe(false);
-    expect(testLog.warn).toHaveBeenCalledWith('Could not list the rewards still paused for streamer 7:', expect.any(Error));
+    expect(testLog.error).toHaveBeenCalledWith('Could not list the rewards still paused for streamer 7:', expect.any(Error));
   });
 
   it('unpauses what the bot paused before making the change, and returns what the change returned', async () => {
@@ -107,6 +108,13 @@ describe('withRewardsReleased', () => {
     await withRewardsReleased([7], change);
     expect(change).toHaveBeenCalled();
     expect(testLog.error).toHaveBeenCalledWith(expect.stringContaining('to unpause by hand: a'));
+  });
+
+  it('logs the id of a record it drops because Twitch says the reward is gone', async () => {
+    vi.mocked(updateCustomReward).mockRejectedValue(new Error('[TwitchAPI] updateCustomReward failed: 404'));
+    await withRewardsReleased([7], async () => true);
+    expect(testLog.error).toHaveBeenCalledWith(expect.stringContaining('Dropping the record of reward a for streamer 7'));
+    expect(db.deleteRewardOfflinePauseRow).toHaveBeenCalledWith(7, 'a');
   });
 
   it('gives up waiting on a stuck Twitch call, and sends nothing more once it returns', async () => {

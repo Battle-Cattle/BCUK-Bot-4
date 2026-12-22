@@ -27,7 +27,7 @@ async function logStranded(streamerId: number): Promise<boolean> {
     if (ids.length > 0) log.error(`Rewards of streamer ${streamerId} still paused on Twitch, to unpause by hand: ${ids.join(', ')}`);
     return true;
   } catch (err) {
-    log.warn(`Could not list the rewards still paused for streamer ${streamerId}:`, err);
+    log.error(`Could not list the rewards still paused for streamer ${streamerId}:`, err);
     return false;
   }
 }
