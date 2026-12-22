@@ -142,8 +142,7 @@ async function ensurePruned(streamerId: number): Promise<void> {
 
   const prune = (async () => {
     try {
-      // mysql2's prepared statements (execute()) can't bind LIMIT as a placeholder, so the
-      // retention count — a fixed internal constant, never user input — is inlined directly.
+      // The retention count is a fixed internal constant, never user input, so it is inlined directly.
       await getPool().execute(
         `DELETE FROM streamer_event_log WHERE streamer_id = ? AND id NOT IN (
            SELECT id FROM (
@@ -180,8 +179,7 @@ async function ensurePruned(streamerId: number): Promise<void> {
  * @returns Up to `limit` events, newest first.
  */
 export async function getRecentStreamerEvents(streamerId: number, limit: number): Promise<StreamerEvent[]> {
-  // mysql2's prepared statements (execute()) can't bind LIMIT as a placeholder, so the
-  // caller-supplied limit is validated as a plain non-negative integer, then inlined directly.
+  // The caller-supplied limit is inlined into the SQL, so it must be a plain non-negative integer.
   if (!Number.isInteger(limit) || limit < 0) throw new Error(`Invalid limit: ${limit}`);
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT id, event_type, display_name, detail, occurred_at FROM streamer_event_log

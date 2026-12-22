@@ -57,6 +57,11 @@ describe('a finding in a block of its own (#1546)', () => {
     `<details>\n<summary>&nbsp;&nbsp;${badge('Minor')} · 2</summary>\n${badge('Minor')} · First minor.\n${badge('Minor')} · Second minor.\n</details>`,
   ].join('\n\n');
 
+  it('keeps a lone title that carries markup, and reads one outside the Architecture section', () => {
+    const lone = `<!-- actionable-findings-layout:v1 -->\n#### Inline Comments\n<summary>${badge('Major')} · Guard <code>retry()</code> first.</summary>`;
+    assert.deepEqual(parseReviewFindings(lone), [{ label: 'Major', count: 1, titles: ['Guard retry() first.'], inThread: false }]);
+  });
+
   it('lists each Major finding and still reads the grouped Minor ones', () => {
     const groups = parseReviewFindings(body);
     assert.deepEqual(groups.map((g) => [g.section, g.label, g.count, g.titles]), [

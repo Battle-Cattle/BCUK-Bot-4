@@ -56,7 +56,7 @@ export function parseArchitectureRisk(body) {
 // `</picture>`, so a nested finding's own summary (`· Architecture context`) never swallows the next header.
 // A lone finding has no group: its summary is `· <the finding>` in place of the count (#1546). The
 // `Architecture context` block nested under a finding looks the same, so it is excluded by name.
-const GROUP_HEADER = /<summary>(?:&nbsp;|\s)*<sub><picture>(?:(?!<\/picture>)[\s\S])*?alt="([^"]+)"(?:(?!<\/picture>)[^>])*\/><\/picture><\/sub>\s*(?:(?:·\s*)?(\d+)|·(?!\s*Architecture context\s*<)\s*([^\n<]+?))\s*<\/summary>/g;
+const GROUP_HEADER = /<summary>(?:&nbsp;|\s)*<sub><picture>(?:(?!<\/picture>)[\s\S])*?alt="([^"]+)"(?:(?!<\/picture>)[^>])*\/><\/picture><\/sub>\s*(?:(?:·\s*)?(\d+)|·(?!\s*Architecture context\s*<)\s*([^\n]+?))\s*<\/summary>/g;
 
 /**
  * Reads the title of one finding in a review body's list: its bold title or its link text.
@@ -91,7 +91,7 @@ export function parseReviewFindings(body) {
   return headers.map((m, i) => {
     const segment = body.slice(m.index + m[0].length, headers[i + 1]?.index ?? body.length).split('\n---\n')[0];
     const heading = [...body.slice(0, m.index).matchAll(/^#### (.+)$/gm)].at(-1)?.[1] ?? '';
-    const lone = m[3]?.trim();
+    const lone = m[3]?.replace(/<[^>]+>/g, '').trim();
     if (/architecture/i.test(heading)) {
       return { label: m[1], count: lone ? 1 : Number(m[2]), titles: lone ? [lone] : architectureTitles(segment), inThread: false, section: 'Architecture' };
     }

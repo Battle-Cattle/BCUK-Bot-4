@@ -18,6 +18,7 @@ describe('privacy view — sessions and push (#1550)', () => {
     const html = await ejs.renderFile(viewPath, { user: null, csrfToken: '' });
     expect(html).not.toContain('24 hours after being issued');
     expect(html.match(/7 days after you/g)).toHaveLength(2);
-    expect(html).toContain('push subscription');
+    expect(html).toContain('turn browser push notifications off on the Health page');
+    expect(html).toContain('passkeys, push subscriptions, and your companion app token');
   });
 });

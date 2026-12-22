@@ -120,6 +120,20 @@ describe('POST /streamdeck-key/request', () => {
     expect(createApiKeyAndRequestGuildAccess).toHaveBeenCalledWith(SESSION_USER.discordId, AccessLevel.USER, GUILD_ID);
   });
 
+  it('sees a demotion that lands while the request is waiting in the queue', async () => {
+    let release = (): void => {};
+    const held = runUserMutation(SESSION_USER.discordId, () => new Promise<void>((resolve) => { release = resolve; }));
+    vi.mocked(runUserMutation).mockClear();
+
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(runUserMutation).toHaveBeenCalled());
+    vi.mocked(readCurrentAccessLevel).mockResolvedValue(AccessLevel.USER);
+    release();
+    await Promise.all([held, request]);
+
+    expect(createApiKeyAndRequestGuildAccess).toHaveBeenCalledWith(SESSION_USER.discordId, AccessLevel.USER, GUILD_ID);
+  });
+
   it('writes nothing for a user who has left the server by the time the request runs', async () => {
     vi.mocked(readCurrentAccessLevel).mockResolvedValue(null);
 
