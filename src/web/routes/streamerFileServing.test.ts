@@ -18,6 +18,8 @@ function mockRes(headersSent = false) {
     status: vi.fn(),
     end: vi.fn(),
     sendFile: vi.fn(),
+    set: vi.fn(),
+    removeHeader: vi.fn(),
   };
   res.status.mockReturnValue(res);
   return res;
@@ -109,6 +111,17 @@ describe('sendStreamerFile', () => {
     res.sendFile.mockImplementation((_path: string, cb: (err?: Error) => void) => cb(new Error('ENOENT')));
     sendStreamerFile(res as unknown as Response, '/srv/files/12/clip.mp4');
     expect(res.status).toHaveBeenCalledWith(404);
+  });
+
+  it.each([
+    [416, { 'Content-Range': 'bytes */9' }],
+    [412, undefined],
+  ])('keeps a %i from send, with its headers', (status, headers) => {
+    const res = mockRes();
+    res.sendFile.mockImplementation((_path: string, cb: (err?: Error) => void) => cb(Object.assign(new Error('no'), { status, headers })));
+    sendStreamerFile(res as unknown as Response, '/srv/files/12/clip.mp4');
+    expect(res.status).toHaveBeenCalledWith(status);
+    expect(res.set.mock.calls).toEqual(headers ? [[headers]] : []);
   });
 
   it('leaves the response alone when the send fails after headers went out', () => {

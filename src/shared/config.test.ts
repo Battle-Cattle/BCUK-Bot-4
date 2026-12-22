@@ -147,16 +147,19 @@ describe('config — parsePositiveIntEnv-backed values', () => {
     expect(config.OVERLAY_MAX_FILE_MB).toBe(500);
   });
 
+  /** Total caps above any per-file limit, so only the ceiling can warn. */
+  const ROOMY_CAPS = { OVERLAY_MAX_TOTAL_MB_PER_STREAMER: '9000', OVERLAY_LIBRARY_MAX_TOTAL_MB: '9000' };
+
   it('keeps an OVERLAY_MAX_FILE_MB at or under the 4095 MB ceiling as set, without a warning', async () => {
     warn.mockClear();
-    const config = await loadConfig({ OVERLAY_MAX_FILE_MB: '4095' });
+    const config = await loadConfig({ OVERLAY_MAX_FILE_MB: '4095', ...ROOMY_CAPS });
     expect(config.OVERLAY_MAX_FILE_MB).toBe(4095);
     expect(warn).not.toHaveBeenCalled();
   });
 
   it('clamps an OVERLAY_MAX_FILE_MB over the ceiling to 4095 and warns once, naming the value', async () => {
     warn.mockClear();
-    const config = await loadConfig({ OVERLAY_MAX_FILE_MB: '4096' });
+    const config = await loadConfig({ OVERLAY_MAX_FILE_MB: '4096', ...ROOMY_CAPS });
     expect(config.OVERLAY_MAX_FILE_MB).toBe(4095);
     expect(config.OVERLAY_MAX_FILE_MB_CEILING).toBe(4095);
     expect(warn).toHaveBeenCalledTimes(1);
@@ -173,6 +176,20 @@ describe('config — parsePositiveIntEnv-backed values', () => {
     const config = await loadConfig({ OVERLAY_MAX_TOTAL_MB_PER_STREAMER: undefined, OVERLAY_LIBRARY_MAX_TOTAL_MB: undefined });
     expect(config.OVERLAY_MAX_TOTAL_MB_PER_STREAMER).toBe(1024);
     expect(config.OVERLAY_LIBRARY_MAX_TOTAL_MB).toBe(10240);
+  });
+
+  it('warns for each total cap that a per-file limit is above', async () => {
+    warn.mockClear();
+    await loadConfig({ OVERLAY_MAX_FILE_MB: '500', OVERLAY_MAX_TOTAL_MB_PER_STREAMER: '400', OVERLAY_LIBRARY_MAX_TOTAL_MB: '300' });
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('OVERLAY_MAX_TOTAL_MB_PER_STREAMER=400'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('OVERLAY_LIBRARY_MAX_TOTAL_MB=300'));
+  });
+
+  it('does not warn when the per-file limit equals a total cap', async () => {
+    warn.mockClear();
+    await loadConfig({ OVERLAY_MAX_FILE_MB: '500', OVERLAY_MAX_TOTAL_MB_PER_STREAMER: '500', OVERLAY_LIBRARY_MAX_TOTAL_MB: '500' });
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('reads the overlay storage caps from their own environment variables', async () => {

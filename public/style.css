@@ -28,7 +28,8 @@
   --accent-violet: #d8b4fe;
   --discord:   #5865f2;
   /* Link and accent text on the dark surfaces: --primary is only 4.2:1 on --bg and 3.8:1 on --bg-card, so it stays for
-     fills, borders and buttons. Same indigo as --accent-indigo (at least 6.4:1 on every background). */
+     fills, borders and buttons. Same indigo as --accent-indigo and --focus-ring (at least 6.4:1 on every background), kept
+     as separate tokens on purpose: link text, badge and disclosure accents and the focus ring may diverge. */
   --link:      #a5b4fc;
   /* The widest viewport at which the nav collapses behind the menu toggle. public/navbar.js reads this property to build
      its media query; a media query can't use a variable, so the `@media (max-width: …)` in the Navbar section below
@@ -71,11 +72,10 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 .nav-item { color: var(--muted); padding: .4rem .75rem; border-radius: 6px; transition: background .15s, color .15s; }
 .nav-item:hover { background: var(--bg-hover); color: var(--text); text-decoration: none; }
 .avatar { width: 28px; height: 28px; border-radius: 50%; }
-.username { color: var(--text); font-weight: 600; }
 /* Long Discord and server names are cut with an ellipsis rather than widening the nav past the viewport: the page clips
    sideways (overflow-x: clip), so anything that doesn't fit is unreachable. These caps give the full nav a worst-case
    width, which --nav-collapse-max (below) is set above. */
-.username { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.username { color: var(--text); font-weight: 600; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .guild-name, .guild-switcher { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* On wide windows the nav has hundreds of spare pixels (the breakpoint is sized for 1201px), so let names show in full
    instead of cutting a 18-character server name. The extra (~224px) is far below the room gained over 1201px. */
@@ -260,7 +260,6 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 .dashboard-twitch-body { flex: 1 1 0px; min-height: 7rem; overflow-y: auto; }
 /* One line per channel: name, then when it last connected or disconnected, then its badges. */
 .channel-info { display: flex; align-items: baseline; gap: .5rem; flex: 1 1 auto; min-width: 0; }
-.channel-meta { margin: 0 0 0 auto; white-space: nowrap; }
 @container (min-width: 40rem) {
   .system-status {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: auto 1fr;
@@ -432,7 +431,7 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 .channel-item { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .3rem 0; border-bottom: 1px solid var(--border); }
 .channel-item:last-child { border-bottom: none; }
 .channel-name { font-family: var(--mono); font-size: .85rem; }
-.channel-meta { font-size: .8rem; color: var(--muted); }
+.channel-meta { margin: 0 0 0 auto; white-space: nowrap; font-size: .8rem; color: var(--muted); }
 .channel-badges { display: flex; gap: .35rem; align-items: center; flex-shrink: 0; }
 /* An icon on each Twitch channel badge, so Connected / Disconnected / LIVE differ by shape as well as colour.
    The `/ ""` alt text keeps the icon out of the accessible name (the badge's own text already says it); the

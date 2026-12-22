@@ -281,6 +281,8 @@ router.post('/streamdeck-key/rotate', csrfProtection, async (req, res) => {
 
 /**
  * Revokes the current user's own Streamdeck access for their current guild only — other guilds' approvals are unaffected.
+ * Runs in the user's mutation queue, so it can't interleave with a request or rotation, and drops
+ * the dedupe cache entry so a revoked key's plaintext isn't shown again.
  * @param req - Express request; reads `req.session.user` (discordId, currentGuildId).
  * @param res - Express response; redirects to `/streamdeck-key` on success, or
  *   `/streamdeck-key?error=revoke_failed` on failure.
@@ -288,7 +290,12 @@ router.post('/streamdeck-key/rotate', csrfProtection, async (req, res) => {
  */
 router.post('/streamdeck-key/revoke', csrfProtection, async (req, res) => {
   try {
-    await revokeApiKey(getSessionUser(req).discordId, getCurrentGuildId(req));
+    const { discordId } = getSessionUser(req);
+    const guildId = getCurrentGuildId(req);
+    await runUserMutation(discordId, async () => {
+      await revokeApiKey(discordId, guildId);
+      recentRotations.delete(discordId);
+    });
     res.redirect('/streamdeck-key');
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Streamdeck key revoke error:', err, basePath: '/streamdeck-key', errorCode: 'revoke_failed' });

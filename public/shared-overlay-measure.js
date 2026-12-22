@@ -24,8 +24,8 @@ async function withLegacySizes(s, list, entries) {
 }
 
 /**
- * Measures a legacy cached copy's body, once; a failed read leaves the size unknown (and is not
- * remembered), so the copy is left alone this time. A measurement already under way (a sync and a
+ * Measures a legacy cached copy's body, once; a failed read leaves the size unknown (only that it
+ * was logged is remembered, so a later list tries again), so the copy is left alone this time. A measurement already under way (a sync and a
  * Manager push can ask at once) is shared, and the body reads run one at a time.
  * @param {object} s - The syncer's state.
  * @param {string} url - The video's URL path.
@@ -43,19 +43,44 @@ async function measureLegacyCopy(s, url) {
   return pending;
 }
 
+/** Longest one legacy body read may take: reads run one at a time, so one that never settled would stall the rest. */
+const LEGACY_READ_DEADLINE_MS = 30000;
+
+/**
+ * Asks storage for a legacy copy's size, giving up after {@link LEGACY_READ_DEADLINE_MS}. The read
+ * itself can't be cancelled; a late answer is ignored.
+ * @param {object} s - The syncer's state.
+ * @param {string} url - The video's URL path.
+ * @returns {Promise<number|null>} What storage answers.
+ * @throws {Error} When the read fails or takes too long.
+ */
+async function videoSizeWithDeadline(s, url) {
+  let timer;
+  const deadline = new Promise(function (resolve, reject) {
+    timer = setTimeout(function () { reject(new Error('timed out')); }, LEGACY_READ_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([s.deps.storage.videoSize(url), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Reads a legacy cached copy's body to get its size, remembering a successful read.
  * @param {object} s - The syncer's state.
  * @param {string} url - The video's URL path.
- * @returns {Promise<number|null>} The copy's size in bytes, or null when it can't be read (logged).
+ * @returns {Promise<number|null>} The copy's size in bytes, or null when it can't be read (logged
+ *   once per copy).
  */
 async function readLegacySize(s, url) {
   try {
-    const size = await s.deps.storage.videoSize(url);
+    const size = await videoSizeWithDeadline(s, url);
     if (typeof size === 'number') s.legacySizes.set(url, size);
     return typeof size === 'number' ? size : null;
   } catch (err) {
-    if (s.deps.log) s.deps.log('Shared video size check failed: ' + url, err);
+    if (s.deps.log && !s.legacyFailed.has(url)) s.deps.log('Shared video size check failed: ' + url, err);
+    s.legacyFailed.add(url);
     return null;
   }
 }

@@ -23,6 +23,9 @@ async function resumeProblem(s, url, count) {
   if (first === null) return null;
   const listed = s.listed.get(url);
   if (listed && listed.size !== null && listed.size !== first) return 'size-changed';
+  // Only the first and last chunk are compared, on purpose (#1431): reading a chunk loads its whole
+  // buffer, so checking each one would read the entire partial back on every resume. A total that
+  // changed and changed back is caught by the size and SHA-256 check of the joined video.
   const last = count > 1 ? await s.deps.storage.chunkTotal(url, count - 1) : first;
   return last !== null && last !== first ? 'total-changed' : null;
 }

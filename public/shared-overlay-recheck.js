@@ -87,6 +87,7 @@ function forgetCachedCopy(s, url) {
   s.invalid.delete(url);
   s.replaced.delete(url);
   s.legacySizes.delete(url);
+  s.legacyFailed.delete(url);
   s.staleChunks.delete(url);
 }
 
