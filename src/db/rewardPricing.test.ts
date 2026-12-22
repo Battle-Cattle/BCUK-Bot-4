@@ -251,6 +251,7 @@ describe('recordPricingUpdate', () => {
     await recordPricingUpdate(7, 'rwd-abc', { ...fields, pricingAppliedRedemptionId: 'redemption-abc' });
 
     expect(pool._conn.beginTransaction).toHaveBeenCalled();
+    expect(pool._conn.execute.mock.calls[0]![0]).toBe('SET SESSION innodb_lock_wait_timeout = 5');
     const [update, ledger] = writes(pool);
     expect(update![0]).toContain('UPDATE reward_pricing');
     expect(update![1]).toEqual([0.75, 1700000000000, 350, 'redemption-abc', 7, 'rwd-abc']);
@@ -282,12 +283,11 @@ describe('recordPricingUpdate', () => {
 
 describe('markPricingUnsupported', () => {
   it('disables the row and sets twitch_unsupported, scoped by streamerId and twitchRewardId', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
+    const pool = makeWritePool();
     await markPricingUnsupported(7, 'rwd-abc');
-    const sql: string = pool.execute.mock.calls[0]![0];
+    const [sql, params] = writes(pool)[0]!;
     expect(sql).toContain('SET enabled = 0, twitch_unsupported = 1');
-    expect(pool.execute.mock.calls[0]![1]).toEqual([7, 'rwd-abc']);
+    expect(params).toEqual([7, 'rwd-abc']);
   });
 });
 

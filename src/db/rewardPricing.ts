@@ -251,7 +251,7 @@ export async function insertPricingConfig(streamerId: number, twitchRewardId: st
  * @param twitchRewardId - Twitch reward UUID.
  */
 export async function markPricingUnsupported(streamerId: number, twitchRewardId: string): Promise<void> {
-  await getPool().execute(
+  await writeFailingFast(
     `UPDATE reward_pricing SET enabled = 0, twitch_unsupported = 1 WHERE streamer_id = ? AND twitch_reward_id = ?`,
     [streamerId, twitchRewardId],
   );
