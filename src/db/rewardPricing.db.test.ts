@@ -48,8 +48,8 @@ describe('reward pricing identity (real MySQL)', () => {
       await holder.commit();
     } finally {
       // Does nothing after the commit; after a failed assertion it frees the row, so cleanup isn't blocked.
-      await holder.rollback();
-      holder.release();
+      // A connection that can't roll back is destroyed, so it can't go back to the pool still holding the row.
+      await holder.rollback().then(() => holder.release(), () => holder.destroy());
     }
     expect((await getPricingForReward(streamerId, 'rwd-3'))!.cooldown_seconds).toBe(111);
   }, 20_000);
