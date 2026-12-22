@@ -5,17 +5,17 @@
 const NEEDS_ACCEPTANCE = new Set(['Moderate', 'High', 'Critical']);
 
 /**
- * Names the CodeRabbit request to post next, from the severity of the findings it last reported: a
- * plain review when they are all Minor or lower, a full review when any is higher. The Merge Risk and
- * Security architecture risk levels don't choose it.
+ * Names the CodeRabbit request to post next, from the severity of the findings in its latest review
+ * body: a plain review when they are all Minor or lower, a full review when any is higher. Earlier
+ * findings the walkthrough carries forward don't choose it (#1555), nor do the risk levels.
  * @param review the latest review `{ stale, aboveMinor, unreadable }`, or undefined when there is none
- * @param walkthrough `aboveMinor`: the walkthrough lists an Architecture finding above Minor; `cleanAtHead`: a later review of the head found nothing, so an older review's findings no longer count
+ * @param walkthrough `cleanAtHead`: a later review of the head found nothing, so an older review's findings no longer count
  * @returns the comment to post; a review body that could not be read asks for a full review
  */
-export function nextCodeRabbitRequest(review, { aboveMinor = false, cleanAtHead = false } = {}) {
+export function nextCodeRabbitRequest(review, { cleanAtHead = false } = {}) {
   const superseded = cleanAtHead && review?.stale;
   const inReview = !superseded && Boolean(review?.aboveMinor || review?.unreadable);
-  return aboveMinor || inReview ? '@coderabbitai full review' : '@coderabbitai review';
+  return inReview ? '@coderabbitai full review' : '@coderabbitai review';
 }
 
 /**

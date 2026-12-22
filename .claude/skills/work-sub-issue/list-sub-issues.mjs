@@ -4,12 +4,12 @@
 //
 //   node .claude/skills/work-sub-issue/list-sub-issues.mjs <parent> [--from-file <saved.json>] [--repo owner/name]
 //
-// By default it reads through `gh api search/issues`, the one `gh` use cloud sessions allow: issues
+// By default it reads through `gh api search/issues`: issues
 // whose body mentions #<parent>, kept only when GitHub says <parent> is their parent, then merged PRs
 // that mention those numbers, for the "Closes #N" link. A sub-issue whose body never mentions its
 // parent isn't found that way, so the script prints how many it found: compare that with the parent's
-// `sub_issues_summary.total`, and when they differ, save the GitHub MCP `get_sub_issues` result to a
-// file and pass it with --from-file (bodies are parsed here, not read into the session).
+// `sub_issues_summary.total`, and when they differ, save `issues/<parent>/sub_issues?per_page=100`
+// (or the GitHub MCP `get_sub_issues` result) to a file and pass it with --from-file (bodies are parsed here, not read into the session).
 
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -36,7 +36,7 @@ function ghSearch(endpoint, query) {
 }
 
 /**
- * Reads a saved GitHub MCP `get_sub_issues` result: a JSON array of issues, or that array wrapped in
+ * Reads saved sub-issues (the REST `sub_issues` reply or a GitHub MCP `get_sub_issues` result): a JSON array of issues, or that array wrapped in
  * the tool-result envelope (`[{ type: 'text', text: '[…]' }]`).
  * @param file - Path of the saved result.
  * @returns The issues.
