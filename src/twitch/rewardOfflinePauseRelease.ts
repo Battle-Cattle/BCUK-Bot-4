@@ -11,6 +11,8 @@ const log = createLogger('RewardOfflinePause');
 
 /** The longest a change waits on the unpause: a web request is waiting. A token refresh it started is bounded by its own timeout. */
 const RELEASE_WAIT_MS = 8000;
+/** The longest it waits to list the rewards left paused, for the log. */
+const LIST_WAIT_MS = 2000;
 
 /**
  * Logs the rewards still recorded as paused by the bot: the change about to be made can erase that record.
@@ -19,7 +21,8 @@ const RELEASE_WAIT_MS = 8000;
  */
 async function logStranded(streamerId: number): Promise<void> {
   try {
-    const ids = await listBotPausedRewardIds(streamerId);
+    // Bounded too: a stalled database must not hang the change.
+    const ids = await withTimeout(listBotPausedRewardIds(streamerId), LIST_WAIT_MS, 'Listing paused rewards');
     if (ids.length > 0) log.warn(`Rewards of streamer ${streamerId} still paused on Twitch, to unpause by hand: ${ids.join(', ')}`);
   } catch (err) {
     log.warn(`Could not list the rewards still paused for streamer ${streamerId}:`, err);

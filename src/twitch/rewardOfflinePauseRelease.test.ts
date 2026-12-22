@@ -68,6 +68,17 @@ describe('withRewardsReleased', () => {
     expect(change).toHaveBeenCalledOnce();
   });
 
+  it('makes the change when listing the stranded ids stalls', async () => {
+    vi.useFakeTimers();
+    vi.mocked(updateCustomReward).mockRejectedValue(new Error('Twitch down'));
+    db.listBotPausedRewardIds.mockResolvedValueOnce(['a']).mockReturnValue(deferred<string[]>().promise);
+    const change = vi.fn(async () => true);
+    const released = withRewardsReleased([7], change);
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(released).resolves.toBe(true);
+    expect(testLog.warn).toHaveBeenCalledWith('Could not list the rewards still paused for streamer 7:', expect.any(Error));
+  });
+
   it('still makes the change when the stranded ids cannot be listed', async () => {
     db.listBotPausedRewardIds.mockRejectedValue(new Error('DB down'));
     await expect(withRewardsReleased([7], async () => true)).resolves.toBe(true);
