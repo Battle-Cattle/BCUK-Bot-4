@@ -5,7 +5,10 @@ vi.mock('../../shared/pathUtils', async (importOriginal) => {
   return { ...actual, realPathWithin: vi.fn() };
 });
 
-import type { Response } from 'express';
+import express, { type Response } from 'express';
+import rateLimit from 'express-rate-limit';
+import supertest from 'supertest';
+import path from 'path';
 import { realPathWithin } from '../../shared/pathUtils';
 import { resolveStreamerFile, resolveSharedFile, sendStreamerFile } from './streamerFileServing';
 
@@ -18,6 +21,8 @@ function mockRes(headersSent = false) {
     status: vi.fn(),
     end: vi.fn(),
     sendFile: vi.fn(),
+    set: vi.fn(),
+    removeHeader: vi.fn(),
   };
   res.status.mockReturnValue(res);
   return res;
@@ -111,10 +116,38 @@ describe('sendStreamerFile', () => {
     expect(res.status).toHaveBeenCalledWith(404);
   });
 
+  it.each([
+    [416, { 'Content-Range': 'bytes */9' }],
+    [412, undefined],
+  ])('keeps a %i from send, with its headers', (status, headers) => {
+    const res = mockRes();
+    res.sendFile.mockImplementation((_path: string, cb: (err?: Error) => void) => cb(Object.assign(new Error('no'), { status, headers })));
+    sendStreamerFile(res as unknown as Response, '/srv/files/12/clip.mp4');
+    expect(res.status).toHaveBeenCalledWith(status);
+    expect(res.set.mock.calls).toEqual(headers ? [[headers]] : []);
+  });
+
   it('leaves the response alone when the send fails after headers went out', () => {
     const res = mockRes(true);
     res.sendFile.mockImplementation((_path: string, cb: (err?: Error) => void) => cb(new Error('aborted')));
     sendStreamerFile(res as unknown as Response, '/srv/files/12/clip.mp4');
     expect(res.status).not.toHaveBeenCalled();
+  });
+});
+
+describe('sendStreamerFile (real Express sendFile)', () => {
+  const testLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10_000, standardHeaders: false, legacyHeaders: false });
+  const app = express().get('/file', testLimiter, (_req, res) => sendStreamerFile(res, path.resolve('package.json')));
+
+  it.each<[number, Record<string, string>, unknown]>([
+    [416, { Range: 'bytes=99999999-' }, expect.stringMatching(/^bytes \*\/\d+$/)],
+    [412, { 'If-Match': '"other"' }, undefined],
+  ])('answers %i without the validator or caching headers', async (status, headers, contentRange) => {
+    const res = await supertest(app).get('/file').set(headers);
+    expect(res.status).toBe(status);
+    expect(res.headers.etag).toBeUndefined();
+    expect(res.headers['cache-control']).toBeUndefined();
+    expect(res.headers['last-modified']).toBeUndefined();
+    expect(res.headers['content-range']).toEqual(contentRange);
   });
 });

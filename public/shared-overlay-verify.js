@@ -159,6 +159,7 @@ async function dropInvalidatedVideo(s, url) {
   await s.deps.storage.deleteVideo(url);
   s.invalid.delete(url);
   s.legacySizes.delete(url); // the copy is gone: a new one is measured afresh
+  s.legacyFailed.delete(url);
 }
 
 /**

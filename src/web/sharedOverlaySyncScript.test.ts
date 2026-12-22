@@ -285,6 +285,22 @@ describe('createSharedSyncer', () => {
       expect(fetchRange.mock.calls.map((c) => c[1])).toEqual([0, 100, 200]);
     });
 
+    // #1431: only the first and last chunk totals are compared on resume, to avoid reading every chunk back.
+    it('resumes past an odd total in the middle, leaving the check of the joined video to catch it', async () => {
+      const storage = memoryStorage({ chunks: { '/a': ['/a:0', '/a:100', '/a:200'] }, chunkTotals: { '/a': [250, 251, 250] } });
+      const events: any[] = [];
+      const fetchRange = fakeFetch(250);
+      // The retry after the failed check parks here, or the download would be retried without end.
+      const sleep = vi.fn(() => new Promise<void>(() => {}));
+      const syncer = createSharedSyncer(deps(storage, fetchRange, { sleep, onEvent: (e: any) => events.push(e), log: () => {} }));
+      await syncer.sync([{ url: '/a', size: 250, sha256: 'ff'.repeat(32) }]);
+      await waitFor(() => expect(events.some((e) => e.type === 'corrupt')).toBe(true));
+      await waitFor(() => expect(sleep).toHaveBeenCalled()); // counted as a failed attempt, so it backs off
+      expect(fetchRange).not.toHaveBeenCalled(); // all three stored chunks were joined, none refetched
+      expect(discards(events)).toHaveLength(0);
+      expect(storage.videos.has('/a')).toBe(false);
+    });
+
     it('resumes chunks that have no stored total, as before', async () => {
       const storage = memoryStorage({ chunks: { '/a': ['/a:0', '/a:100'] } });
       const events: any[] = [];
@@ -1276,7 +1292,34 @@ describe('resolveSharedSource', () => {
   });
 });
 
+describe('shared syncer state', () => {
+  // The syncer's helper files all work on the one state object created in shared-overlay-sync.js.
+  it('declares every state field that the helper files use', () => {
+    const read = (name: string) => fs.readFileSync(path.join(__dirname, '../../public', name), 'utf8');
+    const sync = read('shared-overlay-sync.js');
+    const start = sync.indexOf('const s = {');
+    const declared = new Set([...sync.slice(start, sync.indexOf('  };', start)).matchAll(/^ {4}(\w+):/gm)].map((m) => m[1]));
+    const used = ['recheck', 'measure', 'resume', 'plan', 'retry', 'push', 'pacing', 'verify', 'sync']
+      .flatMap((part) => [...read(`shared-overlay-${part}.js`).matchAll(/\bs\.([a-zA-Z]\w*)/g)].map((m) => m[1]));
+    expect(declared.size).toBeGreaterThan(10);
+    expect([...new Set(used)].filter((field) => !declared.has(field))).toEqual([]);
+  });
+});
+
 describe('shared overlay page', () => {
+  it('warns that videos will stream when this browser cannot store them', () => {
+    const warn = vi.fn();
+    const page = vm.createContext({
+      document: { currentScript: { dataset: { login: 'someone' } } },
+      console: { warn },
+      sharedStorageAvailable: () => false,
+      createReadinessReporter: () => ({ send: () => {} }),
+      connectSse: () => {},
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../public/shared-overlay.js'), 'utf8'), page);
+    expect(warn).toHaveBeenCalledWith('Shared overlay: Cache Storage, IndexedDB or crypto.subtle is unavailable (use a secure https:// browser source URL); videos will stream when triggered.');
+  });
+
   it('loads the helper scripts before the page script that uses them', () => {
     const view = fs.readFileSync(path.join(__dirname, '../../views/sharedOverlaySource.ejs'), 'utf8');
     const order = ['sseClient', 'shared-overlay-timing', 'shared-overlay-recheck', 'shared-overlay-measure', 'shared-overlay-resume', 'shared-overlay-plan', 'shared-overlay-retry', 'shared-overlay-source', 'shared-overlay-push', 'shared-overlay-pacing', 'shared-overlay-verify', 'shared-overlay-sync', 'shared-overlay-storage', 'shared-overlay-report', 'shared-overlay.js']
@@ -1712,7 +1755,9 @@ describe('verifying the joined video before it is stored', () => {
       putVideo: async (_u: string, bytes: Uint8Array, meta: any) => { puts.push({ bytes, meta }); },
     };
     const syncer = big.api.createSharedSyncer({ storage, fetchRange: async () => { throw new Error('no fetch'); }, chunkBytes: 8 * MIB, chunkPauseMs: 0, isPaused: () => false, sleep: async () => {} });
-    await syncer.sync([{ url: '/big', size: total, sha256: null }]);
+    const whole = createHash('sha256');
+    for (let i = 0; i < chunkCount; i++) whole.update(new Uint8Array(8 * MIB).fill(i + 1));
+    await syncer.sync([{ url: '/big', size: total, sha256: whole.digest('hex') }]);
     await syncer.idle();
     expect(puts).toHaveLength(1);
     expect(puts[0]?.bytes.byteLength).toBe(total);
@@ -1841,6 +1886,31 @@ describe('re-checking cached copies against the list', () => {
     await syncer.idle();
     expect(fetchRange).not.toHaveBeenCalled();
     expect(logs).toContain('Shared video size check failed: /a');
+  });
+
+  it('logs a legacy copy that cannot be read once, however many lists arrive, and still retries the read', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    storage.videoSize.mockRejectedValue(new Error('boom'));
+    const logs: string[] = [];
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { log: (m: string) => logs.push(m) }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.idle();
+    expect(storage.videoSize).toHaveBeenCalledTimes(2);
+    expect(logs.filter((m) => m === 'Shared video size check failed: /a')).toHaveLength(1);
+  });
+
+  it('logs again for a copy that left the list and came back', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    storage.videoSize.mockRejectedValue(new Error('boom'));
+    const logs: string[] = [];
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { log: (m: string) => logs.push(m) }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.sync([]);
+    storage.videos.set('/a', new Uint8Array(0));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.idle();
+    expect(logs.filter((m) => m === 'Shared video size check failed: /a')).toHaveLength(2);
   });
 
   it('keeps the active replacement download\'s chunks when a list update arrives meanwhile, ending with one verified copy', async () => {

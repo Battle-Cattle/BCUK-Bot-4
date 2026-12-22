@@ -101,6 +101,17 @@ export const OVERLAY_MAX_FILE_MB = Math.min(overlayMaxFileMbSetting, OVERLAY_MAX
 export const OVERLAY_MAX_TOTAL_MB_PER_STREAMER = parsePositiveIntEnv(process.env.OVERLAY_MAX_TOTAL_MB_PER_STREAMER, 1024);
 /** Most megabytes the public overlay video library's own files may add up to. */
 export const OVERLAY_LIBRARY_MAX_TOTAL_MB = parsePositiveIntEnv(process.env.OVERLAY_LIBRARY_MAX_TOTAL_MB, 10240);
+// A per-file limit above a total cap lets a file through that the quota check then refuses.
+for (const [cap, limit, effect] of [
+  ['OVERLAY_MAX_TOTAL_MB_PER_STREAMER', OVERLAY_MAX_TOTAL_MB_PER_STREAMER, "can't be stored for a streamer"],
+  ['OVERLAY_LIBRARY_MAX_TOTAL_MB', OVERLAY_LIBRARY_MAX_TOTAL_MB, "can't be published to the shared library"],
+] as const) {
+  if (OVERLAY_MAX_FILE_MB > limit) {
+    createLogger('Config').warn(
+      `OVERLAY_MAX_FILE_MB=${OVERLAY_MAX_FILE_MB} is above ${cap}=${limit}: a file that size passes the per-file limit but ${effect}`,
+    );
+  }
+}
 /**
  * Free space (MB) on the volume holding OVERLAY_FOLDER below which the owner gets a `disk` alert DM
  * (see `diskSpaceMonitor.ts`). 1024 leaves room for a few uploads in progress at the default

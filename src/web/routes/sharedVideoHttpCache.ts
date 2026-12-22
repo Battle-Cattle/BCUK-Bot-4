@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { getSharedVideoDigest } from '../../db';
 import { createLogger } from '../../shared/logger';
+import { replySendFailure } from './streamerFileServing';
 
 // HTTP validators for the shared overlay's video routes (#1159). The ETag is the video's recorded
 // SHA-256 as a strong, quoted validator, so a cached copy is revalidated against the content
@@ -74,10 +75,7 @@ export function sendSharedVideoFile(req: Request, res: Response, realPath: strin
   res.set({ ETag: etag, 'Cache-Control': SHARED_VIDEO_CACHE_CONTROL });
   res.sendFile(realPath, (err) => {
     if (err && !res.headersSent) {
-      res.removeHeader('ETag');
-      res.removeHeader('Cache-Control');
-      res.removeHeader('Content-Range');
-      res.status(404).end();
+      replySendFailure(res, err);
     }
   });
 }

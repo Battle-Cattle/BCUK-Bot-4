@@ -108,17 +108,38 @@ async function resolveFolderFile(
 }
 
 /**
+ * Replies to a failed `res.sendFile`, without the validator, caching and range headers that
+ * described the file. `send` reports an unsatisfiable `Range` (416) and a failed
+ * precondition (412) as errors, so those keep their status and headers (a 416's `Content-Range`);
+ * anything else, such as a file removed since it was resolved, is a 404. Call only while headers
+ * are unsent.
+ * @param res - Express response to reply on.
+ * @param err - The error `sendFile` passed its callback.
+ */
+export function replySendFailure(res: Response, err: Error): void {
+  const { status, headers } = err as Error & { status?: number; headers?: Record<string, string> };
+  for (const name of ['ETag', 'Cache-Control', 'Last-Modified', 'Content-Range']) res.removeHeader(name);
+  if (status !== 412 && status !== 416) {
+    res.status(404).end();
+    return;
+  }
+  if (headers) res.set(headers);
+  res.status(status).end();
+}
+
+/**
  * Sends a file resolved by {@link resolveStreamerFile}. A TOCTOU race is possible: the file can be
  * removed (e.g. by a concurrent delete) between the realpath check and sendFile() reading it.
  * Passing a callback stops Express from falling through to the default error handler (a 500)
- * for that race — this replies 404 instead, as long as headers haven't already gone out.
+ * for that race — this replies through {@link replySendFailure}, as long as headers haven't
+ * already gone out.
  * @param res - Express response to send the file on.
  * @param realPath - The file's real path, from {@link resolveStreamerFile}.
  */
 export function sendStreamerFile(res: Response, realPath: string): void {
   res.sendFile(realPath, (err) => {
     if (err && !res.headersSent) {
-      res.status(404).end();
+      replySendFailure(res, err);
     }
   });
 }

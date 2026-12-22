@@ -270,6 +270,7 @@ function createSharedSyncer(deps) {
     legacySizes: new Map(), // URL -> size measured from a copy stored without a length header (once per page load)
     legacyReads: new Map(), // URL -> the measurement of its legacy copy that is under way, shared by whoever asks meanwhile
     legacyChain: Promise.resolve(), // the last body read, so legacy copies are measured one at a time
+    legacyFailed: new Set(), // URLs whose legacy size read has failed and been logged
     listed: new Map(), // URL -> the size and SHA-256 the latest list gave (null when unknown)
     removals: new Map(), // URL -> times it left the list, so a download can tell it was invalidated
     queue: [],
