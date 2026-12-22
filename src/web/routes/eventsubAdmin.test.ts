@@ -88,12 +88,19 @@ describe('POST /streams/twitch-disconnect/:streamerId', () => {
     expect(reloadEventSubSubscriptions).toHaveBeenCalledTimes(1);
   });
 
-  it('redirects with invalid_id and does not reload when the streamer belongs to a different guild', async () => {
+  it('redirects with invalid_id when the streamer disappears before the token is cleared', async () => {
     vi.mocked(clearStreamerToken).mockResolvedValue(false);
+    const res = await supertest(buildApp()).post('/streams/twitch-disconnect/42');
+    expect(res.headers.location).toBe('/admin/streams?error=invalid_id');
+    expect(reloadEventSubSubscriptions).not.toHaveBeenCalled();
+  });
+
+  it('redirects with invalid_id and does not reload when the streamer belongs to a different guild', async () => {
+    vi.mocked(listGuildStreamerIds).mockResolvedValue([]);
     const res = await supertest(buildApp()).post('/streams/twitch-disconnect/42');
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/admin/streams?error=invalid_id');
-    expect(clearStreamerToken).toHaveBeenCalledWith(42, 'guild-1');
+    expect(clearStreamerToken).not.toHaveBeenCalled();
     expect(reloadEventSubSubscriptions).not.toHaveBeenCalled();
   });
 

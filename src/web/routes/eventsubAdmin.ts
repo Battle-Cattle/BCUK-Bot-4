@@ -34,8 +34,11 @@ router.post('/streams/twitch-disconnect/:streamerId', requireAdmin, csrfProtecti
 
   try {
     const guildId = getCurrentGuildId(req);
+    const ids = await listGuildStreamerIds(guildId, { streamerId });
+    // Another guild's streamer: don't queue on their token lock at all.
+    if (ids.length === 0) return redirectStreamsInvalid(res, 'invalid_id');
     const cleared = await withRewardsReleased(
-      await listGuildStreamerIds(guildId, { streamerId }),
+      ids,
       () => withTokenLock(streamerId, () => clearStreamerToken(streamerId, guildId)),
     );
     if (!cleared) return redirectStreamsInvalid(res, 'invalid_id');

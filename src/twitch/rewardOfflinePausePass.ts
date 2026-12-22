@@ -40,7 +40,7 @@ export async function pauseRewards(streamer: DbStreamerEventSub, isCurrent: () =
   // The opt-outs are read first: a reward created and opted out while the list is out must not look deleted.
   const optedOut = await listOfflinePauseOptedOutRewardIds(streamer.id);
   const rewards = await getCustomRewards(streamer.twitch_user_id, token, { onlyManageable: true });
-  let complete = await reconcileOptedOut(streamer, optedOut, rewards, warn);
+  let complete = await reconcileOptedOut(streamer, optedOut, rewards, isCurrent, warn);
   for (const reward of rewards) {
     if (reward.is_paused || !reward.is_enabled || optedOut.has(reward.id)) continue;
     const outcome = await pauseOne(streamer, token, reward.id, isCurrent, warn);
@@ -57,19 +57,21 @@ export async function pauseRewards(streamer: DbStreamerEventSub, isCurrent: () =
  * @param streamer - The streamer, with the token to manage their rewards.
  * @param optedOut - Twitch reward UUIDs the streamer excluded from being paused.
  * @param rewards - The streamer's rewards this app manages.
+ * @param isCurrent - Whether the pass is still the latest decision; nothing is changed once it isn't.
  * @param warn - Reports a failed call.
  * @returns False when an unpause stays owed, so a later poll runs the pass again.
  */
 async function reconcileOptedOut(
-  streamer: DbStreamerEventSub, optedOut: Set<string>, rewards: TwitchCustomReward[], warn: WarnFn,
+  streamer: DbStreamerEventSub, optedOut: Set<string>, rewards: TwitchCustomReward[], isCurrent: () => boolean, warn: WarnFn,
 ): Promise<boolean> {
   if (optedOut.size === 0) return true;
   const existing = new Set(rewards.map((r) => r.id));
   const botPaused = new Set(await listBotPausedRewardIds(streamer.id));
   let settled = true;
   for (const id of optedOut) {
+    if (!isCurrent()) return false;
     if (existing.size > 0 && !existing.has(id)) await deleteRewardOfflinePauseRow(streamer.id, id);
-    else if (botPaused.has(id) && !(await unpauseOptedOutReward(streamer, id, warn))) settled = false;
+    else if (botPaused.has(id) && !(await unpauseOptedOutReward(streamer, id, warn, isCurrent))) settled = false;
   }
   return settled;
 }

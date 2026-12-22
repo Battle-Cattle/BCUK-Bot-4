@@ -89,6 +89,8 @@ describe('withRewardsReleased', () => {
     const change = vi.fn(async () => 'removed');
     await expect(withRewardsReleased([7], change)).resolves.toBe('removed');
     expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: false });
+    expect(change).toHaveBeenCalledOnce();
+    // Both were just asserted to have been called, so each order list has a first entry.
     expect(vi.mocked(updateCustomReward).mock.invocationCallOrder[0]!).toBeLessThan(change.mock.invocationCallOrder[0]!);
   });
 

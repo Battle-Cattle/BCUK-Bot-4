@@ -55,13 +55,16 @@ export async function unpauseRewards(streamer: DbStreamerEventSub, isCurrent: ()
  * @param streamer - The streamer, with the token to manage their rewards.
  * @param rewardId - Twitch reward UUID.
  * @param warn - Reports a failure that leaves the row for the next unpause.
+ * @param isCurrent - Whether the caller still wants the change; checked just before the Twitch call.
  * @returns True when there was nothing to do or the reward was settled; false when it stays paused for a later try.
  */
-export async function unpauseOptedOutReward(streamer: DbStreamerEventSub, rewardId: string, warn: WarnFn): Promise<boolean> {
+export async function unpauseOptedOutReward(
+  streamer: DbStreamerEventSub, rewardId: string, warn: WarnFn, isCurrent: () => boolean = () => true,
+): Promise<boolean> {
   const row = await getRewardOfflinePauseRow(streamer.id, rewardId);
   if (!row?.pausedByBot || !row.optedOut) return true;
   const token = await getValidToken(streamer);
-  if (!token || !streamer.twitch_user_id) return false;
+  if (!token || !streamer.twitch_user_id || !isCurrent()) return false;
   try {
     await updateCustomReward(streamer.twitch_user_id, rewardId, token, { is_paused: false });
     await clearRewardPausedByBot(streamer.id, rewardId);
