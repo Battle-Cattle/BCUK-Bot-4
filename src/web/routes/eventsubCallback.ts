@@ -1,6 +1,10 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs } from '../../db';
+import {
+  getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows, type DbStreamerEventSub,
+} from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
+import { withTokenLock } from '../../twitch/twitchUserTokens';
 import { exchangeCode, getUserFromToken } from '../../twitch/twitchUserTokens';
 import { TWITCH_EVENTSUB_REDIRECT_URI } from '../../shared/config';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
@@ -65,6 +69,26 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
   return validated ?? issued ?? null;
 }
 
+/**
+ * Saves a new connection's tokens. When the row was connected to a different Twitch account, the rewards the offline
+ * pause paused on that account are unpaused with its token first, and its ledger rows are then dropped, unless rewards left
+ * paused couldn't be logged.
+ * @param streamer - The streamer row as it is before the save.
+ * @param token - The new connection's tokens.
+ * @returns Resolves once saved.
+ */
+async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
+  const save = (): Promise<void> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token));
+  if (!streamer.twitch_user_id || streamer.twitch_user_id === token.twitchUserId) return save();
+  await withRewardsReleased([streamer.id], async (recorded) => {
+    await save();
+    if (!recorded) return log.warn(`Kept the old account's offline pause rows of streamer ${streamer.id}: they couldn't be logged.`);
+    await deleteRewardOfflinePauseRows(streamer.id).catch((err: unknown) => {
+      log.error(`Could not drop the old account's offline pause rows of streamer ${streamer.id}:`, err);
+    });
+  });
+}
+
 // GET /auth/twitch/eventsub/callback
 // No requireAuth — Twitch redirects here outside the normal session flow.
 // CSRF is handled via the session state set during OAuth initiation.
@@ -122,7 +146,7 @@ router.get('/twitch/eventsub/callback', async (req, res) => {
     }
 
     const expiryMs = tokens.expires_in != null ? Date.now() + tokens.expires_in * 1000 - 60_000 : null;
-    await saveStreamerToken(checked.streamerId, {
+    await saveConnection(streamer, {
       twitchUserId: twitchUser.id,
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token,

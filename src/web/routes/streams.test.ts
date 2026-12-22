@@ -48,6 +48,10 @@ vi.mock('../../discord/discordClientStore', () => ({
 }));
 
 import express from 'express';
+vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
+  withRewardsReleased: vi.fn((_ids: number[], change: () => Promise<unknown>) => change()),
+}));
+
 import supertest from 'supertest';
 import router from './streams';
 import {

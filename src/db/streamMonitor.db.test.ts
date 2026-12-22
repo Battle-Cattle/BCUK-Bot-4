@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { addStreamGroup, type AddStreamGroupInput } from './streamMonitor';
+import { addStreamGroup, removeStreamGroupAndStreamers, type AddStreamGroupInput } from './streamMonitor';
 import { insertRow } from '../test-utils/realDbRows';
 
 // addStreamGroup against a real MySQL (npm run test:db): its INSERT … WHERE NOT EXISTS skips a
@@ -20,5 +20,16 @@ describe('addStreamGroup (real MySQL)', () => {
 
     expect(await addStreamGroup(first)).toBe(false);
     expect(await addStreamGroup(await group('Main'))).toBe(true);
+  });
+});
+
+describe('removeStreamGroupAndStreamers (real MySQL)', () => {
+  it('removes nothing while the group has an unlisted member, then removes the listed group', async () => {
+    const guildId = String((await insertRow('guild')).guild_id);
+    const groupId = Number((await insertRow('stream_group', { guild_id: guildId })).id);
+    const streamerId = Number((await insertRow('streamer', { group_id: groupId })).id);
+
+    expect(await removeStreamGroupAndStreamers(groupId, guildId, [])).toBe(false);
+    expect(await removeStreamGroupAndStreamers(groupId, guildId, [streamerId])).toBe(true);
   });
 });

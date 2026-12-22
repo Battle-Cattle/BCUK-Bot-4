@@ -24,6 +24,8 @@ export interface StreamStats {
 }
 
 const stats = new Map<string, StreamStats>();
+/** The Twitch user ID each login resolved to at its last check, kept apart so it isn't sent with the stats. */
+const userIds = new Map<string, string>();
 const listeners = new Set<(logins: string[]) => void>();
 
 /**
@@ -58,6 +60,7 @@ export function recordStreamStatsPoll(
   const written: string[] = [];
   for (const [login, userId] of loginToUserId) {
     stats.set(login, buildEntry(liveByUserId.get(userId), checkedAt));
+    userIds.set(login, userId);
     written.push(login);
   }
   if (written.length === 0) return;
@@ -82,6 +85,15 @@ export function getStreamStats(login: string): StreamStats | undefined {
 }
 
 /**
+ * The Twitch user ID a login resolved to at its last check.
+ * @param login - Lowercased Twitch login.
+ * @returns The ID, or undefined when the login isn't monitored or hasn't been checked yet.
+ */
+export function getStreamUserId(login: string): string | undefined {
+  return userIds.get(login);
+}
+
+/**
  * Forgets every login that is no longer monitored, so a removed channel's last stats can't be served, and tells the
  * listeners (see {@link onStreamStatsUpdated}) which logins were removed.
  * @param monitored - The lowercased logins the monitor now watches.
@@ -92,6 +104,7 @@ export function dropUnmonitoredStreamStats(monitored: Iterable<string>): void {
   for (const login of Array.from(stats.keys())) {
     if (keep.has(login)) continue;
     stats.delete(login);
+    userIds.delete(login);
     removed.push(login);
   }
   // Listeners are told too, so a stream open for a removed login is sent its `tracked: false` payload at once rather
@@ -112,4 +125,5 @@ export function onStreamStatsUpdated(listener: (logins: string[]) => void): void
 /** Empties the stored stats; listeners are registered once at import by their modules, so they stay. Exported for tests. */
 export function resetStreamStatsForTests(): void {
   stats.clear();
+  userIds.clear();
 }

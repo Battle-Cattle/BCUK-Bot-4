@@ -6,10 +6,18 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 vi.mock('../../db', () => ({
   clearStreamerToken: vi.fn(),
+  listGuildStreamerIds: vi.fn(),
 }));
 
 vi.mock('../../twitch/eventsub/twitchEventSub', () => ({
   reloadEventSubSubscriptions: vi.fn(),
+}));
+
+vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
+  withRewardsReleased: vi.fn((_ids: number[], change: () => Promise<unknown>) => change()),
+}));
+vi.mock('../../twitch/twitchUserTokens', () => ({
+  withTokenLock: vi.fn((_id: number, change: () => Promise<unknown>) => change()),
 }));
 
 vi.mock('../csrf', () => ({
@@ -28,7 +36,8 @@ vi.mock('../middleware', () => ({
 
 import supertest from 'supertest';
 import router from './eventsubAdmin';
-import { clearStreamerToken } from '../../db';
+import { clearStreamerToken, listGuildStreamerIds } from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 
@@ -45,6 +54,7 @@ function buildApp(accessLevel = 3, currentGuildId = 'guild-1') {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(clearStreamerToken).mockResolvedValue(true);
+  vi.mocked(listGuildStreamerIds).mockResolvedValue([42]);
 });
 
 describe('POST /streams/twitch-disconnect/:streamerId', () => {
@@ -72,15 +82,25 @@ describe('POST /streams/twitch-disconnect/:streamerId', () => {
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/admin/streams');
     expect(clearStreamerToken).toHaveBeenCalledWith(42, 'guild-1');
+    // The rewards are released first, and only for a streamer of the caller's own guild.
+    expect(listGuildStreamerIds).toHaveBeenCalledWith('guild-1', { streamerId: 42 });
+    expect(withRewardsReleased).toHaveBeenCalledWith([42], expect.any(Function));
     expect(reloadEventSubSubscriptions).toHaveBeenCalledTimes(1);
   });
 
-  it('redirects with invalid_id and does not reload when the streamer belongs to a different guild', async () => {
+  it('redirects with invalid_id when the streamer disappears before the token is cleared', async () => {
     vi.mocked(clearStreamerToken).mockResolvedValue(false);
+    const res = await supertest(buildApp()).post('/streams/twitch-disconnect/42');
+    expect(res.headers.location).toBe('/admin/streams?error=invalid_id');
+    expect(reloadEventSubSubscriptions).not.toHaveBeenCalled();
+  });
+
+  it('redirects with invalid_id and does not reload when the streamer belongs to a different guild', async () => {
+    vi.mocked(listGuildStreamerIds).mockResolvedValue([]);
     const res = await supertest(buildApp()).post('/streams/twitch-disconnect/42');
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/admin/streams?error=invalid_id');
-    expect(clearStreamerToken).toHaveBeenCalledWith(42, 'guild-1');
+    expect(clearStreamerToken).not.toHaveBeenCalled();
     expect(reloadEventSubSubscriptions).not.toHaveBeenCalled();
   });
 

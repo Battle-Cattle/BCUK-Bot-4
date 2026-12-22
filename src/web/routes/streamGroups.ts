@@ -5,8 +5,9 @@ import { csrfProtection } from '../csrf';
 import { requireManager } from '../middleware';
 import { getCurrentGuildId } from '../session';
 import { parsePositiveIntId, parseCheckboxField } from './validation';
+import { handleStreamRemoval } from './streamRemoval';
 import { redirectStreamsInvalid, redirectStreamsFailure } from './streamsErrors';
-import { afterStreamersRemoved, triggerRestart } from './streamRestart';
+import { triggerRestart } from './streamRestart';
 import { checkGuildTextChannel } from './guildTextChannel';
 
 const log = createLogger('Web');
@@ -121,19 +122,9 @@ router.post('/streams/groups/update', requireManager, csrfProtection, async (req
  */
 router.post('/streams/groups/remove', requireManager, csrfProtection, async (req, res) => {
   const { group_id } = req.body as { group_id?: string };
-  if (!group_id) return redirectStreamsInvalid(res, 'missing_fields');
-  const parsedGroupId = parsePositiveIntId(group_id);
-  if (parsedGroupId === null) return redirectStreamsInvalid(res, 'invalid_id');
-
-  try {
-    const guildId = getCurrentGuildId(req);
-    const removed = await removeStreamGroupAndStreamers(parsedGroupId, guildId);
-    if (!removed) return redirectStreamsInvalid(res, 'remove_group_failed');
-    afterStreamersRemoved();
-  } catch (err) {
-    return redirectStreamsFailure(res, log, 'Remove stream group error:', err, 'remove_group_failed');
-  }
-  res.redirect('/admin/streams');
+  await handleStreamRemoval(req, res, log, {
+    rawId: group_id, target: (id) => ({ groupId: id }), remove: removeStreamGroupAndStreamers, errorCode: 'remove_group_failed', logLabel: 'Remove stream group error:',
+  });
 });
 
 export default router;

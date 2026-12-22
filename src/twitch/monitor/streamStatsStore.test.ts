@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-  recordStreamStatsPoll, getStreamStats, dropUnmonitoredStreamStats, onStreamStatsUpdated, resetStreamStatsForTests, notifyStreamStatsPollWithoutStats,
+  recordStreamStatsPoll, getStreamStats, dropUnmonitoredStreamStats, onStreamStatsUpdated, resetStreamStatsForTests, notifyStreamStatsPollWithoutStats, getStreamUserId,
 } from './streamStatsStore';
 import type { TwitchStream } from '../twitchApi';
 
@@ -102,5 +102,14 @@ describe('dropUnmonitoredStreamStats', () => {
     listener.mockClear();
     dropUnmonitoredStreamStats(['streamer_one'].values());
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+describe('getStreamUserId', () => {
+  it('returns the user ID a login last resolved to, and forgets it with the login', () => {
+    recordStreamStatsPoll(new Map([['streamer_one', 'u1']]), new Map());
+    expect(getStreamUserId('streamer_one')).toBe('u1');
+    dropUnmonitoredStreamStats([]);
+    expect(getStreamUserId('streamer_one')).toBeUndefined();
   });
 });

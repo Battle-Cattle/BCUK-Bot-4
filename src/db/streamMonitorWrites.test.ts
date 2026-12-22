@@ -37,19 +37,20 @@ describe('addStreamer', () => {
 });
 
 describe.each([
-  ['removeStreamer', removeStreamer, removeStreamerRecord],
-  ['removeStreamGroupAndStreamers', removeStreamGroupAndStreamers, removeStreamGroupAndStreamersRecord],
-])('%s', (_name, wrapper, record) => {
+  ['removeStreamer', removeStreamer, removeStreamerRecord, [3, 'guild-1']],
+  ['removeStreamGroupAndStreamers', removeStreamGroupAndStreamers, removeStreamGroupAndStreamersRecord, [3, 'guild-1', [9]]],
+])('%s', (_name, wrapper, record, args) => {
+  const run = (): Promise<boolean> => (wrapper as (...a: unknown[]) => Promise<boolean>)(...args);
   it('deletes, invalidates the streamer-ID cache and returns the underlying result', async () => {
     vi.mocked(record).mockResolvedValue(false);
-    expect(await wrapper(3, 'guild-1')).toBe(false);
-    expect(record).toHaveBeenCalledWith(3, 'guild-1');
+    expect(await run()).toBe(false);
+    expect(record).toHaveBeenCalledWith(...args);
     expect(invalidateStreamerIdLookupCache).toHaveBeenCalledOnce();
   });
 
   it('propagates errors without invalidating', async () => {
     vi.mocked(record).mockRejectedValue(new Error('DB error'));
-    await expect(wrapper(3, 'guild-1')).rejects.toThrow('DB error');
+    await expect(run()).rejects.toThrow('DB error');
     expect(invalidateStreamerIdLookupCache).not.toHaveBeenCalled();
   });
 });

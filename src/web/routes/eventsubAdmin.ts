@@ -1,6 +1,8 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { clearStreamerToken } from '../../db';
+import { clearStreamerToken, listGuildStreamerIds } from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
+import { withTokenLock } from '../../twitch/twitchUserTokens';
 import { csrfProtection } from '../csrf';
 import { requireAdmin } from '../middleware';
 import { getCurrentGuildId } from '../session';
@@ -31,7 +33,14 @@ router.post('/streams/twitch-disconnect/:streamerId', requireAdmin, csrfProtecti
   if (streamerId === null) return redirectStreamsInvalid(res, 'invalid_id');
 
   try {
-    const cleared = await clearStreamerToken(streamerId, getCurrentGuildId(req));
+    const guildId = getCurrentGuildId(req);
+    const ids = await listGuildStreamerIds(guildId, { streamerId });
+    // Another guild's streamer: don't queue on their token lock at all.
+    if (ids.length === 0) return redirectStreamsInvalid(res, 'invalid_id');
+    const cleared = await withRewardsReleased(
+      ids,
+      () => withTokenLock(streamerId, () => clearStreamerToken(streamerId, guildId)),
+    );
     if (!cleared) return redirectStreamsInvalid(res, 'invalid_id');
     reloadEventSubSubscriptions();
   } catch (err) {

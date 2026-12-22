@@ -151,6 +151,15 @@ Treat dumps as secrets: they hold every stored OAuth token, encrypted with `EVEN
 - **The upload folders** (`OVERLAY_FOLDER`, `ALERT_ASSETS_FOLDER`, `SFX_FOLDER`), which the database rows point at, e.g. `tar czf uploads-$(date +%F).tar.gz <folders>`.
 - **The dumps themselves**: a copy on the same disk doesn't survive losing the disk.
 
+**Before a restore over the live database or a rollback, unpause what the offline reward pause holds** (a test restore into a scratch database needs none of this). The `reward_offline_pause` table is the only record of which channel point rewards the bot paused, so restoring an older dump (or dropping the table) while some are paused leaves them paused on Twitch for good. While the bot is still running:
+
+1. Note which streamers have the switch on (`SELECT id FROM streamer WHERE pause_rewards_offline = 1;`), then turn it off for them (`UPDATE streamer SET pause_rewards_offline = 0;`).
+2. Wait a few minutes, until `SELECT streamer_id, twitch_reward_id FROM reward_offline_pause WHERE paused_by_bot = 1;` returns no rows.
+3. Stop the service and run the second query again, since a pause can land while you wait: ask the streamers of any rows left to unpause those rewards. Then restore. If you don't restore after all, turn the switches back on.
+4. After restoring, and before starting the service, run the second query on the restored data. Those rewards are unpaused the next time their streamer goes live, even if the streamer has since paused one themselves, so check with them first: for each reward they say they paused themselves, run `UPDATE reward_offline_pause SET paused_by_bot = 0 WHERE streamer_id = <id> AND twitch_reward_id = '<reward id>';`, which keeps any opt-out.
+
+If rows stay (a streamer who is disconnected or whose connection Twitch revoked can't be unpaused) or the bot can't run, list the rows with the second query and ask those streamers to unpause the rewards in their Twitch dashboard. If the database is down and the query can't run, a restored dump may miss newer pauses, so ask every streamer who had the switch on to check their rewards there.
+
 **Restoring.** `bash scripts/restore-db.sh <dump.sql.gz>` replaces the live database. On a rebuilt server, run `npm ci` in the checkout first: the script reads `.env` with the checkout's own dotenv. It refuses while the service is running and asks you to type the database name to confirm. Before it changes anything it saves the current data as a `pre-restore` dump (and stops if that fails; a database that is empty or doesn't exist yet, as on a rebuilt server, has nothing to save and skips this); it prints the file's path, which you can restore the same way to undo it:
 
 ```bash

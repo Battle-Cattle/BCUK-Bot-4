@@ -10,12 +10,14 @@ vi.mock('../../db', () => ({
   saveStreamerToken: vi.fn(),
   initEventConfig: vi.fn(),
   initAlertConfigs: vi.fn(),
+  deleteRewardOfflinePauseRows: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 
 vi.mock('../../twitch/twitchUserTokens', () => ({
   exchangeCode: vi.fn(),
   getUserFromToken: vi.fn(),
+  withTokenLock: vi.fn((_id: number, change: (recorded: boolean) => Promise<unknown>) => change(true)),
 }));
 
 const REDIRECT_URI = 'https://example.com/auth/twitch/eventsub/callback';
@@ -34,9 +36,14 @@ vi.mock('../../twitch/eventsub/twitchEventSubCreate', () => ({
 }));
 
 import express from 'express';
+vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
+  withRewardsReleased: vi.fn((_ids: number[], change: (recorded: boolean) => Promise<unknown>) => change(true)),
+}));
+
 import supertest from 'supertest';
 import router, { isExpectedTwitchAccount, validateOAuthCallback } from './eventsubCallback';
-import { getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs } from '../../db';
+import { getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows } from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { exchangeCode, getUserFromToken } from '../../twitch/twitchUserTokens';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { clearAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
@@ -72,6 +79,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockConfig.redirectUri = REDIRECT_URI;
   vi.mocked(getStreamerById).mockResolvedValue(MOCK_STREAMER as any);
+  vi.mocked(deleteRewardOfflinePauseRows).mockResolvedValue(undefined);
   vi.mocked(exchangeCode).mockResolvedValue({
     access_token: 'access',
     refresh_token: 'refresh',
@@ -155,6 +163,42 @@ describe('GET /twitch/eventsub/callback — user binding', () => {
       .get('/twitch/eventsub/callback?code=abc&state=valid-state-abc');
     expect(res.headers.location).toContain('success=twitch_connected');
     expect(vi.mocked(saveStreamerToken)).toHaveBeenCalled();
+  });
+});
+
+describe('GET /twitch/eventsub/callback — connecting a different Twitch account', () => {
+  it('unpauses the old account first, saves, then drops its offline pause rows', async () => {
+    vi.mocked(getStreamerById).mockResolvedValue({ ...MOCK_STREAMER, twitch_user_id: 'old-account' } as any);
+    const res = await supertest(buildApp()).get(CALLBACK_URL);
+    expect(res.headers.location).toBe('/user/settings?success=twitch_connected');
+    expect(withRewardsReleased).toHaveBeenCalledWith([MOCK_STREAMER.id], expect.any(Function));
+    // Both ran exactly once, so each order list has its first entry.
+    expect(saveStreamerToken).toHaveBeenCalledOnce();
+    expect(deleteRewardOfflinePauseRows).toHaveBeenCalledOnce();
+    expect(vi.mocked(saveStreamerToken).mock.invocationCallOrder[0]!)
+      .toBeLessThan(vi.mocked(deleteRewardOfflinePauseRows).mock.invocationCallOrder[0]!);
+  });
+
+  it('keeps the old rows when the rewards left paused could not be logged', async () => {
+    vi.mocked(getStreamerById).mockResolvedValue({ ...MOCK_STREAMER, twitch_user_id: 'old-account' } as any);
+    vi.mocked(withRewardsReleased).mockImplementationOnce((_ids, change) => change(false));
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(saveStreamerToken).toHaveBeenCalled();
+    expect(deleteRewardOfflinePauseRows).not.toHaveBeenCalled();
+  });
+
+  it('still connects when dropping the old rows fails', async () => {
+    vi.mocked(getStreamerById).mockResolvedValue({ ...MOCK_STREAMER, twitch_user_id: 'old-account' } as any);
+    vi.mocked(deleteRewardOfflinePauseRows).mockRejectedValue(new Error('db down'));
+    const res = await supertest(buildApp()).get(CALLBACK_URL);
+    expect(res.headers.location).toBe('/user/settings?success=twitch_connected');
+  });
+
+  it('keeps the rows when the same account reconnects', async () => {
+    vi.mocked(getStreamerById).mockResolvedValue({ ...MOCK_STREAMER, twitch_user_id: 'twitch123' } as any);
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(withRewardsReleased).not.toHaveBeenCalled();
+    expect(deleteRewardOfflinePauseRows).not.toHaveBeenCalled();
   });
 });
 

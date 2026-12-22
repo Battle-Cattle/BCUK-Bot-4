@@ -325,14 +325,21 @@ export async function removeStreamer(id: number, guildId: string): Promise<boole
  * gone (or vice versa), the whole operation rolls back instead of leaving the
  * group orphaned from its streamers while the caller reports failure. A
  * no-op (returns false, nothing deleted) if `groupId` doesn't belong to
- * `guildId`.
+ * `guildId`, or if it has a member missing from `expectedStreamerIds`.
  *
  * @param groupId - ID of the stream group to remove, along with its streamers.
  * @param guildId - Guild the caller is acting in; the group must belong to it.
- * @returns True if the group was actually deleted; false if it didn't belong to `guildId`.
+ * @param expectedStreamerIds - `streamer.id` of the members the caller prepared for removal.
+ * @returns True if the group was actually deleted.
  */
-export async function removeStreamGroupAndStreamers(groupId: number, guildId: string): Promise<boolean> {
+export async function removeStreamGroupAndStreamers(groupId: number, guildId: string, expectedStreamerIds: number[]): Promise<boolean> {
   return withTransaction(async (conn) => {
+    const [members] = await conn.execute<mysql.RowDataPacket[]>(
+      'SELECT s.id FROM streamer s JOIN stream_group g ON s.group_id = g.id WHERE s.group_id = ? AND g.guild_id = ? FOR UPDATE',
+      [groupId, guildId],
+    );
+    // A streamer who joined since the caller listed them hasn't had their rewards unpaused: remove nothing.
+    if (members.some((m) => !expectedStreamerIds.includes(m.id as number))) return false;
     await conn.execute(
       `DELETE s FROM streamer s JOIN stream_group g ON s.group_id = g.id WHERE s.group_id = ? AND g.guild_id = ?`,
       [groupId, guildId],

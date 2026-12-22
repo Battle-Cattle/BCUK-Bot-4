@@ -5,10 +5,15 @@ import { ACCESS_LEVEL_MOCK } from '../../test-utils/accessLevelMock';
 vi.mock('../../db', () => ({
   addStreamer: vi.fn(),
   removeStreamer: vi.fn(),
+  listGuildStreamerIds: vi.fn(async () => [11]),
   moveStreamerToGroup: vi.fn(),
   findUser: vi.fn(),
   getMemberAccessLevel: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
+}));
+
+vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
+  withRewardsReleased: vi.fn((_ids: number[], change: () => Promise<unknown>) => change()),
 }));
 
 vi.mock('../csrf', () => ({
@@ -32,6 +37,8 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 import supertest from 'supertest';
 import router from './streamStreamers';
 import { addStreamer, removeStreamer, moveStreamerToGroup, findUser, getMemberAccessLevel } from '../../db';
+import { listGuildStreamerIds } from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { restartTwitchMonitor } from '../../twitch/monitor/twitchMonitor';
 import { AccessLevel, AccessLevelValue } from '../../db';
@@ -187,7 +194,9 @@ describe('POST /streams/streamers/remove', () => {
     const res = await supertest(buildApp()).post('/streams/streamers/remove').send('streamer_id=7');
     expect(res.status).toBe(302);
     expect(res.headers.location).not.toContain('error');
-    expect(removeStreamer).toHaveBeenCalledWith(7, GUILD_ID);
+    expect(removeStreamer).toHaveBeenCalledWith(7, GUILD_ID, expect.any(Array));
+    expect(listGuildStreamerIds).toHaveBeenCalledWith(GUILD_ID, { streamerId: 7 });
+    expect(withRewardsReleased).toHaveBeenCalledWith([11], expect.any(Function));
     await flushRestartChain();
     expect(restartTwitchMonitor).toHaveBeenCalled();
     // The removed streamer's EventSub connection is stopped too (#1008).

@@ -35,8 +35,9 @@ export async function removeStreamer(id: number, guildId: string): Promise<boole
  * Deletes a stream group with all of its streamers and invalidates the streamer-ID cache.
  * @param groupId - ID of the stream group to remove, along with its streamers.
  * @param guildId - Guild the caller is acting in; the group must belong to it.
- * @returns True if the group was actually deleted; false if it didn't belong to `guildId`.
+ * @param expectedStreamerIds - `streamer.id` of the members the caller prepared for removal.
+ * @returns True if the group was actually deleted; false if it didn't belong to `guildId` or gained a member.
  */
-export async function removeStreamGroupAndStreamers(groupId: number, guildId: string): Promise<boolean> {
-  return withInvalidation(() => removeStreamGroupAndStreamersRecord(groupId, guildId), invalidateStreamerIdLookupCache);
+export async function removeStreamGroupAndStreamers(groupId: number, guildId: string, expectedStreamerIds: number[]): Promise<boolean> {
+  return withInvalidation(() => removeStreamGroupAndStreamersRecord(groupId, guildId, expectedStreamerIds), invalidateStreamerIdLookupCache);
 }

@@ -153,3 +153,12 @@ export async function setRewardOfflinePauseOptOut(streamerId: number, twitchRewa
 export async function deleteRewardOfflinePauseRow(streamerId: number, twitchRewardId: string): Promise<void> {
   await getPool().execute('DELETE FROM reward_offline_pause WHERE streamer_id = ? AND twitch_reward_id = ?', [streamerId, twitchRewardId]);
 }
+
+/**
+ * Deletes every ledger row of a streamer, for one now connected to a different Twitch account: the old account's rewards
+ * mean nothing to the new one.
+ * @param streamerId - The streamer's `streamer.id`.
+ */
+export async function deleteRewardOfflinePauseRows(streamerId: number): Promise<void> {
+  await getPool().execute('DELETE FROM reward_offline_pause WHERE streamer_id = ?', [streamerId]);
+}

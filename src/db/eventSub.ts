@@ -158,6 +158,21 @@ export async function listOfflinePauseStreamers(): Promise<DbOfflinePauseStreame
 }
 
 /**
+ * Lists the ids of a guild's streamers that a removal or disconnect would affect, so another guild's can never be named.
+ * @param guildId - Guild the caller is acting in.
+ * @param target - One streamer, or every streamer of one stream group.
+ * @returns The matching `streamer.id`s; empty when the target isn't in the guild.
+ */
+export async function listGuildStreamerIds(guildId: string, target: { streamerId: number } | { groupId: number }): Promise<number[]> {
+  const [column, id] = 'streamerId' in target ? ['s.id', target.streamerId] : ['s.group_id', target.groupId];
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT s.id FROM streamer s JOIN stream_group g ON g.id = s.group_id WHERE ${column} = ? AND g.guild_id = ?`,
+    [id, guildId],
+  );
+  return rows.map((r) => Number(r.id));
+}
+
+/**
  * Look up a streamer by their Discord snowflake ID. Returns null if not found.
  *
  * @param discordId - Discord user snowflake to search for.

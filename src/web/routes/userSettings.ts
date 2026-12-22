@@ -3,6 +3,8 @@ import { TWITCH_OAUTH_SCOPE } from '../../twitch/twitchScopes';
 import { Router } from 'express';
 import { randomBytes } from 'crypto';
 import { findUser, getStreamerByDiscordId, saveEventConfig, clearStreamerToken, listPasskeysForUser, EventSubConfig, DbStreamerEventSub } from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
+import { withTokenLock } from '../../twitch/twitchUserTokens';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
 import { getSessionUser } from '../session';
@@ -207,7 +209,7 @@ router.post('/twitch-disconnect', requireAuth, csrfProtection, async (req, res) 
     const streamer = await getStreamerByDiscordId(discordId);
     if (!streamer) return res.redirect('/user/settings?error=no_streamer_record');
 
-    await clearStreamerToken(streamer.id);
+    await withRewardsReleased([streamer.id], () => withTokenLock(streamer.id, () => clearStreamerToken(streamer.id)));
     reloadEventSubSubscriptions();
     res.redirect('/user/settings');
   } catch (err) {

@@ -35,6 +35,17 @@ function streamerLabel(streamer: DbStreamerEventSub): string {
 }
 
 /**
+ * Runs a change to a streamer's stored token after any refresh under way, so a refresh that finishes late can't write
+ * the old token back over a disconnect or a new connection. `change` must not call {@link getValidToken}.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param change - The write to make.
+ * @returns What the change returned.
+ */
+export function withTokenLock<T>(streamerId: number, change: () => Promise<T>): Promise<T> {
+  return refreshQueue.run(String(streamerId), change);
+}
+
+/**
  * Returns a usable EventSub access token for `streamer`. Returns null if no access token is
  * stored; otherwise, refreshes it if it is expired or within {@link TOKEN_BUFFER_MS} of expiring.
  * Persists a successful refresh to the DB via `saveStreamerToken`.
