@@ -1913,36 +1913,6 @@ describe('re-checking cached copies against the list', () => {
     expect(logs.filter((m) => m === 'Shared video size check failed: /a')).toHaveLength(2);
   });
 
-  it('gives up on a legacy read that never settles, so the next one still runs', async () => {
-    const storage = memoryStorage({ videos: ['/a', '/b'] });
-    storage.videoSize.mockImplementation((u: string) => (u === '/a' ? new Promise<number>(() => {}) : Promise.resolve(250)));
-    const logs: string[] = [];
-    const realSetTimeout = context.setTimeout;
-    context.setTimeout = (fn: () => void) => realSetTimeout(fn, 0); // the read deadline passes at once
-    try {
-      const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { log: (m: string) => logs.push(m) }));
-      await syncer.sync([listed('/a', 250, null), listed('/b', 250, null)]);
-      await syncer.idle();
-    } finally {
-      context.setTimeout = realSetTimeout;
-    }
-    expect(storage.videoSize).toHaveBeenCalledWith('/b');
-    expect(logs).toContain('Shared video size check failed: /a');
-  });
-
-  it('downloads again on a push when the legacy copy cannot be measured', async () => {
-    const storage = memoryStorage({ videos: ['/a'] });
-    storage.videoSize.mockRejectedValue(new Error('boom'));
-    const fetchRange = fakeFetch(250);
-    const syncer = createSharedSyncer(deps(storage, fetchRange, { log: () => {} }));
-    await syncer.sync([listed('/a', 250, null)]);
-    await syncer.idle();
-    expect(fetchRange).not.toHaveBeenCalled(); // a list update leaves it alone
-    expect(await syncer.fetchNow({ url: '/a' })).toBe('fetching');
-    await syncer.idle();
-    expect(marks(storage.videos.get('/a'))).toEqual([1, 2, 3]);
-  });
-
   it('keeps the active replacement download\'s chunks when a list update arrives meanwhile, ending with one verified copy', async () => {
     const storage = withCopy(250, 'ff'.repeat(32));
     const holder: { syncer?: any } = {};

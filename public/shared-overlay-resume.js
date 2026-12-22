@@ -25,8 +25,8 @@ async function resumeProblem(s, url, count) {
   if (listed && listed.size !== null && listed.size !== first) return 'size-changed';
   // Only the first and last chunk are compared, on purpose (#1431): reading a chunk loads its whole
   // buffer, so checking each one would read the entire partial back on every resume. The check of the
-  // joined video catches a wrong size, and wrong content when the list gives a SHA-256; a middle
-  // chunk's total itself is never checked.
+  // joined video catches a wrong size when an expected size is known, and wrong content when the list
+  // gives a SHA-256; a middle chunk's total itself is never checked.
   const last = count > 1 ? await s.deps.storage.chunkTotal(url, count - 1) : first;
   return last !== null && last !== first ? 'total-changed' : null;
 }

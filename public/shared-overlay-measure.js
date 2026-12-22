@@ -43,29 +43,6 @@ async function measureLegacyCopy(s, url) {
   return pending;
 }
 
-/** Longest one legacy body read may take: reads run one at a time, so one that never settled would stall the rest. */
-const LEGACY_READ_DEADLINE_MS = 30000;
-
-/**
- * Asks storage for a legacy copy's size, giving up after {@link LEGACY_READ_DEADLINE_MS}. The read
- * itself can't be cancelled; a late answer is ignored.
- * @param {object} s - The syncer's state.
- * @param {string} url - The video's URL path.
- * @returns {Promise<number|null>} What storage answers.
- * @throws {Error} When the read fails or takes too long.
- */
-async function videoSizeWithDeadline(s, url) {
-  let timer;
-  const deadline = new Promise(function (resolve, reject) {
-    timer = setTimeout(function () { reject(new Error('timed out')); }, LEGACY_READ_DEADLINE_MS);
-  });
-  try {
-    return await Promise.race([s.deps.storage.videoSize(url), deadline]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
  * Reads a legacy cached copy's body to get its size, remembering a successful read.
  * @param {object} s - The syncer's state.
@@ -75,7 +52,7 @@ async function videoSizeWithDeadline(s, url) {
  */
 async function readLegacySize(s, url) {
   try {
-    const size = await videoSizeWithDeadline(s, url);
+    const size = await s.deps.storage.videoSize(url);
     if (typeof size === 'number') s.legacySizes.set(url, size);
     return typeof size === 'number' ? size : null;
   } catch (err) {
