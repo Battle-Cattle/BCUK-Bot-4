@@ -22,6 +22,7 @@ import { normalizeDiscordId, filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { logAndRedirectError } from './errorHandling';
 import { runUserMutation } from '../../shared/userMutationQueue';
+import { readCurrentAccessLevel } from '../guildAccess';
 
 const log = createLogger('Web');
 const router = Router();
@@ -163,11 +164,13 @@ async function rotateAndRemember(discordId: string): Promise<IssuedKey> {
  *   key the user was just shown (it re-shows a rotation from the dedupe window, if any).
  * - Denied here: throws {@link RequestDeniedError}; only an Admin can reverse a denial.
  * @param discordId - Requesting user's Discord snowflake.
- * @param accessLevel - The user's access level in `guildId`, for auto-approval.
  * @param guildId - The guild to request access for.
  * @returns The key to show (a new or rotated key, or one re-shown from the dedupe window), or null when there is none to show.
  */
-async function applyKeyRequest(discordId: string, accessLevel: number, guildId: string): Promise<IssuedKey | null> {
+async function applyKeyRequest(discordId: string, guildId: string): Promise<IssuedKey | null> {
+  // Read here, not from the session: a demotion or removal may have committed while this waited in the queue.
+  const accessLevel = await readCurrentAccessLevel(discordId, guildId);
+  if (accessLevel === null) throw new Error('API key request rejected: no longer a member of this server');
   const existing = await getGuildStatusForKey(discordId, guildId);
   if (existing?.status === 'denied') {
     throw new RequestDeniedError('API key request rejected: previous request was denied');
@@ -196,17 +199,17 @@ async function applyKeyRequest(discordId: string, accessLevel: number, guildId: 
  * identity insert. Genuine key rotation (the "lost my key" flow) is a separate
  * explicit action — see `POST /streamdeck-key/rotate` below.
  *
- * @param req - Express request; reads `req.session.user` (discordId, accessLevel, currentGuildId).
+ * @param req - Express request; reads `req.session.user` (discordId, currentGuildId).
  * @param res - Express response; renders the `streamdeck-keys` view with the new/existing key
  *   status on success, or redirects to `/streamdeck-key?error=request_denied` when this guild's
  *   request was denied, or `?error=request_failed` on any other failure.
  * @returns A promise that resolves once the view has been rendered or the error redirect issued.
  */
 router.post('/streamdeck-key/request', csrfProtection, async (req, res) => {
-  const { discordId, accessLevel } = getSessionUser(req);
+  const { discordId } = getSessionUser(req);
   const guildId = getCurrentGuildId(req);
   try {
-    const key = await runUserMutation(discordId, () => applyKeyRequest(discordId, accessLevel, guildId));
+    const key = await runUserMutation(discordId, () => applyKeyRequest(discordId, guildId));
     const [keyRow, keyVersion] = await Promise.all([
       getGuildStatusForKey(discordId, guildId),
       key ? key.version : getApiKeyVersion(discordId),

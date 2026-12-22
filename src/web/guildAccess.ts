@@ -67,6 +67,21 @@ export async function resolveAccessLevelForGuild(
   ) as AccessLevelValue;
 }
 
+/**
+ * Reads a user's access level in one guild straight from the database, for a write that must not
+ * trust a level read earlier in the request (e.g. one that waited in a mutation queue).
+ * @param discordId - Discord snowflake of the user.
+ * @param guildId - The guild to read the level in.
+ * @returns The current level, or null when the user no longer exists or no longer belongs to the guild.
+ */
+export async function readCurrentAccessLevel(discordId: string, guildId: string): Promise<AccessLevelValue | null> {
+  const dbUser = await findUser(discordId);
+  if (!dbUser) return null;
+  const { guilds, accessLevelByGuildId } = await fetchLiveGuildsForUser(dbUser);
+  if (!guilds.some((g) => g.guild_id === guildId)) return null;
+  return resolveAccessLevelForGuild(dbUser, guildId, accessLevelByGuildId);
+}
+
 /** A signed-in user's live user row and guilds, read by {@link getLiveAccessForRequest}. */
 export interface LiveAccess {
   /** The user's current `user` row. */

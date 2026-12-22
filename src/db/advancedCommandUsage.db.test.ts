@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { getPool } from './pool';
 import { adjustBalance, getBalance } from './loyaltyPoints';
-import { spendAndRecordAdvancedCommandUsage, type NewAdvancedCommandUsage } from './advancedCommandUsage';
+import { listRecentAdvancedCommandUsage, spendAndRecordAdvancedCommandUsage, type NewAdvancedCommandUsage } from './advancedCommandUsage';
 import { insertRow } from '../test-utils/realDbRows';
 
 // The paid-use charge against a real MySQL (npm run test:db): the points spend and the usage row
@@ -63,5 +63,18 @@ describe('spendAndRecordAdvancedCommandUsage (real MySQL)', () => {
 
     expect(await getBalance(streamerId, 'viewer')).toBe(30);
     expect(await usageRows(usage.eventId)).toBe(0);
+  });
+});
+
+// listRecentAdvancedCommandUsage binds LIMIT ? through execute() (#1527).
+describe('listRecentAdvancedCommandUsage (real MySQL)', () => {
+  it('returns the newest uses, up to the bound limit', async () => {
+    const { streamerId, usage } = await setup(500);
+    await spendAndRecordAdvancedCommandUsage({ ...usage, eventId: `${usage.eventId}-a` });
+    await spendAndRecordAdvancedCommandUsage({ ...usage, eventId: `${usage.eventId}-b` });
+
+    const recent = await listRecentAdvancedCommandUsage(streamerId, 1);
+
+    expect(recent.map((r) => r.eventId)).toEqual([`${usage.eventId}-b`]);
   });
 });

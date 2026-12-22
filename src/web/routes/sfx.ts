@@ -5,6 +5,7 @@ import { csrfProtection } from '../csrf';
 import { requireGuildContext } from '../middleware';
 import { SFX_FOLDER, SFX_MAX_FILE_MB, OPENAI_API_KEY } from '../../shared/config';
 import { safeResolve, realPathWithin } from '../../shared/pathUtils';
+import { replySendFailure } from './streamerFileServing';
 import { filterQueryParam, parsePositiveIntId } from './validation';
 import { renderView } from './viewHelpers';
 import { renderOrError } from './errorHandling';
@@ -113,7 +114,7 @@ router.get('/sfx/file/:id/audio', async (req, res) => {
 
   res.sendFile(realPath, { headers: { 'Content-Disposition': 'inline' } }, (err) => {
     if (err && !res.headersSent) {
-      res.status(404).end();
+      replySendFailure(res, err);
     }
   });
 });

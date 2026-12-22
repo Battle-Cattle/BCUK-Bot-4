@@ -12,3 +12,12 @@ describe('privacy view — !clip posts (#1277)', () => {
     expect(html).toContain('Off by default');
   });
 });
+
+describe('privacy view — sessions and push (#1550)', () => {
+  it('states the rolling 24 hour and 7 day session limits and the stored push subscription', async () => {
+    const html = await ejs.renderFile(viewPath, { user: null, csrfToken: '' });
+    expect(html).not.toContain('24 hours after being issued');
+    expect(html.match(/7 days after you/g)).toHaveLength(2);
+    expect(html).toContain('push subscription');
+  });
+});

@@ -17,6 +17,7 @@ vi.mock('../../db', () => ({
   getPendingRequests: vi.fn().mockResolvedValue([]),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
+vi.mock('../guildAccess', () => ({ readCurrentAccessLevel: vi.fn() }));
 vi.mock('../csrf', () => ({
   csrfProtection: (req: any, _res: any, next: any) => {
     req.csrfToken = () => 'test-token';
@@ -42,6 +43,7 @@ import {
   approveApiKey, denyApiKey, getAllApiKeys, getPendingRequests,
 } from '../../db';
 import { AccessLevel } from '../../db';
+import { readCurrentAccessLevel } from '../guildAccess';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { runUserMutation } from '../../shared/userMutationQueue';
 
@@ -63,6 +65,7 @@ function buildApp(sessionUser = SESSION_USER) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(readCurrentAccessLevel).mockResolvedValue(AccessLevel.ADMIN);
   vi.mocked(hasApiKey).mockResolvedValue(false);
   vi.mocked(createApiKeyAndRequestGuildAccess).mockResolvedValue({ plain: 'a'.repeat(64), version: 'version-of-aaaa', status: 'pending' } as any);
   vi.mocked(requestGuildAccessForExistingKey).mockResolvedValue({ status: 'pending' } as any);
@@ -108,6 +111,24 @@ describe('GET /streamdeck-key', () => {
 // ─── POST /streamdeck-key/request ────────────────────────────────────────────
 
 describe('POST /streamdeck-key/request', () => {
+  it('approves by the level read inside the queue, not the one in the session', async () => {
+    vi.mocked(readCurrentAccessLevel).mockResolvedValue(AccessLevel.USER);
+
+    await supertest(buildApp()).post('/streamdeck-key/request');
+
+    expect(readCurrentAccessLevel).toHaveBeenCalledWith(SESSION_USER.discordId, GUILD_ID);
+    expect(createApiKeyAndRequestGuildAccess).toHaveBeenCalledWith(SESSION_USER.discordId, AccessLevel.USER, GUILD_ID);
+  });
+
+  it('writes nothing for a user who has left the server by the time the request runs', async () => {
+    vi.mocked(readCurrentAccessLevel).mockResolvedValue(null);
+
+    const res = await supertest(buildApp()).post('/streamdeck-key/request');
+
+    expect(res.headers.location).toBe('/streamdeck-key?error=request_failed');
+    expect(createApiKeyAndRequestGuildAccess).not.toHaveBeenCalled();
+  });
+
   it('mints a brand-new key when the user has no existing guild status and no key', async () => {
     vi.mocked(getGuildStatusForKey)
       .mockResolvedValueOnce(null) // pre-check
