@@ -2,7 +2,8 @@
 // side by side, and the holds that stop pauses while a streamer's credentials are being removed or replaced (#1493).
 import { createMutationQueue } from '../shared/mutationQueue';
 import { getStreamerById, type DbStreamerEventSub } from '../db';
-import { pauseRewards, unpauseRewards, type WarnFn } from './rewardOfflinePauseActions';
+import { pauseRewards } from './rewardOfflinePausePass';
+import { unpauseRewards, type WarnFn } from './rewardOfflineUnpausePass';
 
 const queue = createMutationQueue();
 const inFlight = new Set<Promise<void>>();

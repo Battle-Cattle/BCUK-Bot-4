@@ -3,9 +3,9 @@
 import { createLogger } from '../shared/logger';
 import { withTimeout } from '../shared/withTimeout';
 import { getStreamerById } from '../db';
-import { holdPauses, resumePauses } from './rewardOfflinePause';
+import { holdPauses, resumePauses } from './rewardOfflinePauseState';
 import { queueForStreamer } from './rewardOfflinePauseQueue';
-import { unpauseRewards } from './rewardOfflinePauseActions';
+import { unpauseRewards } from './rewardOfflineUnpausePass';
 
 const log = createLogger('RewardOfflinePause');
 

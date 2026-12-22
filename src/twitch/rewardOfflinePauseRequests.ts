@@ -4,7 +4,7 @@ import { createLogger } from '../shared/logger';
 import { getStreamerById, type DbStreamerEventSub } from '../db';
 import { processStatsUpdate, isRunning } from './rewardOfflinePause';
 import { queueForStreamer } from './rewardOfflinePauseQueue';
-import { unpauseOptedOutReward } from './rewardOfflinePauseActions';
+import { unpauseOptedOutReward } from './rewardOfflineUnpausePass';
 import { getValidToken } from './twitchUserTokens';
 import { getCustomReward } from './twitchRewardsApi';
 

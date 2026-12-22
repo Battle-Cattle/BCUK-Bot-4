@@ -1,13 +1,13 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { addStreamer, removeStreamer, moveStreamerToGroup, findUser, getMemberAccessLevel, listGuildStreamerIds } from '../../db';
-import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
+import { addStreamer, removeStreamer, moveStreamerToGroup, findUser, getMemberAccessLevel } from '../../db';
 import { csrfProtection } from '../csrf';
 import { requireManager } from '../middleware';
 import { getCurrentGuildId } from '../session';
 import { parsePositiveIntId, normalizeDiscordId } from './validation';
+import { handleStreamRemoval } from './streamRemoval';
 import { redirectStreamsInvalid, redirectStreamsFailure, type StreamsErrorCode } from './streamsErrors';
-import { afterStreamersRemoved, triggerRestart } from './streamRestart';
+import { triggerRestart } from './streamRestart';
 
 const log = createLogger('Web');
 const router = Router();
@@ -85,22 +85,9 @@ router.post('/streams/streamers/add', requireManager, csrfProtection, async (req
  */
 router.post('/streams/streamers/remove', requireManager, csrfProtection, async (req, res) => {
   const { streamer_id } = req.body as { streamer_id?: string };
-  if (!streamer_id) return redirectStreamsInvalid(res, 'missing_fields');
-  const parsedStreamerId = parsePositiveIntId(streamer_id);
-  if (parsedStreamerId === null) return redirectStreamsInvalid(res, 'invalid_id');
-
-  try {
-    const guildId = getCurrentGuildId(req);
-    const removed = await withRewardsReleased(
-      await listGuildStreamerIds(guildId, { streamerId: parsedStreamerId }),
-      () => removeStreamer(parsedStreamerId, guildId),
-    );
-    if (!removed) return redirectStreamsInvalid(res, 'remove_streamer_failed');
-    afterStreamersRemoved();
-  } catch (err) {
-    return redirectStreamsFailure(res, log, 'Remove streamer error:', err, 'remove_streamer_failed');
-  }
-  res.redirect('/admin/streams');
+  await handleStreamRemoval(req, res, log, {
+    rawId: streamer_id, target: (id) => ({ streamerId: id }), remove: removeStreamer, errorCode: 'remove_streamer_failed', logLabel: 'Remove streamer error:',
+  });
 });
 
 /**

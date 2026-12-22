@@ -20,31 +20,17 @@
 // between the bot reading it and pausing it has that pause reversed.
 import { createLogger } from '../shared/logger';
 import { listOfflinePauseStreamers, type DbOfflinePauseStreamer } from '../db';
-import { queueForStreamer, addHold, removeHold, isHeld, runPass, waitForPasses, clearPassQueue } from './rewardOfflinePauseQueue';
+import { queueForStreamer, isHeld, runPass, waitForPasses, clearPassQueue } from './rewardOfflinePauseQueue';
+import {
+  states, nextGeneration, createPassWarn, logPassFailure, recordOutcome, accountMismatch,
+} from './rewardOfflinePauseState';
 import { getStreamStats, getStreamUserId, onStreamStatsUpdated } from './monitor/streamStatsStore';
-import { decidePauseAction, type PauseDecisionState } from './rewardOfflinePauseDecision';
+import { decidePauseAction } from './rewardOfflinePauseDecision';
 
 const log = createLogger('RewardOfflinePause');
 
 /** The longest shutdown waits for passes under way: a hung Twitch request must not use up the 25s shutdown deadline. */
 const STOP_WAIT_MS = 5000;
-
-/** The least time between two logged failures for one login, so a broken token doesn't log on every 60s poll. */
-const ERROR_LOG_INTERVAL_MS = 10 * 60 * 1000;
-
-/** What the bot has applied to one login's rewards, as far as this process knows. */
-interface LoginState extends PauseDecisionState {
-  /** When a pause pass last ran to the end, so the offline stretch is scanned again for rewards enabled or created since. */
-  scannedAt: number;
-  /** Bumped by each pause or unpause decision, so a pass that is no longer the latest stops early. */
-  generation: number;
-  /** Which pass is queued or running for this login, so a repeated live poll doesn't start (and cancel) another unpause. */
-  pending: 'pause' | 'unpause' | null;
-  /** When a failure was last logged for this login. */
-  lastErrorLoggedAt: number;
-  /** The `streamer.id` behind the login. */
-  streamerId: number;
-}
 
 /** What the monitor said about a login when an update was taken. */
 interface Reading {
@@ -53,83 +39,13 @@ interface Reading {
   userId?: string;
 }
 
-const states = new Map<string, LoginState>();
 let running = false;
-/** Last generation handed out. Module-wide, so a login dropped and re-added never reuses a number a queued pass still holds. */
-let lastGeneration = 0;
 /** Last update number handed out, in the order updates arrived. */
 let lastUpdate = 0;
 /** The newest update number that named each login, so an older update stuck on its lookup can't apply after a newer one. */
 const latestUpdate = new Map<string, number>();
 /** Whether the stats listener is registered; it can't be removed, so it is added once and checks `running`. */
 let registered = false;
-
-/**
- * Logs a failed pass at most once per interval for a login.
- * @param login - Lowercased Twitch login.
- * @param state - The login's state, which remembers when it last logged.
- * @param action - Which pass failed.
- * @param err - What it threw.
- * @param now - Current time in epoch milliseconds.
- */
-function logPassFailure(login: string, state: LoginState, action: string, err: unknown, now: number): void {
-  if (!claimLogSlot(state, now)) return;
-  log.error(`Offline reward ${action} failed for ${login} (logged at most every ${ERROR_LOG_INTERVAL_MS / 60_000} minutes):`, err);
-}
-
-/**
- * Takes the login's next log slot, so everything a login logs about its passes shares one limit.
- * @param state - The login's state, which remembers when it last logged.
- * @param now - Current time in epoch milliseconds.
- * @returns True when enough time has passed since the last log, and the slot is now taken.
- */
-function claimLogSlot(state: LoginState, now: number): boolean {
-  if (now - state.lastErrorLoggedAt < ERROR_LOG_INTERVAL_MS) return false;
-  state.lastErrorLoggedAt = now;
-  return true;
-}
-
-/**
- * Records how a pass ended on the login's state.
- * @param login - Lowercased Twitch login.
- * @param state - The login's state.
- * @param action - Which pass ran.
- * @param done - Whether it ran to the end.
- * @param now - Current time in epoch milliseconds, when the pass was decided.
- */
-function recordOutcome(login: string, state: LoginState, action: 'pause' | 'unpause', done: boolean, now: number): void {
-  if (!done) {
-    logPassFailure(login, state, action, new Error('the pass did not finish: no usable token, or Twitch refused a call'), Date.now());
-    return;
-  }
-  state.paused = action === 'pause';
-  if (action === 'pause') state.scannedAt = now;
-}
-
-/**
- * Stops a streamer's pauses while their credentials are removed or replaced: a pause under way stops at its next check,
- * and no new one starts until {@link resumePauses}.
- * @param streamerId - The streamer's `streamer.id`.
- */
-export function holdPauses(streamerId: number): void {
-  addHold(streamerId);
-  for (const state of states.values()) {
-    if (state.streamerId !== streamerId || state.pending !== 'pause') continue;
-    state.generation = ++lastGeneration;
-    state.pending = null;
-  }
-}
-
-/**
- * Ends a hold, and forgets what was applied so the next update decides again.
- * @param streamerId - The streamer's `streamer.id`.
- */
-export function resumePauses(streamerId: number): void {
-  removeHold(streamerId);
-  for (const state of states.values()) {
-    if (state.streamerId === streamerId) state.paused = null;
-  }
-}
 
 /**
  * Runs one pause or unpause for a login, serialised with the others for that streamer, and records the outcome.
@@ -145,9 +61,7 @@ function applyAction(login: string, streamer: DbOfflinePauseStreamer, action: 'p
     const state = states.get(login);
     if (state?.generation !== generation) return;
     const isCurrent = (): boolean => states.get(login)?.generation === generation;
-    const warn = (message: string, err: unknown): void => {
-      if (claimLogSlot(state, Date.now())) log.warn(`${message} (logged at most every ${ERROR_LOG_INTERVAL_MS / 60_000} minutes)`, err);
-    };
+    const warn = createPassWarn(state);
     try {
       const done = await runPass(streamer, action, isCurrent, warn);
       if (done !== null && isCurrent()) recordOutcome(login, state, action, done, now);
@@ -179,26 +93,10 @@ function noteLiveReadings(logins: string[]): void {
     if (!state || !(getStreamStats(login)?.live ?? true)) continue;
     state.offlineSince = null;
     if (state.pending === 'pause') {
-      state.generation = ++lastGeneration; // the pass stops at its next check; its ledger rows stay for the unpause to clear
+      state.generation = nextGeneration(); // the pass stops at its next check; its ledger rows stay for the unpause to clear
       state.pending = null;
     }
   }
-}
-
-/**
- * Whether the login the monitor reads now belongs to another Twitch account than the row's token (an admin changed the
- * channel name), so its readings must not pause that account's rewards.
- * @param login - The login's key.
- * @param state - The login's state, which limits how often this is logged.
- * @param streamer - The streamer behind the login.
- * @param userId - The Twitch user ID the login resolved to, if monitored.
- * @param now - Current time in epoch milliseconds.
- * @returns True when the two are known and differ.
- */
-function accountMismatch(login: string, state: LoginState, streamer: DbOfflinePauseStreamer, userId: string | undefined, now: number): boolean {
-  if (!userId || !streamer.twitch_user_id || userId === streamer.twitch_user_id) return false;
-  if (claimLogSlot(state, now)) log.warn(`Not pausing rewards for ${login}: the connected Twitch account is a different one; it needs reconnecting.`);
-  return true;
 }
 
 /**
@@ -219,7 +117,7 @@ function startPassFor(login: string, streamer: DbOfflinePauseStreamer, now: numb
   // A login no longer monitored has no stats: treat it as live, so its rewards are unpaused rather than left behind.
   const action = decidePauseAction(state, reading.live, enabled, now);
   if (action === 'none' || state.pending === action || (action === 'pause' && isHeld(streamer.id))) return null;
-  state.generation = ++lastGeneration;
+  state.generation = nextGeneration();
   state.pending = action;
   // The last outcome no longer holds once a pass starts, whichever pass it is: a pause may be cut short by the stream going
   // live, and an unpause that changes only some rewards must not leave the previous stretch's scan time ruling the next one.
