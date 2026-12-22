@@ -75,8 +75,6 @@ export function sendSharedVideoFile(req: Request, res: Response, realPath: strin
   res.set({ ETag: etag, 'Cache-Control': SHARED_VIDEO_CACHE_CONTROL });
   res.sendFile(realPath, (err) => {
     if (err && !res.headersSent) {
-      res.removeHeader('ETag');
-      res.removeHeader('Cache-Control');
       replySendFailure(res, err);
     }
   });

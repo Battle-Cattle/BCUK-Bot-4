@@ -108,7 +108,8 @@ async function resolveFolderFile(
 }
 
 /**
- * Replies to a failed `res.sendFile`. `send` reports an unsatisfiable `Range` (416) and a failed
+ * Replies to a failed `res.sendFile`, without the validator, caching and range headers that
+ * described the file. `send` reports an unsatisfiable `Range` (416) and a failed
  * precondition (412) as errors, so those keep their status and headers (a 416's `Content-Range`);
  * anything else, such as a file removed since it was resolved, is a 404. Call only while headers
  * are unsent.
@@ -117,8 +118,8 @@ async function resolveFolderFile(
  */
 export function replySendFailure(res: Response, err: Error): void {
   const { status, headers } = err as Error & { status?: number; headers?: Record<string, string> };
+  for (const name of ['ETag', 'Cache-Control', 'Last-Modified', 'Content-Range']) res.removeHeader(name);
   if (status !== 412 && status !== 416) {
-    res.removeHeader('Content-Range');
     res.status(404).end();
     return;
   }

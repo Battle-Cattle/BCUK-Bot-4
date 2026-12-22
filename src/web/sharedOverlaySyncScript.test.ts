@@ -291,10 +291,11 @@ describe('createSharedSyncer', () => {
       const events: any[] = [];
       const fetchRange = fakeFetch(250);
       // The retry after the failed check parks here, or the download would be retried without end.
-      const sleep = () => new Promise<void>(() => {});
+      const sleep = vi.fn(() => new Promise<void>(() => {}));
       const syncer = createSharedSyncer(deps(storage, fetchRange, { sleep, onEvent: (e: any) => events.push(e), log: () => {} }));
       await syncer.sync([{ url: '/a', size: 250, sha256: 'ff'.repeat(32) }]);
       await waitFor(() => expect(events.some((e) => e.type === 'corrupt')).toBe(true));
+      await waitFor(() => expect(sleep).toHaveBeenCalled()); // counted as a failed attempt, so it backs off
       expect(fetchRange).not.toHaveBeenCalled(); // all three stored chunks were joined, none refetched
       expect(discards(events)).toHaveLength(0);
       expect(storage.videos.has('/a')).toBe(false);
@@ -1897,6 +1898,19 @@ describe('re-checking cached copies against the list', () => {
     await syncer.idle();
     expect(storage.videoSize).toHaveBeenCalledTimes(2);
     expect(logs.filter((m) => m === 'Shared video size check failed: /a')).toHaveLength(1);
+  });
+
+  it('logs again for a copy that left the list and came back', async () => {
+    const storage = memoryStorage({ videos: ['/a'] });
+    storage.videoSize.mockRejectedValue(new Error('boom'));
+    const logs: string[] = [];
+    const syncer = createSharedSyncer(deps(storage, fakeFetch(250), { log: (m: string) => logs.push(m) }));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.sync([]);
+    storage.videos.set('/a', new Uint8Array(0));
+    await syncer.sync([listed('/a', 250, null)]);
+    await syncer.idle();
+    expect(logs.filter((m) => m === 'Shared video size check failed: /a')).toHaveLength(2);
   });
 
   it('gives up on a legacy read that never settles, so the next one still runs', async () => {

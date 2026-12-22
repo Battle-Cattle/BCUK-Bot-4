@@ -26,6 +26,7 @@
   --accent-blue:   #93c5fd;
   --accent-indigo: #a5b4fc;
   --accent-violet: #d8b4fe;
+  /* Same colour as --primary, kept apart on purpose: this one is Discord's brand colour, not the panel's. */
   --discord:   #5865f2;
   /* Link and accent text on the dark surfaces: --primary is only 4.2:1 on --bg and 3.8:1 on --bg-card, so it stays for
      fills, borders and buttons. Same indigo as --accent-indigo and --focus-ring (at least 6.4:1 on every background), kept
