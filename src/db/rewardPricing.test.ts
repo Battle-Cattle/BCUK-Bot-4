@@ -4,6 +4,17 @@ vi.mock('./pool', () => {
   const getPool = vi.fn();
   return {
     getPool,
+    runInTransaction: async (conn: any, work: () => Promise<unknown>) => {
+      await conn.beginTransaction();
+      try {
+        const result = await work();
+        await conn.commit();
+        return result;
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      }
+    },
     withTransaction: async (work: (conn: unknown) => Promise<unknown>) => {
       const conn = await getPool().getConnection();
       try {
@@ -38,11 +49,41 @@ import {
   getPricingSettingsForStreamers,
   savePricingSettingsForStreamer,
 } from './rewardPricing';
-import { makeMockPool } from '../test-utils/mockMysqlPool';
+import { makeMockPool, makeMockConnection, type MockPool } from '../test-utils/mockMysqlPool';
 
 /** Builds a fake mysql pool whose `execute`/`query` resolve to the given rows/meta. */
 function makePool(rows: unknown[] = [], meta: unknown = {}) {
   return makeMockPool({ rows, meta });
+}
+
+/** A pool whose dedicated connection resolves every statement to `header`, for the writes made with a short lock wait. */
+function makeWritePool(header: unknown = { affectedRows: 1 }) {
+  const connection = makeMockConnection({ execute: vi.fn().mockResolvedValue([header, []]) });
+  const pool = makeMockPool({ connection });
+  vi.mocked(getPool).mockReturnValue(pool as any);
+  return pool;
+}
+
+/** The statements run on the write connection, without the ones that set and reset its lock wait. */
+function writes(pool: MockPool): [string, unknown[]][] {
+  return (pool._conn.execute.mock.calls as [string, unknown[]][]).filter(([sql]) => !sql.startsWith('SET SESSION'));
+}
+
+/** The statement at `index` of {@link writes}, failing the test when no such write was made. */
+function write(pool: MockPool, index = 0): [string, unknown[]] {
+  const statement = writes(pool)[index];
+  if (!statement) throw new Error(`no write at index ${index}`);
+  return statement;
+}
+
+/** Makes the next statement that isn't the lock-wait setting reject with `error`. */
+function failNextWrite(pool: MockPool, error: Error) {
+  let failed = false;
+  pool._conn.execute.mockImplementation(async (sql: string) => {
+    if (failed || sql.startsWith('SET SESSION')) return [{ affectedRows: 1 }, []];
+    failed = true;
+    throw error;
+  });
 }
 
 beforeEach(() => {
@@ -155,127 +196,124 @@ describe('getAllEnabledPricingRows', () => {
 const config = { enabled: true, base_cost: 200, cooldown_seconds: 300, max_multiplier: 4, curve: 1.5, round_to_nearest: 0 };
 
 describe('updatePricingConfigById', () => {
-  it('updates only the row the form showed, keeping the stored cooldown when none was read', async () => {
-    const pool = makePool([], { affectedRows: 1 });
-    pool.execute.mockResolvedValue([{ affectedRows: 1 }, undefined] as never);
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await expect(updatePricingConfigById(9, 7, 'rwd-abc', { ...config, cooldown_seconds: null })).resolves.toBe(true);
-    const [sql, params] = pool.execute.mock.calls[0]!;
-    expect(sql).toContain('cooldown_seconds = COALESCE(?, cooldown_seconds)');
+  it('updates only the row the form showed, keeping the stored value of each field left out', async () => {
+    const pool = makeWritePool();
+    await expect(updatePricingConfigById(9, 7, 'rwd-abc', {
+      ...config, base_cost: null, cooldown_seconds: null, max_multiplier: null, curve: null,
+    })).resolves.toBe(true);
+    const [sql, params] = write(pool);
+    for (const column of ['base_cost', 'cooldown_seconds', 'max_multiplier', 'curve']) {
+      expect(sql).toContain(`${column} = COALESCE(?, ${column})`);
+    }
     expect(sql).toContain('WHERE id = ? AND streamer_id = ? AND twitch_reward_id = ?');
     expect(sql).not.toContain('demand');
-    expect(params).toEqual([1, 200, null, 4, 1.5, 0, 9, 7, 'rwd-abc']);
+    expect(params).toEqual([1, null, null, null, null, 0, 9, 7, 'rwd-abc']);
   });
 
   it('reports a row that is gone or was replaced', async () => {
-    const pool = makePool();
-    pool.execute.mockResolvedValue([{ affectedRows: 0 }, undefined] as never);
-    vi.mocked(getPool).mockReturnValue(pool as any);
+    makeWritePool({ affectedRows: 0 });
     await expect(updatePricingConfigById(9, 7, 'rwd-abc', config)).resolves.toBe(false);
+  });
+
+  it('waits at most 5s for a locked row, then resets the connection for its next user', async () => {
+    const pool = makeWritePool();
+    await updatePricingConfigById(9, 7, 'rwd-abc', config);
+    const statements = pool._conn.execute.mock.calls.map(([sql]) => sql as string);
+    expect(statements[0]).toBe('SET SESSION innodb_lock_wait_timeout = 5');
+    expect(statements.at(-1)).toBe('SET SESSION innodb_lock_wait_timeout = DEFAULT');
+    expect(pool._conn.release).toHaveBeenCalled();
   });
 });
 
 describe('insertPricingConfig', () => {
   it('inserts a first config', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
+    const pool = makeWritePool();
     await expect(insertPricingConfig(7, 'rwd-abc', config)).resolves.toBe(true);
-    expect(pool.execute.mock.calls[0]![0]).not.toContain('ON DUPLICATE KEY');
+    expect(write(pool)[0]).not.toContain('ON DUPLICATE KEY');
   });
 
   it('reports a config that exists already, and passes other failures on', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    pool.execute.mockRejectedValueOnce(Object.assign(new Error('duplicate'), { code: 'ER_DUP_ENTRY' }));
+    const pool = makeWritePool();
+    failNextWrite(pool, Object.assign(new Error('duplicate'), { code: 'ER_DUP_ENTRY' }));
     await expect(insertPricingConfig(7, 'rwd-abc', config)).resolves.toBe(false);
-    pool.execute.mockRejectedValueOnce(new Error('DB down'));
+    failNextWrite(pool, new Error('DB down'));
     await expect(insertPricingConfig(7, 'rwd-abc', config)).rejects.toThrow('DB down');
   });
 });
 
 describe('recordPricingUpdate', () => {
+  const fields = { demand: 0.75, demandUpdatedAtMs: 1700000000000, lastPushedCost: 350, lastRedemptionId: 'redemption-abc' };
+
   it('updates demand, demand_updated_at, last_pushed_cost, and last_redemption_id', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await recordPricingUpdate(7, 'rwd-abc', { demand: 0.75, demandUpdatedAtMs: 1700000000000, lastPushedCost: 350, lastRedemptionId: 'redemption-abc' });
-    const sql: string = pool.execute.mock.calls[0]![0];
+    const pool = makeWritePool();
+    await recordPricingUpdate(7, 'rwd-abc', fields);
+    const [sql, params] = write(pool);
     expect(sql).toContain('SET demand = ?, demand_updated_at = ?, last_pushed_cost = ?, last_redemption_id = ?');
-    expect(pool.execute.mock.calls[0]![1]).toEqual([0.75, 1700000000000, 350, 'redemption-abc', 7, 'rwd-abc']);
+    expect(params).toEqual([0.75, 1700000000000, 350, 'redemption-abc', 7, 'rwd-abc']);
+    expect(pool._conn.beginTransaction).not.toHaveBeenCalled();
   });
 
   it('writes the reward update and the redemption\'s pricing_applied ledger flag in one transaction', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await recordPricingUpdate(7, 'rwd-abc', {
-      demand: 0.75, demandUpdatedAtMs: 1700000000000, lastPushedCost: 350, lastRedemptionId: 'redemption-abc', pricingAppliedRedemptionId: 'redemption-abc',
-    });
+    const pool = makeWritePool();
+    await recordPricingUpdate(7, 'rwd-abc', { ...fields, pricingAppliedRedemptionId: 'redemption-abc' });
 
-    expect(pool.execute).not.toHaveBeenCalled();
-    const conn = pool._conn;
-    expect(conn.beginTransaction).toHaveBeenCalled();
-    expect(conn.execute.mock.calls[0]![0]).toContain('UPDATE reward_pricing');
-    expect(conn.execute.mock.calls[0]![1]).toEqual([0.75, 1700000000000, 350, 'redemption-abc', 7, 'rwd-abc']);
-    expect(conn.execute.mock.calls[1]![0]).toContain('INSERT INTO redemption_handled (redemption_id, streamer_id, pricing_applied)');
-    expect(conn.execute.mock.calls[1]![1]).toEqual(['redemption-abc', 7]);
-    expect(conn.commit).toHaveBeenCalled();
+    expect(pool._conn.beginTransaction).toHaveBeenCalled();
+    expect(pool._conn.execute.mock.calls[0]![0]).toBe('SET SESSION innodb_lock_wait_timeout = 5');
+    const update = write(pool);
+    const ledger = write(pool, 1);
+    expect(update[0]).toContain('UPDATE reward_pricing');
+    expect(update[1]).toEqual([0.75, 1700000000000, 350, 'redemption-abc', 7, 'rwd-abc']);
+    expect(ledger[0]).toContain('INSERT INTO redemption_handled (redemption_id, streamer_id, pricing_applied)');
+    expect(ledger[1]).toEqual(['redemption-abc', 7]);
+    expect(pool._conn.commit).toHaveBeenCalled();
   });
 
   it('rolls back the reward update when the ledger write fails', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    pool._conn.execute.mockResolvedValueOnce([[], []]).mockRejectedValueOnce(new Error('ledger write failed'));
+    const pool = makeWritePool();
+    pool._conn.execute.mockImplementation(async (sql: string) => {
+      if (sql.includes('redemption_handled')) throw new Error('ledger write failed');
+      return [{ affectedRows: 1 }, []];
+    });
 
-    await expect(recordPricingUpdate(7, 'rwd-abc', {
-      demand: 0.75, demandUpdatedAtMs: 1700000000000, lastPushedCost: 350, lastRedemptionId: 'redemption-abc', pricingAppliedRedemptionId: 'redemption-abc',
-    })).rejects.toThrow('ledger write failed');
+    await expect(recordPricingUpdate(7, 'rwd-abc', { ...fields, pricingAppliedRedemptionId: 'redemption-abc' }))
+      .rejects.toThrow('ledger write failed');
 
     expect(pool._conn.rollback).toHaveBeenCalled();
     expect(pool._conn.commit).not.toHaveBeenCalled();
   });
 
-  it('accepts a null lastPushedCost', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await recordPricingUpdate(7, 'rwd-abc', { demand: 0.1, demandUpdatedAtMs: 1700000000000, lastPushedCost: null, lastRedemptionId: 'redemption-abc' });
-    expect(pool.execute.mock.calls[0]![1]).toEqual([0.1, 1700000000000, null, 'redemption-abc', 7, 'rwd-abc']);
-  });
-
-  it('accepts a null lastRedemptionId (a decay-only tick preserving the unchanged value)', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    await recordPricingUpdate(7, 'rwd-abc', { demand: 0.1, demandUpdatedAtMs: 1700000000000, lastPushedCost: 350, lastRedemptionId: null });
-    expect(pool.execute.mock.calls[0]![1]).toEqual([0.1, 1700000000000, 350, null, 7, 'rwd-abc']);
+  it('accepts a null lastPushedCost and a null lastRedemptionId', async () => {
+    const pool = makeWritePool();
+    await recordPricingUpdate(7, 'rwd-abc', { ...fields, lastPushedCost: null, lastRedemptionId: null });
+    expect(write(pool)[1]).toEqual([0.75, 1700000000000, null, null, 7, 'rwd-abc']);
   });
 });
 
 describe('markPricingUnsupported', () => {
   it('disables the row and sets twitch_unsupported, scoped by streamerId and twitchRewardId', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
+    const pool = makeWritePool();
     await markPricingUnsupported(7, 'rwd-abc');
-    const sql: string = pool.execute.mock.calls[0]![0];
+    const [sql, params] = write(pool);
     expect(sql).toContain('SET enabled = 0, twitch_unsupported = 1');
-    expect(pool.execute.mock.calls[0]![1]).toEqual([7, 'rwd-abc']);
+    expect(params).toEqual([7, 'rwd-abc']);
   });
 });
 
 describe('deletePricingConfig', () => {
   it('scopes the DELETE by both id and streamerId', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
+    const pool = makeWritePool();
     await deletePricingConfig(3, 7);
-    expect(pool.execute.mock.calls[0]![1]).toEqual([3, 7]);
+    expect(write(pool)[1]).toEqual([3, 7]);
   });
 });
 
 describe('updatePricingCooldownForReward', () => {
   it('updates cooldown_seconds, scoped by streamerId and twitchRewardId', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
+    const pool = makeWritePool();
     await updatePricingCooldownForReward(7, 'rwd-abc', 120);
-    const sql: string = pool.execute.mock.calls[0]![0];
+    const [sql, params] = write(pool);
     expect(sql).toContain('SET cooldown_seconds = ?');
-    expect(pool.execute.mock.calls[0]![1]).toEqual([120, 7, 'rwd-abc']);
+    expect(params).toEqual([120, 7, 'rwd-abc']);
   });
 });
 

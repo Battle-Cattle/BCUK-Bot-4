@@ -370,3 +370,68 @@ describe('a save is bound to the config its page showed', () => {
     expect(insertPricingConfig).not.toHaveBeenCalled();
   });
 });
+
+describe('blank pricing fields', () => {
+  const BLANK = { base_cost: '', max_multiplier: '', curve: '' };
+  const save = (body: Record<string, string | string[]>) =>
+    supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send(body);
+
+  beforeEach(() => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getCustomReward).mockResolvedValue({ ...VALID_REWARD_TWITCH_DATA, cost: 750 } as any);
+  });
+
+  it('keep the stored values on an edit', async () => {
+    expect((await save({ config_id: '5', ...BLANK })).headers.location).toBe('/channel-points?success=pricing_saved');
+    expect(updatePricingConfigById).toHaveBeenCalledWith(5, MOCK_STREAMER.id, VALID_REWARD_ID, expect.objectContaining({
+      base_cost: null, max_multiplier: null, curve: null, cooldown_seconds: 300,
+    }));
+  });
+
+  it('start a first setup from the Twitch cost and the form defaults', async () => {
+    expect((await save({ config_create: '1', ...BLANK })).headers.location).toBe('/channel-points?success=pricing_saved');
+    expect(insertPricingConfig).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, {
+      enabled: false, base_cost: 750, max_multiplier: 1, curve: 1, round_to_nearest: 0, cooldown_seconds: 300,
+    });
+  });
+
+  it('refuse a first setup when the Twitch cost cannot be read, unless a base cost is given', async () => {
+    vi.mocked(getCustomReward).mockResolvedValue(null);
+    expect((await save({ config_create: '1', ...BLANK })).headers.location).toBe('/channel-points?error=no_twitch_cost');
+    expect(insertPricingConfig).not.toHaveBeenCalled();
+    expect((await save({ config_create: '1', ...BLANK, base_cost: '90' })).headers.location)
+      .toBe('/channel-points?success=pricing_saved');
+  });
+
+  it('do not bring back pricing from a page whose config has since been disabled', async () => {
+    vi.mocked(updatePricingConfigById).mockResolvedValue(false);
+    expect((await save({ config_id: '5', ...BLANK })).headers.location).toBe('/channel-points?error=pricing_removed');
+    expect(insertPricingConfig).not.toHaveBeenCalled();
+  });
+
+  it('still reject a field that is filled in but invalid, or sent twice', async () => {
+    for (const body of [{ curve: '0' }, { base_cost: ['1', '2'] }]) {
+      expect((await save({ config_id: '5', ...BLANK, ...body })).headers.location).toBe('/channel-points?error=invalid_config');
+    }
+  });
+});
+
+describe('a write that gives up on a locked row', () => {
+  it('keeps the reward\'s slot until it has rejected', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    const stuck = deferred<boolean>();
+    vi.mocked(updatePricingConfigById).mockReturnValueOnce(stuck.promise);
+    const app = buildApp();
+    const body = { config_id: '5', base_cost: '200', max_multiplier: '4', curve: '1.5' };
+    const first = supertest(app).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send(body).then((res) => res);
+    await waitFor(() => expect(updatePricingConfigById).toHaveBeenCalledTimes(1));
+    const second = supertest(app).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send(body).then((res) => res);
+    await waitFor(() => expect(getStreamerByDiscordId).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(updatePricingConfigById).toHaveBeenCalledTimes(1);
+
+    stuck.reject(Object.assign(new Error('Lock wait timeout exceeded'), { code: 'ER_LOCK_WAIT_TIMEOUT' }));
+    expect((await first).headers.location).toBe('/channel-points?error=save_failed');
+    expect((await second).headers.location).toBe('/channel-points?success=pricing_saved');
+  });
+});

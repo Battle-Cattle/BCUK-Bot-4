@@ -184,7 +184,7 @@ export {
 
 // ─── Channel point pricing ───────────────────────────────────────────────────
 
-export type { RewardPricingRow, StreamerPricingSettings } from './db/rewardPricing';
+export type { RewardPricingRow, RewardPricingEdit, StreamerPricingSettings } from './db/rewardPricing';
 export {
   getPricingForReward, getPricingConfigsForStreamer, getAllEnabledPricingRows,
   updatePricingConfigById, insertPricingConfig, recordPricingUpdate, deletePricingConfig, markPricingUnsupported,
