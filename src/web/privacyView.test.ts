@@ -16,14 +16,14 @@ describe('privacy view — !clip posts (#1277)', () => {
 describe('privacy view — sessions and push (#1550)', () => {
   it('states the rolling 24 hour and 7 day session limits and the stored push subscription', async () => {
     const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
-    expect(html).toContain('Expires automatically 24 hours after it was last renewed.');
+    expect(html).toContain('Your login session ends 24 hours after it was last renewed, and at most 7 days after you sign in.');
+    expect(html).toContain('The cookie expires 24 hours after the site last sent it');
     expect(html).toContain('at most once every 5 minutes');
     expect(html).toContain('Login sessions expire 24 hours after they were last renewed (by opening a page or doing something on the site), and at most 7 days after you sign in.');
-    expect(html).toContain('login session ends at most 7 days after you sign in');
-    expect(html).toContain('the cookie can stay in your browser for up to 24 hours after that');
+    expect(html).toContain('it can stay in your browser for up to 24 hours after your session has ended');
     expect(html).toContain('your browser\'s push subscription (the address the push service gave it and its encryption keys) and a label naming the browser');
     expect(html).toContain('turn browser push notifications off on the Health page');
-    expect(html).toContain('The button is there only while push is set up on the server');
+    expect(html).toContain('The button is there only while push is set up on the server and the browser still allows this site\'s notifications');
     expect(html).toContain('passkeys, push subscriptions, and your companion app token');
   });
 });
