@@ -626,12 +626,12 @@ describe('POST /streamdeck-key/revoke queueing', () => {
     expect(order).toEqual(['rotate-start', 'rotate-end', 'revoke']);
   });
 
-  it('forgets the just-rotated key, so a later rotate issues a new one rather than echoing the revoked one', async () => {
+  it('keeps the just-rotated key, which other guilds still use, so a repeated rotate does not replace it', async () => {
     vi.mocked(hasApiKey).mockResolvedValue(true);
     const app = buildApp();
     await supertest(app).post('/streamdeck-key/rotate');
     await supertest(app).post('/streamdeck-key/revoke');
     await supertest(app).post('/streamdeck-key/rotate');
-    expect(rotateApiKey).toHaveBeenCalledTimes(2);
+    expect(rotateApiKey).toHaveBeenCalledTimes(1);
   });
 });

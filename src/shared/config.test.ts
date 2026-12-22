@@ -182,8 +182,8 @@ describe('config — parsePositiveIntEnv-backed values', () => {
     warn.mockClear();
     await loadConfig({ OVERLAY_MAX_FILE_MB: '500', OVERLAY_MAX_TOTAL_MB_PER_STREAMER: '400', OVERLAY_LIBRARY_MAX_TOTAL_MB: '300' });
     expect(warn).toHaveBeenCalledTimes(2);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('OVERLAY_MAX_TOTAL_MB_PER_STREAMER=400'));
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('OVERLAY_LIBRARY_MAX_TOTAL_MB=300'));
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/OVERLAY_MAX_TOTAL_MB_PER_STREAMER=400: .* can't be stored for a streamer$/));
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/OVERLAY_LIBRARY_MAX_TOTAL_MB=300: .* can't be published to the shared library$/));
   });
 
   it('does not warn when the per-file limit equals a total cap', async () => {
