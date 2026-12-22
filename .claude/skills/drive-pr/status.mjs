@@ -64,7 +64,7 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   const lastNotice = notices.findLast((c) => at(c.updated_at ?? c.created_at) === lastLimit);
   const waitMs = lastNotice ? parseLimitWaitMs(lastNotice.body) : null;
   const waitEndsAt = waitMs === null ? null : lastLimit + waitMs;
-  const lastReview = Math.max(0, ...reviews.filter((r) => r.user?.login === CODERABBIT).map((r) => at(r.submitted_at)));
+  const lastReview = Math.max(0, ...reviews.filter((r) => r.user?.login === CODERABBIT && r.body?.trim()).map((r) => at(r.submitted_at)));
   const limited = lastLimit > lastReview && !(coverage && !isStale(coverage.sha, head));
   const qltyCommit = comments.filter((c) => c.user?.login === QLTY).map((c) => parseQltyCommit(c.body)).findLast(Boolean) ?? null;
   // A reply on a review thread is also a review object, with an empty body: it isn't the latest review.
