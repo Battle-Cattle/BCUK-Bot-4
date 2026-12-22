@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ghPages, readPart } from './ghFetch.mjs';
 import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
-import { isStale, otherReviewablePrs, parseArchitectureRisk, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, reviewBodyUnreadable } from './parsers.mjs';
+import { isStale, otherReviewablePrs, parseArchitectureRisk, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, reportsAboveMinor, reviewBodyUnreadable } from './parsers.mjs';
 import { render } from './render.mjs';
 
 export { otherReviewablePrs, parseArchitectureRisk, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, reviewBodyUnreadable } from './parsers.mjs';
@@ -69,14 +69,16 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   const qltyCommit = comments.filter((c) => c.user?.login === QLTY).map((c) => parseQltyCommit(c.body)).findLast(Boolean) ?? null;
   const review = reviews.filter((r) => r.user?.login === CODERABBIT).at(-1);
   const skipped = !risk && !review && coderabbit.some((c) => skipsHead(c.body, head));
+  const latest = review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? ''), unreadable: reviewBodyUnreadable(review.body ?? ''), aboveMinor: reportsAboveMinor(review.body ?? '') };
+  const next = nextCodeRabbitRequest(latest, { aboveMinor: coderabbit.some((c) => reportsAboveMinor(c.body)), cleanAtHead });
   return {
     head,
     unavailable,
     otherOpen,
-    review: review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? ''), unreadable: reviewBodyUnreadable(review.body ?? '') },
+    review: latest,
     checks: checkRuns.map((r) => ({ name: r.name, state: r.status === 'completed' ? (r.conclusion ?? 'unknown') : r.status })),
     threads: threads.filter((t) => !t.resolved).map((t) => ({ path: t.path, line: t.line, outdated: t.outdated })),
-    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, skipped, next: nextCodeRabbitRequest(risk, archRisk) },
+    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, skipped, next },
     qlty: { sha: qltyCommit, stale: isStale(qltyCommit, head) },
   };
 }

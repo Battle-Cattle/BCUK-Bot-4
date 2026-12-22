@@ -67,7 +67,7 @@ describe('a limit notice whose wait has passed (#1463)', () => {
 
   it('points the verdict at the next CodeRabbit request instead of telling the session to wait', () => {
     assert.match(mergeVerdict(limited('50 minutes', AFTER)), /\(the rate limit's stated wait has passed: post @coderabbitai review now\)/);
-    assert.match(mergeVerdict(limited('50 minutes', AFTER, 'Moderate')), /post @coderabbitai full review now\)/);
+    assert.match(mergeVerdict(limited('50 minutes', AFTER, 'Moderate')), /post @coderabbitai review now\)/);
     assert.doesNotMatch(mergeVerdict(limited('50 minutes', AFTER)), /send_later/);
   });
 

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { readPart } from './ghFetch.mjs';
-import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
+import { mergeVerdict } from './mergeable.mjs';
 import { parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, render, summarize } from './status.mjs';
 // Tests for the other-open-PRs warning (#1442) live in their own file, so this one stays under Qlty's total-complexity limit.
 import './selftest-other-prs.mjs';
@@ -14,6 +14,8 @@ import './selftest-other-prs.mjs';
 import './selftest-rate-limit.mjs';
 // And those for CodeRabbit's v1 review layout, its Security architecture risk and unknown layouts (#1490, #1494).
 import './selftest-review-layout.mjs';
+// And those for which CodeRabbit request to post next (#1414).
+import './selftest-next-request.mjs';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const OLD = 'c8356aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -135,20 +137,6 @@ describe('CodeRabbit review-body findings', () => {
     const later = { ...review(INLINE, OLD), submitted_at: '2026-12-10T17:00:00Z' };
     assert.doesNotMatch(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [limit], reviews: [later] })), /review limit reached/);
     assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [], reviews: [review(INLINE, undefined)] })), /unknown commit/);
-  });
-});
-
-describe('the next CodeRabbit request (#1414)', () => {
-  it('is a full review after a Moderate or higher Merge Risk and a plain review otherwise', () => {
-    for (const level of ['Moderate', 'High', 'Critical']) assert.equal(nextCodeRabbitRequest({ level, sha: 'a1b2c' }), '@coderabbitai full review', level);
-    for (const level of ['Minimal', 'Low']) assert.equal(nextCodeRabbitRequest({ level, sha: 'a1b2c' }), '@coderabbitai review', level);
-    assert.equal(nextCodeRabbitRequest(null), '@coderabbitai review');
-  });
-
-  it('prints it in the report, from the latest Merge Risk', () => {
-    const moderate = risk('a1b2c').replaceAll('Low', 'Moderate');
-    assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(moderate)] })), /Next CodeRabbit request: @coderabbitai full review/);
-    assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(risk('a1b2c'))] })), /Next CodeRabbit request: @coderabbitai review\n/);
   });
 });
 
