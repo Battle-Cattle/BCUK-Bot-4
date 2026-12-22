@@ -71,7 +71,8 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
 
 /**
  * Saves a new connection's tokens. When the row was connected to a different Twitch account, the rewards the offline
- * pause paused on that account are unpaused with its token first, and its ledger rows are then dropped.
+ * pause paused on that account are unpaused with its token first, and its ledger rows are then dropped, unless rewards left
+ * paused couldn't be logged.
  * @param streamer - The streamer row as it is before the save.
  * @param token - The new connection's tokens.
  * @returns Resolves once saved.
@@ -79,8 +80,9 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
 async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
   const save = (): Promise<void> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token));
   if (!streamer.twitch_user_id || streamer.twitch_user_id === token.twitchUserId) return save();
-  await withRewardsReleased([streamer.id], async () => {
+  await withRewardsReleased([streamer.id], async (recorded) => {
     await save();
+    if (!recorded) return log.warn(`Kept the old account's offline pause rows of streamer ${streamer.id}: they couldn't be logged.`);
     await deleteRewardOfflinePauseRows(streamer.id).catch((err: unknown) => {
       log.error(`Could not drop the old account's offline pause rows of streamer ${streamer.id}:`, err);
     });

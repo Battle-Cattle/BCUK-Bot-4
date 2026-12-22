@@ -81,7 +81,7 @@ describe('withRewardsReleased', () => {
 
   it('still makes the change when the stranded ids cannot be listed', async () => {
     db.listBotPausedRewardIds.mockRejectedValue(new Error('DB down'));
-    await expect(withRewardsReleased([7], async () => true)).resolves.toBe(true);
+    await expect(withRewardsReleased([7], async (recorded: boolean) => recorded)).resolves.toBe(false);
     expect(testLog.warn).toHaveBeenCalledWith('Could not list the rewards still paused for streamer 7:', expect.any(Error));
   });
 

@@ -17,24 +17,26 @@ const LIST_WAIT_MS = 2000;
 /**
  * Logs the rewards still recorded as paused by the bot: the change about to be made can erase that record.
  * @param streamerId - The streamer's `streamer.id`.
- * @returns Resolves once logged. Never rejects.
+ * @returns False when they couldn't be listed, so the ledger is still their only record. Never rejects.
  */
-async function logStranded(streamerId: number): Promise<void> {
+async function logStranded(streamerId: number): Promise<boolean> {
   try {
     // Bounded too: a stalled database must not hang the change.
     const ids = await withTimeout(listBotPausedRewardIds(streamerId), LIST_WAIT_MS, 'Listing paused rewards');
     if (ids.length > 0) log.warn(`Rewards of streamer ${streamerId} still paused on Twitch, to unpause by hand: ${ids.join(', ')}`);
+    return true;
   } catch (err) {
     log.warn(`Could not list the rewards still paused for streamer ${streamerId}:`, err);
+    return false;
   }
 }
 
 /**
  * Unpauses what the bot paused for one streamer, best-effort and bounded. Never rejects.
  * @param streamerId - The streamer's `streamer.id`.
- * @returns Resolves once unpaused, failed or timed out.
+ * @returns True when the rewards were unpaused or their ids logged, so the ledger is safe to drop.
  */
-async function releaseRewards(streamerId: number): Promise<void> {
+async function releaseRewards(streamerId: number): Promise<boolean> {
   let expired = false;
   const warn = (message: string, err: unknown): void => { log.warn(message, err); };
   const unpaused = queueForStreamer(streamerId, async () => {
@@ -43,11 +45,12 @@ async function releaseRewards(streamerId: number): Promise<void> {
   });
   try {
     if (!(await withTimeout(unpaused, RELEASE_WAIT_MS, 'Unpausing rewards'))) {
-      await logStranded(streamerId);
+      return await logStranded(streamerId);
     }
+    return true;
   } catch (err) {
     log.warn(`Could not unpause the rewards of streamer ${streamerId} before the change:`, err);
-    await logStranded(streamerId);
+    return await logStranded(streamerId);
   } finally {
     expired = true;
   }
@@ -57,14 +60,15 @@ async function releaseRewards(streamerId: number): Promise<void> {
  * Makes a change that removes or replaces streamers' credentials, unpausing their rewards first while the old token still
  * works, and holding their pauses until the change is made. The change is made even when the unpause fails.
  * @param streamerIds - `streamer.id` of each streamer the change affects; the caller has checked it may change them.
- * @param change - The removal, disconnect or replacement.
+ * @param change - The removal, disconnect or replacement. It is told whether every streamer's rewards were unpaused or
+ *   logged; when false, it must not delete ledger rows itself.
  * @returns What the change returned.
  */
-export async function withRewardsReleased<T>(streamerIds: number[], change: () => Promise<T>): Promise<T> {
+export async function withRewardsReleased<T>(streamerIds: number[], change: (recorded: boolean) => Promise<T>): Promise<T> {
   streamerIds.forEach(holdPauses);
   try {
-    await Promise.all(streamerIds.map(releaseRewards));
-    return await change();
+    const recorded = await Promise.all(streamerIds.map(releaseRewards));
+    return await change(recorded.every(Boolean));
   } finally {
     streamerIds.forEach(resumePauses);
   }

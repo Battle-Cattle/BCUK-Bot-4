@@ -17,7 +17,7 @@ vi.mock('../../db', () => ({
 vi.mock('../../twitch/twitchUserTokens', () => ({
   exchangeCode: vi.fn(),
   getUserFromToken: vi.fn(),
-  withTokenLock: vi.fn((_id: number, change: () => Promise<unknown>) => change()),
+  withTokenLock: vi.fn((_id: number, change: (recorded: boolean) => Promise<unknown>) => change(true)),
 }));
 
 const REDIRECT_URI = 'https://example.com/auth/twitch/eventsub/callback';
@@ -37,7 +37,7 @@ vi.mock('../../twitch/eventsub/twitchEventSubCreate', () => ({
 
 import express from 'express';
 vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
-  withRewardsReleased: vi.fn((_ids: number[], change: () => Promise<unknown>) => change()),
+  withRewardsReleased: vi.fn((_ids: number[], change: (recorded: boolean) => Promise<unknown>) => change(true)),
 }));
 
 import supertest from 'supertest';
@@ -177,6 +177,14 @@ describe('GET /twitch/eventsub/callback — connecting a different Twitch accoun
     expect(deleteRewardOfflinePauseRows).toHaveBeenCalledOnce();
     expect(vi.mocked(saveStreamerToken).mock.invocationCallOrder[0]!)
       .toBeLessThan(vi.mocked(deleteRewardOfflinePauseRows).mock.invocationCallOrder[0]!);
+  });
+
+  it('keeps the old rows when the rewards left paused could not be logged', async () => {
+    vi.mocked(getStreamerById).mockResolvedValue({ ...MOCK_STREAMER, twitch_user_id: 'old-account' } as any);
+    vi.mocked(withRewardsReleased).mockImplementationOnce((_ids, change) => change(false));
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(saveStreamerToken).toHaveBeenCalled();
+    expect(deleteRewardOfflinePauseRows).not.toHaveBeenCalled();
   });
 
   it('still connects when dropping the old rows fails', async () => {
