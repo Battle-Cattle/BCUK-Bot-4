@@ -55,19 +55,20 @@ describe('reward_companion_confirmation', () => {
     await expect(isCompanionConfirmationRequired(3, 'a')).resolves.toBe(false);
   });
 
-  it('turns confirmation on with a row-alias upsert, and off with a delete', async () => {
-    const pool = makeMockPool({ executeResult: [{ affectedRows: 1 }, []] });
+  it('turns confirmation on with a row-alias upsert, and off with a delete, each with a short lock wait', async () => {
+    const pool = makeMockPool();
     vi.mocked(getPool).mockReturnValue(pool as any);
 
     await setCompanionConfirmationRequired(3, 'a', true);
     await setCompanionConfirmationRequired(3, 'a', false);
 
-    const [onSql, onParams] = pool.execute.mock.calls[0]!;
-    expect(onSql).toContain('INSERT INTO reward_companion_confirmation (streamer_id, twitch_reward_id) VALUES (?, ?) AS new_row');
-    expect(onParams).toEqual([3, 'a']);
-    const [offSql, offParams] = pool.execute.mock.calls[1]!;
-    expect(offSql).toContain('DELETE FROM reward_companion_confirmation WHERE streamer_id = ? AND twitch_reward_id = ?');
-    expect(offParams).toEqual([3, 'a']);
+    const calls = pool._conn.execute.mock.calls;
+    expect(calls.filter(([sql]) => sql === 'SET SESSION innodb_lock_wait_timeout = 5')).toHaveLength(2);
+    const [on, off] = calls.filter(([sql]) => !(sql as string).startsWith('SET SESSION'));
+    expect(on![0]).toContain('INSERT INTO reward_companion_confirmation (streamer_id, twitch_reward_id) VALUES (?, ?) AS new_row');
+    expect(on![1]).toEqual([3, 'a']);
+    expect(off![0]).toContain('DELETE FROM reward_companion_confirmation WHERE streamer_id = ? AND twitch_reward_id = ?');
+    expect(off![1]).toEqual([3, 'a']);
   });
 });
 

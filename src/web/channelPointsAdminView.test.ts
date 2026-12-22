@@ -77,15 +77,16 @@ describe('channelPointsAdmin view: required fields', () => {
     expect(/<input[^>]*name="global_cooldown_seconds"[^>]*>/.exec(html)?.[0]).toMatch(/value="300"/);
   });
 
-  it('keeps the pricing fields required, with or without an existing config', async () => {
+  it('lets the pricing fields be left blank, and says what a blank one does', async () => {
     const configs = [null, { enabled: true, base_cost: 80, cooldown_seconds: 60, max_multiplier: 3, curve: 2, round_to_nearest: 0 }];
     for (const config of configs) {
       const html = await renderPage(config);
       for (const name of ['base_cost', 'max_multiplier', 'curve']) {
         const tag = inputInForm(html, '/rewards/rwd1/pricing', name);
         expect(tag, name).not.toBe('');
-        expect(tag, name).toMatch(/\brequired\b/);
+        expect(tag, name).not.toMatch(/\brequired\b/);
       }
+      expect(html).toContain(config ? 'A blank field keeps its current value.' : 'A blank base cost starts from the reward');
     }
   });
 
@@ -170,5 +171,9 @@ describe('channelPointsAdmin view: which configuration a form is for', () => {
 
   it('explains a refused save of an out-of-date page', async () => {
     await expect(renderPage(config, {}, { error: 'pricing_changed' })).resolves.toContain('changed since this page was loaded');
+  });
+
+  it('asks for a base cost when Twitch\'s could not be read', async () => {
+    await expect(renderPage(null, {}, { error: 'no_twitch_cost' })).resolves.toContain('enter a base cost');
   });
 });

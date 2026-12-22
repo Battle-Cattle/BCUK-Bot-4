@@ -4,6 +4,7 @@
 // acknowledgement and a timeout can't both act on the same redemption.
 import mysql from 'mysql2/promise';
 import { getPool, withTransactionOrNotFound } from './pool';
+import { withShortLockTimeout } from './shortLockTimeout';
 
 /**
  * `refunding` is a refund claimed but not yet finished on Twitch: the row stays in it while the
@@ -66,18 +67,12 @@ export async function isCompanionConfirmationRequired(streamerId: number, twitch
  * @returns Resolves once written.
  */
 export async function setCompanionConfirmationRequired(streamerId: number, twitchRewardId: string, required: boolean): Promise<void> {
-  if (!required) {
-    await getPool().execute(
-      'DELETE FROM reward_companion_confirmation WHERE streamer_id = ? AND twitch_reward_id = ?',
-      [streamerId, twitchRewardId],
-    );
-    return;
-  }
-  await getPool().execute(
-    `INSERT INTO reward_companion_confirmation (streamer_id, twitch_reward_id) VALUES (?, ?) AS new_row
-     ON DUPLICATE KEY UPDATE twitch_reward_id = new_row.twitch_reward_id`,
-    [streamerId, twitchRewardId],
-  );
+  const sql = required
+    ? `INSERT INTO reward_companion_confirmation (streamer_id, twitch_reward_id) VALUES (?, ?) AS new_row
+       ON DUPLICATE KEY UPDATE twitch_reward_id = new_row.twitch_reward_id`
+    : 'DELETE FROM reward_companion_confirmation WHERE streamer_id = ? AND twitch_reward_id = ?';
+  // A short lock wait: this runs inside the reward's slot, which a held row must not keep for the server's default 50s.
+  await withShortLockTimeout((conn) => conn.execute(sql, [streamerId, twitchRewardId]));
 }
 
 /**

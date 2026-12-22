@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { getPricingForReward, insertPricingConfig, updatePricingConfigById, deletePricingConfig } from './rewardPricing';
+import {
+  getPricingForReward, insertPricingConfig, updatePricingConfigById, deletePricingConfig, updatePricingCooldownForReward,
+} from './rewardPricing';
+import { getPool } from './pool';
 import { insertRow } from '../test-utils/realDbRows';
 
 // A pricing config's identity against a real MySQL (npm run test:db): the matched-row count of an unchanged save, the
@@ -29,5 +32,32 @@ describe('reward pricing identity (real MySQL)', () => {
     await insertPricingConfig(streamerId, 'rwd-2', config);
     await expect(updatePricingConfigById(old.id, streamerId, 'rwd-2', { ...config, base_cost: 999 })).resolves.toBe(false);
     expect((await getPricingForReward(streamerId, 'rwd-2'))!.base_cost).toBe(200);
+  });
+
+  it('gives up on a locked row within seconds, and the write never lands afterwards', async () => {
+    const streamerId = Number((await insertRow('streamer')).id);
+    await insertPricingConfig(streamerId, 'rwd-3', config);
+    const holder = await getPool().getConnection();
+    try {
+      await holder.beginTransaction();
+      await holder.execute('UPDATE reward_pricing SET cooldown_seconds = 111 WHERE streamer_id = ?', [streamerId]);
+      await expect(updatePricingCooldownForReward(streamerId, 'rwd-3', 999)).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' });
+      await holder.commit();
+    } finally {
+      holder.release();
+    }
+    expect((await getPricingForReward(streamerId, 'rwd-3'))!.cooldown_seconds).toBe(111);
+  }, 20_000);
+
+  it('keeps each stored value an edit leaves blank', async () => {
+    const streamerId = Number((await insertRow('streamer')).id);
+    await insertPricingConfig(streamerId, 'rwd-4', config);
+    const row = (await getPricingForReward(streamerId, 'rwd-4'))!; // inserted above
+    await updatePricingConfigById(row.id, streamerId, 'rwd-4', {
+      ...config, base_cost: null, cooldown_seconds: null, max_multiplier: null, curve: null,
+    });
+    await expect(getPricingForReward(streamerId, 'rwd-4')).resolves.toMatchObject({
+      base_cost: 200, cooldown_seconds: 300, max_multiplier: 4, curve: 1.5,
+    });
   });
 });

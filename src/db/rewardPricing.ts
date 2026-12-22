@@ -1,5 +1,6 @@
 import mysql from 'mysql2/promise';
-import { getPool, withTransaction } from './pool';
+import { getPool, runInTransaction } from './pool';
+import { withShortLockTimeout } from './shortLockTimeout';
 import { markRedemptionEffect } from './redemptionLedger';
 import { fromBit, buildInClausePlaceholders } from './utils';
 
@@ -159,12 +160,34 @@ export async function getAllEnabledPricingRows(): Promise<RewardPricingRow[]> {
   return rows.map(mapRow);
 }
 
+/** An edit of a stored config: a null field keeps the stored value. */
+export interface RewardPricingEdit {
+  enabled: boolean;
+  base_cost: number | null;
+  cooldown_seconds: number | null;
+  max_multiplier: number | null;
+  curve: number | null;
+  round_to_nearest: number;
+}
+
+/**
+ * Runs one write on a connection with a short lock wait, so a row another transaction holds fails it in seconds.
+ * The server rolls the statement back before it replies, so it can't land later.
+ * @param sql - The statement.
+ * @param params - Its bound values.
+ * @returns The statement's result header.
+ */
+async function writeFailingFast(sql: string, params: (number | string | null)[]): Promise<mysql.ResultSetHeader> {
+  const [result] = await withShortLockTimeout((conn) => conn.execute<mysql.ResultSetHeader>(sql, params));
+  return result;
+}
+
 /**
  * The config columns of a save, in the order both save statements bind them.
  * @param input - The fields being saved.
  * @returns The bound values.
  */
-function configValues(input: Omit<RewardPricingInput, 'cooldown_seconds'> & { cooldown_seconds: number | null }): (number | null)[] {
+function configValues(input: RewardPricingEdit): (number | null)[] {
   return [input.enabled ? 1 : 0, input.base_cost, input.cooldown_seconds, input.max_multiplier, input.curve, input.round_to_nearest];
 }
 
@@ -177,20 +200,20 @@ function configValues(input: Omit<RewardPricingInput, 'cooldown_seconds'> & { co
  * @param id - Primary key of the row the form showed.
  * @param streamerId - DB row ID of the owning streamer.
  * @param twitchRewardId - Twitch reward UUID.
- * @param input - The config fields to save; a null `cooldown_seconds` keeps the stored one.
+ * @param input - The config fields to save; a null one keeps the stored value.
  * @returns False when that row is gone or was replaced, so nothing was saved.
  */
 export async function updatePricingConfigById(
   id: number,
   streamerId: number,
   twitchRewardId: string,
-  input: Omit<RewardPricingInput, 'cooldown_seconds'> & { cooldown_seconds: number | null },
+  input: RewardPricingEdit,
 ): Promise<boolean> {
   // mysql2 connects with FOUND_ROWS, so affectedRows counts matched rows: saving identical values still counts.
-  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+  const result = await writeFailingFast(
     `UPDATE reward_pricing
-     SET enabled = ?, base_cost = ?, cooldown_seconds = COALESCE(?, cooldown_seconds), max_multiplier = ?, curve = ?,
-       round_to_nearest = ?, twitch_unsupported = 0
+     SET enabled = ?, base_cost = COALESCE(?, base_cost), cooldown_seconds = COALESCE(?, cooldown_seconds),
+       max_multiplier = COALESCE(?, max_multiplier), curve = COALESCE(?, curve), round_to_nearest = ?, twitch_unsupported = 0
      WHERE id = ? AND streamer_id = ? AND twitch_reward_id = ?`,
     [...configValues(input), id, streamerId, twitchRewardId],
   );
@@ -207,7 +230,7 @@ export async function updatePricingConfigById(
  */
 export async function insertPricingConfig(streamerId: number, twitchRewardId: string, input: RewardPricingInput): Promise<boolean> {
   try {
-    await getPool().execute(
+    await writeFailingFast(
       `INSERT INTO reward_pricing
          (streamer_id, twitch_reward_id, enabled, base_cost, cooldown_seconds, max_multiplier, curve, round_to_nearest, demand_updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -279,13 +302,13 @@ export async function recordPricingUpdate(
   const params = [fields.demand, fields.demandUpdatedAtMs, fields.lastPushedCost, fields.lastRedemptionId, streamerId, twitchRewardId];
   const redemptionId = fields.pricingAppliedRedemptionId;
   if (!redemptionId) {
-    await getPool().execute(sql, params);
+    await writeFailingFast(sql, params);
     return;
   }
-  await withTransaction(async (conn) => {
+  await withShortLockTimeout((conn) => runInTransaction(conn, async () => {
     await conn.execute(sql, params);
     await markRedemptionEffect(redemptionId, streamerId, 'pricing_applied', conn);
-  });
+  }));
 }
 
 /**
@@ -295,7 +318,7 @@ export async function recordPricingUpdate(
  * @param streamerId - DB row ID of the owning streamer.
  */
 export async function deletePricingConfig(id: number, streamerId: number): Promise<void> {
-  await getPool().execute(
+  await writeFailingFast(
     `DELETE FROM reward_pricing WHERE id = ? AND streamer_id = ?`,
     [id, streamerId],
   );
@@ -312,7 +335,7 @@ export async function deletePricingConfig(id: number, streamerId: number): Promi
  * @param cooldownSeconds - The reward's current effective cooldown, in seconds.
  */
 export async function updatePricingCooldownForReward(streamerId: number, twitchRewardId: string, cooldownSeconds: number): Promise<void> {
-  await getPool().execute(
+  await writeFailingFast(
     `UPDATE reward_pricing SET cooldown_seconds = ? WHERE streamer_id = ? AND twitch_reward_id = ?`,
     [cooldownSeconds, streamerId, twitchRewardId],
   );
