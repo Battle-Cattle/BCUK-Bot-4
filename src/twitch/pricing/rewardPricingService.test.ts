@@ -538,6 +538,7 @@ describe('resetAndDeletePricing', () => {
     expect(updateRewardCost).not.toHaveBeenCalled();
     expect(deletePricingConfig).not.toHaveBeenCalled();
     await expect(resetAndDeletePricing(1, 'rwd1', 43)).resolves.toBe(true);
+    expect(updateRewardCost).toHaveBeenCalledWith('bc1', 'rwd1', makeRow().base_cost, 'user-token');
     expect(deletePricingConfig).toHaveBeenCalledWith(43, 1);
   });
 

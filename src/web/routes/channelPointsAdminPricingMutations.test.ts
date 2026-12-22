@@ -145,6 +145,8 @@ describe('POST /rewards/:twitchRewardId/pricing', () => {
   it.each([
     ['the reward is no longer found on Twitch', () => vi.mocked(getCustomReward).mockResolvedValue(null)],
     ['the live Twitch lookup throws', () => vi.mocked(getCustomReward).mockRejectedValue(new Error('Twitch down'))],
+    ['the token is refused', () => vi.mocked(getCustomReward).mockRejectedValue(new Error('[TwitchAPI] getCustomReward failed: 401'))],
+    ['the reward is not manageable', () => vi.mocked(getCustomReward).mockRejectedValue(new Error('[TwitchAPI] getCustomReward failed: 403'))],
   ])('keeps the stored cooldown when %s', async (_name, arrange) => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     arrange();

@@ -103,6 +103,15 @@ describe('POST /rewards/:twitchRewardId', () => {
     expect(updateCustomReward).not.toHaveBeenCalled();
   });
 
+  it('does not write back the echoed dynamic cost after Disable Pricing restored the base cost', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    // The page showed 900 while pricing was on; Twitch is back at the base cost of 100 by the time the edit runs.
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
+      .send({ ...UNCHANGED_EDIT_FORM, title: 'Cool Reward', cost: '900', original_cost: '900' });
+    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
+    expect(vi.mocked(updateCustomReward).mock.calls[0]![3]).toEqual({ title: 'Cool Reward' });
+  });
+
   it('sends only the fields that changed, and syncs the pricing cooldown to match', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')

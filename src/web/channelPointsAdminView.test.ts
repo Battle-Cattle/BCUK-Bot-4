@@ -165,4 +165,8 @@ describe('channelPointsAdmin view: which configuration a form is for', () => {
     expect(inputInForm(html, '/channel-points/rewards/rwd1', 'original_cost')).toContain('value="200"');
     expect(html.match(/name="original_cost"/g)).toHaveLength(1);
   });
+
+  it('explains a refused save of an out-of-date page', async () => {
+    await expect(renderPage(config, {}, { error: 'pricing_changed' })).resolves.toContain('changed since this page was loaded');
+  });
 });
