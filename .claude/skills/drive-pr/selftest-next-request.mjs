@@ -42,6 +42,12 @@ describe('the next CodeRabbit request (#1414)', () => {
     assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(high)] })), /Next CodeRabbit request: @coderabbitai review\n/);
   });
 
+  it('keeps a rate limit in force past a later thread reply', () => {
+    const notice = cr('## Review limit reached', '2026-12-22T10:00:00Z');
+    const reply = { ...review('', HEAD), submitted_at: '2026-12-22T10:05:00Z' };
+    assert.equal(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [notice], reviews: [reply] }).coderabbit.limited, true);
+  });
+
   it('drops an older review\'s findings once a later review of the head is clean', () => {
     assert.equal(next([review(finding('Major'), OLD)]), '@coderabbitai full review');
     assert.equal(next([review(finding('Major'), OLD)], [cr(WALKTHROUGH)]), '@coderabbitai review');
