@@ -64,7 +64,9 @@ describe('reward_companion_confirmation', () => {
 
     const calls = pool._conn.execute.mock.calls;
     expect(calls.filter(([sql]) => sql === 'SET SESSION innodb_lock_wait_timeout = 5')).toHaveLength(2);
-    const [on, off] = calls.filter(([sql]) => !(sql as string).startsWith('SET SESSION'));
+    const changes = calls.filter(([sql]) => !(sql as string).startsWith('SET SESSION'));
+    expect(changes).toHaveLength(2);
+    const [on, off] = changes;
     expect(on![0]).toContain('INSERT INTO reward_companion_confirmation (streamer_id, twitch_reward_id) VALUES (?, ?) AS new_row');
     expect(on![1]).toEqual([3, 'a']);
     expect(off![0]).toContain('DELETE FROM reward_companion_confirmation WHERE streamer_id = ? AND twitch_reward_id = ?');

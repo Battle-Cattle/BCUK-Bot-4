@@ -41,9 +41,14 @@ describe('reward pricing identity (real MySQL)', () => {
     try {
       await holder.beginTransaction();
       await holder.execute('UPDATE reward_pricing SET cooldown_seconds = 111 WHERE streamer_id = ?', [streamerId]);
+      const started = Date.now();
       await expect(updatePricingCooldownForReward(streamerId, 'rwd-3', 999)).rejects.toMatchObject({ code: 'ER_LOCK_WAIT_TIMEOUT' });
+      // The 5s lock wait, with room for a slow runner: well short of the server's default 50s or a doubled wait.
+      expect(Date.now() - started).toBeLessThan(9_000);
       await holder.commit();
     } finally {
+      // Does nothing after the commit; after a failed assertion it frees the row, so cleanup isn't blocked.
+      await holder.rollback();
       holder.release();
     }
     expect((await getPricingForReward(streamerId, 'rwd-3'))!.cooldown_seconds).toBe(111);

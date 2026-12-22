@@ -106,7 +106,7 @@ async function setUpPricing(
 /**
  * Saves a pricing form against the configuration it was opened on: `config_id` edits that row only (a blank field keeps
  * its stored value), `config_create` sets up a reward that had none. A form with neither is from before this marker and is
- * refused, so a stale page can stop pricing but never start it.
+ * refused. A setup form left open from before pricing was set up and disabled can still set it up again (issue #1565).
  * @param streamer - The requesting streamer.
  * @param twitchRewardId - Twitch ID of the custom reward being priced.
  * @param config - The submitted config fields.

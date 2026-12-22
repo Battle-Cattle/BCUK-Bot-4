@@ -69,6 +69,13 @@ function writes(pool: MockPool): [string, unknown[]][] {
   return (pool._conn.execute.mock.calls as [string, unknown[]][]).filter(([sql]) => !sql.startsWith('SET SESSION'));
 }
 
+/** The statement at `index` of {@link writes}, failing the test when no such write was made. */
+function write(pool: MockPool, index = 0): [string, unknown[]] {
+  const statement = writes(pool)[index];
+  if (!statement) throw new Error(`no write at index ${index}`);
+  return statement;
+}
+
 /** Makes the next statement that isn't the lock-wait setting reject with `error`. */
 function failNextWrite(pool: MockPool, error: Error) {
   let failed = false;
@@ -194,7 +201,7 @@ describe('updatePricingConfigById', () => {
     await expect(updatePricingConfigById(9, 7, 'rwd-abc', {
       ...config, base_cost: null, cooldown_seconds: null, max_multiplier: null, curve: null,
     })).resolves.toBe(true);
-    const [sql, params] = writes(pool)[0]!;
+    const [sql, params] = write(pool);
     for (const column of ['base_cost', 'cooldown_seconds', 'max_multiplier', 'curve']) {
       expect(sql).toContain(`${column} = COALESCE(?, ${column})`);
     }
@@ -222,7 +229,7 @@ describe('insertPricingConfig', () => {
   it('inserts a first config', async () => {
     const pool = makeWritePool();
     await expect(insertPricingConfig(7, 'rwd-abc', config)).resolves.toBe(true);
-    expect(writes(pool)[0]![0]).not.toContain('ON DUPLICATE KEY');
+    expect(write(pool)[0]).not.toContain('ON DUPLICATE KEY');
   });
 
   it('reports a config that exists already, and passes other failures on', async () => {
@@ -240,7 +247,7 @@ describe('recordPricingUpdate', () => {
   it('updates demand, demand_updated_at, last_pushed_cost, and last_redemption_id', async () => {
     const pool = makeWritePool();
     await recordPricingUpdate(7, 'rwd-abc', fields);
-    const [sql, params] = writes(pool)[0]!;
+    const [sql, params] = write(pool);
     expect(sql).toContain('SET demand = ?, demand_updated_at = ?, last_pushed_cost = ?, last_redemption_id = ?');
     expect(params).toEqual([0.75, 1700000000000, 350, 'redemption-abc', 7, 'rwd-abc']);
     expect(pool._conn.beginTransaction).not.toHaveBeenCalled();
@@ -252,11 +259,12 @@ describe('recordPricingUpdate', () => {
 
     expect(pool._conn.beginTransaction).toHaveBeenCalled();
     expect(pool._conn.execute.mock.calls[0]![0]).toBe('SET SESSION innodb_lock_wait_timeout = 5');
-    const [update, ledger] = writes(pool);
-    expect(update![0]).toContain('UPDATE reward_pricing');
-    expect(update![1]).toEqual([0.75, 1700000000000, 350, 'redemption-abc', 7, 'rwd-abc']);
-    expect(ledger![0]).toContain('INSERT INTO redemption_handled (redemption_id, streamer_id, pricing_applied)');
-    expect(ledger![1]).toEqual(['redemption-abc', 7]);
+    const update = write(pool);
+    const ledger = write(pool, 1);
+    expect(update[0]).toContain('UPDATE reward_pricing');
+    expect(update[1]).toEqual([0.75, 1700000000000, 350, 'redemption-abc', 7, 'rwd-abc']);
+    expect(ledger[0]).toContain('INSERT INTO redemption_handled (redemption_id, streamer_id, pricing_applied)');
+    expect(ledger[1]).toEqual(['redemption-abc', 7]);
     expect(pool._conn.commit).toHaveBeenCalled();
   });
 
@@ -277,7 +285,7 @@ describe('recordPricingUpdate', () => {
   it('accepts a null lastPushedCost and a null lastRedemptionId', async () => {
     const pool = makeWritePool();
     await recordPricingUpdate(7, 'rwd-abc', { ...fields, lastPushedCost: null, lastRedemptionId: null });
-    expect(writes(pool)[0]![1]).toEqual([0.75, 1700000000000, null, null, 7, 'rwd-abc']);
+    expect(write(pool)[1]).toEqual([0.75, 1700000000000, null, null, 7, 'rwd-abc']);
   });
 });
 
@@ -285,7 +293,7 @@ describe('markPricingUnsupported', () => {
   it('disables the row and sets twitch_unsupported, scoped by streamerId and twitchRewardId', async () => {
     const pool = makeWritePool();
     await markPricingUnsupported(7, 'rwd-abc');
-    const [sql, params] = writes(pool)[0]!;
+    const [sql, params] = write(pool);
     expect(sql).toContain('SET enabled = 0, twitch_unsupported = 1');
     expect(params).toEqual([7, 'rwd-abc']);
   });
@@ -295,7 +303,7 @@ describe('deletePricingConfig', () => {
   it('scopes the DELETE by both id and streamerId', async () => {
     const pool = makeWritePool();
     await deletePricingConfig(3, 7);
-    expect(writes(pool)[0]![1]).toEqual([3, 7]);
+    expect(write(pool)[1]).toEqual([3, 7]);
   });
 });
 
@@ -303,7 +311,7 @@ describe('updatePricingCooldownForReward', () => {
   it('updates cooldown_seconds, scoped by streamerId and twitchRewardId', async () => {
     const pool = makeWritePool();
     await updatePricingCooldownForReward(7, 'rwd-abc', 120);
-    const [sql, params] = writes(pool)[0]!;
+    const [sql, params] = write(pool);
     expect(sql).toContain('SET cooldown_seconds = ?');
     expect(params).toEqual([120, 7, 'rwd-abc']);
   });
