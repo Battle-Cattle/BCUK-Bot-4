@@ -26,6 +26,7 @@ import {
   exchangeCode,
   refreshUserToken,
   getUserFromToken,
+  withTokenLock,
 } from './twitchUserTokens';
 import type { DbStreamerEventSub } from '../db';
 
@@ -332,5 +333,19 @@ describe('getUserFromToken', () => {
   it('throws a generic Error on other non-ok responses', async () => {
     vi.mocked(twitchFetch).mockResolvedValue(mockFetch(503, {}));
     await expect(getUserFromToken('tok')).rejects.toThrow('getUserFromToken failed: 503');
+  });
+});
+
+describe('withTokenLock', () => {
+  it('runs changes to one streamer\'s token one after another', async () => {
+    const order: string[] = [];
+    let release = (): void => {};
+    const first = withTokenLock(901, () => new Promise<void>((resolve) => { release = () => { order.push('first'); resolve(); }; }));
+    const second = withTokenLock(901, async () => { order.push('second'); });
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    release();
+    await Promise.all([first, second]);
+    expect(order).toEqual(['first', 'second']);
   });
 });

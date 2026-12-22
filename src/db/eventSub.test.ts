@@ -30,6 +30,7 @@ import {
   clearStreamerTokenIfRefreshToken,
   initEventConfig,
   saveEventConfig,
+  listGuildStreamerIds,
 } from './eventSub';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 
@@ -199,6 +200,17 @@ describe('getAllEventSubStreamers', () => {
 });
 
 // ─── getStreamerByDiscordId ───────────────────────────────────────────────────
+
+describe('listGuildStreamerIds', () => {
+  it('lists one streamer, or a group\'s streamers, only within the guild', async () => {
+    const execute = vi.fn().mockResolvedValueOnce([[{ id: 7 }]]).mockResolvedValueOnce([[{ id: '8' }, { id: 9 }]]);
+    vi.mocked(getPool).mockReturnValue({ execute } as never);
+    await expect(listGuildStreamerIds('g1', { streamerId: 7 })).resolves.toEqual([7]);
+    await expect(listGuildStreamerIds('g1', { groupId: 3 })).resolves.toEqual([8, 9]);
+    expect(execute.mock.calls[0]).toEqual([expect.stringContaining('WHERE s.id = ? AND g.guild_id = ?'), [7, 'g1']]);
+    expect(execute.mock.calls[1]).toEqual([expect.stringContaining('WHERE s.group_id = ? AND g.guild_id = ?'), [3, 'g1']]);
+  });
+});
 
 describe('getStreamerByDiscordId', () => {
   it('returns null when no rows found', async () => {

@@ -12,6 +12,13 @@ vi.mock('../../db', () => ({
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 
+vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
+  withRewardsReleased: vi.fn((_ids: number[], change: () => Promise<unknown>) => change()),
+}));
+vi.mock('../../twitch/twitchUserTokens', () => ({
+  withTokenLock: vi.fn((_id: number, change: () => Promise<unknown>) => change()),
+}));
+
 vi.mock('../csrf', () => ({
   csrfProtection: (req: any, _res: any, next: any) => {
     req.csrfToken = () => 'test-csrf-token';
@@ -57,6 +64,7 @@ import express from 'express';
 import session from 'express-session';
 import supertest from 'supertest';
 import router, { buildEventSubConfig, findBotEnabledStreamer, hasOverlongMessage } from './userSettings';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { findUser, getStreamerByDiscordId, saveEventConfig, clearStreamerToken, listPasskeysForUser, bumpSessionGeneration } from '../../db';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { missingScopeLabels } from '../../twitch/twitchScopeBackfill';
@@ -334,6 +342,7 @@ describe('POST /twitch-disconnect', () => {
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/user/settings');
     expect(clearStreamerToken).toHaveBeenCalledWith(7);
+    expect(withRewardsReleased).toHaveBeenCalledWith([7], expect.any(Function));
     expect(reloadEventSubSubscriptions).toHaveBeenCalledOnce();
   });
 

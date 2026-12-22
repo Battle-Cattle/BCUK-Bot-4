@@ -25,12 +25,13 @@ vi.mock('../middleware', () => ({
 vi.mock('../../twitch/rewardOfflinePauseRequests', () => ({
   requestOfflinePauseCheck: vi.fn(),
   unpauseOptedOutRewardNow: vi.fn(),
+  isStreamerReward: vi.fn(),
 }));
 
 import supertest from 'supertest';
 import { router } from './channelPointsAdminOfflinePause';
 import { getStreamerByDiscordId, setPauseRewardsOffline, setRewardOfflinePauseOptOut } from '../../db';
-import { requestOfflinePauseCheck, unpauseOptedOutRewardNow } from '../../twitch/rewardOfflinePauseRequests';
+import { requestOfflinePauseCheck, unpauseOptedOutRewardNow, isStreamerReward } from '../../twitch/rewardOfflinePauseRequests';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { makeSessionUser } from '../../test-utils/fixtures';
 
@@ -48,6 +49,7 @@ beforeEach(() => {
   vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
   vi.mocked(setPauseRewardsOffline).mockResolvedValue(undefined);
   vi.mocked(setRewardOfflinePauseOptOut).mockResolvedValue(undefined);
+  vi.mocked(isStreamerReward).mockResolvedValue(true);
 });
 
 describe('POST /settings/offline-pause', () => {
@@ -99,8 +101,15 @@ describe('POST /rewards/:twitchRewardId/offline-pause', () => {
     const res = await supertest(buildApp()).post(`/rewards/${REWARD_ID}/offline-pause`).type('form').send({});
     expect(res.headers.location).toBe('/channel-points?success=offline_pause_saved');
     expect(setRewardOfflinePauseOptOut).toHaveBeenCalledWith(123, REWARD_ID, true);
-    expect(unpauseOptedOutRewardNow).toHaveBeenCalledWith(MOCK_STREAMER, REWARD_ID);
+    expect(unpauseOptedOutRewardNow).toHaveBeenCalledWith(123, REWARD_ID);
     expect(vi.mocked(setRewardOfflinePauseOptOut).mock.invocationCallOrder[0]!).toBeLessThan(vi.mocked(unpauseOptedOutRewardNow).mock.invocationCallOrder[0]!);
+  });
+
+  it('refuses to opt out a reward that is not one of the streamer\'s, and saves nothing', async () => {
+    vi.mocked(isStreamerReward).mockResolvedValue(false);
+    const res = await supertest(buildApp()).post(`/rewards/${REWARD_ID}/offline-pause`).type('form').send({});
+    expect(res.headers.location).toBe('/channel-points?error=reward_not_found');
+    expect(setRewardOfflinePauseOptOut).not.toHaveBeenCalled();
   });
 
   it('includes the reward again when the checkbox is ticked, without unpausing anything', async () => {

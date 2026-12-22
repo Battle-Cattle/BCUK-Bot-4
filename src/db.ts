@@ -96,7 +96,7 @@ export type {
 
 export {
   getAllEventSubStreamers, listOfflinePauseStreamers, getEventSubConnectionStatusForGuild, getStreamerByDiscordId, getStreamerById, getStreamerByTwitchUserId,
-  saveStreamerToken, saveStreamerScopesIfUnknown, getStreamersWithUnknownScopes, clearStreamerToken, clearStreamerTokenIfRefreshToken, initEventConfig, saveEventConfig,
+  saveStreamerToken, listGuildStreamerIds, saveStreamerScopesIfUnknown, getStreamersWithUnknownScopes, clearStreamerToken, clearStreamerTokenIfRefreshToken, initEventConfig, saveEventConfig,
   DEFAULT_EVENT_CONFIG,
 } from './db/eventSub';
 export type { DbStreamerEventSub, DbOfflinePauseStreamer, EventSubConfig } from './db/eventSub';
@@ -132,6 +132,7 @@ export { getRedemptionProgress, markRedemptionEffect, pruneRedemptionLedger } fr
 export {
   setPauseRewardsOffline, listOfflinePauseOptedOutRewardIds, listBotPausedRewardIds, markRewardPausedByBot, clearRewardPausedByBot,
   getOfflinePauseSettings, getRewardOfflinePauseRow, setRewardOfflinePauseOptOut, deleteRewardOfflinePauseRow,
+  deleteRewardOfflinePauseRows,
 } from './db/rewardOfflinePause';
 export type { OfflinePauseSettings } from './db/rewardOfflinePause';
 export type {

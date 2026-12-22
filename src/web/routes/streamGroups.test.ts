@@ -6,7 +6,12 @@ vi.mock('../../db', () => ({
   addStreamGroup: vi.fn(),
   updateStreamGroup: vi.fn(),
   removeStreamGroupAndStreamers: vi.fn(),
+  listGuildStreamerIds: vi.fn(async () => [11]),
   AccessLevel: ACCESS_LEVEL_MOCK,
+}));
+
+vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
+  withRewardsReleased: vi.fn((_ids: number[], change: () => Promise<unknown>) => change()),
 }));
 
 vi.mock('../csrf', () => ({
@@ -34,6 +39,8 @@ vi.mock('../../discord/discordClientStore', () => ({
 import supertest from 'supertest';
 import router from './streamGroups';
 import { addStreamGroup, updateStreamGroup, removeStreamGroupAndStreamers } from '../../db';
+import { listGuildStreamerIds } from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { restartTwitchMonitor } from '../../twitch/monitor/twitchMonitor';
 import { AccessLevel } from '../../db';
@@ -309,6 +316,8 @@ describe('POST /streams/groups/remove', () => {
     expect(res.status).toBe(302);
     expect(res.headers.location).not.toContain('error');
     expect(removeStreamGroupAndStreamers).toHaveBeenCalledWith(5, GUILD_ID);
+    expect(listGuildStreamerIds).toHaveBeenCalledWith(GUILD_ID, { groupId: 5 });
+    expect(withRewardsReleased).toHaveBeenCalledWith([11], expect.any(Function));
     await flushRestartChain();
     expect(restartTwitchMonitor).toHaveBeenCalled();
     // Its streamers' EventSub connections are stopped too (#1008).

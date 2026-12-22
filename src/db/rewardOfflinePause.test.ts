@@ -7,7 +7,7 @@ import { getPool } from './pool';
 import {
   setPauseRewardsOffline, listOfflinePauseOptedOutRewardIds, listBotPausedRewardIds, markRewardPausedByBot, clearRewardPausedByBot,
   getOfflinePauseSettings, getRewardOfflinePauseRow, setRewardOfflinePauseOptOut, deleteRewardOfflinePauseRow,
-} from './rewardOfflinePause';
+  deleteRewardOfflinePauseRows, } from './rewardOfflinePause';
 
 const execute = vi.fn();
 
@@ -93,5 +93,11 @@ describe('rewardOfflinePause db', () => {
     await deleteRewardOfflinePauseRow(5, 'rwd');
     expect(execute.mock.calls[0]![0]).toMatch(/^DELETE FROM reward_offline_pause WHERE streamer_id = \? AND twitch_reward_id = \?$/);
     expect(execute.mock.calls[0]![1]).toEqual([5, 'rwd']);
+  });
+
+  it('deletes every ledger row of one streamer', async () => {
+    execute.mockResolvedValue([{}]);
+    await deleteRewardOfflinePauseRows(5);
+    expect(execute).toHaveBeenCalledWith('DELETE FROM reward_offline_pause WHERE streamer_id = ?', [5]);
   });
 });

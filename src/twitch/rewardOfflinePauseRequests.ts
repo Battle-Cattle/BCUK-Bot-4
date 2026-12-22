@@ -1,9 +1,12 @@
 // What the web panel asks of the offline reward pause (#1486): act at once on a change the streamer just made, instead of
 // at the next poll. Kept apart from `rewardOfflinePause.ts`, which holds the per-login state and decides when to pause.
 import { createLogger } from '../shared/logger';
-import type { DbStreamerEventSub } from '../db';
-import { processStatsUpdate, runInLoginQueue } from './rewardOfflinePause';
+import { getStreamerById, type DbStreamerEventSub } from '../db';
+import { processStatsUpdate, isRunning } from './rewardOfflinePause';
+import { queueForStreamer } from './rewardOfflinePauseQueue';
 import { unpauseOptedOutReward } from './rewardOfflinePauseActions';
+import { getValidToken } from './twitchUserTokens';
+import { getCustomReward } from './twitchRewardsApi';
 
 const log = createLogger('RewardOfflinePause');
 
@@ -19,13 +22,30 @@ export function requestOfflinePauseCheck(twitchName: string | null): void {
 }
 
 /**
- * Unpauses one reward the streamer just opted out, in the login's queue so it runs after a pass that may be pausing that
- * reward right now. Not awaited by callers; a failure is logged and leaves the ledger row, so the next unpause settles it.
- * @param streamer - The streamer, with the token to manage their rewards.
+ * Unpauses one reward the streamer just opted out, in the streamer's queue so it runs after a pass that may be pausing that
+ * reward right now. The streamer is read again when its turn comes, so a connection removed meanwhile isn't used. Not
+ * awaited by callers; a failure is logged and leaves the ledger row for the next pass. Does nothing while stopped.
+ * @param streamerId - The streamer's `streamer.id`.
  * @param rewardId - Twitch reward UUID that was opted out.
  */
-export function unpauseOptedOutRewardNow(streamer: DbStreamerEventSub, rewardId: string): void {
-  if (!streamer.twitch_name) return;
+export function unpauseOptedOutRewardNow(streamerId: number, rewardId: string): void {
+  if (!isRunning()) return;
   const warn = (message: string, err: unknown): void => { log.warn(message, err); };
-  runInLoginQueue(streamer.twitch_name.toLowerCase(), () => unpauseOptedOutReward(streamer, rewardId, warn), `Unpausing opted-out reward ${rewardId}`);
+  queueForStreamer(streamerId, async () => {
+    const streamer = isRunning() ? await getStreamerById(streamerId) : null;
+    if (streamer) await unpauseOptedOutReward(streamer, rewardId, warn);
+  }).catch((err: unknown) => { log.error(`Unpausing opted-out reward ${rewardId} failed for streamer ${streamerId}:`, err); });
+}
+
+/**
+ * Whether a reward is one of the streamer's that this app manages, so only those can be given an opt-out row.
+ * @param streamer - The streamer, with the token to read their rewards.
+ * @param rewardId - Twitch reward UUID.
+ * @returns True or false as Twitch answered.
+ * @throws When there is no usable Twitch connection, or Twitch can't be asked.
+ */
+export async function isStreamerReward(streamer: DbStreamerEventSub, rewardId: string): Promise<boolean> {
+  const token = await getValidToken(streamer);
+  if (!token || !streamer.twitch_user_id) throw new Error(`No usable Twitch connection to check reward ${rewardId}`);
+  return (await getCustomReward(streamer.twitch_user_id, rewardId, token)) !== null;
 }

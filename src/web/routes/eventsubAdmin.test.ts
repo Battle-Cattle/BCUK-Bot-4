@@ -6,10 +6,18 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 vi.mock('../../db', () => ({
   clearStreamerToken: vi.fn(),
+  listGuildStreamerIds: vi.fn(),
 }));
 
 vi.mock('../../twitch/eventsub/twitchEventSub', () => ({
   reloadEventSubSubscriptions: vi.fn(),
+}));
+
+vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
+  withRewardsReleased: vi.fn((_ids: number[], change: () => Promise<unknown>) => change()),
+}));
+vi.mock('../../twitch/twitchUserTokens', () => ({
+  withTokenLock: vi.fn((_id: number, change: () => Promise<unknown>) => change()),
 }));
 
 vi.mock('../csrf', () => ({
@@ -28,7 +36,8 @@ vi.mock('../middleware', () => ({
 
 import supertest from 'supertest';
 import router from './eventsubAdmin';
-import { clearStreamerToken } from '../../db';
+import { clearStreamerToken, listGuildStreamerIds } from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 
@@ -45,6 +54,7 @@ function buildApp(accessLevel = 3, currentGuildId = 'guild-1') {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(clearStreamerToken).mockResolvedValue(true);
+  vi.mocked(listGuildStreamerIds).mockResolvedValue([42]);
 });
 
 describe('POST /streams/twitch-disconnect/:streamerId', () => {
@@ -72,6 +82,9 @@ describe('POST /streams/twitch-disconnect/:streamerId', () => {
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/admin/streams');
     expect(clearStreamerToken).toHaveBeenCalledWith(42, 'guild-1');
+    // The rewards are released first, and only for a streamer of the caller's own guild.
+    expect(listGuildStreamerIds).toHaveBeenCalledWith('guild-1', { streamerId: 42 });
+    expect(withRewardsReleased).toHaveBeenCalledWith([42], expect.any(Function));
     expect(reloadEventSubSubscriptions).toHaveBeenCalledTimes(1);
   });
 

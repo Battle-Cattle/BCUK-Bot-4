@@ -12,6 +12,7 @@ const db = vi.hoisted(() => ({
   markRewardPausedByBot: vi.fn(),
   clearRewardPausedByBot: vi.fn(),
   getRewardOfflinePauseRow: vi.fn(),
+  getStreamerById: vi.fn(),
 }));
 vi.mock('../db', () => db);
 
@@ -20,19 +21,20 @@ vi.mock('./twitchUserTokens', () => ({ getValidToken: vi.fn() }));
 vi.mock('./twitchRewardsApi', () => {
   class TwitchRewardUnsupportedError extends Error {}
   class TwitchRewardAuthError extends Error {}
-  return { getCustomRewards: vi.fn(), updateCustomReward: vi.fn(), TwitchRewardUnsupportedError, TwitchRewardAuthError };
+  return { getCustomRewards: vi.fn(), getCustomReward: vi.fn(), updateCustomReward: vi.fn(), TwitchRewardUnsupportedError, TwitchRewardAuthError };
 });
 
 const store = vi.hoisted(() => ({ live: undefined as boolean | undefined }));
 vi.mock('./monitor/streamStatsStore', () => ({
+  getStreamUserId: vi.fn(),
   getStreamStats: vi.fn(() => (store.live === undefined ? undefined : { live: store.live, checkedAt: 'x' })),
   onStreamStatsUpdated: vi.fn(),
 }));
 
 import { getValidToken } from './twitchUserTokens';
-import { getCustomRewards, updateCustomReward } from './twitchRewardsApi';
+import { getCustomRewards, getCustomReward, updateCustomReward } from './twitchRewardsApi';
 import { processStatsUpdate, startRewardOfflinePause, stopRewardOfflinePause } from './rewardOfflinePause';
-import { requestOfflinePauseCheck, unpauseOptedOutRewardNow } from './rewardOfflinePauseRequests';
+import { requestOfflinePauseCheck, unpauseOptedOutRewardNow, isStreamerReward } from './rewardOfflinePauseRequests';
 import { OFFLINE_PAUSE_GRACE_MS } from './rewardOfflinePauseDecision';
 
 const T0 = 1_000_000;
@@ -60,6 +62,8 @@ beforeEach(async () => {
   db.markRewardPausedByBot.mockResolvedValue(undefined);
   db.clearRewardPausedByBot.mockResolvedValue(undefined);
   db.getRewardOfflinePauseRow.mockResolvedValue(null);
+  db.getStreamerById.mockResolvedValue(STREAMER);
+  vi.mocked(getCustomReward).mockImplementation((async (_u: string, id: string) => reward(id)) as never);
   vi.mocked(getValidToken).mockResolvedValue('tok');
   vi.mocked(getCustomRewards).mockResolvedValue([] as never);
   vi.mocked(updateCustomReward).mockResolvedValue({} as never);
@@ -80,7 +84,7 @@ describe('acting at once on a change from the web panel', () => {
     requestOfflinePauseCheck(null);
     await stopRewardOfflinePause();
     requestOfflinePauseCheck('Streamer');
-    unpauseOptedOutRewardNow(STREAMER as never, 'a');
+    unpauseOptedOutRewardNow(7, 'a');
     expect(db.listOfflinePauseStreamers).not.toHaveBeenCalled();
     expect(db.getRewardOfflinePauseRow).not.toHaveBeenCalled();
   });
@@ -93,7 +97,7 @@ describe('acting at once on a change from the web panel', () => {
 
   it('unpauses a reward the streamer opted out when the bot had paused it', async () => {
     db.getRewardOfflinePauseRow.mockResolvedValue({ optedOut: true, pausedByBot: true });
-    unpauseOptedOutRewardNow(STREAMER as never, 'a');
+    unpauseOptedOutRewardNow(7, 'a');
     await waitFor(() => expect(db.clearRewardPausedByBot).toHaveBeenCalledWith(7, 'a'));
     expect(updateCustomReward).toHaveBeenCalledTimes(1);
     expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: false });
@@ -105,7 +109,7 @@ describe('acting at once on a change from the web panel', () => {
     ['it was opted back in before the unpause ran', { optedOut: false, pausedByBot: true }],
   ])('leaves a reward alone when %s', async (_name, row) => {
     db.getRewardOfflinePauseRow.mockResolvedValue(row);
-    unpauseOptedOutRewardNow(STREAMER as never, 'a');
+    unpauseOptedOutRewardNow(7, 'a');
     await waitFor(() => expect(db.getRewardOfflinePauseRow).toHaveBeenCalled());
     await stopRewardOfflinePause(); // waits for the queued pass
     expect(updateCustomReward).not.toHaveBeenCalled();
@@ -125,7 +129,7 @@ describe('acting at once on a change from the web panel', () => {
     await processStatsUpdate(['streamer'], T0);
     const pausing = processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS);
     await waitFor(() => expect(events).toEqual(['pause-a'])); // the pause is on its way to Twitch
-    unpauseOptedOutRewardNow(STREAMER as never, 'a');
+    unpauseOptedOutRewardNow(7, 'a');
     await new Promise((resolve) => { setTimeout(resolve, 20); }); // long enough for an unqueued unpause to reach Twitch
     expect(events).toEqual(['pause-a']); // queued behind it, not run beside it
     gate.resolve({});
@@ -136,14 +140,37 @@ describe('acting at once on a change from the web panel', () => {
   it('warns and keeps the ledger row when Twitch fails the unpause, so the next unpause settles it', async () => {
     db.getRewardOfflinePauseRow.mockResolvedValue({ optedOut: true, pausedByBot: true });
     vi.mocked(updateCustomReward).mockRejectedValue(new Error('[TwitchAPI] updateCustomReward failed: 500'));
-    unpauseOptedOutRewardNow(STREAMER as never, 'a');
+    unpauseOptedOutRewardNow(7, 'a');
     await waitFor(() => expect(testLog.warn).toHaveBeenCalled());
     expect(db.clearRewardPausedByBot).not.toHaveBeenCalled();
   });
 
   it('logs rather than throws when the ledger read fails', async () => {
     db.getRewardOfflinePauseRow.mockRejectedValue(new Error('db down'));
-    unpauseOptedOutRewardNow(STREAMER as never, 'a');
+    unpauseOptedOutRewardNow(7, 'a');
     await waitFor(() => expect(testLog.error).toHaveBeenCalled());
+  });
+});
+
+describe('queued unpauses and reward checks', () => {
+  it('uses the connection the streamer has when its turn comes, so a removed one is not used', async () => {
+    db.getStreamerById.mockResolvedValue(null);
+    unpauseOptedOutRewardNow(7, 'a');
+    await waitFor(() => expect(db.getStreamerById).toHaveBeenCalledWith(7));
+    await stopRewardOfflinePause();
+    expect(updateCustomReward).not.toHaveBeenCalled();
+  });
+
+  it('says whether Twitch has the reward among those this app manages', async () => {
+    await expect(isStreamerReward(STREAMER as never, 'a')).resolves.toBe(true);
+    expect(getCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok');
+    vi.mocked(getCustomReward).mockResolvedValue(null);
+    await expect(isStreamerReward(STREAMER as never, 'b')).resolves.toBe(false);
+  });
+
+  it('rejects without a usable Twitch connection', async () => {
+    vi.mocked(getValidToken).mockResolvedValue(null);
+    await expect(isStreamerReward(STREAMER as never, 'a')).rejects.toThrow('No usable Twitch connection');
+    expect(getCustomReward).not.toHaveBeenCalled();
   });
 });

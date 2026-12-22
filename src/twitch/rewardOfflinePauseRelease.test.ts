@@ -1,0 +1,116 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { deferred } from '../test-utils/deferredPromise';
+import { waitFor } from '../test-utils/waitFor';
+
+const testLog = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
+vi.mock('../shared/logger', () => ({ createLogger: () => testLog }));
+
+const db = vi.hoisted(() => ({
+  listOfflinePauseStreamers: vi.fn(),
+  listOfflinePauseOptedOutRewardIds: vi.fn(),
+  listBotPausedRewardIds: vi.fn(),
+  markRewardPausedByBot: vi.fn(),
+  clearRewardPausedByBot: vi.fn(),
+  getStreamerById: vi.fn(),
+}));
+vi.mock('../db', () => db);
+
+vi.mock('./twitchUserTokens', () => ({ getValidToken: vi.fn(async () => 'tok') }));
+
+vi.mock('./twitchRewardsApi', () => {
+  class TwitchRewardUnsupportedError extends Error {}
+  class TwitchRewardAuthError extends Error {}
+  return { getCustomRewards: vi.fn(), getCustomReward: vi.fn(), updateCustomReward: vi.fn(), TwitchRewardUnsupportedError, TwitchRewardAuthError };
+});
+
+const store = vi.hoisted(() => ({ live: false }));
+vi.mock('./monitor/streamStatsStore', () => ({
+  getStreamStats: vi.fn(() => ({ live: store.live, checkedAt: 'x' })),
+  getStreamUserId: vi.fn(),
+  onStreamStatsUpdated: vi.fn(),
+}));
+
+import { getCustomRewards, getCustomReward, updateCustomReward } from './twitchRewardsApi';
+import { processStatsUpdate, startRewardOfflinePause, stopRewardOfflinePause } from './rewardOfflinePause';
+import { withRewardsReleased } from './rewardOfflinePauseRelease';
+import { OFFLINE_PAUSE_GRACE_MS } from './rewardOfflinePauseDecision';
+
+const T0 = 1_000_000;
+const STREAMER = { id: 7, twitch_name: 'Streamer', twitch_user_id: 'tw7', pause_rewards_offline: true, bot_enabled: true };
+const reward = { id: 'a', is_enabled: true, is_paused: false };
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  await stopRewardOfflinePause();
+  startRewardOfflinePause();
+  store.live = false;
+  db.listOfflinePauseStreamers.mockResolvedValue([STREAMER]);
+  db.listOfflinePauseOptedOutRewardIds.mockResolvedValue(new Set());
+  db.listBotPausedRewardIds.mockResolvedValue(['a']);
+  db.markRewardPausedByBot.mockResolvedValue(undefined);
+  db.clearRewardPausedByBot.mockResolvedValue(undefined);
+  db.getStreamerById.mockResolvedValue(STREAMER);
+  vi.mocked(getCustomRewards).mockResolvedValue([reward] as never);
+  vi.mocked(getCustomReward).mockResolvedValue(reward as never);
+  vi.mocked(updateCustomReward).mockResolvedValue({} as never);
+});
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe('withRewardsReleased', () => {
+  it('unpauses what the bot paused before making the change, and returns what the change returned', async () => {
+    const change = vi.fn(async () => 'removed');
+    await expect(withRewardsReleased([7], change)).resolves.toBe('removed');
+    expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: false });
+    expect(vi.mocked(updateCustomReward).mock.invocationCallOrder[0]!).toBeLessThan(change.mock.invocationCallOrder[0]!);
+  });
+
+  it('still makes the change when the unpause fails, and logs it', async () => {
+    db.getStreamerById.mockRejectedValue(new Error('db down'));
+    const change = vi.fn(async () => true);
+    await expect(withRewardsReleased([7], change)).resolves.toBe(true);
+    expect(testLog.warn).toHaveBeenCalledWith(expect.stringContaining('may need unpausing by hand'), expect.any(Error));
+  });
+
+  it('logs rewards Twitch would not unpause, and makes the change', async () => {
+    vi.mocked(updateCustomReward).mockRejectedValue(new Error('[TwitchAPI] updateCustomReward failed: 500'));
+    const change = vi.fn(async () => true);
+    await withRewardsReleased([7], change);
+    expect(change).toHaveBeenCalled();
+    expect(testLog.warn).toHaveBeenCalledWith(expect.stringContaining('need unpausing by hand.'));
+  });
+
+  it('gives up waiting on a stuck Twitch call, and sends nothing more once it returns', async () => {
+    vi.useFakeTimers();
+    const stuck = deferred<unknown>();
+    db.listBotPausedRewardIds.mockResolvedValue(['a', 'b']);
+    vi.mocked(updateCustomReward).mockReturnValueOnce(stuck.promise as never).mockResolvedValue({} as never);
+    const change = vi.fn(async () => true);
+    const released = withRewardsReleased([7], change);
+    await vi.advanceTimersByTimeAsync(8000);
+    await released;
+    expect(change).toHaveBeenCalled();
+    stuck.resolve({});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(updateCustomReward).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops a pause pass under way and starts none while the change is made', async () => {
+    const list = deferred<unknown[]>();
+    vi.mocked(getCustomRewards).mockReturnValueOnce(list.promise as never);
+    db.listBotPausedRewardIds.mockResolvedValue([]);
+    await processStatsUpdate(['streamer'], T0);
+    const pausing = processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS);
+    await waitFor(() => expect(getCustomRewards).toHaveBeenCalled());
+    const change = deferred<boolean>();
+    const released = withRewardsReleased([7], () => change.promise);
+    list.resolve([reward]);
+    await pausing;
+    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + 60_000);
+    expect(updateCustomReward).not.toHaveBeenCalled();
+    change.resolve(true);
+    await released;
+    await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + 120_000);
+    expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: true });
+  });
+});

@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
 import { setPauseRewardsOffline, setRewardOfflinePauseOptOut } from '../../db';
-import { requestOfflinePauseCheck, unpauseOptedOutRewardNow } from '../../twitch/rewardOfflinePauseRequests';
+import { requestOfflinePauseCheck, unpauseOptedOutRewardNow, isStreamerReward } from '../../twitch/rewardOfflinePauseRequests';
 import { parseRewardIdParam, parseCheckboxField } from './validation';
 import { requireStreamer } from './viewHelpers';
 import { logAndRedirectError, redirectWithError } from './errorHandling';
@@ -38,11 +38,12 @@ router.post('/settings/offline-pause', requireAuth, csrfProtection, async (req, 
 /**
  * POST /channel-points/rewards/:twitchRewardId/offline-pause — includes a reward in the offline pause or opts it out. The
  * choice is saved first; opting out then hands the unpause of that reward (when the bot paused it) to the pause controller
- * without waiting for it. A reward the streamer paused themselves is never unpaused: the controller checks the ledger.
+ * without waiting for it. Opting out first checks with Twitch that the reward is one of theirs. A reward the streamer paused themselves is never unpaused: the controller checks the ledger.
  * @param req - Express request; reads the `twitchRewardId` route param and the `pause` checkbox (checked = pause this reward).
  * @param res - Express response; redirects to `/channel-points?success=offline_pause_saved` on success, or to
  *   `/channel-points?error=<code>` if the requester isn't a streamer (`not_a_streamer`), the reward ID isn't a valid UUID
- *   (`invalid_reward_id`), or saving fails (`offline_pause_failed`).
+ *   (`invalid_reward_id`), it isn't one of
+ *   their rewards (`reward_not_found`), or checking or saving fails (`offline_pause_failed`).
  */
 router.post('/rewards/:twitchRewardId/offline-pause', requireAuth, csrfProtection, async (req, res) => {
   try {
@@ -55,8 +56,11 @@ router.post('/rewards/:twitchRewardId/offline-pause', requireAuth, csrfProtectio
     const twitchRewardId = parsedId.toLowerCase();
 
     const optedOut = !parseCheckboxField((req.body as Record<string, string | string[] | undefined>).pause);
+    if (optedOut && !(await isStreamerReward(streamer, twitchRewardId))) {
+      return redirectWithError(res, '/channel-points', 'reward_not_found');
+    }
     await setRewardOfflinePauseOptOut(streamer.id, twitchRewardId, optedOut);
-    if (optedOut) unpauseOptedOutRewardNow(streamer, twitchRewardId);
+    if (optedOut) unpauseOptedOutRewardNow(streamer.id, twitchRewardId);
 
     res.redirect('/channel-points?success=offline_pause_saved');
   } catch (err) {

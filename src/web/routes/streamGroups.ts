@@ -1,6 +1,7 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { addStreamGroup, updateStreamGroup, removeStreamGroupAndStreamers } from '../../db';
+import { addStreamGroup, updateStreamGroup, removeStreamGroupAndStreamers, listGuildStreamerIds } from '../../db';
+import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { csrfProtection } from '../csrf';
 import { requireManager } from '../middleware';
 import { getCurrentGuildId } from '../session';
@@ -127,7 +128,10 @@ router.post('/streams/groups/remove', requireManager, csrfProtection, async (req
 
   try {
     const guildId = getCurrentGuildId(req);
-    const removed = await removeStreamGroupAndStreamers(parsedGroupId, guildId);
+    const removed = await withRewardsReleased(
+      await listGuildStreamerIds(guildId, { groupId: parsedGroupId }),
+      () => removeStreamGroupAndStreamers(parsedGroupId, guildId),
+    );
     if (!removed) return redirectStreamsInvalid(res, 'remove_group_failed');
     afterStreamersRemoved();
   } catch (err) {
