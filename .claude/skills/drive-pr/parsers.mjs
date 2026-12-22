@@ -121,6 +121,19 @@ export function reviewBodyUnreadable(body) {
   return version !== undefined || /^## Review comments|Actionable comments posted:\s*[1-9]/m.test(body);
 }
 
+// The ways CodeRabbit marks a finding above Minor: a review body's badge, severity comment or location
+// line, and a bullet in the walkthrough's Architecture findings list.
+const ABOVE_MINOR = /alt="(?:Critical|Major|High)"|<!-- severity:(?:critical|major|high) -->|· <strong>(?:Critical|Major|High)<\/strong>|^- \*\*(?:Critical|Major|High) ·/im;
+
+/**
+ * Says whether a CodeRabbit review body or walkthrough reports a finding above Minor severity.
+ * @param body the comment or review text
+ * @returns true when any finding is Major or higher
+ */
+export function reportsAboveMinor(body) {
+  return ABOVE_MINOR.test(body);
+}
+
 /**
  * Says whether a commit named by a comment is the PR's current head.
  * @param named the (possibly abbreviated) sha the comment covers, or null

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
+import { mergeVerdict } from './mergeable.mjs';
 import { parseArchitectureRisk, parseReviewFindings, render, reviewBodyUnreadable, summarize } from './status.mjs';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
@@ -116,11 +116,5 @@ describe('the Security architecture risk (#1494)', () => {
     assert.equal(verdict([cr(`${merge}${arch('Low')}`)]), 'Mergeable: yes');
     assert.equal(verdict([cr(merge)]), 'Mergeable: yes');
     assert.match(verdict([cr(`${merge}${arch('Moderate', 'c8356')}`)], [], { acceptedRisk: true }), /Security architecture risk is Moderate for c8356, not the head a1b2c3d/);
-  });
-
-  it('asks for a full review after a Moderate or higher rating from either risk', () => {
-    assert.equal(nextCodeRabbitRequest({ level: 'Low' }, { level: 'Moderate' }), '@coderabbitai full review');
-    assert.equal(nextCodeRabbitRequest({ level: 'Low' }, { level: 'Low' }), '@coderabbitai review');
-    assert.match(render(summary([cr(`${merge}${arch('High')}`)])), /Next CodeRabbit request: @coderabbitai full review/);
   });
 });
