@@ -23,7 +23,8 @@ async function logStranded(streamerId: number): Promise<boolean> {
   try {
     // Bounded too: a stalled database must not hang the change.
     const ids = await withTimeout(listBotPausedRewardIds(streamerId), LIST_WAIT_MS, 'Listing paused rewards');
-    if (ids.length > 0) log.warn(`Rewards of streamer ${streamerId} still paused on Twitch, to unpause by hand: ${ids.join(', ')}`);
+    // An error, so no log level hides what may be the only record once the rows are dropped.
+    if (ids.length > 0) log.error(`Rewards of streamer ${streamerId} still paused on Twitch, to unpause by hand: ${ids.join(', ')}`);
     return true;
   } catch (err) {
     log.warn(`Could not list the rewards still paused for streamer ${streamerId}:`, err);
@@ -45,11 +46,14 @@ async function releaseRewards(streamerId: number): Promise<boolean> {
   });
   try {
     if (!(await withTimeout(unpaused, RELEASE_WAIT_MS, 'Unpausing rewards'))) {
+      // Before listing, so the unpause pass starts no more requests that would make the list stale.
+      expired = true;
       return await logStranded(streamerId);
     }
     return true;
   } catch (err) {
     log.warn(`Could not unpause the rewards of streamer ${streamerId} before the change:`, err);
+    expired = true;
     return await logStranded(streamerId);
   } finally {
     expired = true;

@@ -61,7 +61,7 @@ describe('withRewardsReleased', () => {
   it('logs the ids still paused, before the change, when the unpause fails', async () => {
     vi.mocked(updateCustomReward).mockRejectedValue(new Error('Twitch down'));
     const change = vi.fn(async () => {
-      expect(testLog.warn).toHaveBeenCalledWith(expect.stringContaining('unpause by hand: a'));
+      expect(testLog.error).toHaveBeenCalledWith(expect.stringContaining('unpause by hand: a'));
       return true;
     });
     await expect(withRewardsReleased([7], change)).resolves.toBe(true);
@@ -106,7 +106,7 @@ describe('withRewardsReleased', () => {
     const change = vi.fn(async () => true);
     await withRewardsReleased([7], change);
     expect(change).toHaveBeenCalled();
-    expect(testLog.warn).toHaveBeenCalledWith(expect.stringContaining('to unpause by hand: a'));
+    expect(testLog.error).toHaveBeenCalledWith(expect.stringContaining('to unpause by hand: a'));
   });
 
   it('gives up waiting on a stuck Twitch call, and sends nothing more once it returns', async () => {
@@ -122,6 +122,21 @@ describe('withRewardsReleased', () => {
     stuck.resolve({});
     await vi.advanceTimersByTimeAsync(10);
     expect(updateCustomReward).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no more unpauses while the stranded ids are being listed', async () => {
+    vi.useFakeTimers();
+    const stuck = deferred<unknown>();
+    db.listBotPausedRewardIds.mockResolvedValueOnce(['a', 'b']).mockReturnValue(deferred<string[]>().promise);
+    vi.mocked(updateCustomReward).mockReturnValueOnce(stuck.promise as never).mockResolvedValue({} as never);
+    const released = withRewardsReleased([7], async () => true);
+    await vi.advanceTimersByTimeAsync(8000);
+    // The stuck request returns while the listing is still waiting.
+    stuck.resolve({});
+    await vi.advanceTimersByTimeAsync(10);
+    expect(updateCustomReward).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    await released;
   });
 
   it('stops a pause pass under way and starts none while the change is made', async () => {
