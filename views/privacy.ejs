@@ -108,9 +108,10 @@
           <ul>
             <li>Login sessions expire 24 hours after they were last renewed (by opening a page or doing something on
               the site), and at most 7 days after you sign in.</li>
-            <li>The bot owner can turn browser push notifications off on the Health page, which deletes that
-              browser's push subscription. A subscription the push service reports as gone is also deleted. The button is there only while push is set up on the server and the browser still allows this
-              site's notifications; if either has changed, restoring it brings the button back.</li>
+            <li>The bot owner can turn browser push notifications off with the Turn off button on the Health page, which
+              deletes that browser's push subscription. The button isn't always there, for example when push isn't set up
+              on the server, notifications are blocked or the browser has lost its subscription. We also delete a
+              subscription after the push service reports it gone, trying again after a later send if that fails.</li>
             <li>Server logs are kept for 14 days, then deleted.</li>
             <li>If your account is removed from the system, your stored Discord/Twitch data is deleted
               with it, including any encrypted Twitch tokens, passkeys, push subscriptions, and your companion app token.</li>
