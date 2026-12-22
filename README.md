@@ -151,6 +151,14 @@ Treat dumps as secrets: they hold every stored OAuth token, encrypted with `EVEN
 - **The upload folders** (`OVERLAY_FOLDER`, `ALERT_ASSETS_FOLDER`, `SFX_FOLDER`), which the database rows point at, e.g. `tar czf uploads-$(date +%F).tar.gz <folders>`.
 - **The dumps themselves**: a copy on the same disk doesn't survive losing the disk.
 
+**Before a restore or a rollback, unpause what the offline reward pause holds.** The `reward_offline_pause` table is the only record of which channel point rewards the bot paused, so restoring an older dump (or dropping the table) while some are paused leaves them paused on Twitch for good. While the bot is still running:
+
+1. Note which streamers have the switch on (`SELECT id FROM streamer WHERE pause_rewards_offline = 1;`), then turn it off for them (`UPDATE streamer SET pause_rewards_offline = 0;`).
+2. Wait a few minutes, until `SELECT streamer_id, twitch_reward_id FROM reward_offline_pause WHERE paused_by_bot = 1;` returns no rows.
+3. Stop the service and restore. If you don't restore after all, turn the switches back on.
+
+If rows stay (a streamer who is disconnected or whose connection Twitch revoked can't be unpaused) or the bot can't run, list the rows with the second query and ask those streamers to unpause the rewards in their Twitch dashboard.
+
 **Restoring.** `bash scripts/restore-db.sh <dump.sql.gz>` replaces the live database. On a rebuilt server, run `npm ci` in the checkout first: the script reads `.env` with the checkout's own dotenv. It refuses while the service is running and asks you to type the database name to confirm. Before it changes anything it saves the current data as a `pre-restore` dump (and stops if that fails; a database that is empty or doesn't exist yet, as on a rebuilt server, has nothing to save and skips this); it prints the file's path, which you can restore the same way to undo it:
 
 ```bash
@@ -158,14 +166,6 @@ sudo systemctl stop bcuk-bot
 bash scripts/restore-db.sh ~/bcuk-bot-backups/<file>.sql.gz
 sudo systemctl start bcuk-bot
 ```
-
-**Before a restore or a rollback, unpause what the offline reward pause holds.** The `reward_offline_pause` table is the only record of which channel point rewards the bot paused, so restoring an older dump (or dropping the table) while some are paused leaves them paused on Twitch for good. While the bot is still running:
-
-1. Note which streamers have the switch on (`SELECT id FROM streamer WHERE pause_rewards_offline = 1;`), then turn it off for them (`UPDATE streamer SET pause_rewards_offline = 0;`).
-2. Wait a few minutes, until `SELECT streamer_id, twitch_reward_id FROM reward_offline_pause WHERE paused_by_bot = 1;` returns no rows.
-3. Stop the service and restore. If you don't restore after all, turn the switches back on.
-
-If the bot can't run, list the rows with the second query and ask those streamers to unpause the rewards in their Twitch dashboard.
 
 Restore the upload folders from the same point in time as the dump. Once the bot starts, it removes any overlay video file that the restored database has no row for, such as one uploaded after the dump was taken, so copy aside anything you want to keep before starting it.
 
