@@ -172,6 +172,9 @@ describe('GET /twitch/eventsub/callback — connecting a different Twitch accoun
     const res = await supertest(buildApp()).get(CALLBACK_URL);
     expect(res.headers.location).toBe('/user/settings?success=twitch_connected');
     expect(withRewardsReleased).toHaveBeenCalledWith([MOCK_STREAMER.id], expect.any(Function));
+    // Both ran exactly once, so each order list has its first entry.
+    expect(saveStreamerToken).toHaveBeenCalledOnce();
+    expect(deleteRewardOfflinePauseRows).toHaveBeenCalledOnce();
     expect(vi.mocked(saveStreamerToken).mock.invocationCallOrder[0]!)
       .toBeLessThan(vi.mocked(deleteRewardOfflinePauseRows).mock.invocationCallOrder[0]!);
   });

@@ -58,6 +58,22 @@ beforeEach(async () => {
 afterEach(() => { vi.useRealTimers(); });
 
 describe('withRewardsReleased', () => {
+  it('logs the ids still paused, before the change, when the unpause fails', async () => {
+    vi.mocked(updateCustomReward).mockRejectedValue(new Error('Twitch down'));
+    const change = vi.fn(async () => {
+      expect(testLog.warn).toHaveBeenCalledWith(expect.stringContaining('unpause by hand: a'));
+      return true;
+    });
+    await expect(withRewardsReleased([7], change)).resolves.toBe(true);
+    expect(change).toHaveBeenCalledOnce();
+  });
+
+  it('still makes the change when the stranded ids cannot be listed', async () => {
+    db.listBotPausedRewardIds.mockRejectedValue(new Error('DB down'));
+    await expect(withRewardsReleased([7], async () => true)).resolves.toBe(true);
+    expect(testLog.warn).toHaveBeenCalledWith('Could not list the rewards still paused for streamer 7:', expect.any(Error));
+  });
+
   it('unpauses what the bot paused before making the change, and returns what the change returned', async () => {
     const change = vi.fn(async () => 'removed');
     await expect(withRewardsReleased([7], change)).resolves.toBe('removed');
@@ -69,7 +85,7 @@ describe('withRewardsReleased', () => {
     db.getStreamerById.mockRejectedValue(new Error('db down'));
     const change = vi.fn(async () => true);
     await expect(withRewardsReleased([7], change)).resolves.toBe(true);
-    expect(testLog.warn).toHaveBeenCalledWith(expect.stringContaining('may need unpausing by hand'), expect.any(Error));
+    expect(testLog.warn).toHaveBeenCalledWith('Could not unpause the rewards of streamer 7 before the change:', expect.any(Error));
   });
 
   it('logs rewards Twitch would not unpause, and makes the change', async () => {
@@ -77,7 +93,7 @@ describe('withRewardsReleased', () => {
     const change = vi.fn(async () => true);
     await withRewardsReleased([7], change);
     expect(change).toHaveBeenCalled();
-    expect(testLog.warn).toHaveBeenCalledWith(expect.stringContaining('need unpausing by hand.'));
+    expect(testLog.warn).toHaveBeenCalledWith(expect.stringContaining('to unpause by hand: a'));
   });
 
   it('gives up waiting on a stuck Twitch call, and sends nothing more once it returns', async () => {

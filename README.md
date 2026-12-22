@@ -155,7 +155,8 @@ Treat dumps as secrets: they hold every stored OAuth token, encrypted with `EVEN
 
 1. Note which streamers have the switch on (`SELECT id FROM streamer WHERE pause_rewards_offline = 1;`), then turn it off for them (`UPDATE streamer SET pause_rewards_offline = 0;`).
 2. Wait a few minutes, until `SELECT streamer_id, twitch_reward_id FROM reward_offline_pause WHERE paused_by_bot = 1;` returns no rows.
-3. Stop the service and restore. If you don't restore after all, turn the switches back on.
+3. Stop the service and run the second query again, since a pause can land while you wait: ask the streamers of any rows left to unpause those rewards. Then restore. If you don't restore after all, turn the switches back on.
+4. After restoring, and before starting the service, run the second query on the restored data. Those rewards are unpaused the next time their streamer goes live, even if the streamer has since paused one themselves, so check with them first.
 
 If rows stay (a streamer who is disconnected or whose connection Twitch revoked can't be unpaused) or the bot can't run, list the rows with the second query and ask those streamers to unpause the rewards in their Twitch dashboard.
 

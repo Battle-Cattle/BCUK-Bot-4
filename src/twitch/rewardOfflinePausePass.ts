@@ -130,9 +130,9 @@ function afterFailedPause(err: unknown, refused: boolean): 'paused' | 'owed' | '
 async function pauseOne(
   streamer: DbStreamerEventSub, token: string, rewardId: string, isCurrent: () => boolean, warn: WarnFn,
 ): Promise<'paused' | 'owed' | 'stop'> {
-  const skipped = await skipReason(streamer, token, rewardId, warn);
-  if (skipped !== null) return skipped;
-  if (!isCurrent()) return 'stop';
+  // A superseded pass reads nothing; one superseded during the read writes nothing.
+  const skipped = isCurrent() ? await skipReason(streamer, token, rewardId, warn) : 'stop';
+  if (skipped !== null || !isCurrent()) return skipped ?? 'stop';
   await markRewardPausedByBot(streamer.id, rewardId);
   if (!isCurrent()) {
     await clearRewardPausedByBot(streamer.id, rewardId); // nothing was sent to Twitch

@@ -315,7 +315,7 @@ describe('POST /streams/groups/remove', () => {
     const res = await supertest(buildApp()).post('/streams/groups/remove').send('group_id=5');
     expect(res.status).toBe(302);
     expect(res.headers.location).not.toContain('error');
-    expect(removeStreamGroupAndStreamers).toHaveBeenCalledWith(5, GUILD_ID);
+    expect(removeStreamGroupAndStreamers).toHaveBeenCalledWith(5, GUILD_ID, expect.any(Array));
     expect(listGuildStreamerIds).toHaveBeenCalledWith(GUILD_ID, { groupId: 5 });
     expect(withRewardsReleased).toHaveBeenCalledWith([11], expect.any(Function));
     await flushRestartChain();

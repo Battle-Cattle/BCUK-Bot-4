@@ -15,8 +15,8 @@ export interface StreamRemoval {
   rawId: string | undefined;
   /** Which streamers the removal affects, for the parsed id. */
   target: (id: number) => { streamerId: number } | { groupId: number };
-  /** Deletes within the guild; false when the id isn't the guild's. */
-  remove: (id: number, guildId: string) => Promise<boolean>;
+  /** Deletes within the guild; false when the id isn't the guild's or the streamers changed since they were listed. */
+  remove: (id: number, guildId: string, releasedIds: number[]) => Promise<boolean>;
   /** The `?error=` code when nothing was removed or the delete failed. */
   errorCode: StreamsErrorCode;
   /** Prefix of the log line for a failure. */
@@ -39,7 +39,8 @@ export async function handleStreamRemoval(req: Request, res: Response, log: Retu
 
   try {
     const guildId = getCurrentGuildId(req);
-    const removed = await withRewardsReleased(await listGuildStreamerIds(guildId, target(id)), () => remove(id, guildId));
+    const ids = await listGuildStreamerIds(guildId, target(id));
+    const removed = await withRewardsReleased(ids, () => remove(id, guildId, ids));
     if (!removed) return redirectStreamsInvalid(res, errorCode);
     afterStreamersRemoved();
   } catch (err) {

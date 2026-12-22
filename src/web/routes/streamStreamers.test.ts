@@ -194,7 +194,7 @@ describe('POST /streams/streamers/remove', () => {
     const res = await supertest(buildApp()).post('/streams/streamers/remove').send('streamer_id=7');
     expect(res.status).toBe(302);
     expect(res.headers.location).not.toContain('error');
-    expect(removeStreamer).toHaveBeenCalledWith(7, GUILD_ID);
+    expect(removeStreamer).toHaveBeenCalledWith(7, GUILD_ID, expect.any(Array));
     expect(listGuildStreamerIds).toHaveBeenCalledWith(GUILD_ID, { streamerId: 7 });
     expect(withRewardsReleased).toHaveBeenCalledWith([11], expect.any(Function));
     await flushRestartChain();

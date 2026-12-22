@@ -2,15 +2,29 @@
 // Twitch account (#1493): afterwards the ledger row is gone, or the token can no longer manage the old rewards.
 import { createLogger } from '../shared/logger';
 import { withTimeout } from '../shared/withTimeout';
-import { getStreamerById } from '../db';
+import { getStreamerById, listBotPausedRewardIds } from '../db';
 import { holdPauses, resumePauses } from './rewardOfflinePauseState';
 import { queueForStreamer } from './rewardOfflinePauseQueue';
 import { unpauseRewards } from './rewardOfflineUnpausePass';
 
 const log = createLogger('RewardOfflinePause');
 
-/** The longest a change waits for one streamer's rewards to be unpaused: a web request is waiting on it. */
+/** The longest a change waits on the unpause: a web request is waiting. A token refresh it started is bounded by its own timeout. */
 const RELEASE_WAIT_MS = 8000;
+
+/**
+ * Logs the rewards still recorded as paused by the bot: the change about to be made can erase that record.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @returns Resolves once logged. Never rejects.
+ */
+async function logStranded(streamerId: number): Promise<void> {
+  try {
+    const ids = await listBotPausedRewardIds(streamerId);
+    if (ids.length > 0) log.warn(`Rewards of streamer ${streamerId} still paused on Twitch, to unpause by hand: ${ids.join(', ')}`);
+  } catch (err) {
+    log.warn(`Could not list the rewards still paused for streamer ${streamerId}:`, err);
+  }
+}
 
 /**
  * Unpauses what the bot paused for one streamer, best-effort and bounded. Never rejects.
@@ -26,10 +40,11 @@ async function releaseRewards(streamerId: number): Promise<void> {
   });
   try {
     if (!(await withTimeout(unpaused, RELEASE_WAIT_MS, 'Unpausing rewards'))) {
-      log.warn(`Streamer ${streamerId} may still have rewards paused on Twitch; they need unpausing by hand.`);
+      await logStranded(streamerId);
     }
   } catch (err) {
-    log.warn(`Could not unpause the rewards of streamer ${streamerId} before the change; they may need unpausing by hand:`, err);
+    log.warn(`Could not unpause the rewards of streamer ${streamerId} before the change:`, err);
+    await logStranded(streamerId);
   } finally {
     expired = true;
   }

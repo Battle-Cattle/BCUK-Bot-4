@@ -224,6 +224,7 @@ describe('updateStreamGroup', () => {
 function makeTransactionalPool(streamerAffectedRows: number, groupAffectedRows: number) {
   const connection = makeMockConnection({
     execute: vi.fn()
+      .mockResolvedValueOnce([[{ id: 4 }], []])
       .mockResolvedValueOnce([{ affectedRows: streamerAffectedRows }, []])
       .mockResolvedValueOnce([{ affectedRows: groupAffectedRows }, []]),
   });
@@ -231,18 +232,26 @@ function makeTransactionalPool(streamerAffectedRows: number, groupAffectedRows: 
 }
 
 describe('removeStreamGroupAndStreamers', () => {
+  it('removes nothing when the group has a member the caller did not list', async () => {
+    const pool = makeTransactionalPool(2, 1);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+
+    expect(await removeStreamGroupAndStreamers(7, GUILD_ID, [9])).toBe(false);
+    expect(pool._conn.execute).toHaveBeenCalledOnce();
+  });
+
   it('deletes streamers then the group within a single transaction, returning true when the group was deleted', async () => {
     const pool = makeTransactionalPool(3, 1);
     vi.mocked(getPool).mockReturnValue(pool as any);
 
-    const result = await removeStreamGroupAndStreamers(7, GUILD_ID);
+    const result = await removeStreamGroupAndStreamers(7, GUILD_ID, [4]);
 
     expect(pool._conn.beginTransaction).toHaveBeenCalledOnce();
-    expect(pool._conn.execute).toHaveBeenCalledTimes(2);
-    const [streamerSql, streamerParams] = pool._conn.execute.mock.calls[0] as [string, unknown[]];
+    expect(pool._conn.execute).toHaveBeenCalledTimes(3);
+    const [streamerSql, streamerParams] = pool._conn.execute.mock.calls[1] as [string, unknown[]];
     expect(streamerSql.toLowerCase()).toContain('delete');
     expect(streamerParams).toEqual([7, GUILD_ID]);
-    const [groupSql, groupParams] = pool._conn.execute.mock.calls[1] as [string, unknown[]];
+    const [groupSql, groupParams] = pool._conn.execute.mock.calls[2] as [string, unknown[]];
     expect(groupSql.toLowerCase()).toContain('delete');
     expect(groupParams).toEqual([7, GUILD_ID]);
     expect(pool._conn.commit).toHaveBeenCalledOnce();
@@ -254,7 +263,7 @@ describe('removeStreamGroupAndStreamers', () => {
     const pool = makeTransactionalPool(0, 0);
     vi.mocked(getPool).mockReturnValue(pool as any);
 
-    const result = await removeStreamGroupAndStreamers(7, GUILD_ID);
+    const result = await removeStreamGroupAndStreamers(7, GUILD_ID, [4]);
 
     expect(pool._conn.commit).toHaveBeenCalledOnce();
     expect(result).toBe(false);
@@ -264,7 +273,7 @@ describe('removeStreamGroupAndStreamers', () => {
     const conn = makeMockConnection({ execute: vi.fn().mockRejectedValue(new Error('DB down')) });
     vi.mocked(getPool).mockReturnValue({ getConnection: vi.fn().mockResolvedValue(conn) } as any);
 
-    await expect(removeStreamGroupAndStreamers(7, GUILD_ID)).rejects.toThrow('DB down');
+    await expect(removeStreamGroupAndStreamers(7, GUILD_ID, [4])).rejects.toThrow('DB down');
     expect(conn.rollback).toHaveBeenCalledOnce();
     expect(conn.commit).not.toHaveBeenCalled();
     expect(conn.release).toHaveBeenCalledOnce();
