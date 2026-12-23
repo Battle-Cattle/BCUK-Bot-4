@@ -41,11 +41,13 @@ let currentTickPromise: Promise<void> = Promise.resolve();
 function toRedemptionEvent(broadcasterLogin: string, r: TwitchRewardRedemption): RedemptionEvent {
   return {
     id: r.id,
+    user_id: r.user_id,
     user_login: r.user_login,
     user_name: r.user_name,
     broadcaster_user_login: broadcasterLogin,
     reward: { id: r.reward.id, title: r.reward.title },
     user_input: r.user_input,
+    redeemed_at: r.redeemed_at,
   };
 }
 

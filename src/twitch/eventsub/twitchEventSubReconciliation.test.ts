@@ -83,7 +83,7 @@ describe('runReconciliationTick', () => {
     expect(handleRedemption).toHaveBeenCalledTimes(1);
     expect(handleRedemption).toHaveBeenCalledWith(
       'streamerA',
-      expect.objectContaining({ id: 'r1', reward: { id: 'rwd1', title: 'Cool Reward' } }),
+      expect.objectContaining({ id: 'r1', user_id: 'u1', redeemed_at: expect.any(String), reward: { id: 'rwd1', title: 'Cool Reward' } }),
       config,
       1,
       'reconciliation',

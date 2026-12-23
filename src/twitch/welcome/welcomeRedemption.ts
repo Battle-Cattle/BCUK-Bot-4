@@ -1,0 +1,125 @@
+// Turns a redemption of a streamer's welcome reward (#1513) into a stored message, or a refund. Called from
+// `handleRedemption`: the verdict is reached before the dashboard record is written, so rejected text stays off
+// the feed, and it is carried out before the redemption is marked handled.
+import { getViewerWelcomeSettings, saveRedeemedViewerWelcome, getStreamerById } from '../../db';
+import { createLogger } from '../../shared/logger';
+import { getValidToken } from '../twitchUserTokens';
+import {
+  updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError,
+} from '../twitchRewardsApi';
+import { checkWelcomeMessage, type WelcomeMessageCheck, type WelcomeMessageProblem } from './welcomeMessageValidation';
+
+const log = createLogger('WelcomeRedemption');
+
+/** The parts of a redemption this module reads. */
+export interface WelcomeRedemptionEvent {
+  id: string;
+  user_id: string;
+  user_login: string;
+  user_name: string;
+  reward: { id: string };
+  user_input: string;
+  /** ISO 8601 time the viewer redeemed the reward. */
+  redeemed_at: string;
+}
+
+/** The verdict on one welcome reward redemption: the message to store, or why to refund it. */
+export type WelcomeVerdict = WelcomeMessageCheck | { ok: false; problem: WelcomeMessageProblem | 'disabled' };
+
+/**
+ * Decides what to do with a redemption, without changing anything.
+ * @param event - The redemption.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param acceptedEarlier - True when an earlier attempt already accepted and priced this redemption, so
+ *   switching welcomes off since then no longer refunds it.
+ * @returns Null when the redemption isn't of the streamer's welcome reward, else the verdict.
+ */
+export async function assessWelcomeRedemption(
+  event: WelcomeRedemptionEvent,
+  streamerId: number,
+  acceptedEarlier = false,
+): Promise<WelcomeVerdict | null> {
+  const settings = await getViewerWelcomeSettings(streamerId);
+  if (settings?.rewardId !== event.reward.id) return null;
+  if (!settings.enabled && !acceptedEarlier) return { ok: false, problem: 'disabled' };
+  return checkWelcomeMessage(event.user_input);
+}
+
+/**
+ * Carries out a verdict: stores an accepted message and fulfils the redemption, or cancels a rejected one,
+ * which refunds the viewer.
+ * @param verdict - What {@link assessWelcomeRedemption} decided; null does nothing.
+ * @param event - The redemption.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @throws If the message can't be stored, or a refund fails in a way a retry could fix.
+ */
+export async function settleWelcomeRedemption(verdict: WelcomeVerdict | null, event: WelcomeRedemptionEvent, streamerId: number): Promise<void> {
+  if (!verdict) return;
+  if (!verdict.ok) {
+    log.info(`Refunding welcome redemption ${event.id} from ${event.user_login}: ${verdict.problem}`);
+    await refund(event, streamerId);
+    return;
+  }
+  await saveRedeemedViewerWelcome(streamerId, {
+    twitchUserId: event.user_id,
+    twitchLogin: event.user_login,
+    displayName: event.user_name,
+    message: verdict.message,
+    redeemedAt: redeemedAt(event),
+  });
+  // Best-effort: the message is stored, so a redemption left in the queue costs the viewer nothing.
+  try {
+    await setStatus(event, streamerId, 'FULFILLED');
+  } catch (err) {
+    log.warn(`Could not mark welcome redemption ${event.id} fulfilled:`, err);
+  }
+}
+
+/**
+ * Reads when the viewer redeemed. An unreadable time counts as now: only a live notification can carry one
+ * (reconciliation skips such rows), and that redemption has just happened.
+ * @param event - The redemption.
+ * @returns When it was redeemed.
+ */
+function redeemedAt(event: WelcomeRedemptionEvent): Date {
+  const at = Date.parse(event.redeemed_at);
+  if (Number.isFinite(at)) return new Date(at);
+  log.warn(`Redemption ${event.id} has no readable redeemed_at; using the current time`);
+  return new Date();
+}
+
+/**
+ * Sets the redemption's status on Twitch.
+ * @param event - The redemption.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param status - `FULFILLED`, or `CANCELED` to refund.
+ * @throws If there is no usable broadcaster token, or Twitch refuses or can't be reached.
+ */
+async function setStatus(event: WelcomeRedemptionEvent, streamerId: number, status: 'FULFILLED' | 'CANCELED'): Promise<void> {
+  const streamer = await getStreamerById(streamerId);
+  const token = streamer ? await getValidToken(streamer) : null;
+  if (!streamer?.twitch_user_id || !token) throw new Error(`No usable broadcaster token for streamer ${streamerId}`);
+  await updateRedemptionStatus(streamer.twitch_user_id, event.reward.id, event.id, status, token);
+}
+
+/**
+ * Cancels a rejected redemption. One that is no longer unfulfilled (a retry after an earlier cancel, or one
+ * resolved by hand) is left as it is.
+ * @param event - The redemption.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @throws On a failure a retry could fix.
+ */
+async function refund(event: WelcomeRedemptionEvent, streamerId: number): Promise<void> {
+  try {
+    await setStatus(event, streamerId, 'CANCELED');
+  } catch (err) {
+    if (err instanceof TwitchRedemptionNotFoundError) return;
+    // A 403 is for good, so retrying would only hold up the redemption's other effects. A 401 is retried:
+    // reconnecting the account fixes it.
+    if (err instanceof TwitchRewardUnsupportedError) {
+      log.error(`Could not refund welcome redemption ${event.id}:`, err);
+      return;
+    }
+    throw err;
+  }
+}

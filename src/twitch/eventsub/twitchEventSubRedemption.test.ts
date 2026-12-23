@@ -13,6 +13,7 @@ vi.mock('../../db', async () => ({
 vi.mock('../../audio/soundSelector', () => ({ pickWeightedRandom: vi.fn() }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => mockLog }));
 vi.mock('../pricing/rewardPricingService', () => ({ applyRedemptionPricing: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../welcome/welcomeRedemption', () => ({ assessWelcomeRedemption: vi.fn(), settleWelcomeRedemption: vi.fn() }));
 vi.mock('./twitchEventSubRedemptionAcks', () => ({
   prepareRedemptionConfirmation: vi.fn(), pushRedemptionForConfirmation: vi.fn(),
 }));
@@ -27,6 +28,7 @@ import {
 } from '../../db';
 import { pickWeightedRandom } from '../../audio/soundSelector';
 import { applyRedemptionPricing } from '../pricing/rewardPricingService';
+import { assessWelcomeRedemption, settleWelcomeRedemption } from '../welcome/welcomeRedemption';
 import { prepareRedemptionConfirmation, pushRedemptionForConfirmation } from './twitchEventSubRedemptionAcks';
 
 const mockPushOverlayEvent = vi.fn();
@@ -56,11 +58,13 @@ beforeEach(() => {
 describe('handleRedemption', () => {
   const event = {
     id: 'redemption-1',
+    user_id: '42',
     user_login: 'redeemer',
     user_name: 'Redeemer',
     broadcaster_user_login: 'streamer',
     reward: { id: 'reward-abc', title: 'Cool Reward' },
     user_input: '',
+    redeemed_at: '2026-01-01T10:00:00Z',
   };
   const streamerId = 7;
 
@@ -68,6 +72,48 @@ describe('handleRedemption', () => {
     vi.mocked(getStreamerById).mockResolvedValue({ discord_id: '999888777' } as any);
     seenRedemptionIds.clear();
     pendingRedemptionIds.clear();
+    vi.mocked(assessWelcomeRedemption).mockReset().mockResolvedValue(null);
+    vi.mocked(settleWelcomeRedemption).mockReset().mockResolvedValue(undefined);
+  });
+
+  it.each([
+    [{ ok: true, message: 'hello' } as const, 'Cool Reward: hello'],
+    [{ ok: false, problem: 'link' } as const, 'Cool Reward'],
+  ])('records the viewer text of a welcome redemption only when it is accepted (%o)', async (verdict, detail) => {
+    vi.mocked(getVideosForReward).mockResolvedValue([]);
+    vi.mocked(assessWelcomeRedemption).mockResolvedValue(verdict);
+    const redemption = { ...event, user_input: 'hello' };
+
+    await handleRedemption('streamer', redemption, CONFIG, streamerId);
+
+    expect(vi.mocked(recordStreamerEvent).mock.calls[0]![3]).toBe(detail);
+    expect(settleWelcomeRedemption).toHaveBeenCalledWith(verdict, redemption, streamerId);
+    // The welcome reward never waits for companion confirmation, and a refunded one reaches nothing live.
+    expect(prepareRedemptionConfirmation).not.toHaveBeenCalled();
+    expect(mockPushCompanionEvent).toHaveBeenCalledTimes(verdict.ok ? 1 : 0);
+    expect(markRedemptionEffect).toHaveBeenCalledWith(event.id, streamerId, 'handled');
+    expect(applyRedemptionPricing).toHaveBeenCalledTimes(verdict.ok ? 1 : 0);
+    expect(vi.mocked(markRedemptionEffect).mock.calls.some(([, , effect]) => effect === 'pricing_applied')).toBe(verdict.ok);
+  });
+
+  it('tells a retry that an earlier attempt already priced the welcome', async () => {
+    vi.mocked(getVideosForReward).mockResolvedValue([]);
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: false });
+
+    await handleRedemption('streamer', event, CONFIG, streamerId);
+
+    expect(assessWelcomeRedemption).toHaveBeenCalledWith(event, streamerId, true);
+  });
+
+  it('leaves the redemption unhandled and retryable when settling a welcome fails', async () => {
+    vi.mocked(getVideosForReward).mockResolvedValue([]);
+    vi.mocked(settleWelcomeRedemption).mockRejectedValue(new Error('cancel failed'));
+
+    await expect(handleRedemption('streamer', event, CONFIG, streamerId)).rejects.toThrow('cancel failed');
+
+    expect(markRedemptionEffect).not.toHaveBeenCalledWith(event.id, streamerId, 'handled');
+    expect(pendingRedemptionIds.has(event.id)).toBe(false);
+    expect(mockPushCompanionEvent).not.toHaveBeenCalled();
   });
 
   it('does not call pushOverlayEvent when getVideosForReward returns an empty array', async () => {
