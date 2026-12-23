@@ -11,6 +11,10 @@
       "guilds": []
     },
     "csrfToken": "tok",
+    "welcomes": [
+      { "twitchUserId": "101", "twitchLogin": "regular", "displayName": "Regular", "message": "The regular has arrived!", "updatedBy": "viewer", "updatedAt": "2026-12-01T18:30:00Z" },
+      { "twitchUserId": "102", "twitchLogin": "averyveryverylongname25ch", "displayName": "AVeryVeryVeryLongName25Ch", "message": "An illustrative welcome long enough to run past the width of the box on a phone, to show how it sits there", "updatedBy": "streamer", "updatedAt": "2026-12-02T09:05:00Z" }
+    ],
     "streamer": {
       "id": 7,
       "twitch_name": "streamer"

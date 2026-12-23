@@ -9,6 +9,7 @@ vi.mock('../../db', () => ({
   getPricingHistoryForRewards: vi.fn(),
   listCompanionConfirmationRewardIds: vi.fn(),
   getOfflinePauseSettings: vi.fn(),
+  listViewerWelcomes: vi.fn().mockResolvedValue([]),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 
@@ -61,7 +62,7 @@ import supertest from 'supertest';
 import router from './channelPointsAdmin';
 import {
   getStreamerByDiscordId, getPricingConfigsForStreamer, getPricingSettingsForStreamer, getPricingHistoryForRewards,
-  listCompanionConfirmationRewardIds, getOfflinePauseSettings,
+  listCompanionConfirmationRewardIds, getOfflinePauseSettings, listViewerWelcomes
 } from '../../db';
 import { getCustomRewards } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
@@ -122,6 +123,15 @@ describe('GET /', () => {
     vi.mocked(getOfflinePauseSettings).mockResolvedValue({ enabled: true, botEnabled: false, optedOut: new Set(['a']), botPaused: new Set(['b', 'c']) });
     const res = await supertest(buildApp()).get('/');
     expect(res.body.offlinePause).toEqual({ enabled: true, botEnabled: false, optedOut: ['a'], botPaused: ['b', 'c'] });
+  });
+
+  it('passes the streamer\'s own welcome messages to the view, connected or not', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ ...MOCK_STREAMER, eventsub_access_token: null } as any);
+    vi.mocked(listViewerWelcomes).mockResolvedValueOnce([{ twitchUserId: '555' } as any]);
+    const res = await supertest(buildApp()).get('/?success=welcome_removed');
+    expect(listViewerWelcomes).toHaveBeenCalledWith(MOCK_STREAMER.id);
+    expect(res.body.welcomes).toEqual([{ twitchUserId: '555' }]);
+    expect(res.body.success).toBe('welcome_removed');
   });
 
   it('accepts the offline pause result codes from the redirect', async () => {

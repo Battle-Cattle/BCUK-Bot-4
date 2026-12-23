@@ -1,0 +1,30 @@
+<%# Viewers' welcome messages, for the streamer to moderate. Hidden while there are none. %>
+<% if (welcomes.length > 0) { %>
+<section class="section">
+  <h2 class="section-title">Welcome Messages</h2>
+  <p class="hint mb-075">
+    Messages your viewers set with channel points, posted when they first chat in a stream. Removing one doesn't refund the points.
+  </p>
+  <% for (const w of welcomes) { %>
+  <div class="card card-spaced">
+    <div class="card-body">
+      <strong><%= w.displayName %></strong>
+      <p class="hint hint-compact">
+        Last changed <%= new Date(w.updatedAt).toISOString().slice(0, 16).replace('T', ' ') %> UTC by <%= w.updatedBy === 'streamer' ? 'you' : 'the viewer' %>
+      </p>
+      <form method="POST" action="/channel-points/welcome/<%= w.twitchUserId %>" class="form-row-wrap items-end mt-05">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input class="input form-col-grow" type="text" name="message" value="<%= w.message %>" aria-label="Welcome message for <%= w.displayName %>" required>
+        <div>
+          <button type="submit" class="btn">Save</button>
+        </div>
+      </form>
+      <form method="POST" action="/channel-points/welcome/<%= w.twitchUserId %>/delete" class="mt-05">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <button type="submit" class="btn btn-ghost btn-sm" aria-label="Remove welcome message for <%= w.displayName %>">Remove</button>
+      </form>
+    </div>
+  </div>
+  <% } %>
+</section>
+<% } %>
