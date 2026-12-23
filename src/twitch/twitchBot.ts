@@ -306,14 +306,12 @@ export async function sayInChannel(channel: string, message: string, stillWanted
   if (!normalized) throw new Error(`[Twitch] Invalid channel name: ${channel}`);
   if (!client || !connected) throw new Error(`[Twitch] Cannot send message — not connected`);
   for (const chunk of splitMessageOnSpaces(message, MAX_MESSAGE_LENGTH)) {
-    const outcome = { dropped: false };
-    await throttledTwitchSend(normalized, () => isPrivilegedInChannel(normalized), async () => {
-      outcome.dropped = stillWanted !== undefined && !(await stillWanted());
-      if (outcome.dropped) return;
+    const sent = await throttledTwitchSend(normalized, () => isPrivilegedInChannel(normalized), () => {
       if (!client || !connected) throw new Error(`[Twitch] Cannot send message — not connected`);
       sendRawChatMessage(client, normalized, chunk);
-    });
-    if (outcome.dropped) return;
+      return Promise.resolve();
+    }, stillWanted);
+    if (!sent) return;
   }
 }
 

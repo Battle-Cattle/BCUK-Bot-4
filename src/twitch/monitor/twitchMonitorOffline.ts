@@ -1,5 +1,5 @@
 import { createLogger } from '../../shared/logger';
-import { getStreams } from '../twitchApi';
+import { getStreams, type TwitchStream } from '../twitchApi';
 
 const log = createLogger('TwitchMonitor');
 import { LiveState } from './twitchMonitorTypes';
@@ -23,6 +23,19 @@ export function cancelOfflineTimersForLogin(liveStates: Map<string, LiveState>, 
       clearTimeout(state.offlineTimer);
       state.offlineTimer = null;
     }
+  }
+}
+
+/**
+ * Records that `key` turned out to be live at the end of its grace period, for every group it belongs to.
+ * @param liveStates Live-state map keyed by group-scoped state key.
+ * @param key Normalized Twitch login.
+ * @param stream The live stream just seen, which may be a successor of the one that ended.
+ */
+function markStreamLive(liveStates: Map<string, LiveState>, key: string, stream: TwitchStream): void {
+  cancelOfflineTimersForLogin(liveStates, key);
+  for (const state of liveStates.values()) {
+    if (state.login === key) state.currentStream = stream;
   }
 }
 
@@ -70,9 +83,9 @@ export async function runOfflineCheck(
       if (!userId) return;
       const streams = await getStreams([userId]);
       if (!isCurrent()) return; // superseded while awaiting — a newer op already owns this login's state
-      const isLive = streams.some((s) => s.user_id === userId && s.type === 'live');
-      if (isLive) {
-        currentState.offline = false;
+      const stream = streams.find((s) => s.user_id === userId && s.type === 'live');
+      if (stream) {
+        markStreamLive(liveStates, key, stream);
       } else {
         setTwitchChannelLive(key, false);
         // isCurrent is passed through so a caller superseded mid-delete (e.g. this lock timed

@@ -136,11 +136,16 @@ export { withTimeout };
  * @param send - Performs the actual send, bounded by {@link SEND_TIMEOUT_MS} so a stalled send
  *   can't wedge the queue forever. Rejecting (including via that timeout) doesn't affect the
  *   timing of later queued sends.
- * @returns Resolves once `send` has actually run and settled (successfully or not); rejects with
- *   whatever `send` rejected with, including a timeout error if it didn't settle in time.
+ * @param stillWanted - Optional check made once the send's turn has come, before it is counted against
+ *   either limit; resolving false skips `send`. Bounded by {@link SEND_TIMEOUT_MS} too, and a check that
+ *   times out or rejects never sends.
+ * @returns True once `send` has run, false if `stillWanted` skipped it; rejects with whatever either
+ *   callback rejected with, including a timeout error if it didn't settle in time.
  */
-export async function throttledTwitchSend(channel: string, isPrivileged: () => boolean, send: () => Promise<void>): Promise<void> {
-  await globalQueue.run('global', async () => {
+export async function throttledTwitchSend(
+  channel: string, isPrivileged: () => boolean, send: () => Promise<void>, stillWanted?: () => Promise<boolean>,
+): Promise<boolean> {
+  return globalQueue.run('global', async () => {
     let privileged = isPrivileged();
     for (let attempt = 0; attempt < MAX_PRIVILEGE_RECHECKS; attempt++) {
       await waitForRateLimit(privileged, channel);
@@ -160,11 +165,14 @@ export async function throttledTwitchSend(channel: string, isPrivileged: () => b
       if (attempt === MAX_PRIVILEGE_RECHECKS - 1) await waitForRateLimit(privileged, channel);
     }
 
+    if (stillWanted && !(await withTimeout(stillWanted(), SEND_TIMEOUT_MS, 'Twitch send check'))) return false;
+
     const sentAt = Date.now();
     sentTimestamps.push(sentAt);
     if (!privileged) lastNonPrivilegedSendAtByChannel.set(channel, sentAt);
 
     await withTimeout(send(), SEND_TIMEOUT_MS, 'Twitch send');
+    return true;
   });
 }
 

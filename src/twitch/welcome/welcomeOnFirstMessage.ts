@@ -64,8 +64,9 @@ function liveStreamStart(channel: string): Date | null {
 async function isStillWanted(
   channel: string, streamerId: number, twitchUserId: string, claimed: { message: string; startedAt: Date },
 ): Promise<boolean> {
-  if ((await getViewerWelcomeMessage(streamerId, twitchUserId)) !== claimed.message) return false;
   if ((await resolveStreamerIdForDiscordId(await resolveDiscordIdForTwitchChannel(channel))) !== streamerId) return false;
+  // Read after the lookups above, so a withdrawal made while they ran is still honoured.
+  if ((await getViewerWelcomeMessage(streamerId, twitchUserId)) !== claimed.message) return false;
   // Last, so nothing is awaited between seeing the stream live and sending.
   return liveStreamStart(channel)?.getTime() === claimed.startedAt.getTime();
 }

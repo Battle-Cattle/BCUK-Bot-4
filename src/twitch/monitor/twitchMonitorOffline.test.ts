@@ -164,8 +164,13 @@ describe('runOfflineCheck', () => {
       expect(state.offline).toBe(false);
       state.offline = true;
       vi.mocked(getStreams).mockResolvedValue([{ user_id: 'uid123', type: 'live' } as any]);
+      const sibling = makeState({ groupId: 11, offline: true });
+      liveStates.set('k2', sibling);
+      const successor = { user_id: 'uid123', type: 'live', started_at: '2026-01-01T12:00:00Z' } as any;
+      vi.mocked(getStreams).mockResolvedValue([successor]);
       await runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice', 'alice');
-      expect(state.offline).toBe(false);
+      // Every group's state is cleared and takes the stream now running, not the one that ended.
+      for (const each of [state, sibling]) expect(each).toMatchObject({ offline: false, currentStream: successor });
     } finally {
       vi.useRealTimers();
     }

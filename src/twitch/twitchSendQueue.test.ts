@@ -229,6 +229,6 @@ describe('throttledTwitchSend', () => {
     });
     const call = throttledTwitchSend('streamer', () => false, send);
     await vi.advanceTimersByTimeAsync(5_000);
-    await expect(call).resolves.toBeUndefined();
+    await expect(call).resolves.toBe(true);
   });
 });
