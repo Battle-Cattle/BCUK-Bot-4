@@ -109,7 +109,13 @@ export async function welcomeOnFirstMessage(channel: string, streamerId: number 
     // A later viewer may have reserved the gap while the claim ran, and theirs is left alone.
     if (latestReservation.get(channel) === reservation) channelGate.forget(channel);
     // Welcomes switched off or the message removed, not a welcome already used: try again on a later message.
-    if (!(await isViewerWelcomeUsed(streamerId, twitchUserId, startedAt))) viewers.delete(twitchUserId);
+    // A failed read leaves it unknown, so that too is tried again.
+    let used = false;
+    try {
+      used = await isViewerWelcomeUsed(streamerId, twitchUserId, startedAt);
+    } finally {
+      if (!used) viewers.delete(twitchUserId);
+    }
     return;
   }
   await runtime.send(channel, message, () => isStillWanted(channel, streamerId, twitchUserId, { message, startedAt }));

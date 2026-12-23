@@ -130,6 +130,15 @@ describe('welcomeOnFirstMessage', () => {
     expect(claimViewerWelcome).toHaveBeenCalledTimes(3);
   });
 
+  it('tries a refused viewer again when reading whether the welcome was used fails', async () => {
+    vi.mocked(claimViewerWelcome).mockResolvedValueOnce(null);
+    vi.mocked(isViewerWelcomeUsed).mockRejectedValueOnce(new Error('db down'));
+    await expect(chat('v1')).rejects.toThrow('db down');
+    vi.advanceTimersByTime(5_000);
+    await chat('v1');
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['is still wanted', () => {}, true],
     ['was removed or switched off', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue(null), false],
