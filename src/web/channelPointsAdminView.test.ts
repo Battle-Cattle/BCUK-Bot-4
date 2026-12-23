@@ -30,7 +30,6 @@ function renderPage(config: Record<string, unknown> | null, offlinePause: Partia
     }],
     pricingSettings: { half_life_seconds: 1800, time_to_max_multiplier: 2 },
     offlinePause: { ...NO_OFFLINE_PAUSE, ...offlinePause },
-    welcomes: [],
     historyHours: 24,
     historyHourOptions: [6, 24, 72],
     error: null,
@@ -176,29 +175,5 @@ describe('channelPointsAdmin view: which configuration a form is for', () => {
 
   it('asks for a base cost when Twitch\'s could not be read', async () => {
     await expect(renderPage(null, {}, { error: 'no_twitch_cost' })).resolves.toContain('enter a base cost');
-  });
-});
-
-describe('channelPointsAdmin view: welcome messages', () => {
-  const welcomes = [{
-    twitchUserId: '555', twitchLogin: 'viewer', displayName: 'Viewer', message: 'hello <b>all</b>', updatedBy: 'viewer',
-    updatedAt: new Date('2026-12-01T18:30:00Z'),
-  }];
-
-  it('has no section while nobody has a message', async () => {
-    await expect(renderPage(null)).resolves.not.toContain('Welcome Messages');
-  });
-
-  it('lists each message, escaped, with forms to edit and remove it', async () => {
-    const html = await renderPage(null, {}, { welcomes });
-    expect(inputInForm(html, '/welcome/555', 'message')).toContain('value="hello &lt;b&gt;all&lt;/b&gt;"');
-    expect(inputInForm(html, '/welcome/555/delete', '_csrf')).toContain('value="tok"');
-    expect(html).toContain('Last changed 2026-12-01 18:30 UTC by the viewer');
-  });
-
-  it('keeps the list while the Twitch connection needs renewing', async () => {
-    const html = await renderPage(null, {}, { welcomes: [{ ...welcomes[0], updatedBy: 'streamer' }], needsReconnect: true });
-    expect(html).toContain('Welcome Messages');
-    expect(html).toContain('UTC by you');
   });
 });

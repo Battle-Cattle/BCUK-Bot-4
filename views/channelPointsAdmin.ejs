@@ -24,9 +24,6 @@
         confirmation_failed:   'Failed to save companion confirmation — please try again, or reconnect Twitch if this keeps happening.',
         confirmation_unsupported: 'Companion confirmation only works for rewards created by the bot — Twitch only lets the app that created a reward refund its redemptions.',
         offline_pause_failed:  'Failed to save the offline pause setting — please try again.',
-        welcome_invalid:       'That welcome message isn’t allowed. Use up to 300 characters, with no links or @ mentions, and don’t start it with !, / or a full stop.',
-        welcome_not_found:     'That viewer no longer has a welcome message — reload the page.',
-        welcome_save_failed:   'Failed to change the welcome message — please try again.',
       }; %>
       <%= errorMessages[error] ?? `An error occurred (${error}).` %>
     </div>
@@ -43,8 +40,6 @@
         pricing_settings_saved: 'Pricing settings saved.',
         confirmation_saved:     'Companion confirmation saved.',
         offline_pause_saved:    'Offline pause setting saved.',
-        welcome_saved:          'Welcome message saved.',
-        welcome_removed:        'Welcome message removed.',
       }; %>
       <%= successMessages[success] ?? 'Done.' %>
     </div>
@@ -65,7 +60,6 @@
     </section>
     <%# Shown while disconnected too, so a streamer can always turn the pause off. %>
     <%- include('partials/offlinePauseSettings') %>
-    <%- include('partials/viewerWelcomes') %>
     <% } else { %>
 
     <%# ── Pricing Settings ────────────────────────────────────────── %>
@@ -309,8 +303,6 @@
       <% } %>
       <% } %>
     </section>
-
-    <%- include('partials/viewerWelcomes') %>
 
     <% } %>
 

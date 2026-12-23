@@ -40,6 +40,7 @@ import alertsOverlaySourceRouter from './alertsOverlaySource';
 import alertsAdminRouter from './alertsAdmin';
 import channelPointsAdminRouter from './channelPointsAdmin';
 import timersRouter from './timers';
+import viewerWelcomesRouter from './viewerWelcomes';
 import privacyRouter from './privacy';
 import tosRouter from './tos';
 import healthRouter from './health';
@@ -152,6 +153,7 @@ export function mountRoutes(app: Express, { streamdeckLimiter }: MountRoutesOpti
   app.use('/overlay', requireAuth, overlayAdminRouter);
   app.use('/alerts', requireAuth, alertsAdminRouter);
   app.use('/channel-points', requireAuth, channelPointsAdminRouter);
+  app.use('/welcome-messages', requireAuth, viewerWelcomesRouter);
   app.use('/dashboard', requireAuth, dashboardEventsRouter);
   app.use('/dashboard', requireAuth, dashboardStatusEventsRouter);
   app.use('/dashboard', requireAuth, dashboardStreamStatsRouter);
