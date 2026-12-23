@@ -402,3 +402,18 @@ describe('ownerAlertReport', () => {
     expect(sendOwnerAlert).not.toHaveBeenCalled();
   });
 });
+
+describe('catch-up report push grouping', () => {
+  it('sends every report under one component, even when its text changes', async () => {
+    let name = 'db';
+    const stillDown = () => [{ componentId: name, error: 'boom', from: 1_700_000_000_000, markNotified: () => {} }];
+    sendOwnerAlert.mockImplementation(async (message) => {
+      if (typeof message === 'function') message();
+      return false;
+    });
+    await sendCatchUpReport(stillDown);
+    name = 'twitch';
+    await sendCatchUpReport(stillDown);
+    expect(sendOwnerAlert.mock.calls.map((call) => (call as unknown[])[2])).toEqual(['catch-up-report', 'catch-up-report']);
+  });
+});

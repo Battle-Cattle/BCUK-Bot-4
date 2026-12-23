@@ -5,7 +5,7 @@
   <main class="container">
     <section class="section">
       <h2 class="section-title">Privacy &amp; Cookies</h2>
-      <p class="muted">Last updated: 22 December 2026</p>
+      <p class="muted">Last updated: 23 December 2026</p>
 
       <p>In short: we only store what's needed to run the bot and dashboard. We don't use analytics,
         advertising, or tracking cookies, and we don't record or store your Discord or Twitch chat
@@ -48,7 +48,8 @@
               passkey, the bot DMs you a one-time code on Discord; we only store a one-way hash of that code,
               and it expires after 5 minutes.</li>
             <li>If you are the bot owner and turn on push notifications: your browser's push subscription (the
-              address the push service gave it and its encryption keys) and a label naming the browser.</li>
+              address the push service gave it and its encryption keys), a label naming the browser, and when a
+              notification last reached it.</li>
             <li>If you generate a Streamdeck API key: only a one-way hash of it, never the key itself.</li>
             <li>If you request a companion app token: only a one-way hash of it, never the token itself.</li>
             <li>If a connected Twitch channel gets a follow, subscription, resub, gift sub, raid, or
@@ -109,8 +110,8 @@
             <li>Login sessions expire 24 hours after they were last renewed (by opening a page or doing something on
               the site), and at most 7 days after you sign in.</li>
             <li>The bot owner can turn browser push notifications off with the Turn off button on the Health page, which
-              deletes that browser's push subscription. The button isn't always there, for example when push isn't set up
-              on the server, notifications are blocked or the browser has lost its subscription. We also delete a
+              deletes that browser's push subscription. The button isn't there when that browser has lost its
+              subscription or the page can't read it. We also delete a
               subscription after the push service reports it gone, trying again after a later send if that fails.</li>
             <li>Server logs are kept for 14 days, then deleted.</li>
             <li>If your account is removed from the system, your stored Discord/Twitch data is deleted

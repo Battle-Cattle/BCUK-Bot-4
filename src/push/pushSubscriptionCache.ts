@@ -1,10 +1,11 @@
 /**
  * The owner's push subscriptions as the sender sees them: a cache that keeps alerts deliverable while the database is
- * down, plus the queue of dead subscriptions waiting to be deleted.
+ * down, the queue of dead subscriptions waiting to be deleted, and when each one last took a push. All of it is in this
+ * process's memory (single instance only, see CLAUDE.md).
  */
 import { createLogger } from '../shared/logger';
 import { withTimeout } from '../shared/withTimeout';
-import { listOwnerPushSubscriptions, deletePushSubscriptionByHash, onPushSubscriptionsChanged } from '../db';
+import { listOwnerPushSubscriptions, deletePushSubscriptionByHash, onPushSubscriptionsChanged, recordPushSubscriptionSuccess } from '../db';
 import type { PushSubscriptionRow } from '../db';
 
 const log = createLogger('OwnerPush');
@@ -15,11 +16,24 @@ const log = createLogger('OwnerPush');
  * waits on its result) for minutes.
  */
 export const SUBSCRIPTION_LOOKUP_TIMEOUT_MS = 1_500;
+/** Shortest time between two writes of one subscription's last success, so a burst of alerts writes it once. */
+export const SUCCESS_WRITE_INTERVAL_MS = 5 * 60_000;
 
 /** Subscriptions as of the last successful lookup, used when the database can't be read. */
 let cachedSubscriptions: PushSubscriptionRow[] = [];
 /** Endpoint hashes the push service reported gone, whose rows could not be deleted yet (database down). */
 const pendingPrunes = new Set<string>();
+/**
+ * Endpoint hashes already pruned, each with the number of the newest lookup started by then. That lookup and older ones
+ * may still return the deleted row, so it is filtered out of them.
+ */
+const prunedAt = new Map<string, number>();
+/** When each subscription's last success was last written (epoch milliseconds), by endpoint hash. */
+const successWrittenAt = new Map<string, number>();
+/** True while the latest subscription lookup has failed, so no optional write is sent to a database that is down. */
+let lookupFailing = false;
+/** Set once shutdown is about to close the database pool; nothing here may use the database after that. */
+let databaseClosed = false;
 /** Number of the most recently started lookup. */
 let loadsStarted = 0;
 /** Number of the lookup whose rows the cache holds, so an older lookup finishing late can't replace a newer one. */
@@ -38,7 +52,9 @@ async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
   const rows = await listOwnerPushSubscriptions();
   if (loadNumber > cacheLoadNumber) {
     cacheLoadNumber = loadNumber;
-    cachedSubscriptions = rows.filter((row) => !pendingPrunes.has(row.endpointHash));
+    cachedSubscriptions = rows.filter(
+      (row) => !pendingPrunes.has(row.endpointHash) && loadNumber > (prunedAt.get(row.endpointHash) ?? 0),
+    );
   }
   return cachedSubscriptions;
 }
@@ -50,6 +66,9 @@ async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
  */
 export function startSubscriptionCache(): () => void {
   return onPushSubscriptionsChanged(() => {
+    // A re-subscribe can clear the stored time, so the next success is written again.
+    successWrittenAt.clear();
+    if (databaseClosed) return;
     loadSubscriptions().catch((err: unknown) => { log.warn('Could not refresh push subscriptions after a change:', err); });
   });
 }
@@ -76,6 +95,7 @@ export async function primeSubscriptionCache(): Promise<void> {
  * @returns Resolves once every queued delete has been tried; a failure leaves that hash queued.
  */
 function flushPendingPrunes(): Promise<void> {
+  if (databaseClosed) return Promise.resolve();
   // One flush at a time: a send that starts while a delete is stalled would otherwise issue the same DELETE again.
   flushing ??= runPrunes().finally(() => { flushing = null; });
   return flushing;
@@ -88,7 +108,9 @@ function flushPendingPrunes(): Promise<void> {
 async function runPrunes(): Promise<void> {
   for (const hash of Array.from(pendingPrunes)) {
     try {
+      if (databaseClosed) return;
       await deletePushSubscriptionByHash(hash);
+      prunedAt.set(hash, loadsStarted);
       pendingPrunes.delete(hash);
     } catch (err) {
       log.warn('Could not prune a dead push subscription yet — will retry:', err);
@@ -117,18 +139,50 @@ export function markSubscriptionGone(endpointHash: string): void {
 export async function currentSubscriptions(): Promise<PushSubscriptionRow[]> {
   // Not awaited: a stalled delete must not hold up the send. It never rejects, and a failed delete stays queued.
   void flushPendingPrunes();
+  if (databaseClosed) return cachedSubscriptions;
   try {
-    return await withTimeout(loadSubscriptions(), SUBSCRIPTION_LOOKUP_TIMEOUT_MS, 'Push subscription lookup');
+    const rows = await withTimeout(loadSubscriptions(), SUBSCRIPTION_LOOKUP_TIMEOUT_MS, 'Push subscription lookup');
+    lookupFailing = false;
+    return rows;
   } catch (err) {
+    lookupFailing = true;
     log.error('Failed to load push subscriptions — falling back to the cached list:', err);
     return cachedSubscriptions.filter((row) => !pendingPrunes.has(row.endpointHash));
   }
+}
+
+/**
+ * Writes, in the background, that a subscription has just taken a push. Skipped while the database can't be read or
+ * is closing, and within {@link SUCCESS_WRITE_INTERVAL_MS} of the last write. A failed write is logged, not retried.
+ * @param endpointHash - SHA-256 hash of the subscription's endpoint.
+ */
+export function noteDeliverySuccess(endpointHash: string): void {
+  if (databaseClosed || lookupFailing) return;
+  const now = Date.now();
+  if (now - (successWrittenAt.get(endpointHash) ?? -Infinity) < SUCCESS_WRITE_INTERVAL_MS) return;
+  successWrittenAt.set(endpointHash, now);
+  recordPushSubscriptionSuccess(endpointHash).catch((err: unknown) => {
+    successWrittenAt.delete(endpointHash);
+    log.warn('Could not record a push subscription\'s last success:', err);
+  });
+}
+
+/**
+ * Stops every database use here, for shutdown: a push that finishes late must not reopen the pool once it is closed.
+ * Pushes still go out, to the cached subscriptions.
+ */
+export function closeSubscriptionDatabase(): void {
+  databaseClosed = true;
 }
 
 /** Test-only: forgets the cached subscriptions and queued prunes, and stops the listener, so each test starts clean. */
 export function __resetSubscriptionCacheForTests(): void {
   cachedSubscriptions = [];
   pendingPrunes.clear();
+  prunedAt.clear();
+  successWrittenAt.clear();
+  lookupFailing = false;
+  databaseClosed = false;
   loadsStarted = 0;
   cacheLoadNumber = 0;
   stopListening?.();

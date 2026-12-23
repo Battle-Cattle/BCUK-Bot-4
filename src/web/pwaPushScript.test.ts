@@ -78,10 +78,15 @@ async function load(options: Options = {}) {
       handlers[action] = handler;
     },
   }));
+  const removeButtons: Record<string, { hidden: boolean }> = { disabled: { hidden: true }, denied: { hidden: true } };
   const card = {
     dataset: { pushState: 'loading' } as Record<string, string>,
     querySelectorAll: (selector: string) => (selector === '[data-push-panel]' ? panels : buttons),
-    querySelector: (selector: string) => (selector === '[data-push-key="message"]' ? note : null),
+    querySelector: (selector: string) => {
+      if (selector === '[data-push-key="message"]') return note;
+      const panel = /^\[data-push-panel="(\w+)"\] \[data-push-action="disable"\]$/.exec(selector)?.[1];
+      return panel ? (removeButtons[panel] ?? null) : null;
+    },
   };
 
   let current = existing;
@@ -137,6 +142,7 @@ async function load(options: Options = {}) {
   await settle();
   return {
     card,
+    removeButtons,
     note,
     calls,
     registration,
@@ -406,5 +412,27 @@ describe('public/pwa-push.js buttons', () => {
     const before = page.calls.length;
     await page.click('retry');
     expect(page.calls.length).toBe(before + 1);
+  });
+});
+
+describe('public/pwa-push.js "Turn off" where push can\'t be turned on', () => {
+  const states = [
+    ['disabled', { config: { body: { ok: true, enabled: false, publicKey: null } } }],
+    ['denied', { permission: 'denied' }],
+  ] as const;
+
+  it.each(states)('offers it on the "%s" panel only while this browser has a subscription', async (panel, options) => {
+    expect((await load(options)).removeButtons[panel]!.hidden).toBe(true);
+    const page = await load({ ...options, existing: makeSubscription(KEY) });
+    expect(page.removeButtons[panel]!.hidden).toBe(false);
+  });
+
+  it.each(states)('removes the subscription and stays on the "%s" panel', async (panel, options) => {
+    const existing = makeSubscription(KEY);
+    const page = await load({ ...options, existing });
+    await page.click('disable');
+    expect(page.calls.some((call) => call.path === '/api/push/unsubscribe')).toBe(true);
+    expect(existing.unsubscribe).toHaveBeenCalledOnce();
+    expect(page.shown()).toEqual([panel]);
   });
 });

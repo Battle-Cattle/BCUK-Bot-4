@@ -3,7 +3,7 @@ import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
 import {
   upsertPushSubscription, deletePushSubscriptionByHash, deleteUserPushSubscription,
-  listOwnerPushSubscriptions, countPushSubscriptionsForUser, hashPushEndpoint,
+  listOwnerPushSubscriptions, countPushSubscriptionsForUser, hashPushEndpoint, recordPushSubscriptionSuccess,
 } from './pushSubscriptions';
 import { insertRow } from '../test-utils/realDbRows';
 
@@ -55,6 +55,27 @@ describe('push_subscription (real MySQL)', () => {
     await upsertPushSubscription(id, other);
     expect(await countPushSubscriptionsForUser(id, 'k1', 'none')).toBe(2);
     expect(await countPushSubscriptionsForUser(id, 'k1', hashPushEndpoint(current.endpoint))).toBe(1);
+  });
+
+  it('keeps the last success across an identical re-subscribe, and clears it when the keys, VAPID key or user change', async () => {
+    const a = String((await insertRow('user')).discord_id);
+    const b = String((await insertRow('user')).discord_id);
+    const sub = input();
+    const hash = hashPushEndpoint(sub.endpoint);
+    /** The stored last success of the subscription. */
+    const lastSuccess = async (): Promise<Date | null> => {
+      const [[found]] = await getPool().execute<mysql.RowDataPacket[]>('SELECT last_success_at FROM push_subscription WHERE endpoint_hash = ?', [hash]);
+      return found!.last_success_at as Date | null;
+    };
+    await upsertPushSubscription(a, sub);
+    for (const [user, next] of [[a, { ...sub, p256dh: 'x' }], [a, { ...sub, auth: 'x' }], [a, { ...sub, vapidKeyId: 'x' }], [b, sub]] as const) {
+      await upsertPushSubscription(a, sub);
+      await recordPushSubscriptionSuccess(hash);
+      await upsertPushSubscription(a, { ...sub, userAgentLabel: 'Firefox' });
+      expect(await lastSuccess()).not.toBeNull();
+      await upsertPushSubscription(user, next);
+      expect(await lastSuccess()).toBeNull();
+    }
   });
 
   it('lists only owner subscriptions', async () => {

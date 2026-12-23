@@ -72,6 +72,7 @@ function mapRow(row: mysql.RowDataPacket): PushSubscriptionRow {
 /**
  * Stores a browser's push subscription for a user. The same endpoint subscribing again replaces its
  * keys and label (keeping `created_at`), and if it comes from another user the row moves to that user.
+ * `last_success_at` is cleared when the keys, VAPID key or user change.
  * @param discordId - Discord snowflake of the subscribing user.
  * @param input - The subscription the browser produced.
  * @returns Resolves once the row is stored.
@@ -82,6 +83,12 @@ export async function upsertPushSubscription(discordId: string, input: PushSubsc
        (discord_id, endpoint, endpoint_hash, p256dh, auth, vapid_key_id, user_agent_label)
      VALUES (?, ?, ?, ?, ?, ?, ?) AS new_row
      ON DUPLICATE KEY UPDATE
+       -- First: MySQL assigns left to right, so these comparisons must see the stored values.
+       last_success_at  = IF(push_subscription.p256dh <=> new_row.p256dh
+                             AND push_subscription.auth <=> new_row.auth
+                             AND push_subscription.vapid_key_id <=> new_row.vapid_key_id
+                             AND push_subscription.discord_id <=> new_row.discord_id,
+                             push_subscription.last_success_at, NULL),
        discord_id       = new_row.discord_id,
        endpoint         = new_row.endpoint,
        p256dh           = new_row.p256dh,
@@ -90,6 +97,15 @@ export async function upsertPushSubscription(discordId: string, input: PushSubsc
        user_agent_label = new_row.user_agent_label`,
     [discordId, input.endpoint, hashPushEndpoint(input.endpoint), input.p256dh, input.auth, input.vapidKeyId, input.userAgentLabel],
   );
+}
+
+/**
+ * Records that a push service has just accepted a push for a subscription. A row that is gone is left alone.
+ * @param endpointHash - SHA-256 hex of the endpoint.
+ * @returns Resolves once the row is updated.
+ */
+export async function recordPushSubscriptionSuccess(endpointHash: string): Promise<void> {
+  await getPool().execute('UPDATE push_subscription SET last_success_at = CURRENT_TIMESTAMP WHERE endpoint_hash = ?', [endpointHash]);
 }
 
 /**

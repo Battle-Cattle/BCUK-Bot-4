@@ -1,6 +1,7 @@
 import 'mediaplex'; // Must be imported first to register as Opus provider
 import { getPool, closePool, pingDb, runMigrations, reencryptStoredTokens } from './db';
 import { recordDbPing } from './shared/healthStore';
+import { stopOwnerPushDatabaseUse } from './push/ownerPushSender';
 import { registerOwnerAlertRuntime, announceShutdown, announceStartup, sendOwnerAlert } from './discord/ownerAlerts';
 import { primeOwnerAlertBaseline, startOwnerAlertWatcher, stopOwnerAlertWatcher } from './discord/ownerAlertWatcher';
 import { startTwitchBot, stopTwitchBot, sayInChannel } from './twitch/twitchBot';
@@ -241,6 +242,8 @@ async function teardown(): Promise<void> {
   await safeStop('Twitch bot', stopTwitchBot);
   await safeStop('Discord bot', () => stopDiscordBot());
   await safeStop('audio player', () => disconnect());
+  // A push still in flight must not reopen the pool after it has closed.
+  stopOwnerPushDatabaseUse();
   await closePool();
   log.info('Shutdown complete.');
 }

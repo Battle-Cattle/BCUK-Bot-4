@@ -261,6 +261,8 @@ async function sendOneReport(getStillDown: () => StillDownEpisode[], isCurrent: 
       return taken.snapshot.text;
     },
     () => isCurrent() && somethingToReport(),
+    // A push tag of its own, so a resent report replaces the earlier one on the device instead of stacking.
+    'catch-up-report',
   );
   const { snapshot } = taken;
   if (!delivered || !snapshot) return false;

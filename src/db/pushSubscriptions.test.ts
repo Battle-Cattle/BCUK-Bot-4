@@ -6,7 +6,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { createHash } from 'node:crypto';
 import { getPool } from './pool';
 import {
-  hashPushEndpoint, upsertPushSubscription, deletePushSubscriptionByHash, deleteUserPushSubscription,
+  hashPushEndpoint, upsertPushSubscription, deletePushSubscriptionByHash, deleteUserPushSubscription, recordPushSubscriptionSuccess,
   listOwnerPushSubscriptions, countPushSubscriptionsForUser,
 } from './pushSubscriptions';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
@@ -36,6 +36,32 @@ describe('upsertPushSubscription', () => {
     expect(sql).toContain('discord_id       = new_row.discord_id');
     expect(sql).not.toContain('created_at');
     expect(params).toEqual(['42', INPUT.endpoint, hashPushEndpoint(INPUT.endpoint), 'pk', 'au', 'k1', null]);
+  });
+});
+
+describe('upsertPushSubscription: the last success', () => {
+  it('is assigned first, with every stored column qualified (bare names are ambiguous with the new_row alias)', async () => {
+    const pool = makeMockPool();
+    pool.execute.mockResolvedValue([{ affectedRows: 1 }, []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await upsertPushSubscription('42', INPUT);
+    const sql = pool.execute.mock.calls[0]![0] as string;
+    const update = sql.slice(sql.indexOf('ON DUPLICATE KEY UPDATE')).replace(/--.*$/gm, '');
+    expect(update).toMatch(/^ON DUPLICATE KEY UPDATE\s+last_success_at\s+=/);
+    for (const column of ['last_success_at', 'discord_id', 'p256dh', 'auth', 'vapid_key_id']) {
+      // Only the assignment target itself may appear unqualified.
+      expect(update.match(new RegExp(`(?<![.\\w])${column}\\b`, 'g')), column).toHaveLength(1);
+    }
+  });
+});
+
+describe('recordPushSubscriptionSuccess', () => {
+  it('stamps the row with the database time', async () => {
+    const pool = makeMockPool();
+    pool.execute.mockResolvedValue([{ affectedRows: 1 }, []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await recordPushSubscriptionSuccess('h');
+    expect(pool.execute).toHaveBeenCalledExactlyOnceWith('UPDATE push_subscription SET last_success_at = CURRENT_TIMESTAMP WHERE endpoint_hash = ?', ['h']);
   });
 });
 
