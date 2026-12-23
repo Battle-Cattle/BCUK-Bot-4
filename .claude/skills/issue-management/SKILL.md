@@ -39,12 +39,12 @@ When one issue must be done before another, record it as a **GitHub dependency**
   gh api 'repos/Battle-Cattle/BCUK-Bot-4/issues/<later>/dependencies/blocked_by?per_page=100' --jq '.[]|[.number,.state]'
   ```
 
-- Name the blocker in the later issue's "Depends on" section too, so the body and the links agree. A blocker found in only one place is a gap: add the other.
+- Name the blocker in the later issue's "Depends on" section too, so the body and the links agree. An open blocker found in only one place is a gap: add the other.
 - Link only a real ordering. "Related", "coordinate with" and "optional follow-on" are not blockers, and a parent is not linked to its own sub-issues.
 - A closed blocker no longer holds anything up, so a new link isn't needed for one.
 - Remove a link that stops being true with `gh api -X DELETE .../issues/<later>/dependencies/blocked_by/<id of the blocker>`, and update "Depends on".
 
-The main session adds these links: like issue fields, they are a write `issue-gardener` can't make in a cloud session.
+The main session adds these links in every session: `issue-gardener` has no tool for them and the agent guard blocks its `gh` writes.
 
 ## Out-of-scope findings
 
