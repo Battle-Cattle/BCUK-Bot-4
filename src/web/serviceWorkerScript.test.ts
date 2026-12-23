@@ -204,7 +204,7 @@ describe('service worker push icon (#1476)', () => {
   const bytes = new Uint8Array([137, 80, 78, 71]);
 
   /** Loads the worker with a stubbed Cache Storage holding (or not) the icon. */
-  function loadIconWorker(cached: unknown, add = vi.fn(() => Promise.resolve())) {
+  function loadIconWorker(cached: unknown, add = vi.fn(() => Promise.resolve()), wait = setTimeout) {
     const handlers: Record<string, Handler> = {};
     const showNotification = vi.fn((_title: string, _options?: unknown) => Promise.resolve());
     const cache = { addAll: vi.fn(() => Promise.resolve()), add };
@@ -214,7 +214,7 @@ describe('service worker push icon (#1476)', () => {
       addEventListener: (type: string, handler: Handler) => { handlers[type] = handler; },
       registration: { showNotification },
     };
-    vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), vm.createContext({ self, URL, caches, btoa, Uint8Array, console }));
+    vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), vm.createContext({ self, URL, caches, btoa, Uint8Array, console, setTimeout: wait }));
     return { handlers, showNotification, cache };
   }
 
@@ -229,6 +229,12 @@ describe('service worker push icon (#1476)', () => {
     const worker = loadIconWorker(undefined, vi.fn(() => Promise.reject(new Error('404'))));
     await expect(fire(worker.handlers.install!)).resolves.toBeUndefined();
     expect(worker.cache.add).toHaveBeenCalledWith(ICON);
+  });
+
+  it('does not let a stalled icon fetch hold up install', async () => {
+    const now = ((fn: () => void) => { fn(); return 0; }) as unknown as typeof setTimeout;
+    const worker = loadIconWorker(undefined, vi.fn(() => new Promise<void>(() => {})), now);
+    await expect(fire(worker.handlers.install!)).resolves.toBeUndefined();
   });
 
   it('shows the cached icon inline, so it needs no request to a bot that may be shutting down', async () => {

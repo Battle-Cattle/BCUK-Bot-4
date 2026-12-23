@@ -35,6 +35,8 @@ const prunedAt = new Map<string, number>();
 const successWrittenAt = new Map<string, number>();
 /** True while the latest subscription lookup has failed, so no optional write is sent to a database that is down. */
 let lookupFailing = false;
+/** Start order of the lookup that last set {@link lookupFailing}. */
+let healthLoadNumber = 0;
 /** Set once shutdown is about to close the database pool; nothing here may use the database after that. */
 let databaseClosed = false;
 /** Number of the most recently started lookup. */
@@ -53,6 +55,17 @@ let flushing: Promise<void> | null = null;
  */
 function successKey(row: PushSubscriptionRow): string {
   return JSON.stringify([row.id, row.endpointHash, row.p256dh, row.auth, row.vapidKeyId, row.discordId]);
+}
+
+/**
+ * Records whether the database could be read, unless a lookup started later has already said.
+ * @param loadNumber - Start order of the lookup reporting.
+ * @param failing - True when that lookup failed or timed out.
+ */
+function noteLookupHealth(loadNumber: number, failing: boolean): void {
+  if (loadNumber < healthLoadNumber) return;
+  healthLoadNumber = loadNumber;
+  lookupFailing = failing;
 }
 
 /**
@@ -81,10 +94,12 @@ export function startSubscriptionCache(): () => void {
     // Here rather than when the reload answers: a push may be accepted before it does.
     successWrittenAt.clear();
     if (databaseClosed) return;
-    loadSubscriptions().then(
-      () => { lookupFailing = false; },
+    const loading = loadSubscriptions();
+    const loadNumber = loadsStarted; // taken by the call just made
+    loading.then(
+      () => { noteLookupHealth(loadNumber, false); },
       (err: unknown) => {
-        lookupFailing = true;
+        noteLookupHealth(loadNumber, true);
         log.warn('Could not refresh push subscriptions after a change:', err);
       },
     );
@@ -158,12 +173,14 @@ export async function currentSubscriptions(): Promise<PushSubscriptionRow[]> {
   // Not awaited: a stalled delete must not hold up the send. It never rejects, and a failed delete stays queued.
   void flushPendingPrunes();
   if (databaseClosed) return cachedSubscriptions;
+  const loading = loadSubscriptions();
+  const loadNumber = loadsStarted; // taken by the call just made
   try {
-    const rows = await withTimeout(loadSubscriptions(), SUBSCRIPTION_LOOKUP_TIMEOUT_MS, 'Push subscription lookup');
-    lookupFailing = false;
+    const rows = await withTimeout(loading, SUBSCRIPTION_LOOKUP_TIMEOUT_MS, 'Push subscription lookup');
+    noteLookupHealth(loadNumber, false);
     return rows;
   } catch (err) {
-    lookupFailing = true;
+    noteLookupHealth(loadNumber, true);
     log.error('Failed to load push subscriptions — falling back to the cached list:', err);
     return cachedSubscriptions.filter((row) => !pendingPrunes.has(row.endpointHash));
   }
@@ -202,6 +219,7 @@ export function __resetSubscriptionCacheForTests(): void {
   prunedAt.clear();
   successWrittenAt.clear();
   lookupFailing = false;
+  healthLoadNumber = 0;
   databaseClosed = false;
   loadsStarted = 0;
   cacheLoadNumber = 0;

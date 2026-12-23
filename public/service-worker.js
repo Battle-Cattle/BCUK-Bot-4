@@ -23,14 +23,17 @@ const BYPASS_PATH_PREFIXES = ['/api', '/auth', '/admin', '/dashboard', '/channel
 const STATIC_ASSETS = ['/offline.html'];
 
 const PUSH_ICON = '/icons/BCUK-192.png';
+/** Longest install waits for the icon, in milliseconds. */
+const ICON_INSTALL_WAIT_MS = 5000;
 
 /** Precaches the static assets on install. */
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE).then(async (cache) => {
       await cache.addAll(STATIC_ASSETS);
-      // Kept apart from addAll: a missing icon must not stop the worker installing.
-      await cache.add(PUSH_ICON).catch(() => {});
+      // Kept apart from addAll: a missing or stalled icon must not stop the worker installing.
+      const icon = cache.add(PUSH_ICON).catch(() => {});
+      await Promise.race([icon, new Promise((resolve) => setTimeout(resolve, ICON_INSTALL_WAIT_MS))]);
     })
   );
 });

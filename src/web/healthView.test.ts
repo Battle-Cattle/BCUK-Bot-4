@@ -55,6 +55,7 @@ describe('views/health.ejs push notifications card', () => {
     expect(html).toContain('data-csrf-token="abc123"');
     expect(html.indexOf('/health.js')).toBeGreaterThan(-1);
     expect(html.indexOf('/pwa-push.js')).toBeGreaterThan(html.indexOf('/health.js'));
+    expect(html.indexOf('/pwa-push-server.js')).toBeGreaterThan(-1);
     expect(html.indexOf('/pwa-push-server.js')).toBeLessThan(html.indexOf('/pwa-push.js'));
   });
 

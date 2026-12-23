@@ -511,6 +511,22 @@ describe('recording a subscription\'s last success', () => {
     expect(recordSuccess).toHaveBeenCalledOnce();
   });
 
+  it('ignores an older reload that fails after a newer lookup has read the database', async () => {
+    await primeOwnerPushSender();
+    let failOld: (err: Error) => void = () => {};
+    listOwner.mockReturnValueOnce(new Promise((_resolve, reject) => { failOld = reject; }));
+    listeners.forEach((listener) => listener());
+    let accept: (value: { statusCode: number }) => void = () => {};
+    sendNotification.mockReturnValueOnce(new Promise((resolve) => { accept = resolve; }));
+    const sent = sendOwnerPush(ALERT);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    failOld(new Error('socket died'));
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    accept({ statusCode: 201 });
+    expect(await sent).toBe(true);
+    expect(recordSuccess).toHaveBeenCalledOnce();
+  });
+
   it('keeps the newer attempt\'s throttle when an older write fails late', async () => {
     vi.useFakeTimers();
     let failFirst: (err: Error) => void = () => {};
