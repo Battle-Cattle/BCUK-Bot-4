@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('../../db', () => ({ getViewerWelcomeSettings: vi.fn(), saveRedeemedViewerWelcome: vi.fn(), getStreamerById: vi.fn() }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }) }));
 vi.mock('../twitchUserTokens', () => ({ getValidToken: vi.fn() }));
-vi.mock('../pricing/rewardPricingService', () => ({ revertRedemptionPricing: vi.fn() }));
 vi.mock('../twitchRewardsApi', () => ({
   updateRedemptionStatus: vi.fn(),
   TwitchRedemptionNotFoundError: class extends Error {},
@@ -13,7 +12,6 @@ vi.mock('../twitchRewardsApi', () => ({
 
 import { getViewerWelcomeSettings, saveRedeemedViewerWelcome, getStreamerById } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
-import { revertRedemptionPricing } from '../pricing/rewardPricingService';
 import {
   updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError, TwitchRewardAuthError,
 } from '../twitchRewardsApi';
@@ -70,7 +68,6 @@ describe('settleWelcomeRedemption', () => {
       twitchUserId: '42', twitchLogin: 'viewer', displayName: 'Viewer', message: 'hello', redeemedAt: new Date(event.redeemed_at),
     });
     expect(updateRedemptionStatus).toHaveBeenCalledWith('900', 'welcome', 'r1', 'FULFILLED', 'token');
-    expect(revertRedemptionPricing).not.toHaveBeenCalled();
   });
 
   it('keeps a stored message when fulfilling fails', async () => {
@@ -91,23 +88,16 @@ describe('settleWelcomeRedemption', () => {
     expect(vi.mocked(saveRedeemedViewerWelcome).mock.calls[0]![1].redeemedAt).toEqual(new Date('2026-02-02T00:00:00Z'));
   });
 
-  it('cancels a rejected redemption and reverts its price increment', async () => {
+  it('cancels a rejected redemption', async () => {
     await settleWelcomeRedemption(rejected, event, 7);
     expect(saveRedeemedViewerWelcome).not.toHaveBeenCalled();
     expect(updateRedemptionStatus).toHaveBeenCalledWith('900', 'welcome', 'r1', 'CANCELED', 'token');
-    expect(revertRedemptionPricing).toHaveBeenCalledWith(7, 'welcome', Date.parse(event.redeemed_at));
-  });
-
-  it('still resolves when the price revert fails', async () => {
-    vi.mocked(revertRedemptionPricing).mockRejectedValue(new Error('db'));
-    await expect(settleWelcomeRedemption(rejected, event, 7)).resolves.toBeUndefined();
   });
 
   it.each([TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError])(
     'gives up on a refund Twitch refuses for good (%o)', async (Refusal) => {
       vi.mocked(updateRedemptionStatus).mockRejectedValue(new (Refusal as new (m: string) => Error)('no'));
       await expect(settleWelcomeRedemption(rejected, event, 7)).resolves.toBeUndefined();
-      expect(revertRedemptionPricing).not.toHaveBeenCalled();
     },
   );
 

@@ -12,8 +12,13 @@ export type WelcomeMessageCheck = { ok: true; message: string } | { ok: false; p
 
 // Control characters, line and paragraph separators, and the bidi controls that reorder text on screen.
 const CONTROL_CHARACTERS = /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u;
-// A scheme, a www. host, or a name followed by a common top-level domain. The list keeps "hi.there" allowed.
-const LINK = /[a-z][a-z0-9+.-]*:\/\/|\bwww\.[\p{L}\p{N}]|[\p{L}\p{N}]\.(?:com|net|org|tv|gg|io|co|uk|me|ly|be|de|ru|xyz|link|live|shop|app|info|biz)(?![\p{L}\p{N}])/iu;
+// A scheme, a www. host, a name with a path, or a name ending in a common top-level domain. The list keeps
+// "hi.there" allowed, and leaves out endings that are also everyday words (.it, .to, .in).
+const LINK_PATTERNS = [
+  /[a-z][a-z0-9+.-]*:\/\/|\bwww\.[\p{L}\p{N}]/iu,
+  /[\p{L}\p{N}]\.[a-z]{2,}\//iu,
+  /[\p{L}\p{N}]\.(?:com|net|org|edu|gov|dev|app|ai|io|co|uk|me|tv|gg|ly|gl|be|de|fr|es|nl|se|eu|ca|au|nz|ru|cn|jp|br|xyz|link|live|stream|chat|shop|store|online|site|club|fun|pro|tech|blog|page|info|biz)(?![\p{L}\p{N}])/iu,
+];
 // Something a reader would see: a message of only invisible characters counts as empty.
 const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 
@@ -24,7 +29,7 @@ const RULES: readonly [WelcomeMessageProblem, (message: string) => boolean][] = 
   // Twitch runs a message starting with / or . as a command; ! is the bot commands' prefix.
   ['command', (m) => /^[!/.]/.test(m)],
   ['mention', (m) => m.includes('@')],
-  ['link', (m) => LINK.test(m)],
+  ['link', (m) => LINK_PATTERNS.some((pattern) => pattern.test(m))],
 ];
 
 /**

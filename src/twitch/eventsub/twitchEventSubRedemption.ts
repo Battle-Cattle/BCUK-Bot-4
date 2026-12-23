@@ -97,7 +97,7 @@ async function recordAndPushDashboardEventOrThrow(
  * A redemption of the streamer's welcome message reward (#1513) is also stored as the viewer's message, or
  * cancelled to refund it (see `welcomeRedemption.ts`). Storing and refunding are part of the required chain,
  * and the welcome reward never waits for companion confirmation. A refunded one records no viewer text on the
- * dashboard feed and triggers neither the overlay nor the companion app.
+ * dashboard feed, raises no price and triggers neither the overlay nor the companion app.
  * Only once all of those have succeeded does it forward the redemption to the streamer's
  * companion app (if any device is connected) — this isolates its own errors internally
  * (try/catch) and is intentionally best-effort, so a companion-push failure can't reject this
@@ -244,7 +244,8 @@ function logDuplicate(source: RedemptionSource, message: string): void {
  * @param event - The redemption being handled.
  * @param streamerId - DB row id of the streamer.
  * @param progress - The redemption's recorded progress, or null if none is recorded yet.
- * @param welcome - The welcome reward verdict, or null for any other reward; rejected text isn't recorded.
+ * @param welcome - The welcome reward verdict, or null for any other reward. A rejected one records no viewer
+ *   text and adds no dynamic-pricing increment.
  * @returns Resolves once both effects have run (or were already recorded).
  */
 async function applyRecordedRedemptionEffects(
@@ -257,7 +258,8 @@ async function applyRecordedRedemptionEffects(
     await markRedemptionEffect(event.id, streamerId, 'dashboard_recorded');
   }
   if (!progress?.pricingApplied) {
-    await applyRedemptionPricing(streamerId, event.reward.id, event.id);
+    // A welcome about to be refunded adds no demand, so there is no increment to take back afterwards.
+    if (welcome?.ok !== false) await applyRedemptionPricing(streamerId, event.reward.id, event.id);
     await markRedemptionEffect(event.id, streamerId, 'pricing_applied');
   }
 }

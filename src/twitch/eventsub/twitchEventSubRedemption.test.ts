@@ -92,6 +92,7 @@ describe('handleRedemption', () => {
     expect(prepareRedemptionConfirmation).not.toHaveBeenCalled();
     expect(mockPushCompanionEvent).toHaveBeenCalledTimes(verdict.ok ? 1 : 0);
     expect(markRedemptionEffect).toHaveBeenCalledWith(event.id, streamerId, 'handled');
+    expect(applyRedemptionPricing).toHaveBeenCalledTimes(verdict.ok ? 1 : 0);
   });
 
   it('leaves the redemption unhandled and retryable when settling a welcome fails', async () => {

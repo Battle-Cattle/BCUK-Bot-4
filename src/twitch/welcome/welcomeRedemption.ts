@@ -7,7 +7,6 @@ import { getValidToken } from '../twitchUserTokens';
 import {
   updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
-import { revertRedemptionPricing } from '../pricing/rewardPricingService';
 import { checkWelcomeMessage, type WelcomeMessageCheck, type WelcomeMessageProblem } from './welcomeMessageValidation';
 
 const log = createLogger('WelcomeRedemption');
@@ -98,8 +97,8 @@ async function setStatus(event: WelcomeRedemptionEvent, streamerId: number, stat
 }
 
 /**
- * Cancels a rejected redemption and takes its increment back off the reward's dynamic price. A redemption that
- * is no longer unfulfilled (a retry after an earlier cancel, or one resolved by hand) is left as it is.
+ * Cancels a rejected redemption. One that is no longer unfulfilled (a retry after an earlier cancel, or one
+ * resolved by hand) is left as it is.
  * @param event - The redemption.
  * @param streamerId - The streamer's `streamer.id`.
  * @throws On a failure a retry could fix.
@@ -116,10 +115,5 @@ async function refund(event: WelcomeRedemptionEvent, streamerId: number): Promis
       return;
     }
     throw err;
-  }
-  try {
-    await revertRedemptionPricing(streamerId, event.reward.id, redeemedAt(event).getTime());
-  } catch (err) {
-    log.error(`Failed to revert dynamic pricing for refunded redemption ${event.id}:`, err);
   }
 }
