@@ -16,7 +16,7 @@ vi.mock('../csrf', () => ({
 }));
 
 vi.mock('../middleware', () => ({
-  requireAuth: (_req: any, _res: any, next: any) => next(),
+  requireAuth: (req: any, res: any, next: any) => (req.headers['x-signed-out'] ? res.redirect('/login') : next()),
 }));
 
 import supertest from 'supertest';
@@ -97,6 +97,13 @@ describe('welcome routes: access', () => {
   it.each(['/welcome/abc', '/welcome/abc/delete'])('refuses the bad viewer ID in %s', async (path) => {
     const res = await post(path, { message: 'hello' });
     expect(res.headers.location).toBe('/channel-points?error=welcome_not_found');
+    expect(updateViewerWelcomeMessage).not.toHaveBeenCalled();
+    expect(deleteViewerWelcome).not.toHaveBeenCalled();
+  });
+
+  it.each(['/welcome/555', '/welcome/555/delete'])('requires a signed-in user on %s', async (path) => {
+    const res = await post(path, { message: 'hello' }).set('x-signed-out', '1');
+    expect(res.headers.location).toBe('/login');
     expect(updateViewerWelcomeMessage).not.toHaveBeenCalled();
     expect(deleteViewerWelcome).not.toHaveBeenCalled();
   });
