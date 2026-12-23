@@ -504,6 +504,19 @@ describe('recording a subscription\'s last success', () => {
     expect(recordSuccess).toHaveBeenCalledTimes(3);
   });
 
+  it('writes at once when only a late lookup saw the keys change and change back', async () => {
+    await primeOwnerPushSender();
+    await sendOwnerPush(ALERT);
+    let finishLate: (rows: unknown[]) => void = () => {};
+    listOwner.mockReturnValueOnce(new Promise((resolve) => { finishLate = resolve; }));
+    listeners.forEach((listener) => listener()); // sees the replacement, but answers last
+    await sendOwnerPush(ALERT); // a newer lookup already sees the original keys again
+    finishLate([row(1, { p256dh: 'other' })]);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the newer attempt\'s throttle when an older write fails late', async () => {
     vi.useFakeTimers();
     let failFirst: (err: Error) => void = () => {};

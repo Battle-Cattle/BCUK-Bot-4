@@ -57,8 +57,9 @@ function successKey(row: PushSubscriptionRow): string {
 
 /**
  * Drops the throttle entries of subscriptions that were replaced or removed, so one that later comes back with the same
- * keys is written again at once.
- * @param rows - The subscriptions as just loaded.
+ * keys is written again at once. A
+ * stale list can drop a current entry too, which costs one extra write.
+ * @param rows - The subscriptions as a lookup returned them.
  */
 function forgetReplacedSuccessWrites(rows: PushSubscriptionRow[]): void {
   const current = new Set(rows.map(successKey));
@@ -74,12 +75,13 @@ function forgetReplacedSuccessWrites(rows: PushSubscriptionRow[]): void {
 async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
   const loadNumber = ++loadsStarted;
   const rows = await listOwnerPushSubscriptions();
+  // Every lookup, late ones too: an older one may be the only one that saw a subscription replaced in between.
+  forgetReplacedSuccessWrites(rows);
   if (loadNumber > cacheLoadNumber) {
     cacheLoadNumber = loadNumber;
     cachedSubscriptions = rows.filter(
       (row) => !pendingPrunes.has(row.endpointHash) && loadNumber > (prunedAt.get(row.endpointHash) ?? 0),
     );
-    forgetReplacedSuccessWrites(cachedSubscriptions);
   }
   return cachedSubscriptions;
 }
