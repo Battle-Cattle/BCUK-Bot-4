@@ -96,6 +96,15 @@ describe('handleRedemption', () => {
     expect(vi.mocked(markRedemptionEffect).mock.calls.some(([, , effect]) => effect === 'pricing_applied')).toBe(verdict.ok);
   });
 
+  it('tells a retry that an earlier attempt already priced the welcome', async () => {
+    vi.mocked(getVideosForReward).mockResolvedValue([]);
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: false });
+
+    await handleRedemption('streamer', event, CONFIG, streamerId);
+
+    expect(assessWelcomeRedemption).toHaveBeenCalledWith(event, streamerId, true);
+  });
+
   it('leaves the redemption unhandled and retryable when settling a welcome fails', async () => {
     vi.mocked(getVideosForReward).mockResolvedValue([]);
     vi.mocked(settleWelcomeRedemption).mockRejectedValue(new Error('cancel failed'));
