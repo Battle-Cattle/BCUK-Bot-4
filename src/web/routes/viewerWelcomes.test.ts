@@ -74,6 +74,8 @@ describe('GET /', () => {
     vi.mocked(listViewerWelcomes).mockRejectedValue(new Error('db down'));
     const res = await supertest(buildApp()).get('/');
     expect(res.status).toBe(500);
+    // The error page keeps the token, or its Logout button would be rejected.
+    expect(res.body.csrfToken).toBe('test-csrf-token');
   });
 });
 

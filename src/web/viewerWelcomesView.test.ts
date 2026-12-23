@@ -25,10 +25,11 @@ function renderPage(page: Record<string, unknown> = {}) {
 describe('viewerWelcomes view', () => {
   it('lists each message, escaped, with forms to edit and remove it', async () => {
     const html = await renderPage();
-    expect(html).toContain('action="/welcome-messages/555"');
-    expect(html).toContain('action="/welcome-messages/555/delete"');
+    for (const action of ['/welcome-messages/555', '/welcome-messages/555/delete']) {
+      const form = new RegExp(`<form[^>]*action="${action}"[\\s\\S]*?</form>`).exec(html)?.[0] ?? '';
+      expect(form, action).toContain('name="_csrf" value="tok"');
+    }
     expect(html).toContain('value="hello &lt;b&gt;all&lt;/b&gt;"');
-    expect(html.match(/name="_csrf" value="tok"/g)!.length).toBeGreaterThanOrEqual(2);
     expect(html).toContain('Last changed 2026-12-01 18:30 UTC by the viewer');
   });
 
