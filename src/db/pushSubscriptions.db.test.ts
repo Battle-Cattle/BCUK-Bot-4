@@ -68,8 +68,9 @@ describe('push_subscription (real MySQL)', () => {
       return found!.last_success_at as Date | null; // the row was upserted above
     };
     await upsertPushSubscription(a, sub);
+    const [[stored]] = await getPool().execute<mysql.RowDataPacket[]>('SELECT id FROM push_subscription WHERE endpoint_hash = ?', [hash]);
     /** The identity the sender would hold for the subscription as first stored. */
-    const sent = { endpointHash: hash, p256dh: sub.p256dh, auth: sub.auth, vapidKeyId: sub.vapidKeyId, discordId: a };
+    const sent = { id: stored!.id as string, endpointHash: hash, p256dh: sub.p256dh, auth: sub.auth, vapidKeyId: sub.vapidKeyId, discordId: a };
     for (const [user, next] of [[a, { ...sub, p256dh: 'x' }], [a, { ...sub, p256dh: sub.p256dh.toUpperCase() }], [a, { ...sub, auth: sub.auth.toUpperCase() }], [a, { ...sub, auth: 'x' }], [a, { ...sub, vapidKeyId: 'x' }], [b, sub]] as const) {
       await upsertPushSubscription(a, sub);
       await recordPushSubscriptionSuccess(sent);
@@ -81,6 +82,11 @@ describe('push_subscription (real MySQL)', () => {
       await recordPushSubscriptionSuccess(sent);
       expect(await lastSuccess()).toBeNull();
     }
+    // Nor does it stamp the same subscription removed and stored again, which is a new row.
+    await deletePushSubscriptionByHash(hash);
+    await upsertPushSubscription(a, sub);
+    await recordPushSubscriptionSuccess(sent);
+    expect(await lastSuccess()).toBeNull();
   });
 
   it('lists only owner subscriptions', async () => {

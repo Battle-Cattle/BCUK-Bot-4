@@ -3,8 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 
-const scriptPath = path.join(__dirname, '../../public/pwa-push.js');
-const SCRIPT = fs.readFileSync(scriptPath, 'utf8');
+// The page loads both, in this order.
+const SCRIPT = ['pwa-push-server.js', 'pwa-push.js'].map((file) => fs.readFileSync(path.join(__dirname, '../../public', file), 'utf8')).join('\n');
 
 const PANELS = ['loading', 'unsupported', 'ios-install', 'disabled', 'denied', 'unsubscribed', 'subscribed', 'unavailable'];
 const KEY = Buffer.alloc(65, 4).toString('base64url');

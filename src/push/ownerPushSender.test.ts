@@ -484,37 +484,47 @@ describe('recording a subscription\'s last success', () => {
     expect(recordSuccess).not.toHaveBeenCalled();
   });
 
-  it('stays throttled through a change that leaves the subscription alone, and writes at once when its keys change', async () => {
+  it('writes again after a subscription change, before the reload has answered', async () => {
     await primeOwnerPushSender();
     await sendOwnerPush(ALERT);
-    listeners.forEach((listener) => listener());
     await sendOwnerPush(ALERT);
     expect(recordSuccess).toHaveBeenCalledOnce();
-    listOwner.mockResolvedValue([row(1, { p256dh: 'new' })]);
+    listOwner.mockReturnValueOnce(new Promise(() => { /* the reload the change starts never answers */ }));
+    listeners.forEach((listener) => listener()); // e.g. keys replaced, then put back
     await sendOwnerPush(ALERT);
     expect(recordSuccess).toHaveBeenCalledTimes(2);
   });
 
-  it('writes at once when a subscription goes back to keys it had before', async () => {
+  it('makes no write once the reload after a change has failed, until a lookup works again', async () => {
     await primeOwnerPushSender();
-    for (const p256dh of ['a', 'b', 'a']) {
-      listOwner.mockResolvedValue([row(1, { p256dh })]);
-      await sendOwnerPush(ALERT);
-    }
-    expect(recordSuccess).toHaveBeenCalledTimes(3);
-  });
-
-  it('writes at once when only a late lookup saw the keys change and change back', async () => {
-    await primeOwnerPushSender();
-    await sendOwnerPush(ALERT);
-    let finishLate: (rows: unknown[]) => void = () => {};
-    listOwner.mockReturnValueOnce(new Promise((resolve) => { finishLate = resolve; }));
-    listeners.forEach((listener) => listener()); // sees the replacement, but answers last
-    await sendOwnerPush(ALERT); // a newer lookup already sees the original keys again
-    finishLate([row(1, { p256dh: 'other' })]);
+    let accept: (value: { statusCode: number }) => void = () => {};
+    sendNotification.mockReturnValueOnce(new Promise((resolve) => { accept = resolve; }));
+    const sent = sendOwnerPush(ALERT);
     await new Promise<void>((resolve) => { setImmediate(resolve); });
+    listOwner.mockRejectedValueOnce(new Error('db down'));
+    listeners.forEach((listener) => listener());
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    accept({ statusCode: 201 });
+    expect(await sent).toBe(true);
+    expect(recordSuccess).not.toHaveBeenCalled();
     await sendOwnerPush(ALERT);
-    expect(recordSuccess).toHaveBeenCalledTimes(2);
+    expect(recordSuccess).toHaveBeenCalledOnce();
+  });
+
+  it('ignores an older reload that fails after a newer lookup has read the database', async () => {
+    await primeOwnerPushSender();
+    let failOld: (err: Error) => void = () => {};
+    listOwner.mockReturnValueOnce(new Promise((_resolve, reject) => { failOld = reject; }));
+    listeners.forEach((listener) => listener());
+    let accept: (value: { statusCode: number }) => void = () => {};
+    sendNotification.mockReturnValueOnce(new Promise((resolve) => { accept = resolve; }));
+    const sent = sendOwnerPush(ALERT);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    failOld(new Error('socket died'));
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    accept({ statusCode: 201 });
+    expect(await sent).toBe(true);
+    expect(recordSuccess).toHaveBeenCalledOnce();
   });
 
   it('keeps the newer attempt\'s throttle when an older write fails late', async () => {

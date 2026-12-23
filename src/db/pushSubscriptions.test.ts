@@ -61,8 +61,8 @@ describe('recordPushSubscriptionSuccess', () => {
     const pool = makeMockPool();
     pool.execute.mockResolvedValue([{ affectedRows: 1 }, []]);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await recordPushSubscriptionSuccess({ endpointHash: 'h', p256dh: 'p', auth: 'a', vapidKeyId: 'k', discordId: '1' });
-    expect(pool.execute).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('CAST(p256dh AS BINARY)'), ['h', 'p', 'a', 'k', '1']);
+    await recordPushSubscriptionSuccess({ id: '7', endpointHash: 'h', p256dh: 'p', auth: 'a', vapidKeyId: 'k', discordId: '1' });
+    expect(pool.execute).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('CAST(p256dh AS BINARY)'), ['7', 'h', 'p', 'a', 'k', '1']);
   });
 });
 
