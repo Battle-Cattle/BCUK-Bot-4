@@ -74,6 +74,8 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await saveRedeemedViewerWelcome(id, redeemed('again', '2026-01-03T19:00:00Z'));
     await expect(claimViewerWelcome(id, '42', stream)).resolves.toBeNull();
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-04T18:00:00Z'))).resolves.toBe('again');
+    // An earlier start arriving late isn't a new stream.
+    await expect(claimViewerWelcome(id, '42', stream)).resolves.toBeNull();
   });
 
   it('keeps a removed message removed through a replay, without a second welcome that stream', async () => {
