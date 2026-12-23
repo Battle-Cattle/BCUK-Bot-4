@@ -53,10 +53,11 @@ export async function welcomeOnFirstMessage(channel: string, streamerId: number 
   const runtime = welcomeRuntime.get();
   if (!startedAt || !runtime) return;
   const viewers = viewersWelcomed(streamerId, startedAt.getTime());
+  // Read before the gap is reserved, so it can never be later than the reservation's own time.
+  const reservedAt = Date.now();
   if (viewers.has(twitchUserId) || !channelGate.tryClaim(channel)) return;
   // Added before the claim is awaited, so a second message from the viewer doesn't use up the channel gap.
   viewers.add(twitchUserId);
-  const reservedAt = Date.now();
   let message: string | null;
   try {
     message = await claimViewerWelcome(streamerId, twitchUserId, startedAt);

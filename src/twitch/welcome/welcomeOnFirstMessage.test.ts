@@ -85,6 +85,22 @@ describe('welcomeOnFirstMessage', () => {
     expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps a later viewer\'s gap when the clock ticks while the first gap is being reserved', async () => {
+    let time = 100_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => time++);
+    let finish: (message: string | null) => void = () => {};
+    vi.mocked(claimViewerWelcome).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const slow = chat('v1');
+    await vi.advanceTimersByTimeAsync(0);
+    time = 105_001;
+    await chat('v2');
+    finish(null);
+    await slow;
+    await chat('v3');
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
+    clock.mockRestore();
+  });
+
   it('posts nothing when the claim is lost, and does not hold up the next viewer', async () => {
     vi.mocked(claimViewerWelcome).mockResolvedValueOnce(null);
     await chat('v1');
