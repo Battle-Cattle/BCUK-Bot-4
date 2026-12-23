@@ -17,7 +17,9 @@ const OFFLINE_GRACE_MS = 5 * 60 * 1000;
  */
 export function cancelOfflineTimersForLogin(liveStates: Map<string, LiveState>, loginKey: string): void {
   for (const state of liveStates.values()) {
-    if (state.login === loginKey && state.offlineTimer) {
+    if (state.login !== loginKey) continue;
+    state.offline = false;
+    if (state.offlineTimer) {
       clearTimeout(state.offlineTimer);
       state.offlineTimer = null;
     }
@@ -69,7 +71,9 @@ export async function runOfflineCheck(
       const streams = await getStreams([userId]);
       if (!isCurrent()) return; // superseded while awaiting — a newer op already owns this login's state
       const isLive = streams.some((s) => s.user_id === userId && s.type === 'live');
-      if (!isLive) {
+      if (isLive) {
+        currentState.offline = false;
+      } else {
         setTwitchChannelLive(key, false);
         // isCurrent is passed through so a caller superseded mid-delete (e.g. this lock timed
         // out and a newer poll re-confirmed the streamer live while Discord/DB calls were still
@@ -105,6 +109,7 @@ export function handleStreamOffline(
 
   for (const [stateKey, state] of matchingEntries) {
     if (state.offlineTimer) clearTimeout(state.offlineTimer);
+    state.offline = true;
     state.offlineTimer = setTimeout(async () => {
       try {
         await runOfflineCheck(liveStates, loginToUserId, stateKey, key, login);

@@ -86,7 +86,7 @@ export async function handlePollStreamer(
   const existing = liveStates.get(stateKey);
 
   if (pollStream) {
-    if (existing?.offlineTimer) {
+    if (existing?.offlineTimer || existing?.offline) {
       // Came back during grace period — cancel offline timers for all groups this login belongs to
       cancelOfflineTimersForLogin(liveStates, loginKey);
       log.info(`${loginKey} came back — offline timer(s) cancelled`);

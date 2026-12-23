@@ -275,7 +275,8 @@ export function isChannelLive(login: string): boolean {
  * @returns True during the offline grace period.
  */
 export function isChannelInOfflineGrace(login: string): boolean {
-  return !!liveStates.getByLogin(login.toLowerCase())?.offlineTimer;
+  const state = liveStates.getByLogin(login.toLowerCase());
+  return !!(state?.offlineTimer || state?.offline);
 }
 
 /**

@@ -294,22 +294,26 @@ function sendRawChatMessage(c: ChatClient, channel: string, chunk: string): void
  * the connection itself is rechecked below rather than trusted from before queueing.
  * @param channel - Twitch channel to send to (normalized before sending).
  * @param message - Message text to send.
- * @returns Resolves once every chunk has actually been sent, in order.
+ * @param stillWanted - Asked when a chunk reaches the front of the queue; false drops it and the rest.
+ * @returns Resolves once every chunk has actually been sent, in order, or has been dropped.
  * @throws If `channel` doesn't normalize to a valid channel name, or the client isn't connected
  *   (checked before queueing and again before each chunk's send actually runs, since the
  *   connection can drop while a chunk is waiting behind others in the global queue). A chunk that
  *   throws aborts any remaining chunks — the rejection propagates without sending the rest.
  */
-export async function sayInChannel(channel: string, message: string): Promise<void> {
+export async function sayInChannel(channel: string, message: string, stillWanted?: () => Promise<boolean>): Promise<void> {
   const normalized = normalizeTwitchChannelName(channel);
   if (!normalized) throw new Error(`[Twitch] Invalid channel name: ${channel}`);
   if (!client || !connected) throw new Error(`[Twitch] Cannot send message — not connected`);
   for (const chunk of splitMessageOnSpaces(message, MAX_MESSAGE_LENGTH)) {
-    await throttledTwitchSend(normalized, () => isPrivilegedInChannel(normalized), () => {
+    const outcome = { dropped: false };
+    await throttledTwitchSend(normalized, () => isPrivilegedInChannel(normalized), async () => {
+      outcome.dropped = stillWanted !== undefined && !(await stillWanted());
+      if (outcome.dropped) return;
       if (!client || !connected) throw new Error(`[Twitch] Cannot send message — not connected`);
       sendRawChatMessage(client, normalized, chunk);
-      return Promise.resolve();
     });
+    if (outcome.dropped) return;
   }
 }
 

@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-vi.mock('../../db', () => ({ claimViewerWelcome: vi.fn(), hasViewerWelcome: vi.fn() }));
+vi.mock('../../db', () => ({ claimViewerWelcome: vi.fn(), getViewerWelcomeMessage: vi.fn(), hasViewerWelcome: vi.fn() }));
 vi.mock('../monitor/twitchMonitor', () => ({ getChannelStreamStart: vi.fn(), isChannelInOfflineGrace: vi.fn() }));
 vi.mock('../../shared/config', () => ({ GLOBAL_COOLDOWN_MS: 3000 }));
 
-import { claimViewerWelcome, hasViewerWelcome } from '../../db';
+import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome } from '../../db';
 import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
 import { registerWelcomeTwitchRuntime, welcomeOnFirstMessage } from './welcomeOnFirstMessage';
 
@@ -37,7 +37,7 @@ describe('welcomeOnFirstMessage', () => {
     vi.advanceTimersByTime(10_000);
     await chat();
     expect(claimViewerWelcome).toHaveBeenCalledExactlyOnceWith(streamerId, 'v1', stream);
-    expect(send).toHaveBeenCalledExactlyOnceWith(channel, 'Hello there');
+    expect(send).toHaveBeenCalledExactlyOnceWith(channel, 'Hello there', expect.any(Function));
   });
 
   it('welcomes again when a new stream starts', async () => {
@@ -109,5 +109,32 @@ describe('welcomeOnFirstMessage', () => {
     vi.advanceTimersByTime(5_000);
     await chat();
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('tries a refused viewer again once a message is stored, not one already welcomed', async () => {
+    // Refused: welcomes went off or the message was removed between the cached check and the claim.
+    vi.mocked(claimViewerWelcome).mockResolvedValueOnce(null);
+    vi.mocked(hasViewerWelcome).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await chat('v1');
+    await chat('v1');
+    expect(send).toHaveBeenCalledOnce();
+    // Already welcomed: the message is still there, so later messages claim nothing.
+    vi.advanceTimersByTime(5_000);
+    vi.mocked(claimViewerWelcome).mockResolvedValueOnce(null);
+    await chat('v2');
+    await chat('v2');
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ['is still wanted', () => {}, true],
+    ['was changed, removed or switched off', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue(null), false],
+    ['outlived its stream', () => vi.mocked(getChannelStreamStart).mockReturnValue(null), false],
+    ['is in the offline grace period', () => vi.mocked(isChannelInOfflineGrace).mockReturnValue(true), false],
+  ])('tells the send queue when a queued welcome %s', async (_case, change, wanted) => {
+    vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Hello there');
+    await chat();
+    change();
+    await expect(send.mock.calls[0]![2]()).resolves.toBe(wanted);
   });
 });

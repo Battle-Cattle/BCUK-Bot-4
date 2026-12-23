@@ -7,12 +7,13 @@ import {
   findStreamerIdByDiscordId,
   type RefreshingLookupCache,
 } from '../db';
+import { onTwitchChannelLinksChanged } from '../shared/twitchChannelLinkEvents';
 
 // Bulk-loads every twitch_name → discord_id mapping in one query (like
 // getTwitchEnabledChannels()) instead of a lazy per-channel lookup, so a
-// chat message never blocks on an individual DB round trip. Bounded by a TTL
-// so a relinked twitch_name is picked up within a few minutes rather than
-// staying stale until the process restarts.
+// chat message never blocks on an individual DB round trip. A link written by
+// this process drops the cache at once, so a relinked channel never resolves to
+// its previous user; the TTL picks up changes made directly in the database.
 const CHANNEL_DISCORD_ID_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface TwitchChannelDiscordIdCache extends RefreshingLookupCache {
@@ -40,11 +41,12 @@ const twitchChannelDiscordIdLookupCache = createManagedLookupCache<TwitchChannel
   },
 });
 
+onTwitchChannelLinksChanged(() => twitchChannelDiscordIdLookupCache.invalidate());
+
 /**
  * Resolves the Discord ID linked to a Twitch channel's `twitch_name`, or null if unlinked.
- * A channel absent from the bulk cache falls back to a live lookup — the cache has no
- * per-key invalidation, so a channel linked since the last bulk refresh would otherwise
- * stay unresolved for up to the cache's TTL instead of working on the very next message.
+ * A channel absent from the bulk cache falls back to a live lookup, so a channel linked
+ * directly in the database works on the very next message.
  * @param normalizedChannel - Normalized (lowercase, no `#`) Twitch channel name.
  * @returns The linked user's Discord ID, or null if no user has that `twitch_name`.
  */

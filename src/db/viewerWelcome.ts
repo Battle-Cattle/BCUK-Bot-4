@@ -114,6 +114,21 @@ export async function deleteViewerWelcome(streamerId: number, twitchUserId: stri
 }
 
 /**
+ * Reads what a viewer's welcome says right now, to check a claimed one just before it is posted.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param twitchUserId - Twitch user ID of the viewer.
+ * @returns The message, or null when there is none or welcomes are off.
+ */
+export async function getViewerWelcomeMessage(streamerId: number, twitchUserId: string): Promise<string | null> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT w.message FROM viewer_welcome_message w JOIN streamer s ON s.id = w.streamer_id
+     WHERE w.streamer_id = ? AND w.twitch_user_id = ? AND w.message IS NOT NULL AND s.welcome_enabled = 1`,
+    [streamerId, twitchUserId],
+  );
+  return rows[0] ? String(rows[0].message) : null;
+}
+
+/**
  * Claims the one welcome a viewer gets per stream. The conditional UPDATE lets only one caller win, so a chat
  * message delivered twice can't post two welcomes. Only a later stream than the last one welcomed can claim,
  * so a start time that goes backwards never welcomes twice. The claim and the read share a transaction, so a failed

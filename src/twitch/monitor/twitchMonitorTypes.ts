@@ -23,6 +23,8 @@ export interface LiveState {
   title: string;
   currentStream: TwitchStream;
   offlineTimer: ReturnType<typeof setTimeout> | null;
+  /** Set when the stream ends and cleared only by seeing it live again, so a failed offline check keeps it. */
+  offline?: boolean;
 }
 
 /**

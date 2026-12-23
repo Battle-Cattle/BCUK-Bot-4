@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
+  claimViewerWelcome, getViewerWelcomeMessage, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
 } from './viewerWelcome';
 import { getPool } from './pool';
 import { insertRow } from '../test-utils/realDbRows';
@@ -63,6 +63,17 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-02T18:00:00Z'))).resolves.toBeNull();
     await setViewerWelcomeSettings(id, { enabled: true, rewardId: null });
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-02T18:00:00Z'))).resolves.toBe('hi');
+  });
+
+  it('reads back the current message only while welcomes are on and it is stored', async () => {
+    const id = await newWelcomingStreamer();
+    await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'));
+    await expect(getViewerWelcomeMessage(id, '42')).resolves.toBe('hi');
+    await setViewerWelcomeSettings(id, { enabled: false, rewardId: null });
+    await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
+    await setViewerWelcomeSettings(id, { enabled: true, rewardId: null });
+    await deleteViewerWelcome(id, '42');
+    await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
   });
 
   it('gives one welcome per stream however many claims race, and another on the next stream', async () => {

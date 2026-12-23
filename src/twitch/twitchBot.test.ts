@@ -277,6 +277,20 @@ describe('sayInChannel', () => {
     expect(mockClient.irc.say).toHaveBeenCalledWith('#streamer', 'hello!');
   });
 
+  it('drops a queued message, and its remaining chunks, once it is no longer wanted', async () => {
+    await connectBot();
+    const stillWanted = vi.fn().mockResolvedValue(false);
+    await sayInChannel('#streamer', 'a'.repeat(600), stillWanted);
+    expect(stillWanted).toHaveBeenCalledOnce();
+    expect(mockClient.irc.say).not.toHaveBeenCalled();
+  });
+
+  it('sends a queued message that is still wanted', async () => {
+    await connectBot();
+    await sayInChannel('#streamer', 'hello!', () => Promise.resolve(true));
+    expect(mockClient.irc.say).toHaveBeenCalledWith('#streamer', 'hello!');
+  });
+
   it('splits a message longer than the Twitch length limit on spaces', async () => {
     await connectBot();
     const longMessage = `${'a'.repeat(490)} ${'b'.repeat(20)}`;

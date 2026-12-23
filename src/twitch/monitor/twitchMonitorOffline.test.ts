@@ -150,6 +150,27 @@ describe('runOfflineCheck', () => {
     expect(state.offlineTimer).toBeNull();
   });
 
+  it('keeps a stream marked offline when the check fails, until it is seen live again', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getStreams).mockRejectedValue(new Error('API error'));
+      const state = makeState();
+      const liveStates = new Map([['k1', state]]);
+      handleStreamOffline(liveStates, new Map([['alice', 'uid123']]), 'alice');
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      expect(state).toMatchObject({ offlineTimer: null, offline: true });
+      // Either way of seeing it live clears the mark: the poll's cancel, or the grace-period check itself.
+      cancelOfflineTimersForLogin(liveStates, 'alice');
+      expect(state.offline).toBe(false);
+      state.offline = true;
+      vi.mocked(getStreams).mockResolvedValue([{ user_id: 'uid123', type: 'live' } as any]);
+      await runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice', 'alice');
+      expect(state.offline).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('treats a non-live stream type as offline', async () => {
     vi.mocked(getStreams).mockResolvedValue([{ user_id: 'uid123', type: 'vodcast' } as any]);
     const state = makeState();
