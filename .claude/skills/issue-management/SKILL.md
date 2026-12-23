@@ -20,13 +20,31 @@ The three can differ (e.g. a low-impact fix that's wanted soon, a high-impact fe
 **Large issues are split into sub-issues**, linked as real GitHub sub-issues (not just mentioned in the body):
 
 - Title: `<parent topic> n/N: <what this part does>`, e.g. `Faster test suite 2/4: sub-second, configurable polling in deploy.sh`. Mark optional parts `(optional)`.
-- Body: which parent it's part of and which step of the parent's plan it covers, its scope, tests, and a "Depends on" list of the other parts it needs. The full design stays in the parent.
+- Body: which parent it's part of and which step of the parent's plan it covers, its scope, tests, and a "Depends on" list of the other parts it needs, each also recorded as a blocked-by link (below). The full design stays in the parent.
 - **Priority is judged per part**: a foundation or core part can be more urgent than an optional or follow-on one. **The parent's Priority is the highest of its open sub-issues'**, so when a sub-issue's Priority changes or it closes, recheck the parent's (a parent whose only open parts are optional drops with them).
 - **Severity is the same as the parent's or lower**, judged on what that part delivers on its own (e.g. a read-only page that's empty until a later part lands is lower than the parts that deliver the feature). **The parent's severity is the highest of its sub-issues'**: when a sub-issue's severity changes, recheck the parent's.
 - **Effort is judged per part**, on that sub-issue's own scope. **The parent's Effort covers the whole plan**, so it is at least the highest of its sub-issues' (normally `High` once it's worth splitting).
 - Closing the last open sub-issue completes the parent. Close a part that turned out not to be needed as "not planned", with a note on the parent.
 
 **Keeping issues up to date:** an issue says which commit it was checked against (``checked against `main` @ `<sha>` ``). When you recheck one, add a dated note with the new sha rather than silently rewriting it. Mark finished items as done (strike through or tick them, saying when and in which PR) instead of deleting them. When an issue's premise has changed (e.g. the code it describes was rewritten), re-scope it and keep the original description in a collapsed `<details>` block at the bottom. Before starting on an issue, check its file paths, line counts and defaults against current `main`.
+
+## Blocked-by links
+
+When one issue must be done before another, record it as a **GitHub dependency** on the later issue, not only in prose. That covers a sub-issue's "Depends on" list and notes such as "settle before #N".
+
+- Add the link with the blocking issue's `id` (not its number), then read it back:
+
+  ```bash
+  gh api -X POST repos/Battle-Cattle/BCUK-Bot-4/issues/<later>/dependencies/blocked_by -F issue_id=$(gh api repos/Battle-Cattle/BCUK-Bot-4/issues/<blocker> --jq .id)
+  gh api 'repos/Battle-Cattle/BCUK-Bot-4/issues/<later>/dependencies/blocked_by?per_page=100' --jq '.[]|[.number,.state]'
+  ```
+
+- Name the blocker in the later issue's "Depends on" section too, so the body and the links agree. A blocker found in only one place is a gap: add the other.
+- Link only a real ordering. "Related", "coordinate with" and "optional follow-on" are not blockers, and a parent is not linked to its own sub-issues.
+- A closed blocker no longer holds anything up, so a new link isn't needed for one.
+- Remove a link that stops being true with `gh api -X DELETE .../issues/<later>/dependencies/blocked_by/<id of the blocker>`, and update "Depends on".
+
+The main session adds these links: like issue fields, they are a write `issue-gardener` can't make in a cloud session.
 
 ## Out-of-scope findings
 
@@ -35,8 +53,9 @@ A failure or gap found while working on something else (a `ui-check` run, the `a
 1. **Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue covers it, comment there with the new evidence (page, fixture, ratio, PR) instead of opening a duplicate. If a closed one covers it, say so in a new issue that links it.
 2. **Otherwise open one**: a title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label, a `severity:*` label and an `area:*` label. Don't fix it in the PR that found it, or in a PR of its own, until the user prioritises it or asks for the fix.
    A finding deferred out of a PR on CodeRabbit's advice also gets the `coderabbit:deferred` label, plus `coderabbit:security-architecture` when it came from the Security architecture risk or Architecture Findings, so the owner can plan the deferred work.
-3. **Set Priority and Effort** yourself on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
-4. Name each issue, and each comment added to an existing one, in the PR description's out-of-scope list and in the reply to the user.
+3. **Add blocked-by links** (above) if the finding must be done before an existing issue, or after one.
+4. **Set Priority and Effort** yourself on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
+5. Name each issue, and each comment added to an existing one, in the PR description's out-of-scope list and in the reply to the user.
 
 ## Delegating
 
