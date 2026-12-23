@@ -199,6 +199,51 @@ describe('service worker lifecycle', () => {
   });
 });
 
+describe('service worker push icon (#1476)', () => {
+  const ICON = '/icons/BCUK-192.png';
+  const bytes = new Uint8Array([137, 80, 78, 71]);
+
+  /** Loads the worker with a stubbed Cache Storage holding (or not) the icon. */
+  function loadIconWorker(cached: unknown, add = vi.fn(() => Promise.resolve())) {
+    const handlers: Record<string, Handler> = {};
+    const showNotification = vi.fn((_title: string, _options?: unknown) => Promise.resolve());
+    const cache = { addAll: vi.fn(() => Promise.resolve()), add };
+    const caches = { open: vi.fn(() => Promise.resolve(cache)), match: vi.fn(() => Promise.resolve(cached)) };
+    const self = {
+      location: { origin: ORIGIN },
+      addEventListener: (type: string, handler: Handler) => { handlers[type] = handler; },
+      registration: { showNotification },
+    };
+    vm.runInContext(fs.readFileSync(scriptPath, 'utf8'), vm.createContext({ self, URL, caches, btoa, Uint8Array, console }));
+    return { handlers, showNotification, cache };
+  }
+
+  /** Fires one event and waits for what it handed to `waitUntil`. */
+  async function fire(handler: Handler, event: Record<string, unknown> = {}): Promise<void> {
+    let waited: Promise<unknown> | undefined;
+    handler({ ...event, waitUntil: (p: Promise<unknown>) => { waited = p; } });
+    await waited;
+  }
+
+  it('caches the icon on install, and still installs when it cannot be fetched', async () => {
+    const worker = loadIconWorker(undefined, vi.fn(() => Promise.reject(new Error('404'))));
+    await expect(fire(worker.handlers.install!)).resolves.toBeUndefined();
+    expect(worker.cache.add).toHaveBeenCalledWith(ICON);
+  });
+
+  it('shows the cached icon inline, so it needs no request to a bot that may be shutting down', async () => {
+    const worker = loadIconWorker({ arrayBuffer: () => Promise.resolve(bytes.buffer) });
+    await fire(worker.handlers.push!, { data: null });
+    expect(worker.showNotification.mock.calls[0]![1]).toHaveProperty('icon', `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`);
+  });
+
+  it('falls back to the icon path when nothing is cached', async () => {
+    const worker = loadIconWorker(undefined);
+    await fire(worker.handlers.push!, { data: null });
+    expect(worker.showNotification.mock.calls[0]![1]).toHaveProperty('icon', ICON);
+  });
+});
+
 /** A fake response: `ok` plus a `clone()` that returns a distinct copy, as the real Response has. */
 function fakeResponse(ok = true): { ok: boolean; clone: () => { ok: boolean } } {
   return { ok, clone: () => ({ ok }) };

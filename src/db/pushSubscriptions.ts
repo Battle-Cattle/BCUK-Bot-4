@@ -101,20 +101,20 @@ export async function upsertPushSubscription(discordId: string, input: PushSubsc
 }
 
 /** What tells one stored subscription from a later one on the same endpoint. */
-export type PushSubscriptionIdentity = Pick<PushSubscriptionRow, 'endpointHash' | 'p256dh' | 'auth' | 'vapidKeyId' | 'discordId'>;
+export type PushSubscriptionIdentity = Pick<PushSubscriptionRow, 'id' | 'endpointHash' | 'p256dh' | 'auth' | 'vapidKeyId' | 'discordId'>;
 
 /**
- * Records that a push service has just accepted a push for a subscription. Nothing is written when the row is gone or
- * its keys, VAPID key or user have changed since the push was sent.
+ * Records that a push service has just accepted a push for a subscription. Nothing is written when the row is gone (even if
+ * the same subscription was stored again as a new row) or its keys, VAPID key or user have changed since the push was sent.
  * @param sent - The subscription as it was when the push was sent.
  * @returns Resolves once the statement has run.
  */
 export async function recordPushSubscriptionSuccess(sent: PushSubscriptionIdentity): Promise<void> {
   await getPool().execute(
     `UPDATE push_subscription SET last_success_at = CURRENT_TIMESTAMP
-     WHERE endpoint_hash = ? AND CAST(p256dh AS BINARY) = CAST(? AS BINARY) AND CAST(auth AS BINARY) = CAST(? AS BINARY)
+     WHERE id = ? AND endpoint_hash = ? AND CAST(p256dh AS BINARY) = CAST(? AS BINARY) AND CAST(auth AS BINARY) = CAST(? AS BINARY)
        AND vapid_key_id = ? AND discord_id = ?`,
-    [sent.endpointHash, sent.p256dh, sent.auth, sent.vapidKeyId, sent.discordId],
+    [sent.id, sent.endpointHash, sent.p256dh, sent.auth, sent.vapidKeyId, sent.discordId],
   );
 }
 

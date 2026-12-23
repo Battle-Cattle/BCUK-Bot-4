@@ -76,47 +76,49 @@ function htmlAttrJson(value) {
           <span class="card-icon">&#128276;</span>
           <span class="card-label">Push Notifications</span>
         </div>
-        <div data-push-panel="loading">
-          <p class="status-text status-text--unknown">Checking</p>
-          <p class="muted">Checking whether this browser can receive push notifications. This needs JavaScript.</p>
-        </div>
-        <div data-push-panel="unsupported" hidden>
-          <p class="status-text status-text--inactive">Not supported</p>
-          <p class="muted">This browser can't receive push notifications. Use a recent Chrome, Edge, Firefox or Safari.</p>
-        </div>
-        <div data-push-panel="ios-install" hidden>
-          <p class="status-text status-text--inactive">Install the panel first</p>
-          <p class="muted">On iPhone and iPad (iOS 16.4 or later), tap Share, then Add to Home Screen, and open the panel from the Home Screen icon. Push notifications only work there.</p>
-        </div>
-        <div data-push-panel="disabled" hidden>
-          <p class="status-text status-text--inactive">Off on the server</p>
-          <p class="muted">Web Push isn't set up on the server, so owner alerts only go out as Discord DMs.</p>
-          <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable" hidden>Turn off</button>
-        </div>
-        <div data-push-panel="denied" hidden>
-          <p class="status-text status-text--inactive">Blocked in this browser</p>
-          <p class="muted">Notifications are blocked for this site. Allow them in the browser's site settings, then reload this page.</p>
-          <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable" hidden>Turn off</button>
-        </div>
-        <div data-push-panel="unsubscribed" hidden>
-          <p class="status-text status-text--inactive">Not subscribed</p>
-          <p class="muted">Get owner alerts on this device even when Discord is down. A Discord DM is still sent for every alert.</p>
-          <button type="button" class="btn btn-sm" data-push-action="enable">Turn on notifications</button>
-        </div>
-        <div data-push-panel="subscribed" hidden>
-          <p class="status-text status-text--connected">Subscribed</p>
-          <p class="muted">This browser gets owner alerts as push notifications, as well as the Discord DM.</p>
-          <div class="push-actions">
-            <button type="button" class="btn btn-sm" data-push-action="test">Send a test</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable">Turn off</button>
+        <div class="card-body">
+          <div data-push-panel="loading">
+            <p class="status-text status-text--unknown">Checking</p>
+            <p class="muted">Checking whether this browser can receive push notifications. This needs JavaScript.</p>
           </div>
+          <div data-push-panel="unsupported" hidden>
+            <p class="status-text status-text--inactive">Not supported</p>
+            <p class="muted">This browser can't receive push notifications. Use a recent Chrome, Edge, Firefox or Safari.</p>
+          </div>
+          <div data-push-panel="ios-install" hidden>
+            <p class="status-text status-text--inactive">Install the panel first</p>
+            <p class="muted">On iPhone and iPad (iOS 16.4 or later), tap Share, then Add to Home Screen, and open the panel from the Home Screen icon. Push notifications only work there.</p>
+          </div>
+          <div data-push-panel="disabled" hidden>
+            <p class="status-text status-text--inactive">Off on the server</p>
+            <p class="muted">Web Push isn't set up on the server, so owner alerts only go out as Discord DMs.</p>
+            <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable" hidden>Turn off</button>
+          </div>
+          <div data-push-panel="denied" hidden>
+            <p class="status-text status-text--inactive">Blocked in this browser</p>
+            <p class="muted">Notifications are blocked for this site. Allow them in the browser's site settings, then reload this page.</p>
+            <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable" hidden>Turn off</button>
+          </div>
+          <div data-push-panel="unsubscribed" hidden>
+            <p class="status-text status-text--inactive">Not subscribed</p>
+            <p class="muted">Get owner alerts on this device even when Discord is down. A Discord DM is still sent for every alert.</p>
+            <button type="button" class="btn btn-sm" data-push-action="enable">Turn on notifications</button>
+          </div>
+          <div data-push-panel="subscribed" hidden>
+            <p class="status-text status-text--connected">Subscribed</p>
+            <p class="muted">This browser gets owner alerts as push notifications, as well as the Discord DM.</p>
+            <div class="push-actions">
+              <button type="button" class="btn btn-sm" data-push-action="test">Send a test</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable">Turn off</button>
+            </div>
+          </div>
+          <div data-push-panel="unavailable" hidden>
+            <p class="status-text status-text--unknown">Unavailable</p>
+            <p class="muted">Couldn't read the push settings from the server. If your session expired, reload the page and sign in again.</p>
+            <button type="button" class="btn btn-sm btn-ghost" data-push-action="retry">Try again</button>
+          </div>
+          <p class="muted push-message" role="status" data-push-key="message" hidden></p>
         </div>
-        <div data-push-panel="unavailable" hidden>
-          <p class="status-text status-text--unknown">Unavailable</p>
-          <p class="muted">Couldn't read the push settings from the server. If your session expired, reload the page and sign in again.</p>
-          <button type="button" class="btn btn-sm btn-ghost" data-push-action="retry">Try again</button>
-        </div>
-        <p class="muted push-message" role="status" data-push-key="message" hidden></p>
       </div>
 
       <div class="card card-spaced">
@@ -134,6 +136,7 @@ function htmlAttrJson(value) {
   <%- include('partials/pwa-register') %>
   <%- include('partials/footer') %>
   <script src="/health.js"></script>
+  <script src="/pwa-push-server.js"></script>
   <script src="/pwa-push.js"></script>
 </body>
 </html>

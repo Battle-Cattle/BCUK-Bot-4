@@ -29,8 +29,8 @@ const pendingPrunes = new Set<string>();
  */
 const prunedAt = new Map<string, number>();
 /**
- * When each subscription's last success was last written (epoch milliseconds), keyed by endpoint, keys, VAPID key and
- * user, so a re-subscribe that clears the stored time is written again while an unchanged one stays throttled.
+ * When each subscription's last success was last written (epoch milliseconds), keyed by row id, endpoint, keys, VAPID
+ * key and user. Emptied whenever a subscription changes, because the change may have cleared a stored time.
  */
 const successWrittenAt = new Map<string, number>();
 /** True while the latest subscription lookup has failed, so no optional write is sent to a database that is down. */
@@ -52,20 +52,7 @@ let flushing: Promise<void> | null = null;
  * @returns The key.
  */
 function successKey(row: PushSubscriptionRow): string {
-  return JSON.stringify([row.endpointHash, row.p256dh, row.auth, row.vapidKeyId, row.discordId]);
-}
-
-/**
- * Drops the throttle entries of subscriptions that were replaced or removed, so one that later comes back with the same
- * keys is written again at once. A
- * stale list can drop a current entry too, which costs one extra write.
- * @param rows - The subscriptions as a lookup returned them.
- */
-function forgetReplacedSuccessWrites(rows: PushSubscriptionRow[]): void {
-  const current = new Set(rows.map(successKey));
-  for (const key of successWrittenAt.keys()) {
-    if (!current.has(key)) successWrittenAt.delete(key);
-  }
+  return JSON.stringify([row.id, row.endpointHash, row.p256dh, row.auth, row.vapidKeyId, row.discordId]);
 }
 
 /**
@@ -75,8 +62,6 @@ function forgetReplacedSuccessWrites(rows: PushSubscriptionRow[]): void {
 async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
   const loadNumber = ++loadsStarted;
   const rows = await listOwnerPushSubscriptions();
-  // Every lookup, late ones too: an older one may be the only one that saw a subscription replaced in between.
-  forgetReplacedSuccessWrites(rows);
   if (loadNumber > cacheLoadNumber) {
     cacheLoadNumber = loadNumber;
     cachedSubscriptions = rows.filter(
@@ -93,8 +78,16 @@ async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
  */
 export function startSubscriptionCache(): () => void {
   return onPushSubscriptionsChanged(() => {
+    // Here rather than when the reload answers: a push may be accepted before it does.
+    successWrittenAt.clear();
     if (databaseClosed) return;
-    loadSubscriptions().catch((err: unknown) => { log.warn('Could not refresh push subscriptions after a change:', err); });
+    loadSubscriptions().then(
+      () => { lookupFailing = false; },
+      (err: unknown) => {
+        lookupFailing = true;
+        log.warn('Could not refresh push subscriptions after a change:', err);
+      },
+    );
   });
 }
 

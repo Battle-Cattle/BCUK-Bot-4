@@ -22,10 +22,16 @@ const BYPASS_PATH_PREFIXES = ['/api', '/auth', '/admin', '/dashboard', '/channel
 // here; serviceWorker.test.ts fails until the list equals offline.html plus what it references.
 const STATIC_ASSETS = ['/offline.html'];
 
+const PUSH_ICON = '/icons/BCUK-192.png';
+
 /** Precaches the static assets on install. */
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(STATIC_CACHE).then((cache) => cache.addAll(STATIC_ASSETS))
+    caches.open(STATIC_CACHE).then(async (cache) => {
+      await cache.addAll(STATIC_ASSETS);
+      // Kept apart from addAll: a missing icon must not stop the worker installing.
+      await cache.add(PUSH_ICON).catch(() => {});
+    })
   );
 });
 
@@ -168,7 +174,6 @@ function isBypassPath(pathname) {
 // to its registration. Keep titles and bodies short, since they show on the lock screen.
 const PUSH_DEFAULT_TITLE = 'BCUK Bot';
 const PUSH_DEFAULT_BODY = 'Open the panel for details.';
-const PUSH_ICON = '/icons/BCUK-192.png';
 const PUSH_TITLE_MAX_LENGTH = 100;
 const PUSH_BODY_MAX_LENGTH = 200;
 
@@ -247,12 +252,31 @@ function readPushPayload(event) {
 /** Shows a notification for every push, falling back to a generic one for a malformed payload. */
 self.addEventListener('push', (event) => {
   const payload = readPushPayload(event);
-  const options = { body: payload.body, icon: PUSH_ICON, data: { url: payload.url } };
+  const options = { body: payload.body, data: { url: payload.url } };
   if (payload.tag) {
     options.tag = payload.tag;
   }
-  event.waitUntil(self.registration.showNotification(payload.title, options));
+  event.waitUntil(
+    notificationIcon().then((icon) => self.registration.showNotification(payload.title, { ...options, icon }))
+  );
 });
+
+/**
+ * The icon for a notification, inlined from the cache: the bot may be shutting down when its push arrives, and a URL
+ * would then fail to load and leave the notification with no BCUK icon.
+ * @returns {Promise<string>} A `data:` URL of the cached icon, or its path when it isn't cached.
+ */
+async function notificationIcon() {
+  try {
+    const cached = await caches.match(PUSH_ICON);
+    if (!cached) return PUSH_ICON;
+    let binary = '';
+    for (const byte of new Uint8Array(await cached.arrayBuffer())) binary += String.fromCharCode(byte);
+    return `data:image/png;base64,${btoa(binary)}`;
+  } catch (_error) {
+    return PUSH_ICON;
+  }
+}
 
 /**
  * Focuses the open window already showing `path`, or opens a new one there.
