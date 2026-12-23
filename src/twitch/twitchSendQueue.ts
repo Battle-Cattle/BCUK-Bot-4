@@ -119,22 +119,26 @@ async function waitForRateLimit(privileged: boolean, channel: string): Promise<v
 
 /**
  * Runs the caller's last-moment check. Privilege can change while it is awaited, so a changed status waits out
- * that status's limits and asks once more, the answer before the wait being stale by then.
+ * that status's limits and asks again, the answer before the wait being stale by then. Bounded by
+ * {@link MAX_PRIVILEGE_RECHECKS}; a status still changing after that drops the send.
  * @param channel - Normalized Twitch channel the send is targeting.
  * @param isPrivileged - See {@link throttledTwitchSend}.
  * @param privileged - The status the limits have been waited out for.
  * @param stillWanted - The caller's check.
- * @returns The status to account the send under, or null when it is no longer wanted.
+ * @returns The status to account the send under, or null when it is not to be sent.
  */
 async function checkStillWanted(
   channel: string, isPrivileged: () => boolean, privileged: boolean, stillWanted: () => Promise<boolean>,
 ): Promise<boolean | null> {
-  const ask = () => withTimeout(stillWanted(), SEND_TIMEOUT_MS, 'Twitch send check');
-  if (!(await ask())) return null;
-  const current = isPrivileged();
-  if (current === privileged) return current;
-  await waitForRateLimit(current, channel);
-  return (await ask()) ? current : null;
+  let waitedFor = privileged;
+  for (let attempt = 0; attempt < MAX_PRIVILEGE_RECHECKS; attempt++) {
+    if (!(await withTimeout(stillWanted(), SEND_TIMEOUT_MS, 'Twitch send check'))) return null;
+    const current = isPrivileged();
+    if (current === waitedFor) return current;
+    waitedFor = current;
+    await waitForRateLimit(current, channel);
+  }
+  return null;
 }
 
 /** Re-exported so existing importers of `withTimeout` from this module keep working unchanged. */

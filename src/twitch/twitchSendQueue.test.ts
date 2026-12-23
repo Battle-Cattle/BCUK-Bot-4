@@ -243,6 +243,36 @@ describe('throttledTwitchSend', () => {
     expect(send).toHaveBeenCalledTimes(second ? 1 : 0);
   });
 
+  it('keeps the non-privileged spacing when privilege is gained and lost again during the checks', async () => {
+    let privileged = false;
+    const stillWanted = vi.fn()
+      .mockImplementationOnce(() => { privileged = true; return Promise.resolve(true); })
+      .mockImplementationOnce(() => { privileged = false; return Promise.resolve(true); })
+      .mockResolvedValue(true);
+    await expect(throttledTwitchSend('streamer', () => privileged, () => Promise.resolve(), stillWanted)).resolves.toBe(true);
+    expect(stillWanted).toHaveBeenCalledTimes(3);
+    const next = vi.fn().mockResolvedValue(undefined);
+    const call = throttledTwitchSend('streamer', () => false, next);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(next).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await call;
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('drops a send whose privilege never stops changing', async () => {
+    let privileged = false;
+    const stillWanted = vi.fn(() => { privileged = !privileged; return Promise.resolve(true); });
+    const send = vi.fn().mockResolvedValue(undefined);
+    const call = throttledTwitchSend('streamer', () => privileged, send, stillWanted);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(call).resolves.toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('does not time out a send that resolves well within the timeout', async () => {
     const send = vi.fn().mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 5_000));
