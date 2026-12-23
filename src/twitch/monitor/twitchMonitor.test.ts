@@ -24,6 +24,7 @@ vi.mock('./twitchMonitorOffline', () => ({
 }));
 vi.mock('./twitchMonitorStartup', () => ({ performStartupLiveCheck: vi.fn().mockResolvedValue(undefined) }));
 
+import { waitFor } from '../../test-utils/waitFor';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
 import {
   startTwitchMonitor, stopTwitchMonitor, triggerImmediateLiveCheck, getLiveStates,
@@ -659,6 +660,27 @@ describe('shutdown, restart, multitwitch lookup, and live-state ordering', () =>
     await triggerImmediateLiveCheck('teststreamer');
 
     expect(isChannelInOfflineGrace('TestStreamer')).toBe(true);
+  });
+
+  it('records a successor stream before the Discord work for it, even when that work never finishes', async () => {
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue([makeStreamer()] as any);
+    vi.mocked(getUsers).mockResolvedValue([{ login: 'teststreamer', id: 'uid-5' }]);
+    vi.mocked(getDiscordClient).mockReturnValue(undefined as any);
+    await startTwitchMonitor();
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream({ started_at: '2026-01-01T10:00:00Z' })] as any);
+    await triggerImmediateLiveCheck('teststreamer');
+    // A state with no announcement retries the post; a Discord client that never answers holds it there.
+    let release!: () => void;
+    const held = new Promise<null>((resolve) => { release = () => resolve(null); });
+    vi.mocked(getDiscordClient).mockReturnValue({ channels: { fetch: () => held, cache: new Map() } } as any);
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream({ started_at: '2026-01-01T12:00:00Z' })] as any);
+
+    const check = triggerImmediateLiveCheck('teststreamer');
+
+    await waitFor(() => expect(getChannelStreamStart('teststreamer')).toEqual(new Date('2026-01-01T12:00:00Z')));
+    // Let go of the login lock the held check still owns.
+    release();
+    await check;
   });
 
   it('stays offline after a failed grace-period check, until a poll sees the stream live and clears the mark', async () => {

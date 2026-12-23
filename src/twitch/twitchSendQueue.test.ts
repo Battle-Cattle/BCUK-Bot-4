@@ -223,6 +223,26 @@ describe('throttledTwitchSend', () => {
     expect(next).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['still wanted', true],
+    ['no longer wanted', false],
+  ])('waits out the new limits when privilege is lost during the check, then asks again: %s', async (_label, second) => {
+    await throttledTwitchSend('streamer', () => false, () => Promise.resolve());
+    let privileged = true;
+    const send = vi.fn().mockResolvedValue(undefined);
+    const stillWanted = vi.fn()
+      .mockImplementationOnce(() => { privileged = false; return Promise.resolve(true); })
+      .mockResolvedValue(second);
+    const call = throttledTwitchSend('streamer', () => privileged, send, stillWanted);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(send).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+
+    await expect(call).resolves.toBe(second);
+    expect(send).toHaveBeenCalledTimes(second ? 1 : 0);
+  });
+
   it('does not time out a send that resolves well within the timeout', async () => {
     const send = vi.fn().mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 5_000));

@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-vi.mock('../../db', () => ({ claimViewerWelcome: vi.fn(), getViewerWelcomeMessage: vi.fn(), hasViewerWelcome: vi.fn() }));
+vi.mock('../../db', () => ({ claimViewerWelcome: vi.fn(), getViewerWelcomeMessage: vi.fn(), isViewerWelcomeUsed: vi.fn(), hasViewerWelcome: vi.fn() }));
 vi.mock('../monitor/twitchMonitor', () => ({ getChannelStreamStart: vi.fn(), isChannelInOfflineGrace: vi.fn() }));
 vi.mock('../twitchChannelResolution', () => ({ resolveDiscordIdForTwitchChannel: vi.fn(), resolveStreamerIdForDiscordId: vi.fn() }));
 vi.mock('../../shared/config', () => ({ GLOBAL_COOLDOWN_MS: 3000 }));
 
-import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome } from '../../db';
+import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome, isViewerWelcomeUsed } from '../../db';
 import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
 import { resolveStreamerIdForDiscordId } from '../twitchChannelResolution';
+import { notifyTwitchChannelLinksChanged } from '../../shared/twitchChannelLinkEvents';
 import { registerWelcomeTwitchRuntime, welcomeOnFirstMessage } from './welcomeOnFirstMessage';
 
 const send = vi.fn();
@@ -117,11 +118,11 @@ describe('welcomeOnFirstMessage', () => {
   it('tries a refused viewer again once a message is stored, not one already welcomed', async () => {
     // Refused: welcomes went off or the message was removed between the cached check and the claim.
     vi.mocked(claimViewerWelcome).mockResolvedValueOnce(null);
-    vi.mocked(hasViewerWelcome).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    vi.mocked(isViewerWelcomeUsed).mockResolvedValueOnce(false).mockResolvedValue(true);
     await chat('v1');
     await chat('v1');
     expect(send).toHaveBeenCalledOnce();
-    // Already welcomed: the message is still there, so later messages claim nothing.
+    // Already welcomed: the stream's welcome is used, so later messages claim nothing.
     vi.advanceTimersByTime(5_000);
     vi.mocked(claimViewerWelcome).mockResolvedValueOnce(null);
     await chat('v2');
@@ -133,6 +134,10 @@ describe('welcomeOnFirstMessage', () => {
     ['is still wanted', () => {}, true],
     ['was removed or switched off', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue(null), false],
     ['belongs to a stream since replaced', () => vi.mocked(getChannelStreamStart).mockReturnValue(new Date('2030-01-01T00:00:00Z')), false],
+    ['is for a channel relinked while the message was read', () => vi.mocked(getViewerWelcomeMessage).mockImplementation(() => {
+      notifyTwitchChannelLinksChanged();
+      return Promise.resolve('Hello there');
+    }), false],
     ['was changed', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Different'), false],
     ['is for a channel since relinked', () => vi.mocked(resolveStreamerIdForDiscordId).mockResolvedValue(null), false],
     ['outlived its stream', () => vi.mocked(getChannelStreamStart).mockReturnValue(null), false],

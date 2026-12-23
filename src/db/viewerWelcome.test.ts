@@ -6,7 +6,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { getPool, withTransaction } from './pool';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
+  claimViewerWelcome, isViewerWelcomeUsed, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
 } from './viewerWelcome';
 import { makeMockPool, type MockPool } from '../test-utils/mockMysqlPool';
 
@@ -83,6 +83,14 @@ describe('claimViewerWelcome', () => {
   it('rejects inside the transaction when the read fails, so the claim rolls back', async () => {
     conn.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockRejectedValueOnce(new Error('lost'));
     await expect(claimViewerWelcome(5, '42', stream)).rejects.toThrow('lost');
+  });
+});
+
+describe('isViewerWelcomeUsed', () => {
+  it.each([[[{ 1: 1 }], true], [[], false]])('reports whether a row matches the whole-second start: %j', async (rows, used) => {
+    pool.execute.mockResolvedValue([rows, []]);
+    await expect(isViewerWelcomeUsed(5, '42', new Date('2026-01-01T10:00:00.750Z'))).resolves.toBe(used);
+    expect(pool.execute.mock.calls[0]![1]).toEqual([5, '42', new Date('2026-01-01T10:00:00.000Z')]);
   });
 });
 

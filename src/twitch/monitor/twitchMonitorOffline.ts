@@ -86,6 +86,7 @@ export async function runOfflineCheck(
       const stream = streams.find((s) => s.user_id === userId && s.type === 'live');
       if (stream) {
         markStreamLive(liveStates, key, stream);
+        setTwitchChannelLive(key, true);
       } else {
         setTwitchChannelLive(key, false);
         // isCurrent is passed through so a caller superseded mid-delete (e.g. this lock timed

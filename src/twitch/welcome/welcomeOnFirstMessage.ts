@@ -1,8 +1,9 @@
 // Posts a viewer's custom welcome (#1513) on their first chat message of each stream. The database claim is what
 // makes it once per stream; everything before it is there so ordinary chat costs no query.
-import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome } from '../../db';
+import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome, isViewerWelcomeUsed } from '../../db';
 import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
 import { createRuntimeRegistry } from '../../shared/runtimeRegistry';
+import { twitchChannelLinksGeneration } from '../../shared/twitchChannelLinkEvents';
 import { createCooldownGate } from '../../commands/cooldownGate';
 import { resolveDiscordIdForTwitchChannel, resolveStreamerIdForDiscordId } from '../twitchChannelResolution';
 
@@ -64,11 +65,13 @@ function liveStreamStart(channel: string): Date | null {
 async function isStillWanted(
   channel: string, streamerId: number, twitchUserId: string, claimed: { message: string; startedAt: Date },
 ): Promise<boolean> {
+  const links = twitchChannelLinksGeneration();
   if ((await resolveStreamerIdForDiscordId(await resolveDiscordIdForTwitchChannel(channel))) !== streamerId) return false;
   // Read after the lookups above, so a withdrawal made while they ran is still honoured.
   if ((await getViewerWelcomeMessage(streamerId, twitchUserId)) !== claimed.message) return false;
   // Last, so nothing is awaited between seeing the stream live and sending.
-  return liveStreamStart(channel)?.getTime() === claimed.startedAt.getTime();
+  // A relink made while anything above was awaited rejects too.
+  return links === twitchChannelLinksGeneration() && liveStreamStart(channel)?.getTime() === claimed.startedAt.getTime();
 }
 
 /**
@@ -106,7 +109,7 @@ export async function welcomeOnFirstMessage(channel: string, streamerId: number 
     // A later viewer may have reserved the gap while the claim ran, and theirs is left alone.
     if (latestReservation.get(channel) === reservation) channelGate.forget(channel);
     // Welcomes switched off or the message removed, not a welcome already used: try again on a later message.
-    if (!(await hasViewerWelcome(streamerId, twitchUserId))) viewers.delete(twitchUserId);
+    if (!(await isViewerWelcomeUsed(streamerId, twitchUserId, startedAt))) viewers.delete(twitchUserId);
     return;
   }
   await runtime.send(channel, message, () => isStillWanted(channel, streamerId, twitchUserId, { message, startedAt }));

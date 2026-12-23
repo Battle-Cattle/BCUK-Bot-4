@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, getViewerWelcomeMessage, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
+  claimViewerWelcome, getViewerWelcomeMessage, isViewerWelcomeUsed, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
 } from './viewerWelcome';
 import { getPool } from './pool';
 import { insertRow } from '../test-utils/realDbRows';
@@ -82,6 +82,8 @@ describe('viewer_welcome_message (real MySQL)', () => {
     const stream = new Date('2026-01-03T18:00:00Z');
     const claims = await Promise.all([1, 2, 3, 4].map(() => claimViewerWelcome(id, '42', stream)));
     expect(claims.filter((c) => c === 'hi')).toHaveLength(1);
+    await expect(isViewerWelcomeUsed(id, '42', new Date('2026-01-03T18:00:00.500Z'))).resolves.toBe(true);
+    await expect(isViewerWelcomeUsed(id, '42', new Date('2026-01-04T18:00:00Z'))).resolves.toBe(false);
     await saveRedeemedViewerWelcome(id, redeemed('again', '2026-01-03T19:00:00Z'));
     await expect(claimViewerWelcome(id, '42', stream)).resolves.toBeNull();
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-04T18:00:00Z'))).resolves.toBe('again');

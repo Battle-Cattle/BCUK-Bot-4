@@ -136,7 +136,7 @@ describe('runOfflineCheck', () => {
     await runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice', 'alice');
 
     expect(deleteAnnouncement).not.toHaveBeenCalled();
-    expect(setTwitchChannelLive).not.toHaveBeenCalled();
+    expect(setTwitchChannelLive).toHaveBeenCalledWith('alice', true);
     expect(state.offlineTimer).toBeNull();
   });
 
