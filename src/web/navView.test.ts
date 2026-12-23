@@ -123,7 +123,7 @@ const BOT_COMMANDS_SIGNED_IN: [string, string][] = [
   ['/sfx', 'SFX'], ['/commands', 'Commands'], ['/timers', 'Timers'], ['/advanced-commands', 'Advanced Commands'],
 ];
 const DEVICES: NavEntry = { group: 'Devices', items: [['/streamdeck-key', 'Streamdeck Key'], ['/companion-key', 'Companion App']] };
-const VIEWER_REWARDS: NavEntry = { group: 'Viewer Rewards', items: [['/channel-points', 'Channel Points'], ['/loyalty-points', 'Loyalty Points']] };
+const VIEWER_REWARDS: NavEntry = { group: 'Viewer Rewards', items: [['/channel-points', 'Channel Points'], ['/loyalty-points', 'Loyalty Points'], ['/welcome-messages', 'Welcome Messages']] };
 const OVERLAYS_BELOW_MANAGER: NavEntry = {
   group: 'Overlays',
   items: [['/overlay/settings', 'Video'], ['/alerts/settings', 'Alerts'], ['/overlay/controller/settings', 'Controller']],

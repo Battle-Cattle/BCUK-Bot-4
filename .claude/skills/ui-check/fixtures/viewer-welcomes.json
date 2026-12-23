@@ -1,0 +1,40 @@
+{
+  "_comment": "Illustrative data for ui-check only. A streamer's viewers' welcome messages, one with a long name and message.",
+  "view": "viewerWelcomes",
+  "locals": {
+    "user": {
+      "discordId": "1",
+      "discordName": "Streamer",
+      "accessLevel": 0,
+      "isOwner": false,
+      "currentGuildId": null,
+      "guilds": []
+    },
+    "csrfToken": "tok",
+    "streamer": {
+      "id": 7,
+      "twitch_name": "streamer"
+    },
+    "welcomes": [
+      {
+        "twitchUserId": "101",
+        "twitchLogin": "regular",
+        "displayName": "Regular",
+        "message": "The regular has arrived!",
+        "updatedBy": "viewer",
+        "updatedAt": "2026-12-01T18:30:00Z"
+      },
+      {
+        "twitchUserId": "102",
+        "twitchLogin": "averyveryverylongname25ch",
+        "displayName": "AVeryVeryVeryLongName25Ch",
+        "message": "An illustrative welcome long enough to run past the width of the box on a phone, to show how it sits there",
+        "updatedBy": "streamer",
+        "updatedAt": "2026-12-02T09:05:00Z"
+      }
+    ],
+    "error": null,
+    "success": null
+  },
+  "waitMs": 300
+}
