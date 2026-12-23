@@ -19,6 +19,7 @@ import { executeRaffleCommandForTwitch } from '../commands/raffle/raffleHandler'
 import { executeAdvancedCommandForTwitch } from '../commands/advancedCommands/advancedCommandHandler';
 import { fireAndForget, extractCommand } from '../commands/commandUtils';
 import { recordChatMessage } from './twitchChatActivity';
+import { welcomeOnFirstMessage } from './welcome/welcomeOnFirstMessage';
 import { normalizeTwitchChannelName } from './twitchChannelName';
 import { createLogger } from '../shared/logger';
 import { resolveGuildIdForDiscordId } from './twitchGuildResolutionRuntime';
@@ -107,7 +108,7 @@ function dispatchPointsHandlers(
  * Twurple `onMessage` event handler: records the message for timer commands'
  * `min_messages` gate (see `twitchChatActivity.ts`), then dispatches it to
  * every command handler (custom commands, counters, `!multi`, `!so`, `!clip`, the shared
- * command router, countdowns) in parallel via {@link fireAndForget}. Ignores
+ * command router, countdowns, the viewer's custom welcome) in parallel via {@link fireAndForget}. Ignores
  * messages from channels not in the active set, and messages shared into this
  * channel from a partner channel in a Twitch shared-chat session (so each
  * message is only recorded/handled once, in its source channel). Never fires
@@ -187,6 +188,14 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
       log,
     );
     dispatchPointsHandlers(normalizedChannel, user, message, command, streamerIdPromise);
+    // A redemption with text also arrives as chat. Welcoming on it would race the message it is setting.
+    if (!msg.isRedemption) {
+      fireAndForget(
+        streamerIdPromise.then((streamerId) => welcomeOnFirstMessage(normalizedChannel, streamerId, msg.userInfo.userId)),
+        'Welcome message error',
+        log,
+      );
+    }
     fireAndForget(
       streamerIdPromise.then((streamerId) =>
         executeRaffleCommandForTwitch({

@@ -269,6 +269,16 @@ export function isChannelLive(login: string): boolean {
 }
 
 /**
+ * Returns true while `login`'s stream has ended but the monitor is still holding it in case it comes back.
+ * {@link isChannelLive} and {@link getChannelStreamStart} still report that stream during the wait.
+ * @param login - Twitch login name to check.
+ * @returns True during the offline grace period.
+ */
+export function isChannelInOfflineGrace(login: string): boolean {
+  return !!liveStates.getByLogin(login.toLowerCase())?.offlineTimer;
+}
+
+/**
  * Returns when `login`'s current stream went live, as tracked by the monitor. Advanced commands
  * use it to tell one stream from the next for per-stream caps and escalating prices.
  * @param login - Twitch login name to check.
@@ -277,8 +287,8 @@ export function isChannelLive(login: string): boolean {
  */
 export function getChannelStreamStart(login: string): Date | null {
   const startedAt = liveStates.getByLogin(login.toLowerCase())?.currentStream.started_at;
-  if (!startedAt) return null;
-  const date = new Date(startedAt);
+  // A missing start time makes an invalid date, handled with a malformed one below.
+  const date = new Date(startedAt ?? '');
   return Number.isNaN(date.getTime()) ? null : date;
 }
 

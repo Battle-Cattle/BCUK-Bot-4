@@ -76,6 +76,7 @@ vi.mock('../commands/advancedCommands/advancedCommandHandler', () => ({
   executeAdvancedCommandForTwitch: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('./welcome/welcomeOnFirstMessage', () => ({ welcomeOnFirstMessage: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./twitchChatActivity', () => ({
   recordChatMessage: vi.fn(),
 }));
@@ -97,6 +98,7 @@ import { awardPointsForChatMessage } from '../commands/pointsEarnHandler';
 import { executePointsCommandForTwitch } from '../commands/pointsHandler';
 import { executeGambleCommandForTwitch } from '../commands/gambleHandler';
 import { executeRaffleCommandForTwitch } from '../commands/raffle/raffleHandler';
+import { welcomeOnFirstMessage } from './welcome/welcomeOnFirstMessage';
 import { executeAdvancedCommandForTwitch } from '../commands/advancedCommands/advancedCommandHandler';
 import { recordChatMessage } from './twitchChatActivity';
 
@@ -113,6 +115,7 @@ function makeChatMessage(user: string, overrides: {
   userId?: string;
   channelId?: string | null;
   sourceChannelId?: string | null;
+  isRedemption?: boolean;
 } = {}): any {
   return {
     userInfo: {
@@ -127,6 +130,7 @@ function makeChatMessage(user: string, overrides: {
     },
     channelId: overrides.channelId ?? null,
     sourceChannelId: overrides.sourceChannelId ?? null,
+    isRedemption: overrides.isRedemption ?? false,
   };
 }
 
@@ -237,6 +241,19 @@ describe('handleTwitchMessage', () => {
     expect(executePointsCommandForTwitch).toHaveBeenCalledWith('streamer', 42, '!cmd', 'alice', '!cmd');
     await waitFor(() => expect(executeGambleCommandForTwitch).toHaveBeenCalledOnce());
     expect(executeGambleCommandForTwitch).toHaveBeenCalledWith('streamer', 42, '!cmd', 'alice', '!cmd');
+  });
+
+  it('hands each message to the welcome hook with the streamer id and the sender\'s user id', async () => {
+    sendMessage('#streamer', 'alice', 'hello', { userId: 'alice-id' });
+
+    await waitFor(() => expect(welcomeOnFirstMessage).toHaveBeenCalledExactlyOnceWith('streamer', 42, 'alice-id'));
+  });
+
+  it('does not treat a channel point redemption as a first message', async () => {
+    sendMessage('#streamer', 'alice', 'hello', { isRedemption: true });
+
+    await waitFor(() => expect(executeClipForTwitch).toHaveBeenCalledOnce());
+    expect(welcomeOnFirstMessage).not.toHaveBeenCalled();
   });
 
   it('dispatches advanced commands with the sender\'s login, display name and chat roles', () => {
