@@ -24,6 +24,7 @@ import * as timerCommandWrites from './db/timerCommandWrites';
 import * as streamMonitorWrites from './db/streamMonitorWrites';
 import * as pushSubscriptionWrites from './db/pushSubscriptionWrites';
 import * as sharedOverlayVideoWrites from './db/sharedOverlayVideoWrites';
+import * as viewerWelcomeWrites from './db/viewerWelcomeWrites';
 import { onPushSubscriptionsChanged } from './db/pushSubscriptionEvents';
 import { pingDb } from './db/health';
 
@@ -47,6 +48,7 @@ describe('db facade', () => {
     ['streamMonitorWrites', streamMonitorWrites],
     ['pushSubscriptionWrites', pushSubscriptionWrites],
     ['sharedOverlayVideoWrites', sharedOverlayVideoWrites],
+    ['viewerWelcomeWrites', viewerWelcomeWrites],
   ])('re-exports every %s wrapper', (_name, writes) => {
     const entries = Object.entries(writes);
     expect(entries.length).toBeGreaterThan(0);

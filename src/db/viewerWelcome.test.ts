@@ -1,0 +1,101 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('./pool', () => ({ getPool: vi.fn() }));
+vi.mock('mysql2/promise', () => ({ default: {} }));
+
+import { getPool } from './pool';
+import {
+  saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
+  claimViewerWelcome, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
+} from './viewerWelcome';
+import { makeMockPool, type MockPool } from '../test-utils/mockMysqlPool';
+
+let pool: MockPool;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  pool = makeMockPool();
+  vi.mocked(getPool).mockReturnValue(pool as never);
+});
+
+/** The redemption stored by the save tests. */
+const REDEEMED = { twitchUserId: '42', twitchLogin: 'v', displayName: 'V', message: 'hi', redeemedAt: new Date(0) };
+
+describe('saveRedeemedViewerWelcome', () => {
+  it('upserts, assigning set_redeemed_at last so every condition reads the old value', async () => {
+    pool.execute.mockResolvedValue([{}, []]);
+    await saveRedeemedViewerWelcome(5, REDEEMED);
+    const [sql, params] = pool.execute.mock.calls[0]!;
+    expect(sql.lastIndexOf('set_redeemed_at_ms =')).toBeGreaterThan(sql.indexOf('updated_at = IF'));
+    // A bare column beside the new_row alias is ambiguous to MySQL, which a mocked pool can't show.
+    const updates = sql.slice(sql.indexOf('ON DUPLICATE KEY UPDATE') + 'ON DUPLICATE KEY UPDATE'.length);
+    expect(updates.replace(/^\s*\w+ =/gm, '')).not.toMatch(/(?<![.\w])(twitch_login|display_name|message|updated_by|updated_at|set_redeemed_at_ms)\b/);
+    expect(params).toEqual([5, '42', 'v', 'V', 'hi', 0]);
+  });
+});
+
+describe('listViewerWelcomes', () => {
+  it('maps the rows of one streamer', async () => {
+    const updatedAt = new Date(0);
+    pool.execute.mockResolvedValue([[{ twitch_user_id: '42', twitch_login: 'v', display_name: 'V', message: 'hi', updated_by: 'viewer', updated_at: updatedAt }], []]);
+    await expect(listViewerWelcomes(5)).resolves.toEqual([
+      { twitchUserId: '42', twitchLogin: 'v', displayName: 'V', message: 'hi', updatedBy: 'viewer', updatedAt },
+    ]);
+    expect(pool.execute.mock.calls[0]![1]).toEqual([5]);
+  });
+});
+
+describe('streamer edits', () => {
+  it.each([[1, true], [0, false]])('report whether a row of that streamer changed (%i)', async (affectedRows, changed) => {
+    pool.execute.mockResolvedValue([{ affectedRows }, []]);
+    await expect(updateViewerWelcomeMessage(5, '42', 'new')).resolves.toBe(changed);
+    await expect(deleteViewerWelcome(5, '42')).resolves.toBe(changed);
+    expect(pool.execute.mock.calls[0]![1]).toEqual(['new', 5, '42']);
+    expect(pool.execute.mock.calls[1]![1]).toEqual([5, '42']);
+  });
+});
+
+describe('claimViewerWelcome', () => {
+  const stream = new Date('2026-01-01T10:00:00.750Z');
+
+  it('returns the message when it wins the claim, comparing the start time in whole seconds', async () => {
+    pool.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([[{ message: 'hi' }], []]);
+    await expect(claimViewerWelcome(5, '42', stream)).resolves.toBe('hi');
+    const whole = new Date('2026-01-01T10:00:00.000Z');
+    expect(pool.execute.mock.calls[0]![1]).toEqual([whole, 5, '42', whole]);
+  });
+
+  it('returns null without reading the message when the claim is refused', async () => {
+    pool.execute.mockResolvedValueOnce([{ affectedRows: 0 }, []]);
+    await expect(claimViewerWelcome(5, '42', stream)).resolves.toBeNull();
+    expect(pool.execute).toHaveBeenCalledOnce();
+  });
+
+  it.each([[[]], [[{ message: null }]]])('returns null when the message is removed between the claim and the read (%j)', async (rows) => {
+    pool.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([rows, []]);
+    await expect(claimViewerWelcome(5, '42', stream)).resolves.toBeNull();
+  });
+});
+
+describe('cache keys and settings', () => {
+  it('lists only the keys of streamers with welcomes on', async () => {
+    pool.execute.mockResolvedValue([[{ streamer_id: 5, twitch_user_id: '42' }], []]);
+    await expect(listEnabledViewerWelcomeKeys()).resolves.toEqual([{ streamerId: 5, twitchUserId: '42' }]);
+    expect(pool.execute.mock.calls[0]![0]).toContain('welcome_enabled = 1');
+  });
+
+  it.each([
+    [[{ welcome_enabled: 1, welcome_reward_id: 'r' }], { enabled: true, rewardId: 'r' }],
+    [[{ welcome_enabled: 0, welcome_reward_id: null }], { enabled: false, rewardId: null }],
+    [[], null],
+  ])('reads the settings from %j', async (rows, expected) => {
+    pool.execute.mockResolvedValue([rows, []]);
+    await expect(getViewerWelcomeSettings(5)).resolves.toEqual(expected);
+  });
+
+  it('saves the settings', async () => {
+    pool.execute.mockResolvedValue([{}, []]);
+    await setViewerWelcomeSettings(5, { enabled: true, rewardId: 'r' });
+    expect(pool.execute.mock.calls[0]![1]).toEqual([1, 'r', 5]);
+  });
+});

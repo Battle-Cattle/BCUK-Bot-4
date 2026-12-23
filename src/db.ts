@@ -322,3 +322,8 @@ export {
   deletePasskeyEnrollmentCode,
 } from './db/passkeyEnrollmentCodes';
 export type { EnrollmentCodeResult } from './db/passkeyEnrollmentCodes';
+
+export { listViewerWelcomes, updateViewerWelcomeMessage, claimViewerWelcome, getViewerWelcomeSettings } from './db/viewerWelcome';
+export type { ViewerWelcome, ViewerWelcomeEditor, RedeemedViewerWelcome, ViewerWelcomeSettings } from './db/viewerWelcome';
+export { hasViewerWelcome } from './db/viewerWelcomeCache';
+export { saveRedeemedViewerWelcome, deleteViewerWelcome, setViewerWelcomeSettings } from './db/viewerWelcomeWrites';

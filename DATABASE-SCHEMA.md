@@ -162,6 +162,8 @@ Stores monitored Twitch streamers and their current Discord post state. Each row
 | `eventsub_token_expiry` | `BIGINT` nullable | Token expiry as Unix milliseconds |
 | `eventsub_token_scopes` | `TEXT` nullable | OAuth scopes Twitch granted on the stored token, space-separated and sorted. `NULL` means not known yet (never "no scopes"); cleared with the token |
 | `pause_rewards_offline` | `TINYINT(1)` | Master switch for pausing the streamer's channel point rewards while their stream is offline (`reward_offline_pause`). Defaults to `0`, so nothing is paused until it is turned on |
+| `welcome_enabled` | `TINYINT(1)` | Master switch for custom welcome messages (`viewer_welcome_message`). Defaults to `0` |
+| `welcome_reward_id` | `VARCHAR(255)` nullable | Twitch reward UUID of the channel point reward that sets a welcome message; `NULL` when none has been created |
 
 Expected constraints:
 
@@ -256,6 +258,22 @@ Removing, disconnecting or replacing a streamer tries to unpause first. The chan
 | `opted_out` | `TINYINT(1)` | `1` when the streamer excluded this reward from being paused. Defaults to `0` |
 | `paused_by_bot` | `TINYINT(1)` | `1` while the bot has this reward paused (or is about to). Defaults to `0` |
 | `paused_at` | `TIMESTAMP` nullable | When the bot paused it; `NULL` when it isn't paused |
+
+## `viewer_welcome_message`
+
+The welcome each viewer set with channel points, one per viewer per streamer, posted on their first chat message of a stream while `streamer.welcome_enabled` is on. A redemption replaces the row only when it is newer than the one that set it. Removing a message sets `message` to `NULL` and keeps the row, so a replayed redemption can't restore it and the viewer isn't welcomed twice in a stream.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `streamer_id` | `INT` | FK to `streamer.id` ON DELETE CASCADE. Part of the PK |
+| `twitch_user_id` | `VARCHAR(50)` | The viewer's Twitch numeric user ID. Part of the PK |
+| `twitch_login` | `VARCHAR(50)` | The viewer's login when they last redeemed |
+| `display_name` | `VARCHAR(100)` | The viewer's display name when they last redeemed |
+| `message` | `VARCHAR(500)` nullable | The welcome to post; `NULL` once removed |
+| `set_redeemed_at_ms` | `BIGINT` | When the redemption that set the row was made, as Unix milliseconds |
+| `updated_by` | `ENUM('viewer','streamer')` | Who last changed the message. Defaults to `viewer` |
+| `updated_at` | `TIMESTAMP` | When the message was last changed |
+| `last_welcomed_stream_started_at` | `DATETIME` nullable | Start time of the last stream the viewer was welcomed on; `NULL` until the first |
 
 ## `redemption_companion_ack`
 
