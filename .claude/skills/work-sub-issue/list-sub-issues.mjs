@@ -15,6 +15,8 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { buildContext, formatLine, partOf } from './sub-issue-format.mjs';
+import { parseClosingRefs } from './sub-issue-parsers.mjs';
 
 const DEFAULT_REPO = 'Battle-Cattle/BCUK-Bot-4';
 
@@ -61,41 +63,6 @@ function searchSubIssues(repo, parent) {
 }
 
 /**
- * Pulls what a body says it depends on: from the `## Depends on` section (up to the next heading) and
- * any inline "Depends on …" / "Blocked by …", both issue references (`#1071`) and sibling part
- * references (`2/9`, as #917's parts write them). A section that opens with "None" or "Nothing" has
- * no dependencies: what follows is a note ("Nothing. Can be done in parallel with 2/6.").
- * @param body - The issue body (markdown).
- * @returns `{ issues, parts }`: issue numbers and part numbers, each ascending without duplicates.
- */
-export function parseDependsOn(body) {
-  const text = body ?? '';
-  const issues = new Set();
-  const parts = new Set();
-  const section = /^#{1,6}\s*Depends on\s*$([\s\S]*?)(?=^#{1,6}\s|(?![\s\S]))/im.exec(text);
-  const inline = text.match(/(?:depends on|blocked by)[^\n.]*/gi) ?? [];
-  const sectionText = section?.[1].trim() ?? '';
-  const none = /^(?:none|nothing)\b/i.test(sectionText);
-  for (const chunk of [none ? '' : sectionText, ...inline]) {
-    for (const [, n] of chunk.matchAll(/#(\d+)/g)) issues.add(Number(n));
-    for (const [, n] of chunk.matchAll(/(?<![#\d])\b(\d+)\/\d+\b/g)) parts.add(Number(n));
-  }
-  const sorted = (set) => [...set].sort((a, b) => a - b);
-  return { issues: sorted(issues), parts: sorted(parts) };
-}
-
-/**
- * Pulls the issue numbers a PR body closes: "Closes #N", "Fixes #N", "Resolves #N" in any tense,
- * including a comma-separated list after one keyword ("Closes #1, #2 and #3").
- * @param body - The PR body (markdown).
- * @returns The closed issue numbers.
- */
-export function parseClosingRefs(body) {
-  const clauses = (body ?? '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(#\d+(?:(?:\s*,\s*|\s+and\s+)#\d+)*)/gi);
-  return [...clauses].flatMap((m) => [...m[1].matchAll(/#(\d+)/g)].map((r) => Number(r[1])));
-}
-
-/**
  * Looks up, for each closed sub-issue, the merged PR whose body closes it, and failing that a merged
  * PR that only mentions it (a part closed by hand after a PR that covered several parts). Searches
  * in batches.
@@ -119,68 +86,6 @@ function findClosingPrs(repo, numbers) {
     }
   }
   return { closedBy, mentionedBy };
-}
-
-/**
- * The "n" of an "n/N" part number in a title.
- * @param issue - A sub-issue.
- * @returns The part number, or null when the title has none.
- */
-function partOf(issue) {
-  const part = /\b(\d+)\/\d+\b/.exec(issue.title);
-  return part ? Number(part[1]) : null;
-}
-
-/**
- * Builds what formatLine needs to know about the sub-issues around one.
- * @param issues - Every sub-issue listed.
- * @param prs - `{ closedBy, mentionedBy }` from findClosingPrs (empty maps when not looked up).
- * @returns `{ states, parts, closedBy, mentionedBy }`: issue number to state, part number to issue number, and the PR maps.
- */
-export function buildContext(issues, prs = { closedBy: new Map(), mentionedBy: new Map() }) {
-  const parts = new Map(issues.filter((i) => partOf(i) !== null).map((i) => [partOf(i), i.number]));
-  return { states: new Map(issues.map((i) => [i.number, i.state])), parts, ...prs };
-}
-
-/**
- * The status after the dependencies for a closed sub-issue.
- * @param issue - The closed sub-issue (`number`, `state_reason`?).
- * @param ctx - From buildContext.
- * @returns E.g. `closed by PR #1100`, `closed as not planned`.
- */
-function closedStatus(issue, ctx) {
-  if (issue.state_reason === 'not_planned') return 'closed as not planned';
-  if (ctx.closedBy.has(issue.number)) return `closed by PR #${ctx.closedBy.get(issue.number)}`;
-  if (ctx.mentionedBy.has(issue.number)) return `closed by hand; merged PR #${ctx.mentionedBy.get(issue.number)} mentions it`;
-  return 'closing PR not found';
-}
-
-/**
- * The status after the dependencies for an open sub-issue.
- * @param issue - The open sub-issue (`issue_dependencies_summary`?).
- * @param deps - Its dependencies as issue numbers.
- * @param ctx - From buildContext.
- * @returns `ready`, `waiting on a dependency` or a GitHub dependency-link note.
- */
-function openStatus(issue, deps, ctx) {
-  if (deps.some((n) => ctx.states.get(n) !== 'closed')) return 'waiting on a dependency';
-  const nativeBlocks = issue.issue_dependencies_summary?.blocked_by ?? 0;
-  return nativeBlocks > 0 ? `blocked by ${nativeBlocks} open GitHub dependency link(s)` : 'ready';
-}
-
-/**
- * Formats one sub-issue as a single line, resolving part-number dependencies to sibling issues.
- * @param issue - The sub-issue (`number`, `state`, `state_reason`?, `title`, `body`, `issue_dependencies_summary`?).
- * @param ctx - From buildContext.
- * @returns The line, e.g. `#1074 open   Dashboard refresh 4/13: … | deps: none | ready`.
- */
-export function formatLine(issue, ctx) {
-  const { issues, parts } = parseDependsOn(issue.body);
-  const unresolved = parts.filter((p) => !ctx.parts.has(p)).map((p) => `part ${p} ?`);
-  const deps = [...new Set([...issues, ...parts.filter((p) => ctx.parts.has(p)).map((p) => ctx.parts.get(p))])].sort((a, b) => a - b);
-  const listed = [...deps.map((n) => `#${n} ${ctx.states.get(n) ?? '?'}`), ...unresolved];
-  const status = issue.state === 'closed' ? closedStatus(issue, ctx) : openStatus(issue, deps, ctx);
-  return `#${issue.number} ${issue.state.padEnd(6)} ${issue.title} | deps: ${listed.length ? listed.join(', ') : 'none'} | ${status}`;
 }
 
 /**
@@ -221,5 +126,5 @@ async function main() {
   console.log(`${issues.length} sub-issue(s) of #${parent}, ${closed.length} closed${fromFile ? '' : ' (found by search: compare with the parent\'s sub_issues_summary.total)'}`);
 }
 
-// Run only from the command line, so selftest.mjs can import the parsers.
+// Run only from the command line.
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) await main();

@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildContext, formatLine, parseClosingRefs, parseDependsOn } from './list-sub-issues.mjs';
+import { buildContext, formatLine } from './sub-issue-format.mjs';
+import { parseClosingRefs, parseDependsOn } from './sub-issue-parsers.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'list-sub-issues.mjs');
 
