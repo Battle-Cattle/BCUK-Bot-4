@@ -4,6 +4,7 @@ import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome } from '.
 import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
 import { createRuntimeRegistry } from '../../shared/runtimeRegistry';
 import { createCooldownGate } from '../../commands/cooldownGate';
+import { resolveDiscordIdForTwitchChannel, resolveStreamerIdForDiscordId } from '../twitchChannelResolution';
 
 /** The least time between two welcome claims in one channel, so a rush of chatters can't fill the shared send queue. */
 const CHANNEL_GAP_MS = 5_000;
@@ -53,11 +54,28 @@ function liveStreamStart(channel: string): Date | null {
 }
 
 /**
+ * Reports whether a claimed welcome should still be posted, asked as it leaves the send queue.
+ * @param channel - Normalized Twitch channel it was claimed for.
+ * @param streamerId - The streamer whose welcome it is.
+ * @param twitchUserId - Twitch user ID of the viewer.
+ * @param claimed - The message text and the start of the stream it was claimed for.
+ * @returns False once the message was changed, removed or switched off, the channel was relinked or the stream ended.
+ */
+async function isStillWanted(
+  channel: string, streamerId: number, twitchUserId: string, claimed: { message: string; startedAt: Date },
+): Promise<boolean> {
+  if ((await getViewerWelcomeMessage(streamerId, twitchUserId)) !== claimed.message) return false;
+  if ((await resolveStreamerIdForDiscordId(await resolveDiscordIdForTwitchChannel(channel))) !== streamerId) return false;
+  // Last, so nothing is awaited between seeing the stream live and sending.
+  return liveStreamStart(channel)?.getTime() === claimed.startedAt.getTime();
+}
+
+/**
  * Posts the sender's welcome message if this is their first message of the channel's live stream. Does nothing
  * while the channel is offline, when welcomes are off or when the viewer has no message. A viewer held back by
  * the channel gap is welcomed on a later message, as is one whose claim found welcomes off or no message.
  * A claimed welcome is dropped if, by the time it leaves the send queue, that stream has ended or the message
- * has been changed, removed or switched off. A send that fails is not tried again that stream.
+ * has been changed, removed or switched off, or the channel relinked. A send that fails is not tried again that stream.
  * @param channel - Normalized Twitch channel the message arrived in.
  * @param streamerId - The channel's `streamer.id`, or null when it isn't linked to a streamer.
  * @param twitchUserId - Twitch user ID of the sender.
@@ -90,7 +108,5 @@ export async function welcomeOnFirstMessage(channel: string, streamerId: number 
     if (!(await hasViewerWelcome(streamerId, twitchUserId))) viewers.delete(twitchUserId);
     return;
   }
-  await runtime.send(channel, message, async () =>
-    (await getViewerWelcomeMessage(streamerId, twitchUserId)) === message
-    && liveStreamStart(channel)?.getTime() === startedAt.getTime());
+  await runtime.send(channel, message, () => isStillWanted(channel, streamerId, twitchUserId, { message, startedAt }));
 }

@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../../db', () => ({ claimViewerWelcome: vi.fn(), getViewerWelcomeMessage: vi.fn(), hasViewerWelcome: vi.fn() }));
 vi.mock('../monitor/twitchMonitor', () => ({ getChannelStreamStart: vi.fn(), isChannelInOfflineGrace: vi.fn() }));
+vi.mock('../twitchChannelResolution', () => ({ resolveDiscordIdForTwitchChannel: vi.fn(), resolveStreamerIdForDiscordId: vi.fn() }));
 vi.mock('../../shared/config', () => ({ GLOBAL_COOLDOWN_MS: 3000 }));
 
 import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome } from '../../db';
 import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
+import { resolveStreamerIdForDiscordId } from '../twitchChannelResolution';
 import { registerWelcomeTwitchRuntime, welcomeOnFirstMessage } from './welcomeOnFirstMessage';
 
 const send = vi.fn();
@@ -23,6 +25,7 @@ beforeEach(() => {
   vi.mocked(hasViewerWelcome).mockResolvedValue(true);
   vi.mocked(getChannelStreamStart).mockReturnValue(stream);
   vi.mocked(claimViewerWelcome).mockResolvedValue('Hello there');
+  vi.mocked(resolveStreamerIdForDiscordId).mockImplementation(() => Promise.resolve(streamerId));
 });
 
 afterEach(() => {
@@ -128,7 +131,9 @@ describe('welcomeOnFirstMessage', () => {
 
   it.each([
     ['is still wanted', () => {}, true],
-    ['was changed, removed or switched off', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue(null), false],
+    ['was removed or switched off', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue(null), false],
+    ['was changed', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Different'), false],
+    ['is for a channel since relinked', () => vi.mocked(resolveStreamerIdForDiscordId).mockResolvedValue(null), false],
     ['outlived its stream', () => vi.mocked(getChannelStreamStart).mockReturnValue(null), false],
     ['is in the offline grace period', () => vi.mocked(isChannelInOfflineGrace).mockReturnValue(true), false],
   ])('tells the send queue when a queued welcome %s', async (_case, change, wanted) => {

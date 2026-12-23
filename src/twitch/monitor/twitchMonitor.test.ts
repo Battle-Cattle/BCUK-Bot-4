@@ -661,6 +661,26 @@ describe('shutdown, restart, multitwitch lookup, and live-state ordering', () =>
     expect(isChannelInOfflineGrace('TestStreamer')).toBe(true);
   });
 
+  it('stays offline after a failed grace-period check, until a poll sees the stream live and clears the mark', async () => {
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue([makeStreamer()] as any);
+    vi.mocked(getUsers).mockResolvedValue([{ login: 'teststreamer', id: 'uid-5' }]);
+    await startTwitchMonitor();
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
+    await triggerImmediateLiveCheck('teststreamer');
+    // What the real handler leaves behind when its check throws: the mark, and no timer.
+    vi.mocked(handleStreamOffline).mockImplementationOnce((states) => {
+      for (const state of states.values()) state.offline = true;
+    });
+    vi.mocked(getStreams).mockResolvedValueOnce([]);
+    await triggerImmediateLiveCheck('teststreamer');
+    expect(isChannelInOfflineGrace('teststreamer')).toBe(true);
+
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
+    await triggerImmediateLiveCheck('teststreamer');
+
+    expect(cancelOfflineTimersForLogin).toHaveBeenCalledWith(expect.anything(), 'teststreamer');
+  });
+
   it('getChannelStreamStart returns null when the live stream has no valid start time', async () => {
     vi.mocked(getAllStreamersWithGroups).mockResolvedValue([makeStreamer()] as any);
     vi.mocked(getUsers).mockResolvedValue([{ login: 'teststreamer', id: 'uid-5' }]);
