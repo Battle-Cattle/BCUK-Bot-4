@@ -169,7 +169,7 @@ vi.mock('./routes/overlayAdmin', () => ({ default: emptyRouter() }));
 vi.mock('./routes/alertsOverlaySource', () => ({ default: emptyRouter() }));
 vi.mock('./routes/alertsAdmin', () => ({ default: emptyRouter() }));
 vi.mock('./routes/channelPointsAdmin', () => ({ default: emptyRouter() }));
-vi.mock('./routes/viewerWelcomes', () => ({ default: emptyRouter() }));
+vi.mock('./routes/viewerWelcomes', () => ({ default: markerRouter('welcomes') }));
 vi.mock('./routes/timers', () => ({ default: emptyRouter() }));
 vi.mock('./routes/dashboardEvents', () => ({ default: emptyRouter() }));
 vi.mock('./routes/dashboardStatusEvents', () => ({ default: emptyRouter() }));
@@ -194,6 +194,12 @@ import { requireAuth, requireAuthJson, requireGuildContext } from './middleware'
 describe('server route wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('serves the welcome messages router at /welcome-messages, behind requireAuth', async () => {
+    const res = await request(app).get('/welcome-messages/__marker_welcomes');
+    expect(res.body).toEqual({ label: 'welcomes' });
+    expect(requireAuth).toHaveBeenCalled();
   });
 
   it('mounts /guild behind requireAuth only, without requireGuildContext', async () => {
