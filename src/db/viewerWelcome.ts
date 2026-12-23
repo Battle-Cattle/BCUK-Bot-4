@@ -2,7 +2,7 @@
 // (`viewer_welcome_message`) and the streamer's switch and reward (`streamer.welcome_*`). A pure DB layer:
 // the viewer-id cache is invalidated by the wrappers in viewerWelcomeWrites.ts.
 import mysql from 'mysql2/promise';
-import { getPool } from './pool';
+import { getPool, withTransaction } from './pool';
 import { fromBit } from './utils';
 
 /** Who last changed a stored welcome message. */
@@ -115,28 +115,32 @@ export async function deleteViewerWelcome(streamerId: number, twitchUserId: stri
 
 /**
  * Claims the one welcome a viewer gets per stream. The conditional UPDATE lets only one caller win, so a chat
- * message delivered twice can't post two welcomes.
+ * message delivered twice can't post two welcomes. The claim and the read share a transaction, so a failed
+ * read leaves the welcome unclaimed.
  * @param streamerId - The streamer's `streamer.id`.
  * @param twitchUserId - Twitch user ID of the viewer.
  * @param streamStartedAt - When the current stream began; it identifies the stream.
- * @returns The message to post, or null when there is none or this stream's welcome is already claimed.
+ * @returns The message to post, or null when there is none, welcomes are off or this stream's is already claimed.
  */
 export async function claimViewerWelcome(streamerId: number, twitchUserId: string, streamStartedAt: Date): Promise<string | null> {
   // The column holds whole seconds, so a fraction would never compare equal to what was stored.
   const stream = new Date(Math.floor(streamStartedAt.getTime() / 1000) * 1000);
-  const [result] = await getPool().execute<mysql.ResultSetHeader>(
-    `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?
-     WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL
-       AND (last_welcomed_stream_started_at IS NULL OR last_welcomed_stream_started_at <> ?)`,
-    [stream, streamerId, twitchUserId, stream],
-  );
-  if (result.affectedRows !== 1) return null;
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT message FROM viewer_welcome_message WHERE streamer_id = ? AND twitch_user_id = ?',
-    [streamerId, twitchUserId],
-  );
-  // The message can have been removed between the claim and this read.
-  return rows[0]?.message ? String(rows[0].message) : null;
+  return withTransaction(async (conn) => {
+    const [result] = await conn.execute<mysql.ResultSetHeader>(
+      `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?
+       WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL
+         AND (last_welcomed_stream_started_at IS NULL OR last_welcomed_stream_started_at <> ?)
+         AND EXISTS (SELECT 1 FROM streamer s WHERE s.id = viewer_welcome_message.streamer_id AND s.welcome_enabled = 1)`,
+      [stream, streamerId, twitchUserId, stream],
+    );
+    if (result.affectedRows !== 1) return null;
+    const [rows] = await conn.execute<mysql.RowDataPacket[]>(
+      'SELECT message FROM viewer_welcome_message WHERE streamer_id = ? AND twitch_user_id = ?',
+      [streamerId, twitchUserId],
+    );
+    // The UPDATE's row lock is held until commit, so the message it matched is still there.
+    return String(rows[0]!.message);
+  });
 }
 
 /**

@@ -17,6 +17,13 @@ async function newStreamer(): Promise<number> {
   return Number((await insertRow('streamer')).id);
 }
 
+/** Inserts a streamer with welcomes switched on, which a claim needs. */
+async function newWelcomingStreamer(): Promise<number> {
+  const id = await newStreamer();
+  await setViewerWelcomeSettings(id, { enabled: true, rewardId: null });
+  return id;
+}
+
 /**
  * A redemption by viewer `42`.
  * @param message - The text the viewer typed.
@@ -50,8 +57,16 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(listViewerWelcomes(id)).resolves.toMatchObject([{ message: 'second', updatedBy: 'viewer' }]);
   });
 
-  it('gives one welcome per stream however many claims race, and another on the next stream', async () => {
+  it('claims nothing while welcomes are off', async () => {
     const id = await newStreamer();
+    await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'));
+    await expect(claimViewerWelcome(id, '42', new Date('2026-01-02T18:00:00Z'))).resolves.toBeNull();
+    await setViewerWelcomeSettings(id, { enabled: true, rewardId: null });
+    await expect(claimViewerWelcome(id, '42', new Date('2026-01-02T18:00:00Z'))).resolves.toBe('hi');
+  });
+
+  it('gives one welcome per stream however many claims race, and another on the next stream', async () => {
+    const id = await newWelcomingStreamer();
     await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'));
     const stream = new Date('2026-01-03T18:00:00Z');
     const claims = await Promise.all([1, 2, 3, 4].map(() => claimViewerWelcome(id, '42', stream)));
@@ -62,7 +77,7 @@ describe('viewer_welcome_message (real MySQL)', () => {
   });
 
   it('keeps a removed message removed through a replay, without a second welcome that stream', async () => {
-    const id = await newStreamer();
+    const id = await newWelcomingStreamer();
     await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-02T10:00:00Z'));
     const stream = new Date('2026-01-03T18:00:00Z');
     await expect(claimViewerWelcome(id, '42', stream)).resolves.toBe('hi');

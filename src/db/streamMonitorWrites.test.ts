@@ -6,6 +6,7 @@ vi.mock('./streamMonitor', () => ({
   removeStreamGroupAndStreamers: vi.fn(),
 }));
 vi.mock('./streamerIdCache', () => ({ invalidateStreamerIdLookupCache: vi.fn() }));
+vi.mock('./viewerWelcomeCache', () => ({ invalidateViewerWelcomeCache: vi.fn() }));
 
 import {
   addStreamer as addStreamerRecord,
@@ -13,6 +14,7 @@ import {
   removeStreamGroupAndStreamers as removeStreamGroupAndStreamersRecord,
 } from './streamMonitor';
 import { invalidateStreamerIdLookupCache } from './streamerIdCache';
+import { invalidateViewerWelcomeCache } from './viewerWelcomeCache';
 import { addStreamer, removeStreamer, removeStreamGroupAndStreamers } from './streamMonitorWrites';
 
 beforeEach(() => {
@@ -41,16 +43,18 @@ describe.each([
   ['removeStreamGroupAndStreamers', removeStreamGroupAndStreamers, removeStreamGroupAndStreamersRecord, [3, 'guild-1', [9]]],
 ])('%s', (_name, wrapper, record, args) => {
   const run = (): Promise<boolean> => (wrapper as (...a: unknown[]) => Promise<boolean>)(...args);
-  it('deletes, invalidates the streamer-ID cache and returns the underlying result', async () => {
+  it('deletes, invalidates the streamer caches and returns the underlying result', async () => {
     vi.mocked(record).mockResolvedValue(false);
     expect(await run()).toBe(false);
     expect(record).toHaveBeenCalledWith(...args);
     expect(invalidateStreamerIdLookupCache).toHaveBeenCalledOnce();
+    expect(invalidateViewerWelcomeCache).toHaveBeenCalledOnce();
   });
 
   it('propagates errors without invalidating', async () => {
     vi.mocked(record).mockRejectedValue(new Error('DB error'));
     await expect(run()).rejects.toThrow('DB error');
     expect(invalidateStreamerIdLookupCache).not.toHaveBeenCalled();
+    expect(invalidateViewerWelcomeCache).not.toHaveBeenCalled();
   });
 });

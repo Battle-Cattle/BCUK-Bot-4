@@ -1,5 +1,5 @@
-// Cache-invalidating wrappers for viewerWelcome.ts's writes, re-exported by the db.ts facade. The claim has no
-// wrapper: it changes neither who has a message nor who has welcomes on.
+// Cache-invalidating wrappers for viewerWelcome.ts's writes, re-exported by the db.ts facade. The claim and the
+// message edit have no wrapper: neither changes who has a message or who has welcomes on.
 import {
   saveRedeemedViewerWelcome as saveRedeemedViewerWelcomeRecord,
   deleteViewerWelcome as deleteViewerWelcomeRecord,

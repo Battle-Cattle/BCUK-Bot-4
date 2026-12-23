@@ -8,6 +8,7 @@ import {
   removeStreamGroupAndStreamers as removeStreamGroupAndStreamersRecord,
 } from './streamMonitor';
 import { invalidateStreamerIdLookupCache } from './streamerIdCache';
+import { invalidateViewerWelcomeCache } from './viewerWelcomeCache';
 import { withInvalidation } from './withInvalidation';
 
 /**
@@ -21,23 +22,29 @@ export async function addStreamer(discordId: string, groupId: number, guildId: s
   await withInvalidation(() => addStreamerRecord(discordId, groupId, guildId), invalidateStreamerIdLookupCache);
 }
 
+/** Drops the caches keyed by streamer: a removal also cascades to the streamer's welcome messages. */
+function invalidateRemovedStreamerCaches(): void {
+  invalidateStreamerIdLookupCache();
+  invalidateViewerWelcomeCache();
+}
+
 /**
- * Removes a streamer row and invalidates the streamer-ID cache.
+ * Removes a streamer row and invalidates the streamer caches.
  * @param id - Primary key of the streamer row to delete.
  * @param guildId - Guild the caller is acting in.
  * @returns True if a streamer was actually deleted; false if `id`'s group didn't belong to `guildId`.
  */
 export async function removeStreamer(id: number, guildId: string): Promise<boolean> {
-  return withInvalidation(() => removeStreamerRecord(id, guildId), invalidateStreamerIdLookupCache);
+  return withInvalidation(() => removeStreamerRecord(id, guildId), invalidateRemovedStreamerCaches);
 }
 
 /**
- * Deletes a stream group with all of its streamers and invalidates the streamer-ID cache.
+ * Deletes a stream group with all of its streamers and invalidates the streamer caches.
  * @param groupId - ID of the stream group to remove, along with its streamers.
  * @param guildId - Guild the caller is acting in; the group must belong to it.
  * @param expectedStreamerIds - `streamer.id` of the members the caller prepared for removal.
  * @returns True if the group was actually deleted; false if it didn't belong to `guildId` or gained a member.
  */
 export async function removeStreamGroupAndStreamers(groupId: number, guildId: string, expectedStreamerIds: number[]): Promise<boolean> {
-  return withInvalidation(() => removeStreamGroupAndStreamersRecord(groupId, guildId, expectedStreamerIds), invalidateStreamerIdLookupCache);
+  return withInvalidation(() => removeStreamGroupAndStreamersRecord(groupId, guildId, expectedStreamerIds), invalidateRemovedStreamerCaches);
 }

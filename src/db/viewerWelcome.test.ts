@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('./pool', () => ({ getPool: vi.fn() }));
+vi.mock('./pool', () => ({ getPool: vi.fn(), withTransaction: vi.fn() }));
 vi.mock('mysql2/promise', () => ({ default: {} }));
 
-import { getPool } from './pool';
+import { getPool, withTransaction } from './pool';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
   claimViewerWelcome, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
@@ -58,22 +58,31 @@ describe('streamer edits', () => {
 describe('claimViewerWelcome', () => {
   const stream = new Date('2026-01-01T10:00:00.750Z');
 
-  it('returns the message when it wins the claim, comparing the start time in whole seconds', async () => {
-    pool.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([[{ message: 'hi' }], []]);
+  /** The transaction's connection, apart from the pool so a query outside the transaction shows. */
+  let conn: MockPool;
+  beforeEach(() => {
+    conn = makeMockPool();
+    vi.mocked(withTransaction).mockImplementation((work) => work(conn as never));
+  });
+
+  it('claims and reads in one transaction, comparing the start time in whole seconds', async () => {
+    conn.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([[{ message: 'hi' }], []]);
     await expect(claimViewerWelcome(5, '42', stream)).resolves.toBe('hi');
     const whole = new Date('2026-01-01T10:00:00.000Z');
-    expect(pool.execute.mock.calls[0]![1]).toEqual([whole, 5, '42', whole]);
+    expect(conn.execute.mock.calls[0]![0]).toContain('s.welcome_enabled = 1');
+    expect(conn.execute.mock.calls[0]![1]).toEqual([whole, 5, '42', whole]);
+    expect(pool.execute).not.toHaveBeenCalled();
   });
 
   it('returns null without reading the message when the claim is refused', async () => {
-    pool.execute.mockResolvedValueOnce([{ affectedRows: 0 }, []]);
+    conn.execute.mockResolvedValueOnce([{ affectedRows: 0 }, []]);
     await expect(claimViewerWelcome(5, '42', stream)).resolves.toBeNull();
-    expect(pool.execute).toHaveBeenCalledOnce();
+    expect(conn.execute).toHaveBeenCalledOnce();
   });
 
-  it.each([[[]], [[{ message: null }]]])('returns null when the message is removed between the claim and the read (%j)', async (rows) => {
-    pool.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([rows, []]);
-    await expect(claimViewerWelcome(5, '42', stream)).resolves.toBeNull();
+  it('rejects inside the transaction when the read fails, so the claim rolls back', async () => {
+    conn.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockRejectedValueOnce(new Error('lost'));
+    await expect(claimViewerWelcome(5, '42', stream)).rejects.toThrow('lost');
   });
 });
 
