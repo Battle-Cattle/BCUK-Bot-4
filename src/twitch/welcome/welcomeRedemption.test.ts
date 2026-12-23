@@ -8,14 +8,13 @@ vi.mock('../twitchRewardsApi', () => ({
   updateRedemptionStatus: vi.fn(),
   TwitchRedemptionNotFoundError: class extends Error {},
   TwitchRewardUnsupportedError: class extends Error {},
-  TwitchRewardAuthError: class extends Error {},
 }));
 
 import { getViewerWelcomeSettings, saveRedeemedViewerWelcome, getStreamerById } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
 import { revertRedemptionPricing } from '../pricing/rewardPricingService';
 import {
-  updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError, TwitchRewardAuthError,
+  updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
 import { assessWelcomeRedemption, settleWelcomeRedemption } from './welcomeRedemption';
 
@@ -103,7 +102,7 @@ describe('settleWelcomeRedemption', () => {
     await expect(settleWelcomeRedemption(rejected, event, 7)).resolves.toBeUndefined();
   });
 
-  it.each([TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError, TwitchRewardAuthError])(
+  it.each([TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError])(
     'gives up on a refund Twitch refuses for good (%o)', async (Refusal) => {
       vi.mocked(updateRedemptionStatus).mockRejectedValue(new (Refusal as new (m: string) => Error)('no'));
       await expect(settleWelcomeRedemption(rejected, event, 7)).resolves.toBeUndefined();

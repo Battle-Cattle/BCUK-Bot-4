@@ -5,7 +5,7 @@ import { getViewerWelcomeSettings, saveRedeemedViewerWelcome, getStreamerById } 
 import { createLogger } from '../../shared/logger';
 import { getValidToken } from '../twitchUserTokens';
 import {
-  updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError, TwitchRewardAuthError,
+  updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
 import { revertRedemptionPricing } from '../pricing/rewardPricingService';
 import { checkWelcomeMessage, type WelcomeMessageCheck, type WelcomeMessageProblem } from './welcomeMessageValidation';
@@ -109,8 +109,9 @@ async function refund(event: WelcomeRedemptionEvent, streamerId: number): Promis
     await setStatus(event, streamerId, 'CANCELED');
   } catch (err) {
     if (err instanceof TwitchRedemptionNotFoundError) return;
-    // Twitch refuses these for good, so retrying would only hold up the redemption's other effects.
-    if (err instanceof TwitchRewardUnsupportedError || err instanceof TwitchRewardAuthError) {
+    // A 403 is for good, so retrying would only hold up the redemption's other effects. A 401 is retried:
+    // reconnecting the account fixes it.
+    if (err instanceof TwitchRewardUnsupportedError) {
       log.error(`Could not refund welcome redemption ${event.id}:`, err);
       return;
     }
