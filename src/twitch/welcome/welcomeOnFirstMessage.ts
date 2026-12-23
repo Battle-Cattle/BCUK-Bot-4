@@ -1,12 +1,12 @@
 // Posts a viewer's custom welcome (#1513) on their first chat message of each stream. The database claim is what
 // makes it once per stream; everything before it is there so ordinary chat costs no query.
 import { claimViewerWelcome, hasViewerWelcome } from '../../db';
-import { getChannelStreamStart } from '../monitor/twitchMonitor';
+import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
 import { createRuntimeRegistry } from '../../shared/runtimeRegistry';
 import { createCooldownGate } from '../../commands/cooldownGate';
 import type { TwitchSendRuntime } from '../../commands/twitchRuntime';
 
-/** The least time between two welcomes in one channel, so a rush of chatters can't fill the shared send queue. */
+/** The least time between two welcome claims in one channel, so a rush of chatters can't fill the shared send queue. */
 const CHANNEL_GAP_MS = 5_000;
 
 const welcomeRuntime = createRuntimeRegistry<TwitchSendRuntime>();
@@ -49,13 +49,14 @@ function viewersWelcomed(streamerId: number, stream: number): Set<string> {
  */
 export async function welcomeOnFirstMessage(channel: string, streamerId: number | null, twitchUserId: string): Promise<void> {
   if (streamerId === null || !(await hasViewerWelcome(streamerId, twitchUserId))) return;
-  const startedAt = getChannelStreamStart(channel);
+  const startedAt = isChannelInOfflineGrace(channel) ? null : getChannelStreamStart(channel);
   const runtime = welcomeRuntime.get();
   if (!startedAt || !runtime) return;
   const viewers = viewersWelcomed(streamerId, startedAt.getTime());
   if (viewers.has(twitchUserId) || !channelGate.tryClaim(channel)) return;
   // Added before the claim is awaited, so a second message from the viewer doesn't use up the channel gap.
   viewers.add(twitchUserId);
+  const reservedAt = Date.now();
   let message: string | null;
   try {
     message = await claimViewerWelcome(streamerId, twitchUserId, startedAt);
@@ -65,7 +66,8 @@ export async function welcomeOnFirstMessage(channel: string, streamerId: number 
   }
   if (message === null) {
     // Nothing to post, typically a viewer welcomed before a restart, so the next viewer needn't wait.
-    channelGate.forget(channel);
+    // Once the gap has passed, the reservation on record may be another viewer's, so it is left alone.
+    if (Date.now() - reservedAt < CHANNEL_GAP_MS) channelGate.forget(channel);
     return;
   }
   await runtime.send(channel, message);

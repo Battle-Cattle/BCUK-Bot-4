@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../../db', () => ({ claimViewerWelcome: vi.fn(), hasViewerWelcome: vi.fn() }));
-vi.mock('../monitor/twitchMonitor', () => ({ getChannelStreamStart: vi.fn() }));
+vi.mock('../monitor/twitchMonitor', () => ({ getChannelStreamStart: vi.fn(), isChannelInOfflineGrace: vi.fn() }));
 vi.mock('../../shared/config', () => ({ GLOBAL_COOLDOWN_MS: 3000 }));
 
 import { claimViewerWelcome, hasViewerWelcome } from '../../db';
-import { getChannelStreamStart } from '../monitor/twitchMonitor';
+import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
 import { registerWelcomeTwitchRuntime, welcomeOnFirstMessage } from './welcomeOnFirstMessage';
 
 const send = vi.fn();
@@ -65,6 +65,24 @@ describe('welcomeOnFirstMessage', () => {
     vi.mocked(getChannelStreamStart).mockReturnValue(null);
     await chat();
     expect(claimViewerWelcome).not.toHaveBeenCalled();
+  });
+
+  it('claims nothing while an ended stream is in its offline grace period', async () => {
+    vi.mocked(isChannelInOfflineGrace).mockReturnValue(true);
+    await chat();
+    expect(claimViewerWelcome).not.toHaveBeenCalled();
+  });
+
+  it('leaves a later viewer\'s gap in place when a slow claim comes back empty', async () => {
+    let finish: (message: string | null) => void = () => {};
+    vi.mocked(claimViewerWelcome).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const slow = chat('v1');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await chat('v2');
+    finish(null);
+    await slow;
+    await chat('v3');
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
   });
 
   it('posts nothing when the claim is lost, and does not hold up the next viewer', async () => {

@@ -28,7 +28,7 @@ import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../share
 import {
   startTwitchMonitor, stopTwitchMonitor, triggerImmediateLiveCheck, getLiveStates,
   shutdownTwitchMonitor, restartTwitchMonitor, getMultiTwitchDataForChannel, isChannelLive,
-  getChannelStreamStart,
+  getChannelStreamStart, isChannelInOfflineGrace,
 } from './twitchMonitor';
 import { getAllStreamersWithGroups, clearStreamerLive } from '../../db';
 import { getUsers, getStreams } from '../twitchApi';
@@ -644,6 +644,21 @@ describe('shutdown, restart, multitwitch lookup, and live-state ordering', () =>
     await triggerImmediateLiveCheck('teststreamer');
 
     expect(getChannelStreamStart('TestStreamer')).toEqual(new Date('2026-10-15T18:00:00Z'));
+  });
+
+  it('isChannelInOfflineGrace is true only between a stream ending and the monitor letting it go', async () => {
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue([makeStreamer()] as any);
+    vi.mocked(getUsers).mockResolvedValue([{ login: 'teststreamer', id: 'uid-5' }]);
+    await startTwitchMonitor();
+    expect(isChannelInOfflineGrace('teststreamer')).toBe(false);
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
+    await triggerImmediateLiveCheck('teststreamer');
+    expect(isChannelInOfflineGrace('teststreamer')).toBe(false);
+
+    vi.mocked(getStreams).mockResolvedValueOnce([]);
+    await triggerImmediateLiveCheck('teststreamer');
+
+    expect(isChannelInOfflineGrace('TestStreamer')).toBe(true);
   });
 
   it('getChannelStreamStart returns null when the live stream has no valid start time', async () => {
