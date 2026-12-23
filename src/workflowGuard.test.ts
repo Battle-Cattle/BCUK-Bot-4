@@ -944,6 +944,12 @@ describe.skipIf(isWindows)('gh api pull request rules (#1496)', () => {
       'gh api --field=body="a\nb" repos/o/r/pulls',
       'gh api -X POST repos/o/r/pulls -F draft=true -F draft=false',
       "gh api -X PATCH repos/o/r/pulls/5 --input - <<< '{\"draft\":false}'",
+      'gh api -X POST repos/o/r/pulls --input body.json -F draft=true',
+      'gh api -iH "Accept: x" -X POST repos/o/r/pulls/5/ccr/ready_for_review',
+      'x="$(echo "$(echo "don\'t")")"; gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review',
+      "cat > /tmp/f <<'END-X'\nIt's\nEND-X\ngh api -X POST repos/o/r/pulls",
+      "cat > /tmp/f <<\\EOF\nIt's\nEOF\ngh api -X POST repos/o/r/pulls",
+      'cd "/nowhere" && git push; gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review',
     ]) {
       expect(bash(command).stderr, command).toContain('acceptance-checker');
     }

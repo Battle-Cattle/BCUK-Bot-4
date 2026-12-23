@@ -16,7 +16,8 @@
 //   resolving a review thread      always: the reviewer (CodeRabbit, Qlty or a person) closes its own thread
 // The last three apply both to the GitHub MCP tools and to the matching `gh api` calls in Bash (workflow-guard-gh.mjs),
 // which is all a cloud session has: POST …/pulls, …/ccr/ready_for_review, PATCH …/pulls/N with draft=false and
-// …/ccr/comments/N/resolve. A `gh api` create counts as a draft only with a literal draft=true field. They are checked
+// …/ccr/comments/N/resolve. A `gh api` create counts as a draft only with a literal draft=true field and no --input
+// (gh then leaves fields out of the body). They are checked
 // against the session's folder, whatever `cd` the line holds, since the call names its repository itself.
 // notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks (the rules are in workflow-guard-notify.mjs). It skips echoes of the
 // session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user), bots' in-place comment edits, CodeRabbit's
@@ -68,7 +69,7 @@ function block(reason) {
  * @returns the command with each heredoc body replaced by `<<heredoc`; the rest of its opening line stays
  */
 function stripHeredocBodies(command) {
-  return command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g, '<<heredoc$3');
+  return command.replace(/<<-?\s*\\?(['"]?)([\w-]+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g, '<<heredoc$3');
 }
 
 /**
@@ -228,13 +229,14 @@ function checkPullAction(action, draft, dir) {
  * @param cwd the session's working folder
  */
 function checkBash(command, cwd) {
+  // First: these need no folder from the command line, so a git rule that can't run its check doesn't skip them.
+  for (const { action, draft } of ghPullActions(stripHeredocBodies(command))) checkPullAction(action, draft, cwd);
   for (const [subcommand, requires] of [['commit', [requirePrecommit]], ['push', [requireVerified, requireAdvisor]]]) {
     const found = findGitCommand(command, subcommand, cwd);
     if (!found) continue;
     requireOwnCommand(found, subcommand);
     for (const require of requires) require(found.dir);
   }
-  for (const { action, draft } of ghPullActions(stripHeredocBodies(command))) checkPullAction(action, draft, cwd);
 }
 
 /** The GitHub MCP tools with a rule, and the pull request action each call makes. */

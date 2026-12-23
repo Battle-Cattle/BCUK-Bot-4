@@ -7,8 +7,10 @@ import { splitCommands } from './workflow-guard-words.mjs';
 
 /** `gh api` flags that take the next word as their value, other than the method and field flags. */
 const VALUE_FLAGS = new Set(['-H', '--header', '-q', '--jq', '-t', '--template', '-p', '--preview', '--hostname', '--cache']);
-/** A method or field flag in short form, alone or after `-i`, with a value joined to it or not. */
-const SHORT_WRITE_FLAG = /^-i*([XfF])(?:=?([\s\S]+))?$/;
+/** A method or field flag in short form, with a value joined to it or not. */
+const SHORT_WRITE_FLAG = /^-([XfF])(?:=?([\s\S]+))?$/;
+/** `-i` (include headers, which takes no value) joined in front of another short flag. */
+const INCLUDE_PREFIX = /^-i+(?=[A-Za-z])/;
 /** A method, field or input flag in long form, with a value joined to it by `=` or not. */
 const LONG_WRITE_FLAG = /^--(method|field|raw-field|input)(?:=([\s\S]*))?$/;
 /**
@@ -18,13 +20,14 @@ const LONG_WRITE_FLAG = /^--(method|field|raw-field|input)(?:=([\s\S]*))?$/;
  */
 function readApiArgs(args) {
   const call = { path: null, method: null, fields: [], hasBody: false, input: false };
-  for (let i = 0; i < args.length; i += 1) {
-    const flag = SHORT_WRITE_FLAG.exec(args[i]) ?? LONG_WRITE_FLAG.exec(args[i]);
+  const words = args.map((a) => a.replace(INCLUDE_PREFIX, '-'));
+  for (let i = 0; i < words.length; i += 1) {
+    const flag = SHORT_WRITE_FLAG.exec(words[i]) ?? LONG_WRITE_FLAG.exec(words[i]);
     if (flag) {
       if (flag[2] === undefined) i += 1;
-      addFlag(call, flag[1], flag[2] ?? args[i] ?? '');
-    } else if (VALUE_FLAGS.has(args[i])) i += 1;
-    else if (!args[i].startsWith('-')) call.path ??= args[i].split('?')[0].replace(/\/+$/, '');
+      addFlag(call, flag[1], flag[2] ?? words[i] ?? '');
+    } else if (VALUE_FLAGS.has(words[i])) i += 1;
+    else if (!words[i].startsWith('-')) call.path ??= words[i].split('?')[0].replace(/\/+$/, '');
   }
   const method = (call.method ?? (call.hasBody ? 'POST' : 'GET')).toUpperCase();
   return { path: call.path ?? '', method, fields: call.fields, input: call.input };
@@ -68,7 +71,8 @@ function pullAction(words) {
   const call = readApiArgs(words.slice(gh + 2));
   const draft = call.fields.findLast((f) => f.startsWith('draft='));
   const found = ACTIONS.find((a) => a.method === call.method && a.path.test(call.path) && (a.applies?.(call, draft) ?? true));
-  return found ? { action: found.action, draft: draft === 'draft=true' } : null;
+  // With --input, gh sends the fields in the query string, not the body, so a draft field doesn't make the PR a draft.
+  return found ? { action: found.action, draft: !call.input && draft === 'draft=true' } : null;
 }
 
 /**

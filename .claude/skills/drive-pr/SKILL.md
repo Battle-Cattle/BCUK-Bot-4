@@ -65,7 +65,7 @@ Any other "skipped" reason (draft, no new commits) needs no action. Posting the 
 
 ## GitHub calls
 
-`gh pr` and GraphQL are refused here; use `gh api` (REST). Pass `-X POST` explicitly where shown: a wrong verb gets a 404 listing the routes.
+`gh pr` and GraphQL are refused here; use `gh api` (REST). Edit a PR's title or description with `-f` fields: the workflow guard treats a `PATCH` with `--input` as leaving draft. Pass `-X POST` explicitly where shown: a wrong verb gets a 404 listing the routes.
 
 - **Reply on a review thread** (`comment_id` is the id of the thread's first comment). A reply does **not** resolve the thread; the reviewer does that. End the body with the footer every comment here carries:
 

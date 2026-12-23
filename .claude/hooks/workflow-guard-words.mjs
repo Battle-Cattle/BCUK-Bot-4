@@ -1,6 +1,8 @@
 // workflow-guard-words: splits a Bash command line into the words of each command, for workflow-guard-gh.mjs. It knows
 // quoting, escapes, comments, redirections and substitutions; heredoc bodies are removed before it sees the line.
 
+import { closingParen, closingTick, startsSubstitution } from './workflow-guard-spans.mjs';
+
 /** Unquoted characters that end one command and start the next. */
 const COMMAND_BREAKS = new Set([';', '|', '&', '\n', '(', ')']);
 /** What stands in a word for a `$(…)` or backtick substitution, whose commands are read separately. */
@@ -81,16 +83,6 @@ function addText(state, text) {
 }
 
 /**
- * Tells whether a command substitution (or an unquoted process substitution) starts here.
- * @param command the Bash command line
- * @param at the position to test
- * @returns true at a backtick, `$(`, `<(` or `>(`
- */
-function startsSubstitution(command, at) {
-  return command[at] === '`' || ('$<>'.includes(command[at]) && command[at + 1] === '(');
-}
-
-/**
  * Reads a substitution as part of the current word, and its contents as commands of their own.
  * @param command the Bash command line
  * @param at the position it starts
@@ -104,49 +96,6 @@ function readSubstitution(command, at, state) {
   state.commands.push(...splitCommands(command.slice(open, close)));
   addText(state, SUBSTITUTED);
   return close + 1;
-}
-
-/**
- * Finds the backtick that closes a substitution.
- * @param command the Bash command line
- * @param from the position just after the opening backtick
- * @returns the closing position, or the end of the line when it is never closed
- */
-function closingTick(command, from) {
-  let i = from;
-  while (i < command.length && command[i] !== '`') i += command[i] === '\\' ? 2 : 1;
-  return i;
-}
-
-/**
- * Finds the parenthesis that closes a `$(`, skipping quoted text and nested pairs.
- * @param command the Bash command line
- * @param from the position just after the opening parenthesis
- * @returns the closing position, or the end of the line when it is never closed
- */
-function closingParen(command, from) {
-  let depth = 1;
-  for (let i = from; i < command.length; i += 1) {
-    const ch = command[i];
-    if (ch === '\\') i += 1;
-    else if (ch === "'" || ch === '"') i = closingQuote(command, i);
-    else if (ch === '(') depth += 1;
-    else if (ch === ')') depth -= 1;
-    if (depth === 0) return i;
-  }
-  return command.length;
-}
-
-/**
- * Finds the quote that closes a quoted string.
- * @param command the Bash command line
- * @param open the position of the opening quote
- * @returns the closing position, or the end of the line when it is never closed
- */
-function closingQuote(command, open) {
-  let i = open + 1;
-  while (i < command.length && command[i] !== command[open]) i += command[open] === '"' && command[i] === '\\' ? 2 : 1;
-  return i;
 }
 
 /**
