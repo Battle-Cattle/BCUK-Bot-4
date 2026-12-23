@@ -8,13 +8,14 @@ vi.mock('../twitchRewardsApi', () => ({
   updateRedemptionStatus: vi.fn(),
   TwitchRedemptionNotFoundError: class extends Error {},
   TwitchRewardUnsupportedError: class extends Error {},
+  TwitchRewardAuthError: class extends Error {},
 }));
 
 import { getViewerWelcomeSettings, saveRedeemedViewerWelcome, getStreamerById } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
 import { revertRedemptionPricing } from '../pricing/rewardPricingService';
 import {
-  updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError,
+  updateRedemptionStatus, TwitchRedemptionNotFoundError, TwitchRewardUnsupportedError, TwitchRewardAuthError,
 } from '../twitchRewardsApi';
 import { assessWelcomeRedemption, settleWelcomeRedemption } from './welcomeRedemption';
 
@@ -109,6 +110,12 @@ describe('settleWelcomeRedemption', () => {
       expect(revertRedemptionPricing).not.toHaveBeenCalled();
     },
   );
+
+  it('throws on a 401, which reconnecting the account fixes', async () => {
+    const AuthError = TwitchRewardAuthError as new (m: string) => Error;
+    vi.mocked(updateRedemptionStatus).mockRejectedValue(new AuthError('401'));
+    await expect(settleWelcomeRedemption(rejected, event, 7)).rejects.toThrow('401');
+  });
 
   it('throws on a transient refund failure, so the redemption is retried', async () => {
     vi.mocked(updateRedemptionStatus).mockRejectedValue(new Error('503'));
