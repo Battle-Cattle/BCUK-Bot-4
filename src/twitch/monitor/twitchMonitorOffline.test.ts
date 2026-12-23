@@ -176,6 +176,16 @@ describe('runOfflineCheck', () => {
     }
   });
 
+  it('stays marked offline when removing the announcement fails', async () => {
+    vi.mocked(getStreams).mockResolvedValue([]);
+    vi.mocked(deleteAnnouncement).mockRejectedValueOnce(new Error('db down'));
+    const state = makeState({ offline: true });
+    const liveStates = new Map([['k1', state]]);
+
+    await expect(runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice', 'alice')).rejects.toThrow('db down');
+    expect(state.offline).toBe(true);
+  });
+
   it('treats a non-live stream type as offline', async () => {
     vi.mocked(getStreams).mockResolvedValue([{ user_id: 'uid123', type: 'vodcast' } as any]);
     const state = makeState();

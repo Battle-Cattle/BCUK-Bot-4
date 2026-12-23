@@ -132,6 +132,7 @@ describe('welcomeOnFirstMessage', () => {
   it.each([
     ['is still wanted', () => {}, true],
     ['was removed or switched off', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue(null), false],
+    ['belongs to a stream since replaced', () => vi.mocked(getChannelStreamStart).mockReturnValue(new Date('2030-01-01T00:00:00Z')), false],
     ['was changed', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Different'), false],
     ['is for a channel since relinked', () => vi.mocked(resolveStreamerIdForDiscordId).mockResolvedValue(null), false],
     ['outlived its stream', () => vi.mocked(getChannelStreamStart).mockReturnValue(null), false],
