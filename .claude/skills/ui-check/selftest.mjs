@@ -508,8 +508,7 @@ describe('in the browser', () => {
       assert.ok((await page.locator('#recent-events-list > *').count()) >= 20, 'the fixture fills the feed');
       // The feed is the tallest column here, so the page only fits when its cap leaves room for everything around it.
       // With no health row above the grid and no Usage row (#1178, #1189) the main column is about 670px tall with a
-      // short feed, so the page fits down to a 700px-high window and 768px laptops no longer scroll (#1132 is solved,
-      // not just accepted: it measured 839px tall at 1440x768 and 1064px at 1366x768 before; see views/CLAUDE.md).
+      // short feed, so the page fits down to a 700px-high window and 768px laptops don't scroll.
       for (const height of [700, 768, 900, 1000, 1080, 1200]) {
         await page.setViewportSize({ width: 1440, height });
         const over = await page.evaluate(() => globalThis.document.documentElement.scrollHeight - globalThis.document.documentElement.clientHeight);

@@ -47,4 +47,4 @@ gh api -X POST repos/Battle-Cattle/BCUK-Bot-4/issues/<n>/issue-field-values --in
 gh api repos/Battle-Cattle/BCUK-Bot-4/issues/<n>/issue-field-values --jq '.[]|[.issue_field_id,.value]'
 ```
 
-Priority is field 17905683, Effort 17905686 (if a call rejects an id, read an issue's current `issue-field-values`). Bulk issue work (relabelling, rechecking several issues against `main`) can go to the `issue-gardener` subagent (Haiku). Splitting a large issue into a sub-issue plan is a design decision: ask the `advisor` subagent for the split first, then have `issue-gardener` create and link the sub-issues.
+Priority is field 17905683, Effort 17905686 (if a call rejects an id, read an issue's current `issue-field-values`). Bulk issue work (relabelling, rechecking several issues against `main`) can go to the `issue-gardener` subagent (Haiku) in a local session; in a cloud session it can't write to GitHub, so do it in the main session with `gh api`. Splitting a large issue into a sub-issue plan is a design decision: ask the `advisor` subagent for the split first, then create and link the sub-issues (`issue-gardener` in a local session, the main session in a cloud one).

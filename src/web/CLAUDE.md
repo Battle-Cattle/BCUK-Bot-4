@@ -29,7 +29,7 @@ Auth middleware (`src/web/middleware.ts`), applied in this order:
 
 ## Testing routes that touch files
 
-CodeQL's "Missing rate limiting" rule flags an Express route handler that reads the file system when nothing rate-limits it, **in test files too**, and only CI runs CodeQL (it cost `sharedVideoHttpCache.test.ts` a push and a CI round on #1429). A test app whose handler reads files (`sendFile`, `createReadStream`, `fs.*`) puts a generous limiter in front of it, with the comment `sharedOverlayPreload.test.ts` has:
+CodeQL's "Missing rate limiting" rule flags an Express route handler that reads the file system when nothing rate-limits it, **in test files too**, and only CI runs CodeQL (a finding costs a push and a CI round). A test app whose handler reads files (`sendFile`, `createReadStream`, `fs.*`) puts a generous limiter in front of it, with the comment `sharedOverlayPreload.test.ts` has:
 
 ```ts
 const testLimiter = rateLimit({ windowMs: 60 * 1000, limit: 10_000, standardHeaders: false, legacyHeaders: false });

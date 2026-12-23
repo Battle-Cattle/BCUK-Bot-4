@@ -17,4 +17,4 @@ Answer the question you were asked, in this shape:
 3. **Risks**: what could break, ranked, each with the file/line and how to guard it (a test, an ordering, a migration step).
 4. **Rejected options**: one line each, only for options the caller is likely to try.
 
-Keep it under ~60 lines. If the question rests on something false about the code, say so first.
+Give decisions and the evidence for them, as briefly as the question allows. If the question rests on something false about the code, say so first.

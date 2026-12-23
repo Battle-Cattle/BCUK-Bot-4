@@ -27,15 +27,25 @@ describe('the next CodeRabbit request (#1414)', () => {
     for (const body of bodies) assert.equal(next([review(body, HEAD)]), '@coderabbitai full review', body);
   });
 
-  it('is a full review after an Architecture finding above Minor in the walkthrough', () => {
-    const list = (level) => cr(`**Architecture findings**\n- **${level} · reliability · observed:** Recovery is lost.`);
-    assert.equal(next([], [list('Major')]), '@coderabbitai full review');
-    assert.equal(next([], [list('Minor')]), '@coderabbitai review');
+  it('follows the latest review body, not a finding the walkthrough carries forward (#1555)', () => {
+    const list = cr('**Architecture findings**\n- **Major · reliability · observed:** Declined earlier.');
+    assert.equal(next([review(finding('Major'), OLD), review(finding('Minor'), HEAD)], [list]), '@coderabbitai review');
+    assert.equal(next([], [list]), '@coderabbitai review');
+  });
+
+  it('is not hidden by the empty review a thread reply creates', () => {
+    assert.equal(next([review(finding('Major'), HEAD), review('', HEAD)]), '@coderabbitai full review');
   });
 
   it('ignores the Merge Risk level', () => {
     const high = risk('a1b2c').replaceAll('Low', 'High');
     assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(high)] })), /Next CodeRabbit request: @coderabbitai review\n/);
+  });
+
+  it('keeps a rate limit in force past a later thread reply', () => {
+    const notice = cr('## Review limit reached', '2026-12-22T10:00:00Z');
+    const reply = { ...review('', HEAD), submitted_at: '2026-12-22T10:05:00Z' };
+    assert.equal(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [notice], reviews: [reply] }).coderabbit.limited, true);
   });
 
   it('drops an older review\'s findings once a later review of the head is clean', () => {

@@ -64,13 +64,14 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   const lastNotice = notices.findLast((c) => at(c.updated_at ?? c.created_at) === lastLimit);
   const waitMs = lastNotice ? parseLimitWaitMs(lastNotice.body) : null;
   const waitEndsAt = waitMs === null ? null : lastLimit + waitMs;
-  const lastReview = Math.max(0, ...reviews.filter((r) => r.user?.login === CODERABBIT).map((r) => at(r.submitted_at)));
+  const lastReview = Math.max(0, ...reviews.filter((r) => r.user?.login === CODERABBIT && r.body?.trim()).map((r) => at(r.submitted_at)));
   const limited = lastLimit > lastReview && !(coverage && !isStale(coverage.sha, head));
   const qltyCommit = comments.filter((c) => c.user?.login === QLTY).map((c) => parseQltyCommit(c.body)).findLast(Boolean) ?? null;
-  const review = reviews.filter((r) => r.user?.login === CODERABBIT).at(-1);
+  // A reply on a review thread is also a review object, with an empty body: it isn't the latest review.
+  const review = reviews.filter((r) => r.user?.login === CODERABBIT && r.body?.trim()).at(-1);
   const skipped = !risk && !review && coderabbit.some((c) => skipsHead(c.body, head));
   const latest = review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? ''), unreadable: reviewBodyUnreadable(review.body ?? ''), aboveMinor: reportsAboveMinor(review.body ?? '') };
-  const next = nextCodeRabbitRequest(latest, { aboveMinor: coderabbit.some((c) => reportsAboveMinor(c.body)), cleanAtHead });
+  const next = nextCodeRabbitRequest(latest, { cleanAtHead });
   return {
     head,
     unavailable,
