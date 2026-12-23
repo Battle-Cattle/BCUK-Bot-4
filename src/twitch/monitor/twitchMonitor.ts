@@ -287,8 +287,8 @@ export function isChannelInOfflineGrace(login: string): boolean {
  */
 export function getChannelStreamStart(login: string): Date | null {
   const startedAt = liveStates.getByLogin(login.toLowerCase())?.currentStream.started_at;
-  if (!startedAt) return null;
-  const date = new Date(startedAt);
+  // A missing start time makes an invalid date, handled with a malformed one below.
+  const date = new Date(startedAt ?? '');
   return Number.isNaN(date.getTime()) ? null : date;
 }
 

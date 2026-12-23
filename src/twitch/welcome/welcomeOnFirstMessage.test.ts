@@ -85,19 +85,21 @@ describe('welcomeOnFirstMessage', () => {
     expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps a later viewer\'s gap when the clock ticks while the first gap is being reserved', async () => {
+  it('does not free a gap that could be another viewer\'s when the clock ticked while it was reserved', async () => {
     let time = 100_000;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => time++);
     let finish: (message: string | null) => void = () => {};
     vi.mocked(claimViewerWelcome).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const slow = chat('v1');
     await vi.advanceTimersByTimeAsync(0);
-    time = 105_001;
+    // Five seconds after the reservation as it would be dated if the start time were read after it.
+    clock.mockReturnValue(105_000);
     await chat('v2');
     finish(null);
     await slow;
     await chat('v3');
-    expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
+    // Neither v2 nor v3 claims: the first gap was dated no later than its reservation, so it stands.
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(1);
     clock.mockRestore();
   });
 
