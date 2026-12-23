@@ -11,6 +11,8 @@ const CHANNEL_GAP_MS = 5_000;
 
 const welcomeRuntime = createRuntimeRegistry<TwitchSendRuntime>();
 const channelGate = createCooldownGate(CHANNEL_GAP_MS);
+/** Whose reservation each channel's gap currently is, so an attempt only releases its own. */
+const latestReservation = new Map<string, symbol>();
 /** Viewers already dealt with in each streamer's current stream, which is identified by its start time. */
 const welcomed = new Map<number, { stream: number; viewers: Set<string> }>();
 
@@ -53,11 +55,11 @@ export async function welcomeOnFirstMessage(channel: string, streamerId: number 
   const runtime = welcomeRuntime.get();
   if (!startedAt || !runtime) return;
   const viewers = viewersWelcomed(streamerId, startedAt.getTime());
-  // Read before the gap is reserved, so it can never be later than the reservation's own time.
-  const reservedAt = Date.now();
   if (viewers.has(twitchUserId) || !channelGate.tryClaim(channel)) return;
   // Added before the claim is awaited, so a second message from the viewer doesn't use up the channel gap.
   viewers.add(twitchUserId);
+  const reservation = Symbol(twitchUserId);
+  latestReservation.set(channel, reservation);
   let message: string | null;
   try {
     message = await claimViewerWelcome(streamerId, twitchUserId, startedAt);
@@ -67,8 +69,8 @@ export async function welcomeOnFirstMessage(channel: string, streamerId: number 
   }
   if (message === null) {
     // Nothing to post, typically a viewer welcomed before a restart, so the next viewer needn't wait.
-    // Once the gap has passed, the reservation on record may be another viewer's, so it is left alone.
-    if (Date.now() - reservedAt < CHANNEL_GAP_MS) channelGate.forget(channel);
+    // A later viewer may have reserved the gap while the claim ran, and theirs is left alone.
+    if (latestReservation.get(channel) === reservation) channelGate.forget(channel);
     return;
   }
   await runtime.send(channel, message);
