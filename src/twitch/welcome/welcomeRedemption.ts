@@ -30,12 +30,18 @@ export type WelcomeVerdict = WelcomeMessageCheck | { ok: false; problem: Welcome
  * Decides what to do with a redemption, without changing anything.
  * @param event - The redemption.
  * @param streamerId - The streamer's `streamer.id`.
+ * @param acceptedEarlier - True when an earlier attempt already accepted and priced this redemption, so
+ *   switching welcomes off since then no longer refunds it.
  * @returns Null when the redemption isn't of the streamer's welcome reward, else the verdict.
  */
-export async function assessWelcomeRedemption(event: WelcomeRedemptionEvent, streamerId: number): Promise<WelcomeVerdict | null> {
+export async function assessWelcomeRedemption(
+  event: WelcomeRedemptionEvent,
+  streamerId: number,
+  acceptedEarlier = false,
+): Promise<WelcomeVerdict | null> {
   const settings = await getViewerWelcomeSettings(streamerId);
   if (settings?.rewardId !== event.reward.id) return null;
-  if (!settings.enabled) return { ok: false, problem: 'disabled' };
+  if (!settings.enabled && !acceptedEarlier) return { ok: false, problem: 'disabled' };
   return checkWelcomeMessage(event.user_input);
 }
 

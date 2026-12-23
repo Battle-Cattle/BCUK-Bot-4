@@ -93,6 +93,7 @@ describe('handleRedemption', () => {
     expect(mockPushCompanionEvent).toHaveBeenCalledTimes(verdict.ok ? 1 : 0);
     expect(markRedemptionEffect).toHaveBeenCalledWith(event.id, streamerId, 'handled');
     expect(applyRedemptionPricing).toHaveBeenCalledTimes(verdict.ok ? 1 : 0);
+    expect(vi.mocked(markRedemptionEffect).mock.calls.some(([, , effect]) => effect === 'pricing_applied')).toBe(verdict.ok);
   });
 
   it('leaves the redemption unhandled and retryable when settling a welcome fails', async () => {

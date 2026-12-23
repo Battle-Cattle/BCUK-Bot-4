@@ -161,7 +161,7 @@ export async function handleRedemption(
       logDuplicate(source, `Redemption "${event.reward.title}" (id=${event.id}) from ${source} already handled (durable record) — ignoring`);
       return false;
     }
-    const welcome = await assessWelcomeRedemption(event, streamerId);
+    const welcome = await assessWelcomeRedemption(event, streamerId, progress?.pricingApplied);
     await applyRecordedRedemptionEffects(event, streamerId, progress, welcome);
     await settleWelcomeRedemption(welcome, event, streamerId);
 
@@ -257,9 +257,10 @@ async function applyRecordedRedemptionEffects(
     await recordAndPushDashboardEventOrThrow(streamerId, 'redemption', event.user_name, detail, event.id);
     await markRedemptionEffect(event.id, streamerId, 'dashboard_recorded');
   }
-  if (!progress?.pricingApplied) {
-    // A welcome about to be refunded adds no demand, so there is no increment to take back afterwards.
-    if (welcome?.ok !== false) await applyRedemptionPricing(streamerId, event.reward.id, event.id);
+  // A welcome about to be refunded adds no demand, and isn't marked as priced: the mark is what tells a
+  // retry that an earlier attempt accepted the message.
+  if (!progress?.pricingApplied && welcome?.ok !== false) {
+    await applyRedemptionPricing(streamerId, event.reward.id, event.id);
     await markRedemptionEffect(event.id, streamerId, 'pricing_applied');
   }
 }

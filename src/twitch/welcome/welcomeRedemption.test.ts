@@ -88,6 +88,11 @@ describe('settleWelcomeRedemption', () => {
     expect(vi.mocked(saveRedeemedViewerWelcome).mock.calls[0]![1].redeemedAt).toEqual(new Date('2026-02-02T00:00:00Z'));
   });
 
+  it('still accepts a redemption an earlier attempt accepted after welcomes are switched off', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: false, rewardId: 'welcome' });
+    await expect(assessWelcomeRedemption(event, 7, true)).resolves.toMatchObject({ ok: true });
+  });
+
   it('cancels a rejected redemption', async () => {
     await settleWelcomeRedemption(rejected, event, 7);
     expect(saveRedeemedViewerWelcome).not.toHaveBeenCalled();
