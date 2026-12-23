@@ -528,13 +528,21 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
   });
 
   it('says nothing for a finding marked addressed or a comment at 100% diff coverage (#1501)', () => {
-    const addressed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Prompt to fix ... ✅ Addressed in commit abc123');
-    const closing = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Thanks. \\u003creview_comment_addressed\\u003e');
+    const addressed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Prompt to fix\\n\\n✅ Addressed in commit abc123');
+    const closing = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Thanks.\\n\\u003c!-- \\u003creview_comment_addressed\\u003e --\\u003e');
+    const confirmed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Bug.\\n\\n✅ Confirmed as addressed by someone');
     const covered = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will increase total coverage. \\u003ctd\\u003eTotal\\u003c/td\\u003e\\u003ctd\\u003e100.0%');
-    expect(asSession(`${addressed}\n${closing}\n${covered}`).stdout).toBe('');
+    expect(asSession(`${addressed}\n${closing}\n${confirmed}\n${covered}`).stdout).toBe('');
     const disputed = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'This is not addressed yet.');
     const short = withBody('issue_comment.created', 'qltysh[bot]', 'Total\\u003c/td\\u003e\\u003ctd\\u003e91.0%');
-    for (const batch of [disputed, short]) expect(asSession(batch).stdout).toContain('pr-triage');
+    const quoted = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Bug: `includes(\'✅ Addressed in commit \')` matches');
+    const fresh = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Finding\\n✅ Addressed in commit abc');
+    const premature = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'The \\u003creview_comment_addressed\\u003e mark was premature.');
+    const reply = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'The review limit reached state is not handled.');
+    const dropped = withBody('issue_comment.created', 'qltysh[bot]', 'Total coverage decreased. Total\\u003c/td\\u003e\\u003ctd\\u003e100.0%');
+    for (const batch of [disputed, short, quoted, fresh, premature, reply, dropped]) {
+      expect(asSession(batch).stdout, batch).toContain('dispatch the pr-triage');
+    }
   });
 
   it('asks for a wake-up, not pr-triage, when the batch is only a CodeRabbit rate limit (#1501)', () => {
@@ -917,6 +925,42 @@ describe.skipIf(isWindows)('gh api pull request rules (#1496)', () => {
     for (const command of ready) expect(bash(command).status, command).toBe(0);
   });
 
+  it('is not put off by redirections, joined flags, substitutions, heredocs or a cd', () => {
+    for (const command of [
+      'gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review>/dev/null',
+      'gh api -X POST 2>/dev/null repos/o/r/pulls/5/ccr/ready_for_review',
+      'gh api 2>&1 -X POST repos/o/r/pulls/5/ccr/ready_for_review',
+      'gh api >o -X POST repos/o/r/pulls',
+      'gh api -iXPOST repos/o/r/pulls/5/ccr/ready_for_review',
+      'gh api -iX POST repos/o/r/pulls/5/ccr/ready_for_review',
+      'gh api -X POST repos/o/r/pulls/$(cat n)/ccr/ready_for_review',
+      'gh api -X POST "repos/o/r/pulls/$(cat /tmp/n)/ccr/ready_for_review"',
+      'url="$(gh api -X POST repos/o/r/pulls -f title=x --jq .html_url)"',
+      "cat <<'EOF' | gh api -X POST repos/o/r/pulls --input -\n{}\nEOF",
+      "gh api --input - <<'EOF' -X POST repos/o/r/pulls\n{}\nEOF",
+      'cd /tmp && gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review',
+      'cd "/nowhere" && gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review',
+      "gh api repos/o/r/x -f body=$'It\\'s fixed' && gh api -X POST repos/o/r/pulls",
+      'gh api --field=body="a\nb" repos/o/r/pulls',
+      'gh api -X POST repos/o/r/pulls -F draft=true -F draft=false',
+      "gh api -X PATCH repos/o/r/pulls/5 --input - <<< '{\"draft\":false}'",
+    ]) {
+      expect(bash(command).stderr, command).toContain('acceptance-checker');
+    }
+    for (const command of [
+      'gh api -X POST repos/o/r/pulls -f title=x -f body=$(cat f) -F draft=true',
+      'gh api -X POST repos/o/r/pulls -f body="$(jq -r ".b | .c" f)" -F draft=true',
+      'gh api -X POST repos/o/r/pulls 2>&1 -F draft=true',
+      "gh api -X POST repos/o/r/pulls -f body=$'Don\\'t (x)' -F draft=true",
+    ]) {
+      expect(bash(command).status, command).toBe(0);
+    }
+  });
+
+  it('checks the rest of a heredoc opening line for a git push too', () => {
+    expect(bash("cat <<'EOF' && git push\nx\nEOF").status).toBe(2);
+  });
+
   it('lets a draft PR, reads and text that only mentions the calls through', () => {
     for (const command of [
       'gh api -X POST repos/o/r/pulls -f title=x -F draft=true',
@@ -1251,6 +1295,12 @@ EOF`,
     // A CR or a space after the backslash does not continue the line, so the body behind it is still only text.
     for (const command of ["bash \\\r\ncat <<'EOF'\ngit push origin main\nEOF", "bash \\ \ncat <<'EOF'\ngit push origin main\nEOF"]) {
       expect(bashCall('acceptance-checker', command).status, JSON.stringify(command)).toBe(0);
+    }
+    // `sort --compress-program` pipes the body to that program, so it is scanned however the option is written.
+    for (const option of ['--compress-program=bash', '--co=bash', '"--compress-program=bash"']) {
+      for (const command of [`sort -S 1b ${option} <<'EOF'\ngit push origin main\nEOF`, `sort <<'EOF' ${option}\ngit push origin main\nEOF`]) {
+        expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+      }
     }
     // The same body behind a quoted tag is still only text.
     expect(bashCall('acceptance-checker', "cat > /tmp/x <<'EOF'\n$(git push origin main)\nEOF").status).toBe(0);

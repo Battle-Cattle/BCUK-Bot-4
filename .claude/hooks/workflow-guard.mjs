@@ -16,10 +16,11 @@
 //   resolving a review thread      always: the reviewer (CodeRabbit, Qlty or a person) closes its own thread
 // The last three apply both to the GitHub MCP tools and to the matching `gh api` calls in Bash (workflow-guard-gh.mjs),
 // which is all a cloud session has: POST …/pulls, …/ccr/ready_for_review, PATCH …/pulls/N with draft=false and
-// …/ccr/comments/N/resolve. A `gh api` create counts as a draft only with a literal draft=true field.
+// …/ccr/comments/N/resolve. A `gh api` create counts as a draft only with a literal draft=true field. They are checked
+// against the session's folder, whatever `cd` the line holds, since the call names its repository itself.
 // notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks (the rules are in workflow-guard-notify.mjs). It skips echoes of the
 // session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user), bots' in-place comment edits, CodeRabbit's
-// skip notices, Qlty's no-coverage-change comment, check_suite.completed (sent only when nothing failed), a PR going back to
+// skip notices and addressed marks, Qlty's 100% diff coverage comment (a batch of only rate limits asks for a wake-up), Qlty's no-coverage-change comment, check_suite.completed (sent only when nothing failed), a PR going back to
 // draft and a ready_for_review that follows a recorded acceptance check on HEAD. A skip or
 // no-change phrase counts only in the comment body and only when the body holds no review section, rate limit or coverage
 // loss; a check_suite.completed whose payload carries a failing conclusion still gets the reminder.
@@ -64,21 +65,10 @@ function block(reason) {
 /**
  * Removes heredoc bodies, so text written to a file isn't read as a command.
  * @param command the Bash command line
- * @returns the command with each heredoc replaced by `<<heredoc`
+ * @returns the command with each heredoc body replaced by `<<heredoc`; the rest of its opening line stays
  */
 function stripHeredocBodies(command) {
-  return command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, '<<heredoc');
-}
-
-/**
- * Follows the `cd` commands earlier on a command line, which move where a later command runs.
- * @param before the command line up to the command in question, without quoted text
- * @param cwd the folder the line starts in
- * @returns the folder that command runs in
- */
-function dirAfterCds(before, cwd) {
-  const cds = [...before.matchAll(/(?:^|[\s;&|(])cd\s+([^\s;&|)]+)/g)];
-  return cds.reduce((dir, cd) => path.resolve(dir, cd[1] ?? '.'), cwd);
+  return command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g, '<<heredoc$3');
 }
 
 /**
@@ -123,7 +113,9 @@ function findGitCommand(command, subcommand, cwd) {
   const match = re.exec(bare);
   if (!match) return null;
   const before = bare.slice(0, match.index + (match[1] ?? '').length);
-  const start = dirAfterCds(before, cwd);
+  // A `cd` earlier in the same command line moves where git runs.
+  const cds = [...before.matchAll(/(?:^|[\s;&|(])cd\s+([^\s;&|)]+)/g)];
+  const start = cds.reduce((dir, cd) => path.resolve(dir, cd[1] ?? '.'), cwd);
   const dir = /-C\s+(\S+)/.exec(match[2] ?? '');
   const unsafeBefore = before.split(/&&|\|\||[;|\n(]/).some((part) => !SAFE_BEFORE.test(part));
   return { dir: dir?.[1] ? path.resolve(start, dir[1]) : start, unsafeBefore };
@@ -242,9 +234,7 @@ function checkBash(command, cwd) {
     requireOwnCommand(found, subcommand);
     for (const require of requires) require(found.dir);
   }
-  for (const { action, draft, before } of ghPullActions(stripHeredocBodies(command))) {
-    checkPullAction(action, draft, dirAfterCds(stripQuotes(before), cwd));
-  }
+  for (const { action, draft } of ghPullActions(stripHeredocBodies(command))) checkPullAction(action, draft, cwd);
 }
 
 /** The GitHub MCP tools with a rule, and the pull request action each call makes. */

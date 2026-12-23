@@ -23,8 +23,12 @@ const COVERAGE_LOSS = /\b(?:decreas|reduc|lower|drop|declin)\w*/i;
 
 /** A Qlty coverage table whose total diff coverage is 100%, with the tags between the cells written out or JSON-escaped. */
 const FULL_DIFF_COVERAGE = /Total(?:<[^>]*>|\\u003c.{0,12}?\\u003e|\\n|\s)*100\.0%/;
-/** CodeRabbit's mark on a finding, or a reply, saying a later commit fixed it. */
-const ADDRESSED_MARKS = ['✅ Addressed in commit', '✅ Confirmed as addressed by', '<review_comment_addressed>'];
+/**
+ * CodeRabbit's marks that a finding is fixed, each at the start of a line of the JSON-escaped body, so a finding that
+ * only quotes one doesn't match. The first is added by editing the finding; the second sits in its closing reply.
+ */
+const ADDRESSED_EDIT = /(?:^|\\n)✅ (?:Addressed in commits? |Confirmed as addressed by )/;
+const ADDRESSED_REPLY = /(?:^|\\n)<!-- <review_comment_addressed> -->/;
 
 /**
  * Bot comments that report nothing to fix: CodeRabbit saying it skipped the PR (a draft, or only
@@ -89,7 +93,7 @@ function commentBody(chunk) {
 function isAddressedThread(event, body) {
   if (event.author !== 'coderabbitai[bot]' || !THREAD_KINDS.has(event.kind)) return false;
   const text = body.replaceAll('\\u003c', '<').replaceAll('\\u003e', '>');
-  return ADDRESSED_MARKS.some((mark) => text.includes(mark));
+  return ADDRESSED_REPLY.test(text) || (event.kind.endsWith('.edited') && ADDRESSED_EDIT.test(text));
 }
 
 /**
@@ -170,7 +174,7 @@ function isCheckedReadyEvent(event, acceptanceCurrent) {
  * @returns true for a rate-limit notice with no review in it
  */
 function isRateLimitNotice(event) {
-  if (event.author !== 'coderabbitai[bot]' || !COMMENT_KINDS.has(event.kind)) return false;
+  if (event.author !== 'coderabbitai[bot]' || !event.kind.startsWith('issue_comment.')) return false;
   const body = commentBody(event.chunk);
   return /review limit (?:is currently )?reached|rate limited by coderabbit/i.test(body) && !/actionable comment|Prompt to fix|Merge Risk/i.test(body);
 }

@@ -6,8 +6,11 @@
  */
 const HEREDOC_TEXT_CONSUMERS = /^\s*(?:\S*\/)?(?:cat|tee|head|tail|wc|sort|uniq|grep|jq|diff|cut|tr|nl|fold|fmt|column|base64|xxd|md5sum|sha\d*sum)(?=\s|$)/;
 
-// The list matches commands by name, so an option that makes one run a program (`sort --compress-program=bash`) is
-// not checked. That program gets sort's temporary spill files, not the heredoc body as a script, so it is left as is.
+/**
+ * `sort --compress-program=<cmd>` (which GNU sort also takes shortened, to `--co`) pipes the sorted input to that
+ * program, so `--compress-program=bash` runs the body. Such a `sort` is not a text consumer.
+ */
+const SORT_RUNS_PROGRAM = /^\s*(?:\S*\/)?sort\s[\s\S]*--co/;
 
 /** Anything that chains, pipes, backgrounds, substitutes or continues (a trailing backslash) a command on the line that opens a heredoc. */
 const HEREDOC_CHAINING = /[;&|()`\\\n]|\$\(/;
@@ -19,6 +22,7 @@ const HEREDOC_CHAINING = /[;&|()`\\\n]|\$\(/;
  * @returns true when the line is a single text consumer with no pipe, chain or substitution
  */
 function feedsTextOnly(before, rest) {
+  if (SORT_RUNS_PROGRAM.test(`${before} ${rest}`.replace(/['"\\]/g, ''))) return false;
   return HEREDOC_TEXT_CONSUMERS.test(before) && !HEREDOC_CHAINING.test(before) && !HEREDOC_CHAINING.test(rest);
 }
 
