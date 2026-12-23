@@ -23,7 +23,7 @@ describe('privacy view — sessions and push (#1550)', () => {
     expect(html).toContain('it can stay in your browser for up to 24 hours after your session has ended');
     expect(html).toContain('your browser\'s push subscription (the address the push service gave it and its encryption keys), a label naming the browser, and when a notification last reached it.');
     expect(html).toContain('turn browser push notifications off with the Turn off button on the Health page');
-    expect(html).toContain('The button isn\'t there when that browser has lost its subscription or the page can\'t read it.');
+    expect(html).toContain('The button isn\'t always there, for example when that browser has lost its subscription or the page can\'t check it.');
     expect(html).toContain('after the push service reports it gone, trying again after a later send if that fails');
     expect(html).toContain('passkeys, push subscriptions, and your companion app token');
   });

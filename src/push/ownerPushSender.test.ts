@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { mockLogger } from '../test-utils/loggerMock';
 
-const { listOwner, deleteByHash, recordSuccess, sendNotification, config, listeners } = vi.hoisted(() => ({
+const { log, listOwner, deleteByHash, recordSuccess, sendNotification, config, listeners } = vi.hoisted(() => ({
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   listOwner: vi.fn(),
   deleteByHash: vi.fn(),
   recordSuccess: vi.fn(),
@@ -10,7 +10,7 @@ const { listOwner, deleteByHash, recordSuccess, sendNotification, config, listen
   listeners: [] as Array<() => void>,
 }));
 
-vi.mock('../shared/logger', () => ({ createLogger: mockLogger }));
+vi.mock('../shared/logger', () => ({ createLogger: () => log }));
 vi.mock('../shared/config', () => config);
 vi.mock('web-push', () => ({ default: { sendNotification } }));
 vi.mock('../db', () => ({
@@ -492,16 +492,24 @@ describe('recording a subscription\'s last success', () => {
     expect(recordSuccess).toHaveBeenCalledTimes(2);
   });
 
-  it('records a push that is only accepted after the delivery budget', async () => {
+  it('does not wait for the write', async () => {
+    recordSuccess.mockReturnValue(new Promise(() => { /* never settles: a stalled write */ }));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+  });
+
+  it('records a push that is only accepted after the delivery budget, and logs it as late rather than failed', async () => {
     vi.useFakeTimers();
     let accept: (value: { statusCode: number }) => void = () => {};
     sendNotification.mockReturnValue(new Promise((resolve) => { accept = resolve; }));
     const sent = sendOwnerPush(ALERT);
     await vi.advanceTimersByTimeAsync(PUSH_DELIVERY_BUDGET_MS);
     expect(await sent).toBe(false);
+    expect(log.info).toHaveBeenCalledWith(expect.stringContaining('has had no answer within'));
     accept({ statusCode: 201 });
     await vi.advanceTimersByTimeAsync(0);
     expect(recordSuccess).toHaveBeenCalledExactlyOnceWith('hash1');
+    expect(log.info).toHaveBeenCalledWith(expect.stringContaining('succeeded late'));
+    expect(log.warn).not.toHaveBeenCalled();
   });
 });
 
@@ -517,6 +525,20 @@ describe('after shutdown stops database use', () => {
     expect(listOwner).not.toHaveBeenCalled();
     expect(deleteByHash).not.toHaveBeenCalled();
     expect(recordSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('shutdown during a prune run', () => {
+  it('starts no further delete', async () => {
+    listOwner.mockResolvedValue([row(1), row(2)]);
+    sendNotification.mockRejectedValue(pushError(410));
+    let finishDelete: (deleted: boolean) => void = () => {};
+    deleteByHash.mockReturnValueOnce(new Promise((resolve) => { finishDelete = resolve; }));
+    await sendOwnerPush(ALERT);
+    stopOwnerPushDatabaseUse();
+    finishDelete(true);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect(deleteByHash).toHaveBeenCalledOnce();
   });
 });
 
