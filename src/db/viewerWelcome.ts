@@ -1,0 +1,182 @@
+// Custom welcome messages (#1513): the message each viewer set with channel points
+// (`viewer_welcome_message`) and the streamer's switch and reward (`streamer.welcome_*`). A pure DB layer:
+// the viewer-id cache is invalidated by the wrappers in viewerWelcomeWrites.ts.
+import mysql from 'mysql2/promise';
+import { getPool, withTransaction } from './pool';
+import { fromBit } from './utils';
+
+/** Who last changed a stored welcome message. */
+export type ViewerWelcomeEditor = 'viewer' | 'streamer';
+
+/** One viewer's stored welcome message. */
+export interface ViewerWelcome {
+  twitchUserId: string;
+  twitchLogin: string;
+  displayName: string;
+  message: string;
+  updatedBy: ViewerWelcomeEditor;
+  updatedAt: Date;
+}
+
+/** A welcome message as a channel point redemption sets it. */
+export interface RedeemedViewerWelcome {
+  twitchUserId: string;
+  twitchLogin: string;
+  displayName: string;
+  message: string;
+  /** When the viewer redeemed the reward. */
+  redeemedAt: Date;
+}
+
+/** A streamer's welcome message settings. */
+export interface ViewerWelcomeSettings {
+  enabled: boolean;
+  /** Twitch reward UUID of the welcome reward, or null when none has been created. */
+  rewardId: string | null;
+}
+
+/**
+ * Stores the message from a redemption. An existing row changes only when this redemption is newer than the
+ * one that set it, so a redemption replayed or delivered out of order never brings back an older message.
+ * When the viewer was last welcomed is kept.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param welcome - The viewer, their message and when they redeemed it.
+ */
+export async function saveRedeemedViewerWelcome(streamerId: number, welcome: RedeemedViewerWelcome): Promise<void> {
+  // With the new_row alias a bare column name is ambiguous, so old values are read through the table name.
+  // MySQL applies the assignments left to right, so set_redeemed_at_ms must stay last: every condition reads the old value.
+  const newer = 'new_row.set_redeemed_at_ms > viewer_welcome_message.set_redeemed_at_ms';
+  await getPool().execute(
+    `INSERT INTO viewer_welcome_message (streamer_id, twitch_user_id, twitch_login, display_name, message, set_redeemed_at_ms)
+     VALUES (?, ?, ?, ?, ?, ?) AS new_row
+     ON DUPLICATE KEY UPDATE
+       twitch_login = IF(${newer}, new_row.twitch_login, viewer_welcome_message.twitch_login),
+       display_name = IF(${newer}, new_row.display_name, viewer_welcome_message.display_name),
+       message = IF(${newer}, new_row.message, viewer_welcome_message.message),
+       updated_by = IF(${newer}, 'viewer', viewer_welcome_message.updated_by),
+       updated_at = IF(${newer}, CURRENT_TIMESTAMP, viewer_welcome_message.updated_at),
+       set_redeemed_at_ms = GREATEST(viewer_welcome_message.set_redeemed_at_ms, new_row.set_redeemed_at_ms)`,
+    [streamerId, welcome.twitchUserId, welcome.twitchLogin, welcome.displayName, welcome.message, welcome.redeemedAt.getTime()],
+  );
+}
+
+/**
+ * Lists a streamer's stored welcome messages for the web panel, newest change first.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @returns Each viewer with their message and who changed it last.
+ */
+export async function listViewerWelcomes(streamerId: number): Promise<ViewerWelcome[]> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT twitch_user_id, twitch_login, display_name, message, updated_by, updated_at
+     FROM viewer_welcome_message WHERE streamer_id = ? AND message IS NOT NULL ORDER BY updated_at DESC, twitch_user_id`,
+    [streamerId],
+  );
+  return rows.map((r) => ({
+    twitchUserId: String(r.twitch_user_id),
+    twitchLogin: String(r.twitch_login),
+    displayName: String(r.display_name),
+    message: String(r.message),
+    updatedBy: r.updated_by as ViewerWelcomeEditor,
+    updatedAt: r.updated_at as Date,
+  }));
+}
+
+/**
+ * Replaces a viewer's message on the streamer's behalf.
+ * @param streamerId - The streamer's `streamer.id`; another streamer's row is never touched.
+ * @param twitchUserId - Twitch user ID of the viewer.
+ * @param message - The new message, already validated.
+ * @returns False when the streamer has no message stored for that viewer.
+ */
+export async function updateViewerWelcomeMessage(streamerId: number, twitchUserId: string, message: string): Promise<boolean> {
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE viewer_welcome_message SET message = ?, updated_by = 'streamer', updated_at = CURRENT_TIMESTAMP
+     WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL`,
+    [message, streamerId, twitchUserId],
+  );
+  return result.affectedRows > 0;
+}
+
+/**
+ * Removes a viewer's message. The row stays with a NULL message, so that replaying the redemption that set
+ * it doesn't bring it back, and the viewer's welcome for the current stream stays used up.
+ * @param streamerId - The streamer's `streamer.id`; another streamer's row is never touched.
+ * @param twitchUserId - Twitch user ID of the viewer.
+ * @returns False when the streamer has no message stored for that viewer.
+ */
+export async function deleteViewerWelcome(streamerId: number, twitchUserId: string): Promise<boolean> {
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE viewer_welcome_message SET message = NULL, updated_by = 'streamer', updated_at = CURRENT_TIMESTAMP
+     WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL`,
+    [streamerId, twitchUserId],
+  );
+  return result.affectedRows > 0;
+}
+
+/**
+ * Claims the one welcome a viewer gets per stream. The conditional UPDATE lets only one caller win, so a chat
+ * message delivered twice can't post two welcomes. The claim and the read share a transaction, so a failed
+ * read leaves the welcome unclaimed.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param twitchUserId - Twitch user ID of the viewer.
+ * @param streamStartedAt - When the current stream began; it identifies the stream.
+ * @returns The message to post, or null when there is none, welcomes are off or this stream's is already claimed.
+ */
+export async function claimViewerWelcome(streamerId: number, twitchUserId: string, streamStartedAt: Date): Promise<string | null> {
+  // The column holds whole seconds, so a fraction would never compare equal to what was stored.
+  const stream = new Date(Math.floor(streamStartedAt.getTime() / 1000) * 1000);
+  return withTransaction(async (conn) => {
+    const [result] = await conn.execute<mysql.ResultSetHeader>(
+      `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?
+       WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL
+         AND (last_welcomed_stream_started_at IS NULL OR last_welcomed_stream_started_at <> ?)
+         AND EXISTS (SELECT 1 FROM streamer s WHERE s.id = viewer_welcome_message.streamer_id AND s.welcome_enabled = 1)`,
+      [stream, streamerId, twitchUserId, stream],
+    );
+    if (result.affectedRows !== 1) return null;
+    const [rows] = await conn.execute<mysql.RowDataPacket[]>(
+      'SELECT message FROM viewer_welcome_message WHERE streamer_id = ? AND twitch_user_id = ?',
+      [streamerId, twitchUserId],
+    );
+    // The UPDATE's row lock is held until commit, so the message it matched is still there.
+    return String(rows[0]!.message);
+  });
+}
+
+/**
+ * Lists every viewer who has a message with a streamer who has welcomes switched on, to fill the cache.
+ * @returns One entry per viewer and streamer.
+ */
+export async function listEnabledViewerWelcomeKeys(): Promise<{ streamerId: number; twitchUserId: string }[]> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT w.streamer_id, w.twitch_user_id FROM viewer_welcome_message w
+     JOIN streamer s ON s.id = w.streamer_id WHERE s.welcome_enabled = 1 AND w.message IS NOT NULL`,
+  );
+  return rows.map((r) => ({ streamerId: Number(r.streamer_id), twitchUserId: String(r.twitch_user_id) }));
+}
+
+/**
+ * Reads a streamer's welcome message settings.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @returns The switch and reward, or null when no streamer has that ID.
+ */
+export async function getViewerWelcomeSettings(streamerId: number): Promise<ViewerWelcomeSettings | null> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    'SELECT welcome_enabled, welcome_reward_id FROM streamer WHERE id = ?',
+    [streamerId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  return { enabled: fromBit(row.welcome_enabled), rewardId: row.welcome_reward_id === null ? null : String(row.welcome_reward_id) };
+}
+
+/**
+ * Saves a streamer's welcome message settings.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param settings - Whether welcomes are on, and the reward that sets them.
+ */
+export async function setViewerWelcomeSettings(streamerId: number, settings: ViewerWelcomeSettings): Promise<void> {
+  await getPool().execute('UPDATE streamer SET welcome_enabled = ?, welcome_reward_id = ? WHERE id = ?', [
+    settings.enabled ? 1 : 0, settings.rewardId, streamerId,
+  ]);
+}
