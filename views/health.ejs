@@ -91,10 +91,12 @@ function htmlAttrJson(value) {
         <div data-push-panel="disabled" hidden>
           <p class="status-text status-text--inactive">Off on the server</p>
           <p class="muted">Web Push isn't set up on the server, so owner alerts only go out as Discord DMs.</p>
+          <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable" hidden>Turn off</button>
         </div>
         <div data-push-panel="denied" hidden>
           <p class="status-text status-text--inactive">Blocked in this browser</p>
           <p class="muted">Notifications are blocked for this site. Allow them in the browser's site settings, then reload this page.</p>
+          <button type="button" class="btn btn-sm btn-ghost" data-push-action="disable" hidden>Turn off</button>
         </div>
         <div data-push-panel="unsubscribed" hidden>
           <p class="status-text status-text--inactive">Not subscribed</p>

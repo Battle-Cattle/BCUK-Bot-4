@@ -891,12 +891,12 @@ Web Push subscriptions for owner alerts: one row per browser the bot owner has s
 | `vapid_key_id` | `CHAR(16)`, `ascii_bin` | Hash of the VAPID public key the browser subscribed under. After a key rotation, rows with another id can't receive pushes until the browser subscribes again |
 | `user_agent_label` | `VARCHAR(100)` nullable | Short label for the browser, shown in the opt-in UI |
 | `created_at` | `DATETIME` | Defaults to `CURRENT_TIMESTAMP`; unchanged when the same browser re-subscribes |
-| `last_success_at` | `DATETIME` nullable | When a push last reached this endpoint (`201`); `NULL` until one has |
+| `last_success_at` | `DATETIME` nullable | When a push service last accepted a push for this endpoint (written at most once every 5 minutes); `NULL` until one has |
 
 Expected constraints and behavior:
 
 - `UNIQUE KEY uq_push_subscription_endpoint_hash (endpoint_hash)` and `KEY idx_push_subscription_discord_id (discord_id)`.
-- Subscribing is an upsert on `endpoint_hash` (`upsertPushSubscription` in `src/db/pushSubscriptions.ts`): the same browser subscribing again replaces its keys, and if it subscribes as a different user the row moves to that user.
+- Subscribing is an upsert on `endpoint_hash` (`upsertPushSubscription` in `src/db/pushSubscriptions.ts`): the same browser subscribing again replaces its keys, and if it subscribes as a different user the row moves to that user. `last_success_at` is cleared when the keys, VAPID key or user change.
 - The sender only reads the owner's rows (`listOwnerPushSubscriptions`: a join on `user.is_owner = 1`), so a user who stops being the owner stops receiving pushes without their rows being deleted.
 - Rows are not encrypted at rest: the endpoint is useless without the VAPID private key, which stays in the environment.
 

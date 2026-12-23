@@ -7,7 +7,7 @@ import webpush from 'web-push';
 import { createLogger } from '../shared/logger';
 import { withTimeout } from '../shared/withTimeout';
 import { VAPID_PUBLIC_KEY, WEB_PUSH_ENABLED } from '../shared/config';
-import { currentSubscriptions, markSubscriptionGone, primeSubscriptionCache, __resetSubscriptionCacheForTests } from './pushSubscriptionCache';
+import { currentSubscriptions, markSubscriptionGone, noteDeliverySuccess, closeSubscriptionDatabase, primeSubscriptionCache, __resetSubscriptionCacheForTests } from './pushSubscriptionCache';
 import type { PushSubscriptionRow } from '../db';
 import { deriveVapidKeyId } from './vapidKeyId';
 import { checkPushEndpoint } from './pushEndpoint';
@@ -180,6 +180,8 @@ async function attemptDelivery(row: PushSubscriptionRow, alert: OwnerPushAlert, 
       }
       await sendOnce(row, buildPayload(alert, RETRY_PAYLOAD_BYTES), topic, remaining);
     }
+    if (Date.now() - startedAt >= PUSH_DELIVERY_BUDGET_MS) log.info(`Push to subscription ${row.id} succeeded late.`);
+    noteDeliverySuccess(row);
     return true;
   } catch (err) {
     handleFailure(row, statusOf(err), err);
@@ -206,8 +208,9 @@ async function deliver(row: PushSubscriptionRow, alert: OwnerPushAlert, stillRel
   }
   try {
     return await withTimeout(attemptDelivery(row, alert, stillRelevant), PUSH_DELIVERY_BUDGET_MS, 'Push delivery');
-  } catch (err) {
-    handleFailure(row, null, err); // only the deadline can reject: attemptDelivery handles its own failures
+  } catch {
+    // Only the deadline can reject: attemptDelivery handles, and logs, its own failures and late successes.
+    log.info(`Push to subscription ${row.id} has had no answer within ${PUSH_DELIVERY_BUDGET_MS} ms; not waiting for it.`);
     return false;
   }
 }
@@ -275,6 +278,11 @@ export async function sendOwnerPush(alert: OwnerPushAlert | (() => OwnerPushAler
  */
 export async function primeOwnerPushSender(): Promise<void> {
   if (WEB_PUSH_ENABLED) await primeSubscriptionCache();
+}
+
+/** Stops the sender using the database, just before shutdown closes the pool (see {@link closeSubscriptionDatabase}). */
+export function stopOwnerPushDatabaseUse(): void {
+  closeSubscriptionDatabase();
 }
 
 /** Test-only: forgets the cached subscriptions and queued prunes, so each test starts from a clean slate. */

@@ -21,6 +21,9 @@ vi.mock('./db', () => ({
 vi.mock('./shared/healthStore', () => ({
   recordDbPing: vi.fn(),
 }));
+vi.mock('./push/ownerPushSender', () => ({
+  stopOwnerPushDatabaseUse: vi.fn(),
+}));
 vi.mock('./discord/ownerAlerts', () => ({
   registerOwnerAlertRuntime: vi.fn(),
   announceShutdown: vi.fn().mockResolvedValue(undefined),
@@ -743,6 +746,22 @@ describe('shutdown', () => {
     const [closePoolOrder] = vi.mocked(closePool).mock.invocationCallOrder;
     expect(stopWebOrder).toBeLessThan(stopTranscodesOrder!);
     expect(stopTranscodesOrder).toBeLessThan(closePoolOrder!);
+  });
+
+  it('stops the push sender using the database after the announcement and before the pool closes', async () => {
+    const { announceShutdown } = await import('./discord/ownerAlerts.js');
+    const { stopOwnerPushDatabaseUse } = await import('./push/ownerPushSender.js');
+    const { closePool } = await import('./db.js');
+
+    await runMain();
+    process.emit('SIGINT');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const [announceOrder] = vi.mocked(announceShutdown).mock.invocationCallOrder;
+    const [stopPushOrder] = vi.mocked(stopOwnerPushDatabaseUse).mock.invocationCallOrder;
+    const [closePoolOrder] = vi.mocked(closePool).mock.invocationCallOrder;
+    expect(announceOrder).toBeLessThan(stopPushOrder!);
+    expect(stopPushOrder).toBeLessThan(closePoolOrder!);
   });
 
   it('writes the pending rate-limited path counts once the web panel has stopped and before the pool closes', async () => {

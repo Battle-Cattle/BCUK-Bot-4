@@ -72,6 +72,7 @@ function mapRow(row: mysql.RowDataPacket): PushSubscriptionRow {
 /**
  * Stores a browser's push subscription for a user. The same endpoint subscribing again replaces its
  * keys and label (keeping `created_at`), and if it comes from another user the row moves to that user.
+ * `last_success_at` is cleared when the keys, VAPID key or user change.
  * @param discordId - Discord snowflake of the subscribing user.
  * @param input - The subscription the browser produced.
  * @returns Resolves once the row is stored.
@@ -82,6 +83,13 @@ export async function upsertPushSubscription(discordId: string, input: PushSubsc
        (discord_id, endpoint, endpoint_hash, p256dh, auth, vapid_key_id, user_agent_label)
      VALUES (?, ?, ?, ?, ?, ?, ?) AS new_row
      ON DUPLICATE KEY UPDATE
+       -- First: MySQL assigns left to right, so these comparisons must see the stored values.
+       -- The keys are base64url, so case matters: compare bytes, not the column's case-insensitive collation.
+       last_success_at  = IF(CAST(push_subscription.p256dh AS BINARY) <=> CAST(new_row.p256dh AS BINARY)
+                             AND CAST(push_subscription.auth AS BINARY) <=> CAST(new_row.auth AS BINARY)
+                             AND push_subscription.vapid_key_id <=> new_row.vapid_key_id
+                             AND push_subscription.discord_id <=> new_row.discord_id,
+                             push_subscription.last_success_at, NULL),
        discord_id       = new_row.discord_id,
        endpoint         = new_row.endpoint,
        p256dh           = new_row.p256dh,
@@ -89,6 +97,24 @@ export async function upsertPushSubscription(discordId: string, input: PushSubsc
        vapid_key_id     = new_row.vapid_key_id,
        user_agent_label = new_row.user_agent_label`,
     [discordId, input.endpoint, hashPushEndpoint(input.endpoint), input.p256dh, input.auth, input.vapidKeyId, input.userAgentLabel],
+  );
+}
+
+/** What tells one stored subscription from a later one on the same endpoint. */
+export type PushSubscriptionIdentity = Pick<PushSubscriptionRow, 'endpointHash' | 'p256dh' | 'auth' | 'vapidKeyId' | 'discordId'>;
+
+/**
+ * Records that a push service has just accepted a push for a subscription. Nothing is written when the row is gone or
+ * its keys, VAPID key or user have changed since the push was sent.
+ * @param sent - The subscription as it was when the push was sent.
+ * @returns Resolves once the statement has run.
+ */
+export async function recordPushSubscriptionSuccess(sent: PushSubscriptionIdentity): Promise<void> {
+  await getPool().execute(
+    `UPDATE push_subscription SET last_success_at = CURRENT_TIMESTAMP
+     WHERE endpoint_hash = ? AND CAST(p256dh AS BINARY) = CAST(? AS BINARY) AND CAST(auth AS BINARY) = CAST(? AS BINARY)
+       AND vapid_key_id = ? AND discord_id = ?`,
+    [sent.endpointHash, sent.p256dh, sent.auth, sent.vapidKeyId, sent.discordId],
   );
 }
 

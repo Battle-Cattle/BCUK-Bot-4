@@ -1,27 +1,29 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockLogger } from '../test-utils/loggerMock';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const { listOwner, deleteByHash, sendNotification, config, listeners } = vi.hoisted(() => ({
+const { log, listOwner, deleteByHash, recordSuccess, sendNotification, config, listeners } = vi.hoisted(() => ({
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   listOwner: vi.fn(),
   deleteByHash: vi.fn(),
+  recordSuccess: vi.fn(),
   sendNotification: vi.fn(),
   config: { WEB_PUSH_ENABLED: true, VAPID_PUBLIC_KEY: 'pub-key' },
   listeners: [] as Array<() => void>,
 }));
 
-vi.mock('../shared/logger', () => ({ createLogger: mockLogger }));
+vi.mock('../shared/logger', () => ({ createLogger: () => log }));
 vi.mock('../shared/config', () => config);
 vi.mock('web-push', () => ({ default: { sendNotification } }));
 vi.mock('../db', () => ({
   listOwnerPushSubscriptions: listOwner,
   deletePushSubscriptionByHash: deleteByHash,
+  recordPushSubscriptionSuccess: recordSuccess,
   onPushSubscriptionsChanged: (l: () => void) => { listeners.push(l); return () => { listeners.splice(listeners.indexOf(l), 1); }; },
 }));
 
 import {
-  sendOwnerPush, primeOwnerPushSender, ownerPushEnabled, __resetOwnerPushForTests, PUSH_DELIVERY_BUDGET_MS,
+  sendOwnerPush, primeOwnerPushSender, ownerPushEnabled, __resetOwnerPushForTests, stopOwnerPushDatabaseUse, PUSH_DELIVERY_BUDGET_MS,
 } from './ownerPushSender';
-import { startSubscriptionCache as startOwnerPushSender, SUBSCRIPTION_LOOKUP_TIMEOUT_MS } from './pushSubscriptionCache';
+import { startSubscriptionCache as startOwnerPushSender, SUBSCRIPTION_LOOKUP_TIMEOUT_MS, SUCCESS_WRITE_INTERVAL_MS } from './pushSubscriptionCache';
 import { deriveVapidKeyId } from './vapidKeyId';
 import { waitFor } from '../test-utils/waitFor';
 
@@ -48,6 +50,7 @@ beforeEach(() => {
   listeners.length = 0;
   listOwner.mockResolvedValue([row(1)]);
   deleteByHash.mockResolvedValue(true);
+  recordSuccess.mockResolvedValue(undefined);
   sendNotification.mockResolvedValue({ statusCode: 201 });
 });
 
@@ -441,5 +444,164 @@ describe('ownerPushEnabled', () => {
     expect(ownerPushEnabled()).toBe(true);
     config.WEB_PUSH_ENABLED = false;
     expect(ownerPushEnabled()).toBe(false);
+  });
+});
+
+describe('recording a subscription\'s last success', () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('writes it once for a burst of accepted pushes, and again after the interval', async () => {
+    vi.useFakeTimers();
+    await sendOwnerPush(ALERT);
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ endpointHash: 'hash1' }));
+    vi.advanceTimersByTime(SUCCESS_WRITE_INTERVAL_MS);
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes nothing for a refused push', async () => {
+    sendNotification.mockRejectedValue(pushError(503));
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).not.toHaveBeenCalled();
+  });
+
+  it('keeps the delivery result when the write fails, and tries again on the next push', async () => {
+    recordSuccess.mockRejectedValueOnce(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes no write while the subscription lookup is failing', async () => {
+    await sendOwnerPush({ ...ALERT });
+    recordSuccess.mockClear();
+    __resetOwnerPushForTests();
+    await primeOwnerPushSender();
+    listOwner.mockRejectedValue(new Error('db down'));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    expect(recordSuccess).not.toHaveBeenCalled();
+  });
+
+  it('stays throttled through a change that leaves the subscription alone, and writes at once when its keys change', async () => {
+    await primeOwnerPushSender();
+    await sendOwnerPush(ALERT);
+    listeners.forEach((listener) => listener());
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledOnce();
+    listOwner.mockResolvedValue([row(1, { p256dh: 'new' })]);
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes at once when a subscription goes back to keys it had before', async () => {
+    await primeOwnerPushSender();
+    for (const p256dh of ['a', 'b', 'a']) {
+      listOwner.mockResolvedValue([row(1, { p256dh })]);
+      await sendOwnerPush(ALERT);
+    }
+    expect(recordSuccess).toHaveBeenCalledTimes(3);
+  });
+
+  it('writes at once when only a late lookup saw the keys change and change back', async () => {
+    await primeOwnerPushSender();
+    await sendOwnerPush(ALERT);
+    let finishLate: (rows: unknown[]) => void = () => {};
+    listOwner.mockReturnValueOnce(new Promise((resolve) => { finishLate = resolve; }));
+    listeners.forEach((listener) => listener()); // sees the replacement, but answers last
+    await sendOwnerPush(ALERT); // a newer lookup already sees the original keys again
+    finishLate([row(1, { p256dh: 'other' })]);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the newer attempt\'s throttle when an older write fails late', async () => {
+    vi.useFakeTimers();
+    let failFirst: (err: Error) => void = () => {};
+    recordSuccess.mockReturnValueOnce(new Promise((_resolve, reject) => { failFirst = reject; }));
+    await sendOwnerPush(ALERT);
+    vi.advanceTimersByTime(SUCCESS_WRITE_INTERVAL_MS);
+    await sendOwnerPush(ALERT);
+    failFirst(new Error('socket died'));
+    await vi.advanceTimersByTimeAsync(0);
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not wait for the write', async () => {
+    recordSuccess.mockReturnValue(new Promise(() => { /* never settles: a stalled write */ }));
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+  });
+
+  it('records a push that is only accepted after the delivery budget, and logs it as late rather than failed', async () => {
+    vi.useFakeTimers();
+    let accept: (value: { statusCode: number }) => void = () => {};
+    sendNotification.mockReturnValue(new Promise((resolve) => { accept = resolve; }));
+    const sent = sendOwnerPush(ALERT);
+    await vi.advanceTimersByTimeAsync(PUSH_DELIVERY_BUDGET_MS);
+    expect(await sent).toBe(false);
+    expect(log.info).toHaveBeenCalledWith(expect.stringContaining('has had no answer within'));
+    accept({ statusCode: 201 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recordSuccess).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ endpointHash: 'hash1' }));
+    expect(log.info).toHaveBeenCalledWith(expect.stringContaining('succeeded late'));
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+});
+
+describe('after shutdown stops database use', () => {
+  it('still pushes to the cached subscriptions, without looking up, pruning or recording', async () => {
+    listOwner.mockResolvedValue([row(1), row(2)]);
+    await primeOwnerPushSender();
+    stopOwnerPushDatabaseUse();
+    listOwner.mockClear();
+    sendNotification.mockRejectedValueOnce(pushError(410)).mockResolvedValueOnce({ statusCode: 201 });
+    listeners.forEach((listener) => listener());
+    expect(await sendOwnerPush(ALERT)).toBe(true);
+    expect(listOwner).not.toHaveBeenCalled();
+    expect(deleteByHash).not.toHaveBeenCalled();
+    expect(recordSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe('shutdown during a prune run', () => {
+  /** Lets the background prune run get on with its work. */
+  const tick = () => new Promise<void>((resolve) => { setImmediate(resolve); });
+
+  it('starts no further delete', async () => {
+    listOwner.mockResolvedValue([row(1), row(2)]);
+    sendNotification.mockRejectedValue(pushError(410));
+    deleteByHash.mockRejectedValue(new Error('db busy'));
+    await sendOwnerPush(ALERT); // both stay queued
+    await tick();
+    let finishDelete: (deleted: boolean) => void = () => {};
+    deleteByHash.mockReset().mockReturnValueOnce(new Promise((resolve) => { finishDelete = resolve; })).mockResolvedValue(true);
+    listOwner.mockResolvedValue([]);
+    await sendOwnerPush(ALERT); // one run now holds both hashes
+    stopOwnerPushDatabaseUse();
+    finishDelete(true);
+    await tick();
+    expect(deleteByHash).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a lookup that started before a prune', () => {
+  it('does not bring the deleted subscription back when it finishes late', async () => {
+    await primeOwnerPushSender();
+    let finishStale: (rows: unknown[]) => void = () => {};
+    listOwner.mockReturnValueOnce(new Promise((resolve) => { finishStale = resolve; }));
+    listeners.forEach((listener) => listener());
+    listOwner.mockRejectedValue(new Error('db down'));
+    sendNotification.mockRejectedValueOnce(pushError(410));
+    await sendOwnerPush(ALERT);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect(deleteByHash).toHaveBeenCalledWith('hash1');
+    finishStale([row(1)]);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    sendNotification.mockClear();
+    await sendOwnerPush(ALERT);
+    expect(sendNotification).not.toHaveBeenCalled();
   });
 });

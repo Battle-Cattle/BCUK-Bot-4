@@ -295,6 +295,7 @@ export { createCode, exchangeCodeForToken } from './db/companionOAuthCodes';
 
 export {
   hashPushEndpoint, listOwnerPushSubscriptions, countPushSubscriptionsForUser,
+  recordPushSubscriptionSuccess,
 } from './db/pushSubscriptions';
 export type { PushSubscriptionRow, PushSubscriptionInput } from './db/pushSubscriptions';
 export {

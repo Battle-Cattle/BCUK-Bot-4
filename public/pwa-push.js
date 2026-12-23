@@ -231,12 +231,32 @@
   }
 
   /**
+   * On a panel that can't subscribe, offers "Turn off" when this browser still has a subscription to delete.
+   * @param {string} state - The panel about to show.
+   * @returns {Promise<void>} Resolves once the button is shown or hidden.
+   */
+  async function pushOfferRemoval(state) {
+    const card = pushCard();
+    const button = card && card.querySelector('[data-push-panel="' + state + '"] [data-push-action="disable"]');
+    if (!button || (state !== 'disabled' && state !== 'denied')) return;
+    button.hidden = true;
+    try {
+      const registration = await pushReady();
+      button.hidden = !(await registration.pushManager.getSubscription());
+    } catch (error) {
+      console.warn('[Push] Could not look for a subscription to remove:', error);
+    }
+  }
+
+  /**
    * Picks the panel for what this browser and the server say, and shows it.
    * @returns {Promise<void>} Resolves once a panel is showing.
    */
   async function pushSync() {
     pushSay('');
-    pushShow(pushEnvironmentProblem() || (await pushServerState()));
+    const state = pushEnvironmentProblem() || (await pushServerState());
+    pushShow(state);
+    await pushOfferRemoval(state);
   }
 
   /**
@@ -286,6 +306,8 @@
       if (failure) return pushSay("Couldn't turn off notifications on the server. Try again.");
       if (subscription) await subscription.unsubscribe();
       pushSay('');
+      // From a panel that can't subscribe, read the state again instead of offering to turn push back on.
+      if (pushCard().dataset.pushState !== 'subscribed') return pushRefresh();
       return pushShow('unsubscribed');
     } catch (error) {
       console.warn('[Push] Could not turn off push:', error);

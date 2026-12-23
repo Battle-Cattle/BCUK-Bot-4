@@ -89,8 +89,12 @@ describe('views/health.ejs push notifications card', () => {
     expect(panel('subscribed')).toContain('data-push-action="test"');
     expect(panel('subscribed')).toContain('data-push-action="disable"');
     expect(panel('unavailable')).toContain('data-push-action="retry"');
-    for (const state of ['unsupported', 'ios-install', 'disabled', 'denied', 'loading']) {
+    for (const state of ['unsupported', 'ios-install', 'loading']) {
       expect(panel(state)).not.toContain('data-push-action');
+    }
+    // Hidden until the script finds a subscription in this browser to remove.
+    for (const state of ['disabled', 'denied']) {
+      expect(panel(state)).toContain('data-push-action="disable" hidden');
     }
   });
 
