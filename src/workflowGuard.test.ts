@@ -527,6 +527,24 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     }
   });
 
+  it('says nothing for a finding marked addressed or a comment at 100% diff coverage (#1501)', () => {
+    const addressed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Prompt to fix ... ✅ Addressed in commit abc123');
+    const closing = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Thanks. \\u003creview_comment_addressed\\u003e');
+    const covered = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will increase total coverage. \\u003ctd\\u003eTotal\\u003c/td\\u003e\\u003ctd\\u003e100.0%');
+    expect(asSession(`${addressed}\n${closing}\n${covered}`).stdout).toBe('');
+    const disputed = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'This is not addressed yet.');
+    const short = withBody('issue_comment.created', 'qltysh[bot]', 'Total\\u003c/td\\u003e\\u003ctd\\u003e91.0%');
+    for (const batch of [disputed, short]) expect(asSession(batch).stdout).toContain('pr-triage');
+  });
+
+  it('asks for a wake-up, not pr-triage, when the batch is only a CodeRabbit rate limit (#1501)', () => {
+    const limit = withBody('issue_comment.created', 'coderabbitai[bot]', 'Your included review limit is currently reached.');
+    const only = asSession(limit).stdout;
+    expect(only).toContain('send_later');
+    expect(only).not.toContain('dispatch the pr-triage');
+    expect(asSession(`${limit}\n${event('check_run.completed')}`).stdout).toContain('dispatch the pr-triage');
+  });
+
   it('reminds for a check suite whose payload carries a failing conclusion, and still skips a passing one (#1399)', () => {
     const suite = (conclusion: string) =>
       `<event source="github" kind="check_suite.completed" from="system">{"head_sha":"abc","pr":"o/r#1","conclusion":"${conclusion}"}</event>`;
@@ -883,6 +901,50 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
   });
 });
 
+describe.skipIf(isWindows)('gh api pull request rules (#1496)', () => {
+  const ready = [
+    'gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review',
+    "gh api --method=POST 'repos/o/r/pulls/5/ccr/ready_for_review'",
+    'gh api -XPATCH repos/o/r/pulls/5 -F draft=false',
+    'gh api repos/o/r/pulls -f title=x -f head=b -f base=main',
+    'gh api -X POST repos/o/r/pulls --input body.json',
+    'echo ok && GH_TOKEN=x /usr/bin/gh api \\\n -X POST "repos/o/r/pulls/5/ccr/ready_for_review"',
+  ];
+
+  it('blocks leaving draft until acceptance is recorded on HEAD', () => {
+    for (const command of ready) expect(bash(command).stderr, command).toContain('acceptance-checker');
+    expect(runScript(STATE, 'record', 'acceptance').status).toBe(0);
+    for (const command of ready) expect(bash(command).status, command).toBe(0);
+  });
+
+  it('lets a draft PR, reads and text that only mentions the calls through', () => {
+    for (const command of [
+      'gh api -X POST repos/o/r/pulls -f title=x -F draft=true',
+      'gh api repos/o/r/pulls',
+      "gh api -X GET repos/o/r/pulls -f state=open --jq '.[].number'",
+      'gh api -X POST repos/o/r/pulls/5/comments/9/replies -f body="gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review"',
+      'grep "gh api -X POST repos/o/r/pulls" CLAUDE.md # gh api -X POST repos/o/r/pulls',
+      "cat > /tmp/x <<'EOF'\ngh api -X POST repos/o/r/pulls/5/ccr/ready_for_review\nEOF",
+      'gh api -X PATCH repos/o/r/pulls/5 -f title=x',
+    ]) {
+      expect(bash(command).status, command).toBe(0);
+    }
+  });
+
+  it('always blocks resolving a review thread', () => {
+    expect(runScript(STATE, 'record', 'acceptance').status).toBe(0);
+    const result = bash('gh api -X POST repos/o/r/pulls/5/ccr/comments/123/resolve');
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('review threads are closed by the reviewer');
+  });
+
+  it('asks for the advisor before opening even a draft PR that changes a sensitive file', () => {
+    write('src/index.ts', 'export const x = 1;\n');
+    commitAll('startup change');
+    expect(bash('gh api -X POST repos/o/r/pulls -f draft=true').stderr).toContain('advisor');
+  });
+});
+
 describe('.claude/settings.json hook wiring', () => {
   type HookEntry = { matcher: string; hooks: { command: string }[] };
   const settings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8')) as { hooks: Record<string, HookEntry[]> };
@@ -1185,6 +1247,10 @@ EOF`,
     // A backslash at the end of the line BEFORE the heredoc line joins the two: `bash -s cat <<'EOF'` runs the body.
     for (const command of ["bash -s \\\ncat <<'EOF'\ngit push origin main\nEOF", "sh -s \\\n  tee <<'EOF'\ngit push origin main\nEOF"]) {
       expect(bashCall('acceptance-checker', command).status, command).toBe(2);
+    }
+    // A CR or a space after the backslash does not continue the line, so the body behind it is still only text.
+    for (const command of ["bash \\\r\ncat <<'EOF'\ngit push origin main\nEOF", "bash \\ \ncat <<'EOF'\ngit push origin main\nEOF"]) {
+      expect(bashCall('acceptance-checker', command).status, JSON.stringify(command)).toBe(0);
     }
     // The same body behind a quoted tag is still only text.
     expect(bashCall('acceptance-checker', "cat > /tmp/x <<'EOF'\n$(git push origin main)\nEOF").status).toBe(0);

@@ -14,6 +14,9 @@
 //   leaving draft                  unless acceptance-checker ran on the current HEAD (create_pull_request
 //                                  without draft: true, or update_pull_request with draft: false)
 //   resolving a review thread      always: the reviewer (CodeRabbit, Qlty or a person) closes its own thread
+// The last three apply both to the GitHub MCP tools and to the matching `gh api` calls in Bash (workflow-guard-gh.mjs),
+// which is all a cloud session has: POST …/pulls, …/ccr/ready_for_review, PATCH …/pulls/N with draft=false and
+// …/ccr/comments/N/resolve. A `gh api` create counts as a draft only with a literal draft=true field.
 // notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks (the rules are in workflow-guard-notify.mjs). It skips echoes of the
 // session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user), bots' in-place comment edits, CodeRabbit's
 // skip notices, Qlty's no-coverage-change comment, check_suite.completed (sent only when nothing failed), a PR going back to
@@ -31,6 +34,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { advisorScope, git, markerCovers, readMarker, worktreeTree } from './workflow-state.mjs';
+import { ghPullActions } from './workflow-guard-gh.mjs';
 import { triageReminder } from './workflow-guard-notify.mjs';
 
 const PRECOMMIT = 'node .claude/skills/precommit/precommit.mjs';
@@ -58,14 +62,33 @@ function block(reason) {
 }
 
 /**
+ * Removes heredoc bodies, so text written to a file isn't read as a command.
+ * @param command the Bash command line
+ * @returns the command with each heredoc replaced by `<<heredoc`
+ */
+function stripHeredocBodies(command) {
+  return command.replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, '<<heredoc');
+}
+
+/**
+ * Follows the `cd` commands earlier on a command line, which move where a later command runs.
+ * @param before the command line up to the command in question, without quoted text
+ * @param cwd the folder the line starts in
+ * @returns the folder that command runs in
+ */
+function dirAfterCds(before, cwd) {
+  const cds = [...before.matchAll(/(?:^|[\s;&|(])cd\s+([^\s;&|)]+)/g)];
+  return cds.reduce((dir, cd) => path.resolve(dir, cd[1] ?? '.'), cwd);
+}
+
+/**
  * Removes heredoc bodies and quoted strings, so text written to a file or passed as a commit
  * message or grep pattern ("git push") isn't read as a command.
  * @param command the Bash command line
  * @returns the command without heredoc bodies and with the contents of '…' and "…" removed
  */
 function stripQuotes(command) {
-  return command
-    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g, '<<heredoc')
+  return stripHeredocBodies(command)
     .replace(/'[^']*'/g, "''")
     .replace(/"(?:[^"\\]|\\.)*"/g, '""');
 }
@@ -100,9 +123,7 @@ function findGitCommand(command, subcommand, cwd) {
   const match = re.exec(bare);
   if (!match) return null;
   const before = bare.slice(0, match.index + (match[1] ?? '').length);
-  // A `cd` earlier in the same command line moves where git runs.
-  const cds = [...before.matchAll(/(?:^|[\s;&|(])cd\s+([^\s;&|)]+)/g)];
-  const start = cds.reduce((dir, cd) => path.resolve(dir, cd[1] ?? '.'), cwd);
+  const start = dirAfterCds(before, cwd);
   const dir = /-C\s+(\S+)/.exec(match[2] ?? '');
   const unsafeBefore = before.split(/&&|\|\||[;|\n(]/).some((part) => !SAFE_BEFORE.test(part));
   return { dir: dir?.[1] ? path.resolve(start, dir[1]) : start, unsafeBefore };
@@ -189,6 +210,50 @@ function requireAcceptance(dir) {
   );
 }
 
+/** Blocks resolving a review thread. */
+function blockThreadResolve() {
+  block(
+    'review threads are closed by the reviewer who opened them, not by this session: reply on the thread with the fixing commit ' +
+    'and let CodeRabbit (or the person) confirm and resolve it. A thread it reopens or disputes stays open until it agrees.',
+  );
+}
+
+/**
+ * Applies the rules for one pull request action.
+ * @param action create, ready or resolve
+ * @param draft whether a create asks for a draft
+ * @param dir the repository folder
+ */
+function checkPullAction(action, draft, dir) {
+  if (action === 'resolve') blockThreadResolve();
+  if (action === 'create') requireAdvisor(dir);
+  if (action === 'ready' || (action === 'create' && !draft)) requireAcceptance(dir);
+}
+
+/**
+ * Applies the commit, push and `gh api` rules to a Bash command.
+ * @param command the Bash command line
+ * @param cwd the session's working folder
+ */
+function checkBash(command, cwd) {
+  for (const [subcommand, requires] of [['commit', [requirePrecommit]], ['push', [requireVerified, requireAdvisor]]]) {
+    const found = findGitCommand(command, subcommand, cwd);
+    if (!found) continue;
+    requireOwnCommand(found, subcommand);
+    for (const require of requires) require(found.dir);
+  }
+  for (const { action, draft, before } of ghPullActions(stripHeredocBodies(command))) {
+    checkPullAction(action, draft, dirAfterCds(stripQuotes(before), cwd));
+  }
+}
+
+/** The GitHub MCP tools with a rule, and the pull request action each call makes. */
+const MCP_ACTIONS = {
+  mcp__github__create_pull_request: () => 'create',
+  mcp__github__update_pull_request: (input) => (input.draft === false ? 'ready' : null),
+  mcp__github__resolve_review_thread: () => 'resolve',
+};
+
 /**
  * Applies the PreToolUse rules to one tool call.
  * @param toolName the tool being called
@@ -197,27 +262,11 @@ function requireAcceptance(dir) {
  */
 function checkPre(toolName, input, cwd) {
   if (toolName === 'Bash') {
-    const command = String(input.command ?? '');
-    for (const [subcommand, requires] of [['commit', [requirePrecommit]], ['push', [requireVerified, requireAdvisor]]]) {
-      const found = findGitCommand(command, subcommand, cwd);
-      if (!found) continue;
-      requireOwnCommand(found, subcommand);
-      for (const require of requires) require(found.dir);
-    }
+    checkBash(String(input.command ?? ''), cwd);
     return;
   }
-  if (toolName === 'mcp__github__create_pull_request') {
-    requireAdvisor(cwd);
-    if (input.draft !== true) requireAcceptance(cwd);
-    return;
-  }
-  if (toolName === 'mcp__github__update_pull_request' && input.draft === false) requireAcceptance(cwd);
-  if (toolName === 'mcp__github__resolve_review_thread') {
-    block(
-      'review threads are closed by the reviewer who opened them, not by this session: reply on the thread with the fixing commit ' +
-      'and let CodeRabbit (or the person) confirm and resolve it. A thread it reopens or disputes stays open until it agrees.',
-    );
-  }
+  const action = MCP_ACTIONS[toolName]?.(input);
+  if (action) checkPullAction(action, input.draft === true, cwd);
 }
 
 /**

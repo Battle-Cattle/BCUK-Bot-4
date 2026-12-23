@@ -6,6 +6,9 @@
  */
 const HEREDOC_TEXT_CONSUMERS = /^\s*(?:\S*\/)?(?:cat|tee|head|tail|wc|sort|uniq|grep|jq|diff|cut|tr|nl|fold|fmt|column|base64|xxd|md5sum|sha\d*sum)(?=\s|$)/;
 
+// The list matches commands by name, so an option that makes one run a program (`sort --compress-program=bash`) is
+// not checked. That program gets sort's temporary spill files, not the heredoc body as a script, so it is left as is.
+
 /** Anything that chains, pipes, backgrounds, substitutes or continues (a trailing backslash) a command on the line that opens a heredoc. */
 const HEREDOC_CHAINING = /[;&|()`\\\n]|\$\(/;
 
@@ -19,7 +22,11 @@ function feedsTextOnly(before, rest) {
   return HEREDOC_TEXT_CONSUMERS.test(before) && !HEREDOC_CHAINING.test(before) && !HEREDOC_CHAINING.test(rest);
 }
 
-/** A heredoc at the current position: its tag, the rest of its opening line and its body up to the closing tag line. */
+/**
+ * A heredoc at the current position: its tag, the rest of its opening line and its body up to the closing tag line.
+ * The closing line may be indented with spaces or tabs even without `<<-`, where bash accepts only tabs and only with
+ * `<<-`. The guard can therefore end a body sooner than bash does and scan more, which fails closed.
+ */
 const HEREDOC_AT = /<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?=\n|$)/y;
 
 /**

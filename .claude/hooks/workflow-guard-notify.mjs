@@ -1,7 +1,7 @@
 // workflow-guard-notify: decides whether PR activity returned by ReadNotifications gets the reminder to dispatch
 // pr-triage. Split from workflow-guard.mjs, which calls `triageReminder` in its notify mode. It skips echoes of the
 // session's own comments, bots' in-place comment edits, CodeRabbit's skip notices, Qlty's no-coverage-change comment,
-// check_suite.completed, a PR turned back into a draft and a ready_for_review that follows an acceptance check recorded
+// check_suite.completed, CodeRabbit marking a finding addressed, a Qlty comment at 100% diff coverage, a PR turned back into a draft and a ready_for_review that follows an acceptance check recorded
 // on HEAD, and never blocks anything.
 
 import { execFileSync } from 'node:child_process';
@@ -21,6 +21,11 @@ const REVIEW_CONTENT = /actionable comment|Prompt to fix|Merge Risk|Review limit
 /** Phrases of a Qlty comment that reports a coverage loss. */
 const COVERAGE_LOSS = /\b(?:decreas|reduc|lower|drop|declin)\w*/i;
 
+/** A Qlty coverage table whose total diff coverage is 100%, with the tags between the cells written out or JSON-escaped. */
+const FULL_DIFF_COVERAGE = /Total(?:<[^>]*>|\\u003c.{0,12}?\\u003e|\\n|\s)*100\.0%/;
+/** CodeRabbit's mark on a finding, or a reply, saying a later commit fixed it. */
+const ADDRESSED_MARKS = ['✅ Addressed in commit', '✅ Confirmed as addressed by', '<review_comment_addressed>'];
+
 /**
  * Bot comments that report nothing to fix: CodeRabbit saying it skipped the PR (a draft, or only
  * path-filtered files changed) and Qlty saying the PR leaves total coverage unchanged. Each is
@@ -31,6 +36,9 @@ const NO_FINDING_COMMENTS = [
   { author: 'coderabbitai[bot]', marker: 'skip review by coderabbit.ai', finding: REVIEW_CONTENT },
   { author: 'qltysh[bot]', marker: 'will not change total coverage', finding: COVERAGE_LOSS },
 ];
+
+/** Events a bot's review-thread comment comes in as when it marks the finding fixed. */
+const THREAD_KINDS = new Set(['pull_request_review_comment.created', 'pull_request_review_comment.edited']);
 
 /** Comment events the session's own replies come back as. */
 const COMMENT_KINDS = new Set(['issue_comment.created', 'issue_comment.edited', 'pull_request_review_comment.created', 'pull_request_review_comment.edited']);
@@ -73,6 +81,28 @@ function commentBody(chunk) {
 }
 
 /**
+ * Whether a CodeRabbit thread comment only says a finding is now fixed.
+ * @param event the parsed event
+ * @param body the comment text
+ * @returns true when the body carries one of CodeRabbit's addressed marks
+ */
+function isAddressedThread(event, body) {
+  if (event.author !== 'coderabbitai[bot]' || !THREAD_KINDS.has(event.kind)) return false;
+  const text = body.replaceAll('\\u003c', '<').replaceAll('\\u003e', '>');
+  return ADDRESSED_MARKS.some((mark) => text.includes(mark));
+}
+
+/**
+ * Whether a Qlty coverage comment reports every changed line as covered and no coverage loss.
+ * @param event the parsed event
+ * @param body the comment text
+ * @returns true when total diff coverage is 100%
+ */
+function isFullCoverage(event, body) {
+  return event.author === 'qltysh[bot]' && FULL_DIFF_COVERAGE.test(body) && !COVERAGE_LOSS.test(body);
+}
+
+/**
  * Whether a bot comment is one of the no-finding notices: it carries its marker phrase in the comment body itself
  * (not in the event's surrounding text) and none of the phrases a finding, a rate limit or a coverage loss would add.
  * @param event the parsed event
@@ -80,6 +110,7 @@ function commentBody(chunk) {
  */
 function isNoFindingComment(event) {
   const body = commentBody(event.chunk);
+  if (isAddressedThread(event, body) || isFullCoverage(event, body)) return true;
   return NO_FINDING_COMMENTS.some((c) => c.author === event.author && body.includes(c.marker) && !c.finding.test(body));
 }
 
@@ -133,6 +164,18 @@ function isCheckedReadyEvent(event, acceptanceCurrent) {
 }
 
 /**
+ * Whether an event is CodeRabbit saying its review limit is used up. There is nothing to triage in it, but it changes
+ * when the next review can be asked for, so it gets its own reminder.
+ * @param event the parsed event
+ * @returns true for a rate-limit notice with no review in it
+ */
+function isRateLimitNotice(event) {
+  if (event.author !== 'coderabbitai[bot]' || !COMMENT_KINDS.has(event.kind)) return false;
+  const body = commentBody(event.chunk);
+  return /review limit (?:is currently )?reached|rate limited by coderabbit/i.test(body) && !/actionable comment|Prompt to fix|Merge Risk/i.test(body);
+}
+
+/**
  * Builds the reminder for PR activity in a ReadNotifications result.
  * @param response the tool_response of the ReadNotifications call
  * @param acceptanceCurrent says whether the acceptance marker covers the current HEAD (false when it can't be told)
@@ -147,6 +190,9 @@ export function triageReminder(response, acceptanceCurrent = () => false) {
     events = events.filter((e) => !isEcho(e, self));
   }
   if (events.length === 0) return null;
+  if (events.every(isRateLimitNotice)) {
+    return 'CodeRabbit is rate-limited: no pr-triage needed. Schedule the send_later wake-up for the stated wait (drive-pr skill).';
+  }
   const kinds = events.map((e) => e.kind);
   return `PR activity arrived (${[...new Set(kinds)].join(', ')}). CLAUDE.md "Delegation": dispatch the pr-triage subagent for it ` +
     'before acting, and follow the drive-pr skill for what to do with its findings.';
