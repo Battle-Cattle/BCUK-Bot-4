@@ -47,6 +47,27 @@ let stopListening: (() => void) | null = null;
 let flushing: Promise<void> | null = null;
 
 /**
+ * Builds the throttle key of a subscription from everything that, when changed, clears its stored last success.
+ * @param row - The subscription.
+ * @returns The key.
+ */
+function successKey(row: PushSubscriptionRow): string {
+  return JSON.stringify([row.endpointHash, row.p256dh, row.auth, row.vapidKeyId, row.discordId]);
+}
+
+/**
+ * Drops the throttle entries of subscriptions that were replaced or removed, so one that later comes back with the same
+ * keys is written again at once.
+ * @param rows - The subscriptions as just loaded.
+ */
+function forgetReplacedSuccessWrites(rows: PushSubscriptionRow[]): void {
+  const current = new Set(rows.map(successKey));
+  for (const key of successWrittenAt.keys()) {
+    if (!current.has(key)) successWrittenAt.delete(key);
+  }
+}
+
+/**
  * Reloads the owner's subscriptions from the database into the cache, dropping rows waiting to be pruned.
  * @returns The current owner subscriptions; rejects when the database can't be read.
  */
@@ -58,6 +79,7 @@ async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
     cachedSubscriptions = rows.filter(
       (row) => !pendingPrunes.has(row.endpointHash) && loadNumber > (prunedAt.get(row.endpointHash) ?? 0),
     );
+    forgetReplacedSuccessWrites(cachedSubscriptions);
   }
   return cachedSubscriptions;
 }
@@ -159,7 +181,7 @@ export async function currentSubscriptions(): Promise<PushSubscriptionRow[]> {
  */
 export function noteDeliverySuccess(sent: PushSubscriptionRow): void {
   if (databaseClosed || lookupFailing) return;
-  const key = JSON.stringify([sent.endpointHash, sent.p256dh, sent.auth, sent.vapidKeyId, sent.discordId]);
+  const key = successKey(sent);
   const now = Date.now();
   if (now - (successWrittenAt.get(key) ?? -Infinity) < SUCCESS_WRITE_INTERVAL_MS) return;
   successWrittenAt.set(key, now);

@@ -495,6 +495,15 @@ describe('recording a subscription\'s last success', () => {
     expect(recordSuccess).toHaveBeenCalledTimes(2);
   });
 
+  it('writes at once when a subscription goes back to keys it had before', async () => {
+    await primeOwnerPushSender();
+    for (const p256dh of ['a', 'b', 'a']) {
+      listOwner.mockResolvedValue([row(1, { p256dh })]);
+      await sendOwnerPush(ALERT);
+    }
+    expect(recordSuccess).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps the newer attempt\'s throttle when an older write fails late', async () => {
     vi.useFakeTimers();
     let failFirst: (err: Error) => void = () => {};
