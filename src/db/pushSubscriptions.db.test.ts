@@ -65,15 +65,20 @@ describe('push_subscription (real MySQL)', () => {
     /** The stored last success of the subscription. */
     const lastSuccess = async (): Promise<Date | null> => {
       const [[found]] = await getPool().execute<mysql.RowDataPacket[]>('SELECT last_success_at FROM push_subscription WHERE endpoint_hash = ?', [hash]);
-      return found!.last_success_at as Date | null;
+      return found!.last_success_at as Date | null; // the row was upserted above
     };
     await upsertPushSubscription(a, sub);
-    for (const [user, next] of [[a, { ...sub, p256dh: 'x' }], [a, { ...sub, auth: 'x' }], [a, { ...sub, vapidKeyId: 'x' }], [b, sub]] as const) {
+    /** The identity the sender would hold for the subscription as first stored. */
+    const sent = { endpointHash: hash, p256dh: sub.p256dh, auth: sub.auth, vapidKeyId: sub.vapidKeyId, discordId: a };
+    for (const [user, next] of [[a, { ...sub, p256dh: 'x' }], [a, { ...sub, p256dh: sub.p256dh.toUpperCase() }], [a, { ...sub, auth: sub.auth.toUpperCase() }], [a, { ...sub, auth: 'x' }], [a, { ...sub, vapidKeyId: 'x' }], [b, sub]] as const) {
       await upsertPushSubscription(a, sub);
-      await recordPushSubscriptionSuccess(hash);
+      await recordPushSubscriptionSuccess(sent);
       await upsertPushSubscription(a, { ...sub, userAgentLabel: 'Firefox' });
       expect(await lastSuccess()).not.toBeNull();
       await upsertPushSubscription(user, next);
+      expect(await lastSuccess()).toBeNull();
+      // A push sent to the old subscription and accepted late doesn't stamp its replacement.
+      await recordPushSubscriptionSuccess(sent);
       expect(await lastSuccess()).toBeNull();
     }
   });

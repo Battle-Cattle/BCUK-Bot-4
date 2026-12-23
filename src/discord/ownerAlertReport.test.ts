@@ -407,7 +407,7 @@ describe('catch-up report push grouping', () => {
   it('sends every report under one component, even when its text changes', async () => {
     let name = 'db';
     const stillDown = () => [{ componentId: name, error: 'boom', from: 1_700_000_000_000, markNotified: () => {} }];
-    sendOwnerAlert.mockImplementation(async (message) => {
+    sendOwnerAlert.mockReset().mockImplementation(async (message) => {
       if (typeof message === 'function') message();
       return false;
     });
@@ -415,5 +415,15 @@ describe('catch-up report push grouping', () => {
     name = 'twitch';
     await sendCatchUpReport(stillDown);
     expect(sendOwnerAlert.mock.calls.map((call) => (call as unknown[])[2])).toEqual(['catch-up-report', 'catch-up-report']);
+  });
+
+  it('makes a report stale once a later one has started', async () => {
+    sendOwnerAlert.mockReset().mockResolvedValue(false);
+    const stillDown = () => [{ componentId: 'db', error: 'boom', from: 1_700_000_000_000, markNotified: () => {} }];
+    await sendCatchUpReport(stillDown);
+    const first = sendOwnerAlert.mock.calls[0]![1]!; // the call above was just made
+    expect(first()).toBe(true);
+    await sendCatchUpReport(stillDown);
+    expect(first()).toBe(false);
   });
 });

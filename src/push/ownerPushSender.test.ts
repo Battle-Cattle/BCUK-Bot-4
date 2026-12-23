@@ -454,7 +454,7 @@ describe('recording a subscription\'s last success', () => {
     vi.useFakeTimers();
     await sendOwnerPush(ALERT);
     await sendOwnerPush(ALERT);
-    expect(recordSuccess).toHaveBeenCalledExactlyOnceWith('hash1');
+    expect(recordSuccess).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ endpointHash: 'hash1' }));
     vi.advanceTimersByTime(SUCCESS_WRITE_INTERVAL_MS);
     await sendOwnerPush(ALERT);
     expect(recordSuccess).toHaveBeenCalledTimes(2);
@@ -484,10 +484,26 @@ describe('recording a subscription\'s last success', () => {
     expect(recordSuccess).not.toHaveBeenCalled();
   });
 
-  it('rewrites it at once after the subscriptions change', async () => {
+  it('stays throttled through a change that leaves the subscription alone, and writes at once when its keys change', async () => {
     await primeOwnerPushSender();
     await sendOwnerPush(ALERT);
     listeners.forEach((listener) => listener());
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledOnce();
+    listOwner.mockResolvedValue([row(1, { p256dh: 'new' })]);
+    await sendOwnerPush(ALERT);
+    expect(recordSuccess).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the newer attempt\'s throttle when an older write fails late', async () => {
+    vi.useFakeTimers();
+    let failFirst: (err: Error) => void = () => {};
+    recordSuccess.mockReturnValueOnce(new Promise((_resolve, reject) => { failFirst = reject; }));
+    await sendOwnerPush(ALERT);
+    vi.advanceTimersByTime(SUCCESS_WRITE_INTERVAL_MS);
+    await sendOwnerPush(ALERT);
+    failFirst(new Error('socket died'));
+    await vi.advanceTimersByTimeAsync(0);
     await sendOwnerPush(ALERT);
     expect(recordSuccess).toHaveBeenCalledTimes(2);
   });
@@ -507,7 +523,7 @@ describe('recording a subscription\'s last success', () => {
     expect(log.info).toHaveBeenCalledWith(expect.stringContaining('has had no answer within'));
     accept({ statusCode: 201 });
     await vi.advanceTimersByTimeAsync(0);
-    expect(recordSuccess).toHaveBeenCalledExactlyOnceWith('hash1');
+    expect(recordSuccess).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ endpointHash: 'hash1' }));
     expect(log.info).toHaveBeenCalledWith(expect.stringContaining('succeeded late'));
     expect(log.warn).not.toHaveBeenCalled();
   });

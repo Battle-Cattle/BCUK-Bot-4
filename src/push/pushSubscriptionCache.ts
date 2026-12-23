@@ -28,7 +28,10 @@ const pendingPrunes = new Set<string>();
  * may still return the deleted row, so it is filtered out of them.
  */
 const prunedAt = new Map<string, number>();
-/** When each subscription's last success was last written (epoch milliseconds), by endpoint hash. */
+/**
+ * When each subscription's last success was last written (epoch milliseconds), keyed by endpoint, keys, VAPID key and
+ * user, so a re-subscribe that clears the stored time is written again while an unchanged one stays throttled.
+ */
 const successWrittenAt = new Map<string, number>();
 /** True while the latest subscription lookup has failed, so no optional write is sent to a database that is down. */
 let lookupFailing = false;
@@ -66,8 +69,6 @@ async function loadSubscriptions(): Promise<PushSubscriptionRow[]> {
  */
 export function startSubscriptionCache(): () => void {
   return onPushSubscriptionsChanged(() => {
-    // A re-subscribe can clear the stored time, so the next success is written again.
-    successWrittenAt.clear();
     if (databaseClosed) return;
     loadSubscriptions().catch((err: unknown) => { log.warn('Could not refresh push subscriptions after a change:', err); });
   });
@@ -154,15 +155,17 @@ export async function currentSubscriptions(): Promise<PushSubscriptionRow[]> {
 /**
  * Writes, in the background, that a subscription has just taken a push. Skipped while the database can't be read or
  * is closing, and within {@link SUCCESS_WRITE_INTERVAL_MS} of the last write. A failed write is logged, not retried.
- * @param endpointHash - SHA-256 hash of the subscription's endpoint.
+ * @param sent - The subscription as it was when the push was sent.
  */
-export function noteDeliverySuccess(endpointHash: string): void {
+export function noteDeliverySuccess(sent: PushSubscriptionRow): void {
   if (databaseClosed || lookupFailing) return;
+  const key = JSON.stringify([sent.endpointHash, sent.p256dh, sent.auth, sent.vapidKeyId, sent.discordId]);
   const now = Date.now();
-  if (now - (successWrittenAt.get(endpointHash) ?? -Infinity) < SUCCESS_WRITE_INTERVAL_MS) return;
-  successWrittenAt.set(endpointHash, now);
-  recordPushSubscriptionSuccess(endpointHash).catch((err: unknown) => {
-    successWrittenAt.delete(endpointHash);
+  if (now - (successWrittenAt.get(key) ?? -Infinity) < SUCCESS_WRITE_INTERVAL_MS) return;
+  successWrittenAt.set(key, now);
+  recordPushSubscriptionSuccess(sent).catch((err: unknown) => {
+    // A later attempt may own the marker by now.
+    if (successWrittenAt.get(key) === now) successWrittenAt.delete(key);
     log.warn('Could not record a push subscription\'s last success:', err);
   });
 }

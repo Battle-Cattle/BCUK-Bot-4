@@ -240,6 +240,9 @@ function takeReportSnapshot(getStillDown: () => StillDownEpisode[]): ReportSnaps
   return { text, reported: episodes.slice(0, episodesNamed), notify: stillDown.slice(0, stillDownNamed) };
 }
 
+/** Number of the most recently started catch-up message. */
+let latestReport = 0;
+
 /**
  * Sends one catch-up message for the held outages plus the components still down, and records what it
  * named. The report is built by whichever channel sends first, after that channel's readiness wait, owner lookup and
@@ -255,12 +258,14 @@ async function sendOneReport(getStillDown: () => StillDownEpisode[], isCurrent: 
   if (!somethingToReport()) return false;
   // Set by the message function, so the bookkeeping below uses the same snapshot as the text that was sent.
   const taken: { snapshot: ReportSnapshot | null } = { snapshot: null };
+  const number = ++latestReport;
   const delivered = await sendOwnerAlert(
     () => {
       taken.snapshot = takeReportSnapshot(getStillDown);
       return taken.snapshot.text;
     },
-    () => isCurrent() && somethingToReport(),
+    // A later report supersedes this one, so a slow push retry can't replace the newer notification.
+    () => isCurrent() && somethingToReport() && number === latestReport,
     // A push tag of its own, so a resent report replaces the earlier one on the device instead of stacking.
     'catch-up-report',
   );

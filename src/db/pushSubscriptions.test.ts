@@ -45,7 +45,8 @@ describe('upsertPushSubscription: the last success', () => {
     pool.execute.mockResolvedValue([{ affectedRows: 1 }, []]);
     vi.mocked(getPool).mockReturnValue(pool as any);
     await upsertPushSubscription('42', INPUT);
-    const sql = pool.execute.mock.calls[0]![0] as string;
+    expect(pool.execute).toHaveBeenCalledOnce();
+    const sql = pool.execute.mock.calls[0]![0] as string; // called once, checked above
     const update = sql.slice(sql.indexOf('ON DUPLICATE KEY UPDATE')).replace(/--.*$/gm, '');
     expect(update).toMatch(/^ON DUPLICATE KEY UPDATE\s+last_success_at\s+=/);
     for (const column of ['last_success_at', 'discord_id', 'p256dh', 'auth', 'vapid_key_id']) {
@@ -56,12 +57,12 @@ describe('upsertPushSubscription: the last success', () => {
 });
 
 describe('recordPushSubscriptionSuccess', () => {
-  it('stamps the row with the database time', async () => {
+  it('stamps only the row that still has the sent keys, VAPID key and user', async () => {
     const pool = makeMockPool();
     pool.execute.mockResolvedValue([{ affectedRows: 1 }, []]);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await recordPushSubscriptionSuccess('h');
-    expect(pool.execute).toHaveBeenCalledExactlyOnceWith('UPDATE push_subscription SET last_success_at = CURRENT_TIMESTAMP WHERE endpoint_hash = ?', ['h']);
+    await recordPushSubscriptionSuccess({ endpointHash: 'h', p256dh: 'p', auth: 'a', vapidKeyId: 'k', discordId: '1' });
+    expect(pool.execute).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('CAST(p256dh AS BINARY)'), ['h', 'p', 'a', 'k', '1']);
   });
 });
 

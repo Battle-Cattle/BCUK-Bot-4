@@ -181,7 +181,7 @@ async function attemptDelivery(row: PushSubscriptionRow, alert: OwnerPushAlert, 
       await sendOnce(row, buildPayload(alert, RETRY_PAYLOAD_BYTES), topic, remaining);
     }
     if (Date.now() - startedAt >= PUSH_DELIVERY_BUDGET_MS) log.info(`Push to subscription ${row.id} succeeded late.`);
-    noteDeliverySuccess(row.endpointHash);
+    noteDeliverySuccess(row);
     return true;
   } catch (err) {
     handleFailure(row, statusOf(err), err);

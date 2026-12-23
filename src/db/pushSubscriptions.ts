@@ -84,8 +84,9 @@ export async function upsertPushSubscription(discordId: string, input: PushSubsc
      VALUES (?, ?, ?, ?, ?, ?, ?) AS new_row
      ON DUPLICATE KEY UPDATE
        -- First: MySQL assigns left to right, so these comparisons must see the stored values.
-       last_success_at  = IF(push_subscription.p256dh <=> new_row.p256dh
-                             AND push_subscription.auth <=> new_row.auth
+       -- The keys are base64url, so case matters: compare bytes, not the column's case-insensitive collation.
+       last_success_at  = IF(CAST(push_subscription.p256dh AS BINARY) <=> CAST(new_row.p256dh AS BINARY)
+                             AND CAST(push_subscription.auth AS BINARY) <=> CAST(new_row.auth AS BINARY)
                              AND push_subscription.vapid_key_id <=> new_row.vapid_key_id
                              AND push_subscription.discord_id <=> new_row.discord_id,
                              push_subscription.last_success_at, NULL),
@@ -99,13 +100,22 @@ export async function upsertPushSubscription(discordId: string, input: PushSubsc
   );
 }
 
+/** What tells one stored subscription from a later one on the same endpoint. */
+export type PushSubscriptionIdentity = Pick<PushSubscriptionRow, 'endpointHash' | 'p256dh' | 'auth' | 'vapidKeyId' | 'discordId'>;
+
 /**
- * Records that a push service has just accepted a push for a subscription. A row that is gone is left alone.
- * @param endpointHash - SHA-256 hex of the endpoint.
- * @returns Resolves once the row is updated.
+ * Records that a push service has just accepted a push for a subscription. Nothing is written when the row is gone or
+ * its keys, VAPID key or user have changed since the push was sent.
+ * @param sent - The subscription as it was when the push was sent.
+ * @returns Resolves once the statement has run.
  */
-export async function recordPushSubscriptionSuccess(endpointHash: string): Promise<void> {
-  await getPool().execute('UPDATE push_subscription SET last_success_at = CURRENT_TIMESTAMP WHERE endpoint_hash = ?', [endpointHash]);
+export async function recordPushSubscriptionSuccess(sent: PushSubscriptionIdentity): Promise<void> {
+  await getPool().execute(
+    `UPDATE push_subscription SET last_success_at = CURRENT_TIMESTAMP
+     WHERE endpoint_hash = ? AND CAST(p256dh AS BINARY) = CAST(? AS BINARY) AND CAST(auth AS BINARY) = CAST(? AS BINARY)
+       AND vapid_key_id = ? AND discord_id = ?`,
+    [sent.endpointHash, sent.p256dh, sent.auth, sent.vapidKeyId, sent.discordId],
+  );
 }
 
 /**
