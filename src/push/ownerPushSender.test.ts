@@ -529,15 +529,22 @@ describe('after shutdown stops database use', () => {
 });
 
 describe('shutdown during a prune run', () => {
+  /** Lets the background prune run get on with its work. */
+  const tick = () => new Promise<void>((resolve) => { setImmediate(resolve); });
+
   it('starts no further delete', async () => {
     listOwner.mockResolvedValue([row(1), row(2)]);
     sendNotification.mockRejectedValue(pushError(410));
+    deleteByHash.mockRejectedValue(new Error('db busy'));
+    await sendOwnerPush(ALERT); // both stay queued
+    await tick();
     let finishDelete: (deleted: boolean) => void = () => {};
-    deleteByHash.mockReturnValueOnce(new Promise((resolve) => { finishDelete = resolve; }));
-    await sendOwnerPush(ALERT);
+    deleteByHash.mockReset().mockReturnValueOnce(new Promise((resolve) => { finishDelete = resolve; })).mockResolvedValue(true);
+    listOwner.mockResolvedValue([]);
+    await sendOwnerPush(ALERT); // one run now holds both hashes
     stopOwnerPushDatabaseUse();
     finishDelete(true);
-    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    await tick();
     expect(deleteByHash).toHaveBeenCalledOnce();
   });
 });
