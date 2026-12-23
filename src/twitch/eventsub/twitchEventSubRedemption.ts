@@ -9,6 +9,7 @@ import {
 import { pickWeightedRandom } from '../../audio/soundSelector';
 import { createLogger } from '../../shared/logger';
 import { applyRedemptionPricing } from '../pricing/rewardPricingService';
+import { assessWelcomeRedemption, settleWelcomeRedemption, type WelcomeVerdict } from '../welcome/welcomeRedemption';
 import { isDuplicateRedemption, markRedemptionHandled, clearPendingRedemption } from './twitchEventSubRedemptionDedup';
 import { prepareRedemptionConfirmation, pushRedemptionForConfirmation } from './twitchEventSubRedemptionAcks';
 import {
@@ -22,11 +23,14 @@ const log = createLogger('EventSubHandler');
 
 export interface RedemptionEvent {
   id: string;
+  user_id: string;
   user_login: string;
   user_name: string;
   broadcaster_user_login: string;
   reward: { id: string; title: string };
   user_input: string;
+  /** ISO 8601 time the viewer redeemed the reward. */
+  redeemed_at: string;
 }
 
 /**
@@ -90,6 +94,10 @@ async function recordAndPushDashboardEventOrThrow(
  * So is recording the redemption as waiting for companion confirmation, when its reward requires
  * that (see `prepareRedemptionConfirmation`): an unconfirmed redemption is later cancelled on
  * Twitch (refunding the viewer) and its pricing increment taken back off.
+ * A redemption of the streamer's welcome message reward (#1513) is also stored as the viewer's message, or
+ * cancelled to refund it (see `welcomeRedemption.ts`). Storing and refunding are part of the required chain,
+ * and the welcome reward never waits for companion confirmation. A refunded one records no viewer text on the
+ * dashboard feed and triggers neither the overlay nor the companion app.
  * Only once all of those have succeeded does it forward the redemption to the streamer's
  * companion app (if any device is connected) — this isolates its own errors internally
  * (try/catch) and is intentionally best-effort, so a companion-push failure can't reject this
@@ -153,10 +161,15 @@ export async function handleRedemption(
       logDuplicate(source, `Redemption "${event.reward.title}" (id=${event.id}) from ${source} already handled (durable record) — ignoring`);
       return false;
     }
-    await applyRecordedRedemptionEffects(event, streamerId, progress);
+    const welcome = await assessWelcomeRedemption(event, streamerId);
+    await applyRecordedRedemptionEffects(event, streamerId, progress, welcome);
+    await settleWelcomeRedemption(welcome, event, streamerId);
 
-    const videos = await getVideosForReward(event.reward.id, streamerId);
-    const confirmation = await prepareRedemptionConfirmation({
+    // A refunded welcome redemption never happened as far as the overlay and companion app are concerned, and
+    // the welcome reward is settled here, so it never also waits for companion confirmation.
+    const refunded = welcome?.ok === false;
+    const videos = refunded ? [] : await getVideosForReward(event.reward.id, streamerId);
+    const confirmation = welcome ? 'none' : await prepareRedemptionConfirmation({
       id: event.id, rewardId: event.reward.id, rewardTitle: event.reward.title, userLogin: event.user_login,
     }, streamerId, login);
 
@@ -167,30 +180,46 @@ export async function handleRedemption(
     // case is the process dying between this write and the pushes, which suits best-effort pushes.
     await markRedemptionEffect(event.id, streamerId, 'handled');
 
-    if (videos.length > 0) {
-      const filename = pickWeightedRandom(videos);
-      const videoPath = `/overlay/videos/${streamerId}/${filename}`;
-      overlayRuntimeRegistry.get()?.pushOverlayEvent(login, videoPath);
-      log.info(`Overlay triggered for ${login}: reward="${event.reward.title}" video=${filename}`);
-    }
-
-    // Deliberately runs last, after every required effect above (dashboard record, pricing,
-    // overlay lookup, confirmation record) has already succeeded: the companion push is
-    // best-effort and can't be un-sent, so if it ran earlier and a later required step then
-    // failed, a retry would deliver the same companion notification twice for one redemption.
-    // A redemption whose confirmation an earlier attempt already resolved (fulfilled, or refunded by
-    // its timer) isn't pushed again: the companion app could otherwise run the actions after a refund.
-    if (confirmation === 'resolved') {
-      log.warn(`Redemption "${event.reward.title}" (id=${event.id}) confirmation already resolved — not pushing to the companion app`);
-    } else {
-      await pushRedemptionToCompanion(event, streamerId, confirmation === 'pending');
-    }
+    if (!refunded) await pushLiveEffects(event, { login, streamerId }, videos, confirmation);
 
     markRedemptionHandled(event.id);
     return true;
   } catch (err) {
     clearPendingRedemption(event.id);
     throw err;
+  }
+}
+
+/**
+ * Sends a handled redemption's live pushes: a configured overlay video, then the companion app. The companion
+ * push runs last, after every required effect (dashboard record, pricing, overlay lookup, confirmation
+ * record) has succeeded: it is best-effort and can't be un-sent, so if it ran earlier and a later required
+ * step then failed, a retry would deliver the same notification twice. A redemption whose confirmation an
+ * earlier attempt already resolved (fulfilled, or refunded by its timer) isn't pushed again: the companion
+ * app could otherwise run the actions after a refund.
+ * @param event - The redemption.
+ * @param channel - The broadcaster's login and `streamer.id`.
+ * @param videos - Overlay videos configured for the reward.
+ * @param confirmation - Where the redemption's companion confirmation stands.
+ * @returns Resolves once both pushes have been attempted.
+ */
+async function pushLiveEffects(
+  event: RedemptionEvent,
+  channel: { login: string; streamerId: number },
+  videos: Awaited<ReturnType<typeof getVideosForReward>>,
+  confirmation: Awaited<ReturnType<typeof prepareRedemptionConfirmation>>,
+): Promise<void> {
+  const { login, streamerId } = channel;
+  if (videos.length > 0) {
+    const filename = pickWeightedRandom(videos);
+    const videoPath = `/overlay/videos/${streamerId}/${filename}`;
+    overlayRuntimeRegistry.get()?.pushOverlayEvent(login, videoPath);
+    log.info(`Overlay triggered for ${login}: reward="${event.reward.title}" video=${filename}`);
+  }
+  if (confirmation === 'resolved') {
+    log.warn(`Redemption "${event.reward.title}" (id=${event.id}) confirmation already resolved — not pushing to the companion app`);
+  } else {
+    await pushRedemptionToCompanion(event, streamerId, confirmation === 'pending');
   }
 }
 
@@ -215,11 +244,15 @@ function logDuplicate(source: RedemptionSource, message: string): void {
  * @param event - The redemption being handled.
  * @param streamerId - DB row id of the streamer.
  * @param progress - The redemption's recorded progress, or null if none is recorded yet.
+ * @param welcome - The welcome reward verdict, or null for any other reward; rejected text isn't recorded.
  * @returns Resolves once both effects have run (or were already recorded).
  */
-async function applyRecordedRedemptionEffects(event: RedemptionEvent, streamerId: number, progress: RedemptionProgress | null): Promise<void> {
+async function applyRecordedRedemptionEffects(
+  event: RedemptionEvent, streamerId: number, progress: RedemptionProgress | null, welcome: WelcomeVerdict | null,
+): Promise<void> {
   if (!progress?.dashboardRecorded) {
-    const detail = event.user_input ? `${event.reward.title}: ${event.user_input}` : event.reward.title;
+    const input = welcome?.ok === false ? '' : event.user_input;
+    const detail = input ? `${event.reward.title}: ${input}` : event.reward.title;
     await recordAndPushDashboardEventOrThrow(streamerId, 'redemption', event.user_name, detail, event.id);
     await markRedemptionEffect(event.id, streamerId, 'dashboard_recorded');
   }
