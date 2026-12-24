@@ -16,7 +16,7 @@ import {
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
 import { performStartupLiveCheck } from './twitchMonitorStartup';
 import { dispatchStreamerPolls } from './twitchMonitorPoll';
-import { nextSnapshot, claimSnapshot } from './twitchMonitorLoginLock';
+import { nextSnapshot, claimSnapshot, claimSnapshots } from './twitchMonitorLoginLock';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
 import { recordStreamStatsPoll, dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
@@ -68,7 +68,7 @@ async function pollStreams(): Promise<void> {
       const liveByUserId = new Map(
         liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
       );
-      recordStreamStatsPoll(loginToUserId, liveByUserId);
+      recordStreamStatsPoll(claimSnapshots(loginToUserId, snapshot), liveByUserId);
       await dispatchStreamerPolls(liveStates, loginToUserId, streamersData, liveByUserId, snapshot);
       recordMonitorPoll(true);
     } catch (err) {

@@ -255,6 +255,21 @@ describe('60s poll interval', () => {
     vi.useRealTimers();
   });
 
+  it('drops an immediate check\'s answer once a later tick has found the channel offline', async () => {
+    let answer!: (streams: unknown[]) => void;
+    vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
+    const slow = triggerImmediateLiveCheck('teststreamer');
+    vi.mocked(getStreams).mockResolvedValueOnce([]);
+    await vi.advanceTimersByTimeAsync(60_000); // asked later, answered first: offline
+    const stats = getStreamStats('teststreamer');
+
+    answer([makeStream()]);
+    await slow;
+
+    expect(getLiveStates('guild-1')).toHaveLength(0);
+    expect(getStreamStats('teststreamer')).toEqual(stats);
+  });
+
   it('does not let a tick asked before an immediate check end that check\'s offline grace', async () => {
     vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
     await triggerImmediateLiveCheck('teststreamer'); // live
@@ -264,10 +279,12 @@ describe('60s poll interval', () => {
     vi.mocked(getStreams).mockResolvedValueOnce([]);
     await triggerImmediateLiveCheck('teststreamer'); // offline: grace starts
     vi.mocked(cancelOfflineTimersForLogin).mockClear();
+    const stats = getStreamStats('teststreamer');
 
     answer([makeStream()]);
     await vi.advanceTimersByTimeAsync(0);
 
+    expect(getStreamStats('teststreamer')).toEqual(stats);
     expect(cancelOfflineTimersForLogin).not.toHaveBeenCalled();
     expect(isChannelInOfflineGrace('teststreamer')).toBe(true);
   });

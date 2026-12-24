@@ -90,3 +90,13 @@ export function claimSnapshot(login: string, snapshot: number): boolean {
   appliedSnapshots.set(login, snapshot);
   return true;
 }
+
+/**
+ * Claims a snapshot for every login of a batch, for what is applied outside the login locks.
+ * @param loginToUserId - The batch's lowercased Twitch login → user ID map.
+ * @param snapshot - The number {@link nextSnapshot} gave the request.
+ * @returns The entries of the logins no later request has been applied to.
+ */
+export function claimSnapshots(loginToUserId: Map<string, string>, snapshot: number): Map<string, string> {
+  return new Map([...loginToUserId].filter(([login]) => claimSnapshot(login, snapshot)));
+}
