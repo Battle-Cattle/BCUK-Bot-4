@@ -32,13 +32,28 @@ describe('privacy view — sessions and push (#1550)', () => {
 describe('privacy view — welcome messages (#1615)', () => {
   it('lists what a welcome stores, where it shows, and what removing it keeps', async () => {
     const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
-    expect(html).toContain('we store your Twitch user ID, login and display name, the message you typed, when you redeemed it and when you were last welcomed.');
+    expect(html).toContain('we store your Twitch user ID, login and display name, the message you typed, when you redeemed it, when the message was last changed and whether by you or the streamer, and the start time of the last stream you were welcomed in.');
     expect(html).toContain('The bot posts your message in that channel\'s chat on your first message of a stream.');
     expect(html).toContain('The streamer can see it on their Welcome Messages page, and edit or remove it there.');
     expect(html).toContain('we keep your Twitch user ID, login, display name and welcome times');
     expect(html).toContain('deleted if the streamer connects a different Twitch account');
     expect(html).toContain('Disconnecting Twitch does not delete it.');
-    expect(html).toContain('The Recent Events feed, Loyalty Points balances and welcome messages above are the data we store');
+    expect(html).toContain('The Recent Events feed, Loyalty Points balances, welcome messages and companion confirmation records above are the data we store');
     expect(html).not.toContain('are the only data we store');
+  });
+});
+
+describe('privacy view — redemption text and confirmation records (#1615, #1621)', () => {
+  it('says typed redemption text is kept in Recent Events, even after a welcome is removed', async () => {
+    const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
+    expect(html).toContain('a redeemed reward\'s name and any text you typed with it; a refused welcome message\'s text is left out');
+    expect(html).toContain('removing or replacing the welcome message does not change that copy');
+    expect(html).not.toContain('none of which we store');
+  });
+
+  it('lists the companion confirmation record and how long it is kept', async () => {
+    const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
+    expect(html).toContain('your Twitch login, the reward, when you redeemed it and whether it was completed or refunded.');
+    expect(html).toContain('A companion confirmation record is deleted about 6 hours after the redemption is completed or refunded.');
   });
 });

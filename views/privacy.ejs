@@ -9,8 +9,8 @@
 
       <p>In short: we only store what's needed to run the bot and dashboard. We don't use analytics,
         advertising, or tracking cookies, and we don't record or store your Discord or Twitch chat
-        messages or voice audio. The one exception is a welcome message you choose to set on a streamer's
-        channel, described below.</p>
+        messages or voice audio. The exception is text you type when redeeming a streamer's channel point
+        reward, including a welcome message, described below.</p>
 
       <div class="card card-spaced">
         <div class="card-header"><span class="card-icon">🍪</span><span class="card-label">Cookies</span></div>
@@ -55,11 +55,11 @@
             <li>If you request a companion app token: only a one-way hash of it, never the token itself.</li>
             <li>If a connected Twitch channel gets a follow, subscription, resub, gift sub, raid, or
               channel-point redemption: the event type, the viewer's Twitch display name, and a short
-              detail (for example a raid's viewer count, or a redeemed reward's name). This is shown on
+              detail (for example a raid's viewer count, or a redeemed reward's name and any text you typed with
+              it; a refused welcome message's text is left out). This is shown on
               the dashboard's live "Recent Events" feed. If you have an active companion app token, the same
               events for your own channel are also delivered live to your companion app; a redemption's
-              live push additionally includes the reward ID, the redeemer's Twitch login, and any text
-              they entered, none of which we store (a welcome message, below, is the exception). Your companion app can also fetch a short history of
+              live push additionally includes the reward ID, the redeemer's Twitch login, and any text they entered. Your companion app can also fetch a short history of
               recent follow/sub/resub/giftsub/raid activity (not redemptions) to catch up after
               reconnecting, drawn from the same "Recent Events" data described above.</li>
             <li>Loyalty Points is an opt-in feature a streamer turns on for their own channel (it's off by
@@ -74,14 +74,17 @@
               the bot doesn't keep the post beyond Discord itself.</li>
             <li>Welcome messages are an opt-in feature for a streamer's own channel, off by default. If you
               redeem that channel's welcome reward with channel points, we store your Twitch user ID, login
-              and display name, the message you typed, when you redeemed it and when you were last welcomed.
-              The bot posts your message in that channel's chat on your first message of a stream. The
-              streamer can see it on their Welcome Messages page, and edit or remove it there.</li>
+              and display name, the message you typed, when you redeemed it, when the message was last changed and
+              whether by you or the streamer, and the start time of the last stream you were welcomed in.
+              The bot posts your message in that channel's chat on your first message of a stream. The streamer can see it on their Welcome Messages page, and edit or remove it there.</li>
+            <li>If a streamer's reward waits for their companion app to confirm it ran: your Twitch login, the
+              reward, when you redeemed it and whether it was completed or refunded.</li>
           </ul>
-          <p>The Recent Events feed, Loyalty Points balances and welcome messages above are the data we store
-            about Twitch viewers who aren't signed-in users of this site.</p>
+          <p>The Recent Events feed, Loyalty Points balances, welcome messages and companion confirmation records
+            above are the data we store about Twitch viewers who aren't signed-in users of this site.</p>
           <p>We do not record or transcribe voice channel audio, and we do not store the content of Discord
-            messages or Twitch chat (a welcome message you set, described above, is the exception). The bot reads messages to spot its own commands and, on a channel
+            messages or Twitch chat (text typed with a channel point redemption, described above, is the
+            exception). The bot reads messages to spot its own commands and, on a channel
             where the streamer has enabled Loyalty Points, to award chat-earn — neither process stores
             the message itself.
             Commands like <code>!followage</code> look up the requested information from Twitch at the time
@@ -132,10 +135,13 @@
               in, so this data is never kept indefinitely. It's deleted immediately, in full, if the
               channel is removed from stream monitoring or its owner's account is removed.</li>
             <li>A welcome message is kept until you replace it or the streamer removes it. Removing it deletes
-              the text, but we keep your Twitch user ID, login, display name and welcome times, so the removed
-              message can't come back. All of it is deleted if the streamer connects a different Twitch
+              the text, but we keep your Twitch user ID, login, display name and welcome times, so the removed message can't come back. The text you typed when redeeming also stays in that streamer's
+              Recent Events, described above, until newer events push it out; removing or replacing the
+              welcome message does not change that copy. The welcome message record is deleted if the streamer connects a different Twitch
               account, the channel is removed from stream monitoring or its owner's account is removed.
               Disconnecting Twitch does not delete it.</li>
+            <li>A companion confirmation record is deleted about 6 hours after the redemption is completed or
+              refunded.</li>
           </ul>
           <p>To request deletion of your data, contact a server administrator.</p>
         </div>
