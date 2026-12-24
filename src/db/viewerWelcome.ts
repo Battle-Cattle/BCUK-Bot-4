@@ -218,6 +218,22 @@ export async function claimViewerWelcome(
 }
 
 /**
+ * Gives back a claimed welcome that was never posted, so the viewer can still be welcomed this stream. The stored
+ * start goes back to just before this one, which still refuses any earlier stream. A later stream's claim is left alone.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param twitchUserId - Twitch user ID of the viewer.
+ * @param streamStartedAt - The start the welcome was claimed for.
+ */
+export async function releaseViewerWelcome(streamerId: number, twitchUserId: string, streamStartedAt: Date): Promise<void> {
+  const stream = wholeSeconds(streamStartedAt);
+  await getPool().execute(
+    `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?
+     WHERE streamer_id = ? AND twitch_user_id = ? AND last_welcomed_stream_started_at = ?`,
+    [new Date(stream.getTime() - 1000), streamerId, twitchUserId, stream],
+  );
+}
+
+/**
  * Lists every viewer who has a message with a streamer who has welcomes switched on, to fill the cache.
  * @returns One entry per viewer and streamer.
  */

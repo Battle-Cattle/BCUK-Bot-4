@@ -275,7 +275,7 @@ The welcome each viewer set with channel points, one per viewer per streamer, po
 | `set_redeemed_at_ms` | `BIGINT` | When the redemption that set the row was made, as Unix milliseconds |
 | `updated_by` | `ENUM('viewer','streamer')` | Who last changed the message. Defaults to `viewer` |
 | `updated_at` | `TIMESTAMP` | When the message was last changed |
-| `last_welcomed_stream_started_at` | `DATETIME` nullable | Start time of the last stream the viewer was welcomed on; `NULL` until the first |
+| `last_welcomed_stream_started_at` | `DATETIME` nullable | Start time of the last stream the viewer was welcomed on; `NULL` until the first. A claim given back because nothing was sent leaves it one second before that stream's start |
 
 ## `redemption_companion_ack`
 

@@ -96,7 +96,7 @@ describe('a relinked channel', () => {
   it('resolves to its new user at once, without waiting for the cache to expire', async () => {
     expect(await resolveDiscordIdForTwitchChannel('streamer')).toBe('streamer-discord-id');
     vi.mocked(getAllTwitchLinkedUsers).mockResolvedValue([{ twitchName: 'streamer', discordId: 'new-streamer-discord-id' }]);
-    notifyTwitchChannelLinksChanged();
+    notifyTwitchChannelLinksChanged('1');
     expect(await resolveDiscordIdForTwitchChannel('streamer')).toBe('new-streamer-discord-id');
   });
 });

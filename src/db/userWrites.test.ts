@@ -31,13 +31,13 @@ describe('a write that can relink a Twitch channel', () => {
   it.each(['alice_chan', null])('tells link listeners when upsertUser sets the Twitch name to %s', async (twitchName) => {
     vi.mocked(upsertUserRecord).mockResolvedValue(true);
     await upsertUser('1', 'Alice', twitchName);
-    expect(notifyTwitchChannelLinksChanged).toHaveBeenCalledOnce();
+    expect(notifyTwitchChannelLinksChanged).toHaveBeenCalledExactlyOnceWith('1');
   });
 
   it('tells link listeners when a user is deleted', async () => {
     vi.mocked(deleteUnlinkedUserRecord).mockResolvedValue(true);
     await deleteUnlinkedUser('1');
-    expect(notifyTwitchChannelLinksChanged).toHaveBeenCalledOnce();
+    expect(notifyTwitchChannelLinksChanged).toHaveBeenCalledExactlyOnceWith('1');
   });
 });
 

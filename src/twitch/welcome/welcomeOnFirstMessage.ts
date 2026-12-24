@@ -1,9 +1,12 @@
 // Posts a viewer's custom welcome (#1513) on their first chat message of each stream. The database claim is what
 // makes it once per stream; everything before it is there so ordinary chat costs no query.
-import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome, isViewerWelcomeUsed } from '../../db';
+import {
+  claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome, isViewerWelcomeUsed, releaseViewerWelcome,
+} from '../../db';
 import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
 import { createRuntimeRegistry } from '../../shared/runtimeRegistry';
-import { twitchChannelLinksGeneration } from '../../shared/twitchChannelLinkEvents';
+import { createLogger } from '../../shared/logger';
+import { twitchChannelLinkChangedSince, twitchChannelLinksGeneration } from '../../shared/twitchChannelLinkEvents';
 import { createCooldownGate } from '../../commands/cooldownGate';
 import { resolveDiscordIdForTwitchChannel, resolveStreamerIdForDiscordId } from '../twitchChannelResolution';
 
@@ -15,6 +18,7 @@ export interface WelcomeSendRuntime {
   send: (channel: string, message: string, stillWanted: () => Promise<boolean>) => Promise<void>;
 }
 
+const log = createLogger('Welcome');
 const welcomeRuntime = createRuntimeRegistry<WelcomeSendRuntime>();
 const channelGate = createCooldownGate(CHANNEL_GAP_MS);
 /** Whose reservation each channel's gap currently is, so an attempt only releases its own. */
@@ -66,12 +70,59 @@ async function isStillWanted(
   channel: string, streamerId: number, twitchUserId: string, claimed: { message: string; startedAt: Date },
 ): Promise<boolean> {
   const links = twitchChannelLinksGeneration();
-  if ((await resolveStreamerIdForDiscordId(await resolveDiscordIdForTwitchChannel(channel))) !== streamerId) return false;
+  const discordId = await resolveDiscordIdForTwitchChannel(channel);
+  if ((await resolveStreamerIdForDiscordId(discordId)) !== streamerId) return false;
   // Read after the lookups above, so a withdrawal made while they ran is still honoured.
   if ((await getViewerWelcomeMessage(streamerId, twitchUserId)) !== claimed.message) return false;
   // Last, so nothing is awaited between seeing the stream live and sending.
-  // A relink made while anything above was awaited rejects too.
-  return links === twitchChannelLinksGeneration() && liveStreamStart(channel)?.getTime() === claimed.startedAt.getTime();
+  // A relink made while anything above was awaited rejects too. A null ID resolves to no streamer, so was refused above.
+  return !twitchChannelLinkChangedSince(discordId!, links) && liveStreamStart(channel)?.getTime() === claimed.startedAt.getTime();
+}
+
+/** A claimed welcome on its way to chat. */
+interface ClaimedWelcome {
+  channel: string;
+  streamerId: number;
+  twitchUserId: string;
+  message: string;
+  /** Start of the stream it was claimed for. */
+  startedAt: Date;
+}
+
+/**
+ * Gives back the claim of a welcome that never started sending, so a later message tries it again. A failure is
+ * logged, not thrown, leaving the welcome used.
+ * @param welcome - The welcome that was not sent.
+ */
+async function giveBack({ streamerId, twitchUserId, startedAt }: ClaimedWelcome): Promise<void> {
+  try {
+    await releaseViewerWelcome(streamerId, twitchUserId, startedAt);
+    viewersWelcomed(streamerId, startedAt.getTime()).delete(twitchUserId);
+  } catch (err) {
+    log.error(`Could not release the welcome claim for viewer ${twitchUserId} of streamer ${streamerId}:`, err);
+  }
+}
+
+/**
+ * Posts a claimed welcome, giving the claim back when it is dropped or fails before sending starts.
+ * @param runtime - Chat runtime that sends it.
+ * @param welcome - The claimed welcome.
+ * @throws If the check or the send fails.
+ */
+async function sendClaimed(runtime: WelcomeSendRuntime, welcome: ClaimedWelcome): Promise<void> {
+  const { channel, streamerId, twitchUserId, message, startedAt } = welcome;
+  // The last answer of the check: sending starts only straight after a true one, and a welcome is one chat line.
+  // An object, as the compiler doesn't see the callback's assignments to a local.
+  const check = { cleared: false };
+  try {
+    await runtime.send(channel, message, async () => {
+      check.cleared = false;
+      check.cleared = await isStillWanted(channel, streamerId, twitchUserId, { message, startedAt });
+      return check.cleared;
+    });
+  } finally {
+    if (!check.cleared) await giveBack(welcome);
+  }
 }
 
 /**
@@ -79,7 +130,9 @@ async function isStillWanted(
  * while the channel is offline, when welcomes are off or when the viewer has no message. A viewer held back by
  * the channel gap is welcomed on a later message, as is one whose claim found welcomes off or no message.
  * A claimed welcome is dropped if, by the time it leaves the send queue, that stream has ended or the message
- * has been changed, removed or switched off, or the channel relinked. A send that fails is not tried again that stream.
+ * has been changed, removed or switched off, or the channel relinked. A welcome dropped like that, or one whose
+ * send fails before it starts, gives its claim back and is tried on a later message. A send that fails after
+ * starting is not tried again that stream.
  * @param channel - Normalized Twitch channel the message arrived in.
  * @param streamerId - The channel's `streamer.id`, or null when it isn't linked to a streamer.
  * @param twitchUserId - Twitch user ID of the sender.
@@ -121,5 +174,5 @@ export async function welcomeOnFirstMessage(
     }
     return;
   }
-  await runtime.send(channel, message, () => isStillWanted(channel, streamerId, twitchUserId, { message, startedAt }));
+  await sendClaimed(runtime, { channel, streamerId, twitchUserId, message, startedAt });
 }
