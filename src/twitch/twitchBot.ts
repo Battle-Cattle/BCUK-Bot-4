@@ -295,13 +295,17 @@ function sendRawChatMessage(c: ChatClient, channel: string, chunk: string): void
  * @param channel - Twitch channel to send to (normalized before sending).
  * @param message - Message text to send.
  * @param stillWanted - Asked when a chunk reaches the front of the queue; false drops it and the rest.
+ * @param onSent - Called after each chunk goes out, so a caller can tell a message that was partly posted from one
+ *   that never was.
  * @returns Resolves once every chunk has actually been sent, in order, or has been dropped.
  * @throws If `channel` doesn't normalize to a valid channel name, or the client isn't connected
  *   (checked before queueing and again before each chunk's send actually runs, since the
  *   connection can drop while a chunk is waiting behind others in the global queue). A chunk that
  *   throws aborts any remaining chunks — the rejection propagates without sending the rest.
  */
-export async function sayInChannel(channel: string, message: string, stillWanted?: () => Promise<boolean>): Promise<void> {
+export async function sayInChannel(
+  channel: string, message: string, stillWanted?: () => Promise<boolean>, onSent?: () => void,
+): Promise<void> {
   const normalized = normalizeTwitchChannelName(channel);
   if (!normalized) throw new Error(`[Twitch] Invalid channel name: ${channel}`);
   if (!client || !connected) throw new Error(`[Twitch] Cannot send message — not connected`);
@@ -309,6 +313,7 @@ export async function sayInChannel(channel: string, message: string, stillWanted
     const sent = await throttledTwitchSend(normalized, () => isPrivilegedInChannel(normalized), () => {
       if (!client || !connected) throw new Error(`[Twitch] Cannot send message — not connected`);
       sendRawChatMessage(client, normalized, chunk);
+      onSent?.();
       return Promise.resolve();
     }, stillWanted);
     if (!sent) return;

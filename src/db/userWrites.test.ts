@@ -34,6 +34,11 @@ describe('a write that can relink a Twitch channel', () => {
     expect(notifyTwitchChannelLinksChanged).toHaveBeenCalledExactlyOnceWith('1');
   });
 
+  it('tells link listeners when a user\'s Twitch bot is switched', async () => {
+    await updateTwitchBotEnabled('1', false);
+    expect(notifyTwitchChannelLinksChanged).toHaveBeenCalledExactlyOnceWith('1');
+  });
+
   it('tells link listeners when a user is deleted', async () => {
     vi.mocked(deleteUnlinkedUserRecord).mockResolvedValue(true);
     await deleteUnlinkedUser('1');

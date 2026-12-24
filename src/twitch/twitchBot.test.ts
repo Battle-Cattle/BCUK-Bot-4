@@ -285,6 +285,15 @@ describe('sayInChannel', () => {
     expect(mockClient.irc.say).not.toHaveBeenCalled();
   });
 
+  it('reports each line that goes out, and none of a dropped message', async () => {
+    await connectBot();
+    const onSent = vi.fn();
+    await sayInChannel('#streamer', 'dropped', () => Promise.resolve(false), onSent);
+    expect(onSent).not.toHaveBeenCalled();
+    await sayInChannel('#streamer', 'posted', undefined, onSent);
+    expect(onSent).toHaveBeenCalledOnce();
+  });
+
   it('asks whether a message is still wanted when its turn comes, not when it is queued', async () => {
     vi.useFakeTimers();
     try {

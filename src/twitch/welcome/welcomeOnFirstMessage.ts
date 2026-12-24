@@ -13,9 +13,9 @@ import { resolveDiscordIdForTwitchChannel, resolveStreamerIdForDiscordId } from 
 /** The least time between two welcome claims in one channel, so a rush of chatters can't fill the shared send queue. */
 const CHANNEL_GAP_MS = 5_000;
 
-/** The chat send a welcome needs: one that can still drop the message when it leaves the send queue. */
+/** The chat send a welcome needs: one that can still drop the message in the send queue, and says when it goes out. */
 export interface WelcomeSendRuntime {
-  send: (channel: string, message: string, stillWanted: () => Promise<boolean>) => Promise<void>;
+  send: (channel: string, message: string, stillWanted: () => Promise<boolean>, onSent: () => void) => Promise<void>;
 }
 
 const log = createLogger('Welcome');
@@ -90,38 +90,38 @@ interface ClaimedWelcome {
 }
 
 /**
- * Gives back the claim of a welcome that never started sending, so a later message tries it again. A failure is
+ * Gives back the claim of a welcome none of which was posted, so a later message tries it again. A failure is
  * logged, not thrown, leaving the welcome used.
  * @param welcome - The welcome that was not sent.
  */
 async function giveBack({ streamerId, twitchUserId, startedAt }: ClaimedWelcome): Promise<void> {
   try {
     await releaseViewerWelcome(streamerId, twitchUserId, startedAt);
-    viewersWelcomed(streamerId, startedAt.getTime()).delete(twitchUserId);
+    // Read directly: viewersWelcomed() would start the old stream's set over if a new one has begun.
+    const entry = welcomed.get(streamerId);
+    if (entry?.stream === startedAt.getTime()) entry.viewers.delete(twitchUserId);
   } catch (err) {
     log.error(`Could not release the welcome claim for viewer ${twitchUserId} of streamer ${streamerId}:`, err);
   }
 }
 
 /**
- * Posts a claimed welcome, giving the claim back when it is dropped or fails before sending starts.
+ * Posts a claimed welcome, giving the claim back when it is dropped or fails with nothing posted.
  * @param runtime - Chat runtime that sends it.
  * @param welcome - The claimed welcome.
  * @throws If the check or the send fails.
  */
 async function sendClaimed(runtime: WelcomeSendRuntime, welcome: ClaimedWelcome): Promise<void> {
   const { channel, streamerId, twitchUserId, message, startedAt } = welcome;
-  // The last answer of the check: sending starts only straight after a true one, and a welcome is one chat line.
-  // An object, as the compiler doesn't see the callback's assignments to a local.
-  const check = { cleared: false };
+  // A long message goes out in several lines, so one posted line is enough to keep the claim.
+  // An object, as the compiler doesn't see the callback's assignment to a local.
+  const posted = { any: false };
   try {
-    await runtime.send(channel, message, async () => {
-      check.cleared = false;
-      check.cleared = await isStillWanted(channel, streamerId, twitchUserId, { message, startedAt });
-      return check.cleared;
-    });
+    await runtime.send(
+      channel, message, () => isStillWanted(channel, streamerId, twitchUserId, { message, startedAt }), () => { posted.any = true; },
+    );
   } finally {
-    if (!check.cleared) await giveBack(welcome);
+    if (!posted.any) await giveBack(welcome);
   }
 }
 
@@ -130,9 +130,8 @@ async function sendClaimed(runtime: WelcomeSendRuntime, welcome: ClaimedWelcome)
  * while the channel is offline, when welcomes are off or when the viewer has no message. A viewer held back by
  * the channel gap is welcomed on a later message, as is one whose claim found welcomes off or no message.
  * A claimed welcome is dropped if, by the time it leaves the send queue, that stream has ended or the message
- * has been changed, removed or switched off, or the channel relinked. A welcome dropped like that, or one whose
- * send fails before it starts, gives its claim back and is tried on a later message. A send that fails after
- * starting is not tried again that stream.
+ * has been changed, removed or switched off, or the channel relinked. A welcome dropped or failed with nothing
+ * posted gives its claim back and is tried on a later message. One partly posted is not tried again that stream.
  * @param channel - Normalized Twitch channel the message arrived in.
  * @param streamerId - The channel's `streamer.id`, or null when it isn't linked to a streamer.
  * @param twitchUserId - Twitch user ID of the sender.

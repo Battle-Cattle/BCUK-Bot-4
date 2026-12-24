@@ -26,9 +26,9 @@ beforeEach(() => {
   channel = `channel${streamerId}`;
   registerWelcomeTwitchRuntime({ send });
   vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Hello there');
-  // As the send queue does: ask the check before sending.
-  send.mockImplementation(async (_channel, _message, stillWanted: () => Promise<boolean>) => {
-    await stillWanted();
+  // As the send queue does: ask the check, then post and report it.
+  send.mockImplementation(async (_channel, _message, stillWanted: () => Promise<boolean>, onSent: () => void) => {
+    if (await stillWanted()) onSent();
   });
   vi.mocked(hasViewerWelcome).mockResolvedValue(true);
   vi.mocked(getChannelStreamStart).mockReturnValue(stream);
@@ -49,7 +49,7 @@ describe('welcomeOnFirstMessage', () => {
     vi.advanceTimersByTime(10_000);
     await chat();
     expect(claimViewerWelcome).toHaveBeenCalledExactlyOnceWith(streamerId, 'v1', stream, 'chan-id');
-    expect(send).toHaveBeenCalledExactlyOnceWith(channel, 'Hello there', expect.any(Function));
+    expect(send).toHaveBeenCalledExactlyOnceWith(channel, 'Hello there', expect.any(Function), expect.any(Function));
   });
 
   it('welcomes again when a new stream starts', async () => {
@@ -193,16 +193,42 @@ describe('welcomeOnFirstMessage', () => {
     expect(releaseViewerWelcome).toHaveBeenCalledOnce();
   });
 
-  it('keeps the claim when the send fails after it started', async () => {
-    send.mockImplementationOnce(async (_channel, _message, stillWanted: () => Promise<boolean>) => {
-      await stillWanted();
-      throw new Error('send timed out');
+  it('keeps the claim once a line has been posted, even if the next one fails', async () => {
+    send.mockImplementationOnce((_channel, _message, _stillWanted, onSent: () => void) => {
+      onSent();
+      return Promise.reject(new Error('send timed out'));
     });
     await expect(chat()).rejects.toThrow('send timed out');
     vi.advanceTimersByTime(5_000);
     await chat();
     expect(releaseViewerWelcome).not.toHaveBeenCalled();
     expect(claimViewerWelcome).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['fails after the check passed', () => Promise.reject(new Error('not connected'))],
+    ['is dropped after the check passed', () => Promise.resolve()],
+  ])('gives the claim back when the send %s with nothing posted', async (_case, finish) => {
+    send.mockImplementationOnce(async (_channel, _message, stillWanted: () => Promise<boolean>) => {
+      await stillWanted();
+      return finish();
+    });
+    await chat().catch(() => {});
+    expect(releaseViewerWelcome).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the new stream\'s handled viewers when an old stream\'s welcome is given back', async () => {
+    let drop: () => void = () => {};
+    send.mockImplementationOnce(() => new Promise<void>((resolve) => { drop = resolve; }));
+    const old = chat('v1');
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.mocked(getChannelStreamStart).mockReturnValue(new Date('2026-12-24T12:00:00Z'));
+    await chat('v2');
+    drop();
+    await old;
+    vi.advanceTimersByTime(5_000);
+    await chat('v2');
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
   });
 
   it('leaves the welcome used, and logs, when giving the claim back fails', async () => {
