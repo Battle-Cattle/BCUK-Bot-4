@@ -72,19 +72,13 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
 /**
  * Saves a new connection's tokens. When the row was connected to a different Twitch account, the rewards the offline
  * pause paused on that account are unpaused with its token first, and its ledger rows are then dropped, unless rewards left
- * paused couldn't be logged. Another account's viewer welcomes are deleted once it is saved.
+ * paused couldn't be logged.
  * @param streamer - The streamer row as it is before the save.
  * @param token - The new connection's tokens.
  * @returns Resolves once saved.
  */
-async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
-  const save = async (): Promise<void> => {
-    await withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token));
-    // After the save, so a connection that fails deletes nothing. A failure here is retried by connecting again.
-    if (await adoptViewerWelcomeAccount(streamer.id, token.twitchUserId)) {
-      log.info(`Deleted the old Twitch account's viewer welcomes of streamer ${streamer.id}`);
-    }
-  };
+async function saveTokenAndPauseRows(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
+  const save = (): Promise<void> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token));
   if (!streamer.twitch_user_id || streamer.twitch_user_id === token.twitchUserId) return save();
   await withRewardsReleased([streamer.id], async (recorded) => {
     await save();
@@ -93,6 +87,20 @@ async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<ty
       log.error(`Could not drop the old account's offline pause rows of streamer ${streamer.id}:`, err);
     });
   });
+}
+
+/**
+ * Saves a new connection, then deletes the viewer welcomes of any other Twitch account the row held them for. That
+ * comes last, so a connection that fails deletes nothing; if the deletion itself fails, connecting again retries it.
+ * @param streamer - The streamer row as it is before the save.
+ * @param token - The new connection's tokens.
+ * @returns Resolves once saved.
+ */
+async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
+  await saveTokenAndPauseRows(streamer, token);
+  if (await adoptViewerWelcomeAccount(streamer.id, token.twitchUserId)) {
+    log.info(`Deleted the old Twitch account's viewer welcomes of streamer ${streamer.id}`);
+  }
 }
 
 // GET /auth/twitch/eventsub/callback

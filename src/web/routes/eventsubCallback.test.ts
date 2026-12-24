@@ -197,6 +197,13 @@ describe('GET /twitch/eventsub/callback — connecting a different Twitch accoun
       .toBeLessThan(vi.mocked(adoptViewerWelcomeAccount).mock.invocationCallOrder[0]!);
   });
 
+  it('still drops the old pause rows when retiring the welcomes fails', async () => {
+    vi.mocked(getStreamerById).mockResolvedValue({ ...MOCK_STREAMER, twitch_user_id: 'old-account' } as any);
+    vi.mocked(adoptViewerWelcomeAccount).mockRejectedValueOnce(new Error('db down'));
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(deleteRewardOfflinePauseRows).toHaveBeenCalledOnce();
+  });
+
   it('deletes no welcomes when the new token cannot be saved', async () => {
     vi.mocked(saveStreamerToken).mockRejectedValueOnce(new Error('db down'));
     await supertest(buildApp()).get(CALLBACK_URL);
