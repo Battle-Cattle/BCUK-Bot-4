@@ -125,6 +125,15 @@ describe('POST /:twitchUserId/delete', () => {
   });
 });
 
+describe('welcome routes: a form without the shown message', () => {
+  it.each(['/555', '/555/delete'])('refuses %s and writes nothing', async (path) => {
+    const res = await post(path, { message: 'hello' });
+    expect(res.headers.location).toBe('/welcome-messages?error=welcome_not_found');
+    expect(updateViewerWelcomeMessage).not.toHaveBeenCalled();
+    expect(deleteViewerWelcome).not.toHaveBeenCalled();
+  });
+});
+
 describe('welcome routes: access', () => {
   it.each(['/555', '/555/delete'])('refuses %s from someone who is not a streamer', async (path) => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(null);

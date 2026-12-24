@@ -19,6 +19,7 @@ describe('saveStreamerToken for a channel (real MySQL)', () => {
     const token = { twitchUserId: 'acct', accessToken: 'a', refreshToken: 'r', expiryMs: null };
     const stored = async () => {
       const [rows] = await getPool().query('SELECT twitch_user_id FROM streamer WHERE id = ?', [id]);
+      // The streamer row was inserted above, so the query returns it.
       return (rows as { twitch_user_id: string | null }[])[0]!.twitch_user_id;
     };
 
