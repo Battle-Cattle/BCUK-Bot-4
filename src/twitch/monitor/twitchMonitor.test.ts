@@ -195,6 +195,25 @@ describe('triggerImmediateLiveCheck', () => {
     expect(getStreams).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves the channel offline when a slow immediate check is overtaken by a newer offline result', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer!: (streams: unknown[]) => void;
+      vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
+      const check = triggerImmediateLiveCheck('teststreamer');
+      const newer = withLoginLock('teststreamer', async () => {});
+      await vi.advanceTimersByTimeAsync(20_000); // the login lock gives up on the slow check
+      await Promise.all([check, newer]);
+
+      answer([makeStream()]); // its snapshot arrives after the newer operation
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(getLiveStates('guild-1')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('logs and resolves without throwing when the Twitch API call fails', async () => {
     vi.mocked(getStreams).mockRejectedValueOnce(new Error('API down'));
 

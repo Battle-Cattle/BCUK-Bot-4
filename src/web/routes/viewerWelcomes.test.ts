@@ -31,7 +31,7 @@ vi.mock('../middleware', () => ({
 
 import supertest from 'supertest';
 import router from './viewerWelcomes';
-import { getStreamerByDiscordId, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome } from '../../db';
+import { getStreamerByDiscordId, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome, getViewerWelcomeSettings } from '../../db';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { makeSessionUser } from '../../test-utils/fixtures';
 
@@ -90,6 +90,12 @@ describe('GET /', () => {
     const res = await post('/settings', {});
     expect(res.headers.location).toBe('/welcome-messages?success=welcome_off');
     expect(updateViewerWelcomeMessage).not.toHaveBeenCalled();
+  });
+
+  it('passes the switch\'s state and its result codes to the view', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: false, rewardId: null, connectedAccountId: 'a', ownsWelcomes: true });
+    const res = await supertest(buildApp()).get('/?success=welcome_on&error=welcome_unsupported');
+    expect(res.body).toMatchObject({ welcome: { enabled: false, cost: 1000 }, success: 'welcome_on', error: 'welcome_unsupported' });
   });
 
   it('reads no messages for someone who is not a streamer', async () => {

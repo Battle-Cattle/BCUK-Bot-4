@@ -190,6 +190,13 @@ describe('channelPointsAdmin view: welcome messages', () => {
     }
   });
 
+  it('no longer holds the switch, and says where a managed reward is changed', async () => {
+    const html = await renderPage(null, {}, { welcomeRewardId: 'rwd1', error: 'welcome_reward_managed' });
+    expect(html).not.toContain('welcome-messages/settings');
+    expect(html).not.toContain('welcome-cost');
+    expect(html).toContain('change it on the Welcome Messages page');
+  });
+
   it('leaves other rewards as they were', async () => {
     const html = await renderPage(null, {}, { welcomeRewardId: 'other' });
     expect(html).toContain('/rewards/rwd1/delete');

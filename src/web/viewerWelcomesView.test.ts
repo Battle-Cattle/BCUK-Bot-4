@@ -57,6 +57,16 @@ describe('viewerWelcomes view', () => {
     [{ error: 'welcome_invalid' }, 'isn’t allowed'],
     [{ error: 'welcome_not_found' }, 'has changed or been removed'],
     [{ success: 'welcome_removed' }, 'Welcome message removed.'],
+    [{ success: 'welcome_on' }, 'Welcome messages are on.'],
+    [{ success: 'welcome_off' }, 'Welcome messages are off.'],
+    [{ error: 'welcome_invalid_cost' }, 'needs a cost of at least 1 point'],
+    [{ error: 'welcome_reconnect' }, 'Reconnect Twitch to switch welcome messages on.'],
+    [{ error: 'welcome_not_owner' }, 'Your Twitch account has changed'],
+    [{ error: 'welcome_unsupported' }, 'Affiliates and Partners'],
+    [{ error: 'welcome_create_refused' }, 'Twitch would not create the reward'],
+    [{ error: 'welcome_reward_pending' }, 'could not be shown on Twitch yet'],
+    [{ error: 'welcome_hide_failed' }, 'could not be disabled on Twitch'],
+    [{ error: 'welcome_switch_failed' }, 'Failed to save the welcome message setting'],
   ])('shows the result %j', async (result, text) => {
     await expect(renderPage(result)).resolves.toContain(text);
   });

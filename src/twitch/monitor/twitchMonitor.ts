@@ -111,7 +111,7 @@ export async function triggerImmediateLiveCheck(login: string): Promise<void> {
         // A restart may have removed or remapped the login while getStreams was in flight: recording then would write a
         // removed channel's stats back after the restart pruned them.
         if (loginToUserId.get(loginKey) === userId) recordStreamStatsPoll(new Map([[loginKey, userId]]), liveByUserId);
-        await handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId);
+        await handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId, isCurrent);
       });
     } catch (err) {
       log.error(`Immediate live check failed for ${loginKey} in group ${streamer.group.name}:`, err);
