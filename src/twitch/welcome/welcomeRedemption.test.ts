@@ -38,8 +38,8 @@ const rejected = { ok: false, problem: 'link' } as const;
  * @param over - Values to change.
  * @returns The settings.
  */
-function settings(over: { enabled?: boolean; rewardId?: string | null; connectedAccountId?: string | null } = {}) {
-  return { enabled: true, rewardId: 'welcome', connectedAccountId: '900', ...over };
+function settings(over: { enabled?: boolean; rewardId?: string | null; connectedAccountId?: string | null; ownsWelcomes?: boolean } = {}) {
+  return { enabled: true, rewardId: 'welcome', connectedAccountId: '900', ownsWelcomes: true, ...over };
 }
 
 beforeEach(() => {
@@ -71,6 +71,11 @@ describe('assessWelcomeRedemption', () => {
     await expect(assessWelcomeRedemption({ ...event, reward: { id } }, 7, 'accepted'))
       .resolves.toEqual({ ok: false, problem: 'former_channel' });
     expect(markRedemptionEffect).not.toHaveBeenCalled();
+  });
+
+  it('refunds while the connected account has not taken the welcomes over', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue(settings({ ownsWelcomes: false }));
+    await expect(assessWelcomeRedemption(event, 7)).resolves.toEqual({ ok: false, problem: 'disabled' });
   });
 
   it('assesses as usual while the streamer is disconnected', async () => {

@@ -33,6 +33,14 @@ describe('getRedemptionProgress', () => {
   });
 });
 
+describe('getRedemptionProgress welcome verdict', () => {
+  it.each(['accepted', 'refunded'] as const)('reads back a stored %s verdict', async (verdict) => {
+    const row = { dashboard_recorded: 0, pricing_applied: 0, welcome_verdict: verdict, handled_at: null };
+    vi.mocked(getPool).mockReturnValue(makeMockPool({ executeResult: [[row], []] }) as any);
+    await expect(getRedemptionProgress('r1')).resolves.toMatchObject({ welcomeVerdict: verdict });
+  });
+});
+
 describe('markRedemptionEffect', () => {
   it.each([
     ['dashboard_recorded', 'dashboard_recorded', '1'],

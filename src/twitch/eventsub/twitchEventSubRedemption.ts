@@ -98,7 +98,9 @@ async function recordAndPushDashboardEventOrThrow(
  * A redemption of the streamer's welcome message reward (#1513) is also stored as the viewer's message, or
  * cancelled to refund it (see `welcomeRedemption.ts`). Storing and refunding are part of the required chain,
  * and the welcome reward never waits for companion confirmation. A refunded one records no viewer text on the
- * dashboard feed, raises no price and triggers neither the overlay nor the companion app.
+ * dashboard feed, raises no price and triggers neither the overlay nor the companion app. The same goes for a
+ * redemption of any reward from a channel the streamer has since left, which is also left in Twitch's queue: the
+ * old welcome reward is forgotten by then, so its text can't be told apart.
  * Only once all of those have succeeded does it forward the redemption to the streamer's
  * companion app (if any device is connected) — this isolates its own errors internally
  * (try/catch) and is intentionally best-effort, so a companion-push failure can't reject this

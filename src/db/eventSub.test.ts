@@ -312,6 +312,15 @@ describe('saveStreamerToken', () => {
     expect(params).toContain(7);
   });
 
+  it.each([[1, true], [0, false]])('saves a connect only while the channel is still the streamer\'s (%i row)', async (affectedRows, saved) => {
+    const pool = makePool();
+    pool.execute.mockResolvedValue([{ affectedRows }, []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await expect(saveStreamerToken(7, { twitchUserId: 'u', accessToken: 'a', refreshToken: 'r', expiryMs: 1 }, 'login')).resolves.toBe(saved);
+    expect(pool.execute.mock.calls[0]![0]).toContain('LOWER(u.twitch_name) = LOWER(?)');
+    expect(pool.execute.mock.calls[0]![1].slice(-2)).toEqual([7, 'login']);
+  });
+
   it('leaves the stored scopes alone when none are given', async () => {
     const pool = makePool();
     vi.mocked(getPool).mockReturnValue(pool as any);

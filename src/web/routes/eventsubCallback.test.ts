@@ -87,7 +87,7 @@ beforeEach(() => {
     expires_in: 3600,
   } as any);
   vi.mocked(getUserFromToken).mockResolvedValue({ login: 'teststreamer', id: 'twitch123' } as any);
-  vi.mocked(saveStreamerToken).mockResolvedValue(undefined);
+  vi.mocked(saveStreamerToken).mockResolvedValue(true);
   vi.mocked(initEventConfig).mockResolvedValue(undefined);
   vi.mocked(initAlertConfigs).mockResolvedValue(undefined);
 });
@@ -245,6 +245,16 @@ describe('GET /twitch/eventsub/callback — the channel changing while connectin
   });
 });
 
+describe('GET /twitch/eventsub/callback — a rename at the moment of saving', () => {
+  it('reports the wrong account when the save matches no channel', async () => {
+    vi.mocked(saveStreamerToken).mockResolvedValue(false);
+    const res = await supertest(buildApp()).get('/twitch/eventsub/callback?code=abc&state=valid-state-abc');
+    expect(res.headers.location).toBe('/user/settings?error=eventsub_wrong_account');
+    expect(saveStreamerToken).toHaveBeenCalledWith(1, expect.anything(), 'teststreamer');
+    expect(reloadEventSubSubscriptions).not.toHaveBeenCalled();
+  });
+});
+
 describe('isExpectedTwitchAccount', () => {
   it('matches case-insensitively', () => {
     expect(isExpectedTwitchAccount('StreamerA', 'streamera')).toBe(true);
@@ -332,7 +342,7 @@ describe('GET /twitch/eventsub/callback — token handling and errors', () => {
       const res = await supertest(buildApp()).get(CALLBACK_URL);
       expect(res.headers.location).toBe('/user/settings?success=twitch_connected');
       expect(vi.mocked(exchangeCode)).toHaveBeenCalledWith('abc', REDIRECT_URI);
-      expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, { twitchUserId: 'twitch123', accessToken: 'access', refreshToken: 'refresh', expiryMs: 1_000_000 + 3600 * 1000 - 60_000, scopes: null });
+      expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, { twitchUserId: 'twitch123', accessToken: 'access', refreshToken: 'refresh', expiryMs: 1_000_000 + 3600 * 1000 - 60_000, scopes: null }, 'teststreamer');
       expect(vi.mocked(clearAuthFailedSubs)).toHaveBeenCalledWith('teststreamer');
       expect(vi.mocked(reloadEventSubSubscriptions)).toHaveBeenCalledOnce();
     } finally {
@@ -343,24 +353,24 @@ describe('GET /twitch/eventsub/callback — token handling and errors', () => {
   it('saves a null expiry when Twitch returns no expires_in', async () => {
     vi.mocked(exchangeCode).mockResolvedValue({ access_token: 'access', refresh_token: 'refresh' } as any);
     await supertest(buildApp()).get(CALLBACK_URL);
-    expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, expect.objectContaining({ expiryMs: null }));
+    expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, expect.objectContaining({ expiryMs: null }), 'teststreamer');
   });
 
   it('saves the scopes Twitch reports on validate with the token', async () => {
     vi.mocked(getUserFromToken).mockResolvedValue({ login: 'teststreamer', id: 'twitch123', scopes: ['clips:edit'] } as any);
     await supertest(buildApp()).get(CALLBACK_URL);
-    expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, expect.objectContaining({ scopes: ['clips:edit'] }));
+    expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, expect.objectContaining({ scopes: ['clips:edit'] }), 'teststreamer');
   });
 
   it('falls back to the scopes in the token response when validate lists none', async () => {
     vi.mocked(exchangeCode).mockResolvedValue({ access_token: 'access', refresh_token: 'refresh', scope: ['a:b'] } as any);
     await supertest(buildApp()).get(CALLBACK_URL);
-    expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, expect.objectContaining({ scopes: ['a:b'] }));
+    expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, expect.objectContaining({ scopes: ['a:b'] }), 'teststreamer');
   });
 
   it('saves null scopes when neither response lists any, so a reconnect never inherits the old token\'s', async () => {
     await supertest(buildApp()).get(CALLBACK_URL);
-    expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, expect.objectContaining({ scopes: null }));
+    expect(vi.mocked(saveStreamerToken)).toHaveBeenCalledWith(MOCK_STREAMER.id, expect.objectContaining({ scopes: null }), 'teststreamer');
   });
 
   it('redirects with invalid_id when the streamer record no longer exists', async () => {

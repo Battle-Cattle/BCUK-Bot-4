@@ -265,8 +265,11 @@ function parseStoredScopes(stored: string): string[] {
  *
  * @param streamerId - DB row ID of the streamer to update.
  * @param token - The tokens and the scopes Twitch granted on them; see {@link StreamerTokenInput}.
+ * @param channelLogin - When connecting, the login of the account that authorised. The token is then saved only
+ *   while that is still the streamer's channel, checked in the UPDATE itself so a rename can't slip in.
+ * @returns False when nothing was saved because the channel changed (or there is no such streamer).
  */
-export async function saveStreamerToken(streamerId: number, token: StreamerTokenInput): Promise<void> {
+export async function saveStreamerToken(streamerId: number, token: StreamerTokenInput, channelLogin?: string): Promise<boolean> {
   if (!EVENTSUB_TOKEN_SECRET) throw new Error('EVENTSUB_TOKEN_SECRET is not configured — refusing to persist plaintext OAuth tokens');
   const storedAccess = encryptToken(token.accessToken, EVENTSUB_TOKEN_SECRET);
   const storedRefresh = encryptToken(token.refreshToken, EVENTSUB_TOKEN_SECRET);
@@ -276,7 +279,14 @@ export async function saveStreamerToken(streamerId: number, token: StreamerToken
     sets.push('eventsub_token_scopes=?');
     params.push(token.scopes === null ? null : formatStoredScopes(token.scopes));
   }
-  await getPool().execute(`UPDATE streamer SET ${sets.join(', ')} WHERE id=?`, [...params, streamerId]);
+  const ofChannel = channelLogin === undefined
+    ? ''
+    : ' AND EXISTS (SELECT 1 FROM `user` u WHERE u.discord_id = streamer.discord_id AND LOWER(u.twitch_name) = LOWER(?))';
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE streamer SET ${sets.join(', ')} WHERE id=?${ofChannel}`,
+    [...params, streamerId, ...(channelLogin === undefined ? [] : [channelLogin])],
+  );
+  return channelLogin === undefined || result.affectedRows > 0;
 }
 
 /**

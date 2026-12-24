@@ -50,7 +50,7 @@ const attempt = () => handleRedemption('streamer', event, {} as never, 7);
  * @param connectedAccountId - The connected Twitch account.
  */
 function settings(enabled: boolean, connectedAccountId = '900'): void {
-  vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled, rewardId: 'welcome', connectedAccountId });
+  vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled, rewardId: 'welcome', connectedAccountId, ownsWelcomes: true });
 }
 
 /** The statuses sent to Twitch, in order. */

@@ -98,6 +98,22 @@ describe('handleRedemption', () => {
     expect(vi.mocked(markRedemptionEffect).mock.calls.some(([, , effect]) => effect === 'pricing_applied')).toBe(verdict.ok);
   });
 
+  it.each([
+    ['a welcome that could not be stored', { ok: true, message: 'hi' } as const, 1],
+    ['another reward from a channel since left', { ok: false, problem: 'former_channel' } as const, 0],
+  ])('sends nothing live for %s', async (_label, verdict, priced) => {
+    vi.mocked(assessWelcomeRedemption).mockResolvedValue(verdict);
+    vi.mocked(settleWelcomeRedemption).mockResolvedValue(false);
+
+    await handleRedemption('streamer', event, CONFIG, streamerId);
+
+    expect(getVideosForReward).not.toHaveBeenCalled();
+    expect(prepareRedemptionConfirmation).not.toHaveBeenCalled();
+    expect(mockPushCompanionEvent).not.toHaveBeenCalled();
+    expect(applyRedemptionPricing).toHaveBeenCalledTimes(priced);
+    expect(markRedemptionEffect).toHaveBeenCalledWith(event.id, streamerId, 'handled');
+  });
+
   it('passes a retry the verdict an earlier attempt stored', async () => {
     vi.mocked(getVideosForReward).mockResolvedValue([]);
     vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, welcomeVerdict: 'accepted', handled: false });

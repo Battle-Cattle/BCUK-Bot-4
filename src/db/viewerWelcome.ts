@@ -39,6 +39,8 @@ export interface ViewerWelcomeSettings {
 export interface ViewerWelcomeState extends ViewerWelcomeSettings {
   /** Twitch user ID of the connected account, or null while disconnected. */
   connectedAccountId: string | null;
+  /** False while the connected account hasn't taken the welcomes over yet, so none can be stored or posted. */
+  ownsWelcomes: boolean;
 }
 
 /**
@@ -63,7 +65,7 @@ export async function saveRedeemedViewerWelcome(streamerId: number, welcome: Red
     const row = rows[0];
     if (!row || [row.twitch_user_id, row.welcome_twitch_user_id].some((id) => id !== null && id !== accountId)) return false;
     await conn.execute(
-    `INSERT INTO viewer_welcome_message (streamer_id, twitch_user_id, twitch_login, display_name, message, set_redeemed_at_ms)
+      `INSERT INTO viewer_welcome_message (streamer_id, twitch_user_id, twitch_login, display_name, message, set_redeemed_at_ms)
      VALUES (?, ?, ?, ?, ?, ?) AS new_row
      ON DUPLICATE KEY UPDATE
        twitch_login = IF(${newer}, new_row.twitch_login, viewer_welcome_message.twitch_login),
@@ -234,7 +236,7 @@ export async function listEnabledViewerWelcomeKeys(): Promise<{ streamerId: numb
  */
 export async function getViewerWelcomeSettings(streamerId: number): Promise<ViewerWelcomeState | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT welcome_enabled, welcome_reward_id, twitch_user_id FROM streamer WHERE id = ?',
+    'SELECT welcome_enabled, welcome_reward_id, twitch_user_id, welcome_twitch_user_id FROM streamer WHERE id = ?',
     [streamerId],
   );
   const row = rows[0];
@@ -243,6 +245,7 @@ export async function getViewerWelcomeSettings(streamerId: number): Promise<View
     enabled: fromBit(row.welcome_enabled),
     rewardId: row.welcome_reward_id === null ? null : String(row.welcome_reward_id),
     connectedAccountId: row.twitch_user_id === null ? null : String(row.twitch_user_id),
+    ownsWelcomes: row.twitch_user_id === null || row.twitch_user_id === row.welcome_twitch_user_id,
   };
 }
 

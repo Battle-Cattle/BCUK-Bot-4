@@ -83,9 +83,9 @@ async function isStillWanted(
  * @param channel - Normalized Twitch channel the message arrived in.
  * @param streamerId - The channel's `streamer.id`, or null when it isn't linked to a streamer.
  * @param twitchUserId - Twitch user ID of the sender.
+ * @param channelId - Twitch user ID of the channel the message was sent in.
  * @returns A promise that resolves once any welcome has been sent.
  * @throws If the claim or the send fails.
- * @param channelId - Twitch user ID of the channel the message was sent in.
  */
 export async function welcomeOnFirstMessage(
   channel: string, streamerId: number | null, twitchUserId: string, channelId: string | null,

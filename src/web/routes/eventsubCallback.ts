@@ -73,8 +73,8 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
  * Saves a new connection's tokens. When the row was connected to a different Twitch account, the rewards the offline
  * pause paused on that account are unpaused with its token first, and its ledger rows are then dropped, unless rewards left
  * paused couldn't be logged.
- * The row is read again under the token lock: a connect that started before the streamer moved to another
- * channel must not put the former account's token back.
+ * A connect that started before the streamer moved to another channel saves nothing: the row is read again
+ * before any reward is released, and the save itself only matches the channel it is for.
  * @param streamer - The streamer row as it is before the save.
  * @param login - Login of the account being connected.
  * @param token - The new connection's tokens.
@@ -83,12 +83,9 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
 async function saveConnection(
   streamer: DbStreamerEventSub, login: string, token: Parameters<typeof saveStreamerToken>[1],
 ): Promise<boolean> {
-  const save = (): Promise<boolean> => withTokenLock(streamer.id, async () => {
-    const current = await getStreamerById(streamer.id);
-    if (!current || !isExpectedTwitchAccount(current.twitch_name, login)) return false;
-    await saveStreamerToken(streamer.id, token);
-    return true;
-  });
+  const current = await getStreamerById(streamer.id);
+  if (!current || !isExpectedTwitchAccount(current.twitch_name, login)) return false;
+  const save = (): Promise<boolean> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token, login));
   if (!streamer.twitch_user_id || streamer.twitch_user_id === token.twitchUserId) return save();
   let saved = false;
   await withRewardsReleased([streamer.id], async (recorded) => {

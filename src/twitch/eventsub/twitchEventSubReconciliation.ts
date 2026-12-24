@@ -96,7 +96,7 @@ async function fetchRedemptionsNewerThan(
  * @param uid - Broadcaster's Twitch user ID.
  * @param redemptions - Redemptions fetched for one reward this tick.
  * @returns The latest `redeemed_at` (epoch ms) that was handled successfully and the earliest one
- *   that failed, each null if there were none.
+ *   that failed or is still being handled live, each null if there were none.
  */
 async function replayRedemptions(
   info: StreamerInfo, uid: string, redemptions: TwitchRewardRedemption[],

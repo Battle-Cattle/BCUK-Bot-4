@@ -66,7 +66,8 @@ export async function assessWelcomeRedemption(
   const settled = settledVerdict(event, settings.connectedAccountId, decided);
   if (settled) return settled;
   if (settings.rewardId !== event.reward.id) return null;
-  const verdict: WelcomeVerdict = settings.enabled ? checkWelcomeMessage(event.user_input) : { ok: false, problem: 'disabled' };
+  // Welcomes the connected account hasn't taken over can't be posted, so the viewer gets their points back.
+  const verdict: WelcomeVerdict = settings.enabled && settings.ownsWelcomes ? checkWelcomeMessage(event.user_input) : { ok: false, problem: 'disabled' };
   await markRedemptionEffect(event.id, streamerId, verdict.ok ? 'welcome_accepted' : 'welcome_refunded');
   return verdict;
 }

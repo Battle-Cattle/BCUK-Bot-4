@@ -157,8 +157,8 @@ describe('cache keys and settings', () => {
   });
 
   it.each([
-    [[{ welcome_enabled: 1, welcome_reward_id: 'r', twitch_user_id: 'acct' }], { enabled: true, rewardId: 'r', connectedAccountId: 'acct' }],
-    [[{ welcome_enabled: 0, welcome_reward_id: null, twitch_user_id: null }], { enabled: false, rewardId: null, connectedAccountId: null }],
+    [[{ welcome_enabled: 1, welcome_reward_id: 'r', twitch_user_id: 'acct' }], { enabled: true, rewardId: 'r', connectedAccountId: 'acct', ownsWelcomes: false }],
+    [[{ welcome_enabled: 0, welcome_reward_id: null, twitch_user_id: null }], { enabled: false, rewardId: null, connectedAccountId: null, ownsWelcomes: true }],
     [[], null],
   ])('reads the settings from %j', async (rows, expected) => {
     pool.execute.mockResolvedValue([rows, []]);

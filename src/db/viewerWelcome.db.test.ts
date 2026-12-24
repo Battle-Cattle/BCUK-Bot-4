@@ -126,7 +126,7 @@ describe('viewer_welcome_message (real MySQL)', () => {
     // Until another account's welcomes are retired, none is read or claimed.
     await connect('second');
     await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
-    await expect(claimViewerWelcome(id, '42', new Date('2026-01-03T18:00:00Z'), 'second')).resolves.toBeNull();
+    await expect(claimViewerWelcome(id, '42', new Date('2026-01-03T18:00:00Z'), 'first')).resolves.toBeNull();
     await connect('first');
     await expect(getViewerWelcomeMessage(id, '42')).resolves.toBe('hi');
     // A connection that the row no longer holds retires nothing.
