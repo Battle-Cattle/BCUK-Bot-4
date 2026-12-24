@@ -32,6 +32,8 @@ import {
 import {
   enableWelcomeReward, disableWelcomeReward, hideWelcomeReward, WELCOME_REWARD_TITLE, WELCOME_REWARD_PROMPT,
 } from './welcomeReward';
+import { deferred } from '../../test-utils/deferredPromise';
+import { waitFor } from '../../test-utils/waitFor';
 
 const SETTINGS = { enabled: false, rewardId: null as string | null, connectedAccountId: 'acct', ownsWelcomes: true };
 const SHOWN = { cost: 500, is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false };
@@ -115,6 +117,23 @@ describe('enableWelcomeReward', () => {
     arrange();
     vi.mocked(updateCustomReward).mockResolvedValueOnce({} as never).mockRejectedValue(new Error('down'));
     await expect(enableWelcomeReward(7, 500)).resolves.toBe('welcome_reconnect');
+    expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'new', 'tok', { is_enabled: false });
+  });
+
+  it('hides the reward with the old token when the credentials go while a save is still ahead of the release', async () => {
+    let stored: string | null = null;
+    vi.mocked(getViewerWelcomeSettings).mockImplementation(async () => ({ ...SETTINGS, rewardId: stored }));
+    vi.mocked(enableViewerWelcomes).mockImplementation(async (_id, rewardId) => { stored = rewardId; return true; });
+    const gate = deferred();
+    vi.mocked(updateCustomReward).mockImplementationOnce(async () => { await gate.promise; return {} as never; });
+    const saving = enableWelcomeReward(7, 500);
+    await waitFor(() => expect(updateCustomReward).toHaveBeenCalled());
+    const released = hideWelcomeReward(7);
+    // The release has read the credentials by now; then they are cleared and the save's own lookup fails.
+    await waitFor(() => expect(getValidToken).toHaveBeenCalledTimes(2));
+    vi.mocked(getStreamerById).mockRejectedValue(new Error('db down'));
+    gate.resolve();
+    await Promise.all([saving, released]);
     expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'new', 'tok', { is_enabled: false });
   });
 
