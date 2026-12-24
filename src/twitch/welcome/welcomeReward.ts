@@ -1,15 +1,16 @@
 // The streamer's switch for custom welcome messages (#1518) and the channel point reward behind it. The reward
 // is created disabled and its ID stored before viewers can see it, so no redemption is ever treated as an
-// ordinary reward's, and a part-way failure leaves at most a hidden reward that the next save takes over.
+// ordinary reward's, and a part-way failure leaves at most a hidden reward. It isn't adopted later, as nothing
+// proves a same-titled reward was made for welcomes: the streamer deletes it and saves again.
 import {
-  getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes, getPricingForReward,
+  getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
 } from '../../db';
 import type { DbStreamerEventSub, ViewerWelcomeState } from '../../db';
 import { createLogger } from '../../shared/logger';
 import { isHeld } from '../rewardOfflinePauseQueue';
 import { getValidToken } from '../twitchUserTokens';
 import {
-  createCustomReward, getCustomReward, getCustomRewards, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
+  createCustomReward, getCustomReward, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
 import { WELCOME_MESSAGE_MAX_LENGTH } from './welcomeMessageValidation';
 import { runWelcomeExclusive, WELCOME_REWARD_TITLE } from './welcomeRewardGuard';
@@ -24,7 +25,7 @@ export type WelcomeRewardError =
   | 'welcome_reconnect' | 'welcome_not_owner' | 'welcome_unsupported' | 'welcome_create_refused'
   | 'welcome_reward_pending' | 'welcome_hide_failed' | 'welcome_switch_failed';
 
-/** Thrown when Twitch won't create the reward and there is no earlier one of ours to take over. */
+/** Thrown when Twitch won't create the reward. */
 class RewardCreateRefusedError extends Error {}
 
 /**
@@ -51,29 +52,14 @@ async function broadcasterOf(streamer: DbStreamerEventSub | null): Promise<Broad
 }
 
 /**
- * Finds a reward an earlier attempt created but never stored: ours by title, still hidden, taking text and without
- * dynamic pricing, which would go on changing its cost.
- * @param streamerId - The streamer's `streamer.id`.
- * @param broadcaster - The account to look in.
- * @returns Its ID.
- * @throws {RewardCreateRefusedError} When there is none.
- */
-async function takeOverOrphan(streamerId: number, broadcaster: Broadcaster): Promise<string> {
-  const rewards = await getCustomRewards(broadcaster.accountId, broadcaster.token, { onlyManageable: true });
-  const orphan = rewards.find((r) => r.title === WELCOME_REWARD_TITLE && !r.is_enabled && r.is_user_input_required);
-  if (!orphan || await getPricingForReward(streamerId, orphan.id)) throw new RewardCreateRefusedError('Twitch refused to create the welcome reward');
-  return orphan.id;
-}
-
-/**
  * The welcome reward's ID: the stored one while Twitch still has it, else a new hidden reward.
- * @param streamerId - The streamer's `streamer.id`.
  * @param broadcaster - The account the reward belongs to.
  * @param storedId - The stored reward ID, or null.
  * @param cost - Channel point cost for a new reward.
  * @returns The reward's ID.
+ * @throws {RewardCreateRefusedError} When Twitch answers 400, as for a title already in use.
  */
-async function ensureReward(streamerId: number, broadcaster: Broadcaster, storedId: string | null, cost: number): Promise<string> {
+async function ensureReward(broadcaster: Broadcaster, storedId: string | null, cost: number): Promise<string> {
   if (storedId && await getCustomReward(broadcaster.accountId, storedId, broadcaster.token)) return storedId;
   try {
     const reward = await createCustomReward(broadcaster.accountId, broadcaster.token, {
@@ -86,8 +72,7 @@ async function ensureReward(streamerId: number, broadcaster: Broadcaster, stored
     });
     return reward.id;
   } catch (err) {
-    // Twitch answers 400 for a title already in use.
-    if (err instanceof Error && err.message.endsWith(' 400')) return takeOverOrphan(streamerId, broadcaster);
+    if (err instanceof Error && err.message.endsWith(' 400')) throw new RewardCreateRefusedError('Twitch refused to create the welcome reward');
     throw err;
   }
 }
@@ -104,7 +89,7 @@ async function ensureReward(streamerId: number, broadcaster: Broadcaster, stored
 async function enable(
   streamerId: number, broadcaster: Broadcaster, settings: ViewerWelcomeState, cost: number, releasedBefore: number | undefined,
 ): Promise<WelcomeRewardError | null> {
-  const rewardId = await ensureReward(streamerId, broadcaster, settings.rewardId, cost);
+  const rewardId = await ensureReward(broadcaster, settings.rewardId, cost);
   if (!(await enableViewerWelcomes(streamerId, rewardId, broadcaster.accountId))) return 'welcome_not_owner';
   return show(streamerId, broadcaster, rewardId, cost, releasedBefore);
 }

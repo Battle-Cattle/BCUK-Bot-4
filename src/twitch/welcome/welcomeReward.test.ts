@@ -8,7 +8,6 @@ vi.mock('../../db', () => ({
   getViewerWelcomeSettings: vi.fn(),
   enableViewerWelcomes: vi.fn(),
   disableViewerWelcomes: vi.fn(),
-  getPricingForReward: vi.fn(),
 }));
 
 vi.mock('../twitchUserTokens', () => ({ getValidToken: vi.fn() }));
@@ -18,16 +17,16 @@ vi.mock('../twitchRewardsApi', () => {
   class TwitchRewardUnsupportedError extends Error {}
   class TwitchRewardAuthError extends Error {}
   return {
-    createCustomReward: vi.fn(), getCustomReward: vi.fn(), getCustomRewards: vi.fn(), updateCustomReward: vi.fn(),
+    createCustomReward: vi.fn(), getCustomReward: vi.fn(), updateCustomReward: vi.fn(),
     TwitchRewardUnsupportedError, TwitchRewardAuthError,
   };
 });
 
-import { getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes, getPricingForReward } from '../../db';
+import { getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
 import { isHeld } from '../rewardOfflinePauseQueue';
 import {
-  createCustomReward, getCustomReward, getCustomRewards, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
+  createCustomReward, getCustomReward, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
 import {
   enableWelcomeReward, disableWelcomeReward, hideWelcomeReward, WELCOME_REWARD_PROMPT,
@@ -54,7 +53,6 @@ beforeEach(() => {
   vi.mocked(createCustomReward).mockResolvedValue({ id: 'new' } as never);
   vi.mocked(getCustomReward).mockResolvedValue({ id: 'old' } as never);
   vi.mocked(enableViewerWelcomes).mockResolvedValue(true);
-  vi.mocked(getPricingForReward).mockResolvedValue(null);
   settings();
 });
 
@@ -89,25 +87,11 @@ describe('enableWelcomeReward', () => {
     expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'new', 'tok', SHOWN);
   });
 
-  it.each([
-    ['takes over its own hidden reward', [{ id: 'orphan', title: WELCOME_REWARD_TITLE, is_enabled: false, is_user_input_required: true }], null, 'orphan'],
-    ['leaves a visible one alone', [{ id: 'x', title: WELCOME_REWARD_TITLE, is_enabled: true, is_user_input_required: true }], 'welcome_create_refused', null],
-    ['reports a refusal with nothing to take over', [], 'welcome_create_refused', null],
-  ])('%s when Twitch refuses the create', async (_label, rewards, result, taken) => {
+  it('adopts nothing when Twitch refuses the create, as for a title already in use', async () => {
     vi.mocked(createCustomReward).mockRejectedValue(new Error('[TwitchAPI] createCustomReward failed: 400'));
-    vi.mocked(getCustomRewards).mockResolvedValue(rewards as never);
-    await expect(enableWelcomeReward(7, 500)).resolves.toBe(result);
-    expect(vi.mocked(enableViewerWelcomes).mock.calls).toEqual(taken ? [[7, taken, 'acct']] : []);
-  });
-
-  it('does not take over a reward that has dynamic pricing', async () => {
-    vi.mocked(createCustomReward).mockRejectedValue(new Error('[TwitchAPI] createCustomReward failed: 400'));
-    vi.mocked(getCustomRewards).mockResolvedValue([
-      { id: 'orphan', title: WELCOME_REWARD_TITLE, is_enabled: false, is_user_input_required: true },
-    ] as never);
-    vi.mocked(getPricingForReward).mockResolvedValue({ id: 1 } as never);
     await expect(enableWelcomeReward(7, 500)).resolves.toBe('welcome_create_refused');
     expect(enableViewerWelcomes).not.toHaveBeenCalled();
+    expect(updateCustomReward).not.toHaveBeenCalled();
   });
 
   it('hides the reward again while the credentials are being changed, even if that fails', async () => {
