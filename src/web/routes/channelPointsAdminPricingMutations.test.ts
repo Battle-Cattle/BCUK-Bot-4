@@ -4,6 +4,7 @@ import { mockLogger } from '../../test-utils/loggerMock';
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 vi.mock('../../db', () => ({
+  getViewerWelcomeSettings: vi.fn(),
   getStreamerByDiscordId: vi.fn(),
   updatePricingConfigById: vi.fn(),
   insertPricingConfig: vi.fn(),
@@ -37,7 +38,7 @@ vi.mock('../../twitch/pricing/rewardPricingService', () => ({
 
 import supertest from 'supertest';
 import { router } from './channelPointsAdminPricingMutations';
-import { getStreamerByDiscordId, updatePricingConfigById, insertPricingConfig, savePricingSettingsForStreamer } from '../../db';
+import { getStreamerByDiscordId, updatePricingConfigById, insertPricingConfig, savePricingSettingsForStreamer, getViewerWelcomeSettings } from '../../db';
 import { getCustomReward } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
 import { applyDecayTick, resetAndDeletePricing } from '../../twitch/pricing/rewardPricingService';
@@ -254,14 +255,14 @@ describe('POST /rewards/:twitchRewardId/pricing/delete', () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing/delete`);
     expect(res.headers.location).toBe('/channel-points?success=pricing_deleted');
-    expect(resetAndDeletePricing).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, undefined);
+    expect(resetAndDeletePricing).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, undefined, { keepCost: false });
   });
 
   it('names the config the page showed, and says so when the reward has another one now', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     vi.mocked(resetAndDeletePricing).mockResolvedValue(false);
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing/delete`).type('form').send({ config_id: '5' });
-    expect(resetAndDeletePricing).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, 5);
+    expect(resetAndDeletePricing).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, 5, { keepCost: false });
     expect(res.headers.location).toBe('/channel-points?error=pricing_changed');
   });
 
@@ -433,5 +434,24 @@ describe('a write that gives up on a locked row', () => {
     stuck.reject(Object.assign(new Error('Lock wait timeout exceeded'), { code: 'ER_LOCK_WAIT_TIMEOUT' }));
     expect((await first).headers.location).toBe('/channel-points?error=save_failed');
     expect((await second).headers.location).toBe('/channel-points?success=pricing_saved');
+  });
+});
+
+describe('pricing on the welcome reward', () => {
+  it('is refused: the welcome switch owns its cost', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true });
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send({ config_create: '1', base_cost: '5' });
+    expect(res.headers.location).toBe('/channel-points?error=welcome_reward_managed');
+    expect(insertPricingConfig).not.toHaveBeenCalled();
+  });
+});
+
+describe('turning pricing off on the welcome reward', () => {
+  it('leaves its cost alone', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true });
+    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing/delete`).type('form').send({});
+    expect(resetAndDeletePricing).toHaveBeenCalledWith(123, VALID_REWARD_ID, undefined, { keepCost: true });
   });
 });

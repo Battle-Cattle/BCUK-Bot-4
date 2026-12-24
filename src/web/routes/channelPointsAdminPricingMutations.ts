@@ -17,6 +17,7 @@ import {
 } from './channelPointsAdminShared';
 import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 import { applyDecayTick, resetAndDeletePricing } from '../../twitch/pricing/rewardPricingService';
+import { isWelcomeReward, runWelcomeExclusive } from '../../twitch/welcome/welcomeRewardGuard';
 
 const log = createLogger('ChannelPointsAdminPricingMutations');
 export const router = Router();
@@ -78,7 +79,7 @@ function parsePricingForm(body: Record<string, string | string[] | undefined>): 
  * Why a pricing save was refused: its config is gone, the page it came from no longer matches what is stored, or a blank
  * first setup had no Twitch cost to start from.
  */
-type SaveRefusal = 'pricing_removed' | 'pricing_changed' | 'no_twitch_cost';
+type SaveRefusal = 'pricing_removed' | 'pricing_changed' | 'no_twitch_cost' | 'welcome_reward_managed';
 
 /**
  * Sets up a reward's first pricing config, filling blank fields from the reward and the form's defaults.
@@ -154,7 +155,9 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
 
     // One change of a reward at a time (edits, pricing saves and deletes share the slot), so a save can't write a
     // cooldown read before a newer reward edit landed.
-    const refused = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
+    const refused = await runWelcomeExclusive(streamer.id, () => runRewardExclusive(streamer.id, twitchRewardId, async () => {
+      // The welcome switch owns that reward's cost.
+      if (await isWelcomeReward(streamer.id, twitchRewardId)) return 'welcome_reward_managed';
       const refusal = await savePricingForm(streamer, twitchRewardId, config, body);
       if (refusal) return refusal;
 
@@ -166,7 +169,7 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
         log.warn('Immediate pricing resync after save failed:', err);
       }
       return null;
-    });
+    }));
 
     if (refused) return res.redirect(`/channel-points?error=${refused}`);
     res.redirect('/channel-points?success=pricing_saved');
@@ -174,6 +177,20 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
     logAndRedirectError({ res, log, logLabel: 'Pricing config save error:', err, basePath: '/channel-points', errorCode: 'save_failed' });
   }
 });
+
+/**
+ * Turns a reward's dynamic pricing off. The welcome reward keeps the cost the welcome switch gave it.
+ * @param streamerId - Database ID of the streamer who owns the reward.
+ * @param twitchRewardId - Twitch UUID of the reward.
+ * @param configId - The config the page showed, or undefined for whichever the reward has.
+ * @returns False when the reward has a different config, which is left alone.
+ */
+function disablePricing(streamerId: number, twitchRewardId: string, configId: number | undefined): Promise<boolean> {
+  return runWelcomeExclusive(streamerId, () => runRewardExclusive(streamerId, twitchRewardId, async () => {
+    const keepCost = await isWelcomeReward(streamerId, twitchRewardId);
+    return resetAndDeletePricing(streamerId, twitchRewardId, configId, { keepCost });
+  }));
+}
 
 /**
  * POST /channel-points/rewards/:twitchRewardId/pricing/delete — turns off dynamic pricing for
@@ -191,7 +208,7 @@ router.post('/rewards/:twitchRewardId/pricing/delete', requireAuth, csrfProtecti
     async (streamer, twitchRewardId) => {
       // A form without the id disables whatever is there: turning pricing off is the safe direction.
       const configId = parsePositiveIntId((req.body as { config_id?: string | string[] } | undefined)?.config_id) ?? undefined;
-      const disabled = await runRewardExclusive(streamer.id, twitchRewardId, () => resetAndDeletePricing(streamer.id, twitchRewardId, configId));
+      const disabled = await disablePricing(streamer.id, twitchRewardId, configId);
       return disabled ? undefined : 'pricing_changed';
     },
     { log, successCode: 'pricing_deleted', errorLogLabel: 'Pricing config delete error:', errorCode: 'delete_failed' },

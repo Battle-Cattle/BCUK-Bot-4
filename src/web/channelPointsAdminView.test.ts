@@ -177,3 +177,40 @@ describe('channelPointsAdmin view: which configuration a form is for', () => {
     await expect(renderPage(null, {}, { error: 'no_twitch_cost' })).resolves.toContain('enter a base cost');
   });
 });
+
+describe('channelPointsAdmin view: welcome messages', () => {
+  const welcome = { enabled: true, rewardId: 'rwd1', ownsWelcomes: true, cost: 200, warning: null };
+
+  it('shows the switch with its cost, and offers no action that would break the welcome reward', async () => {
+    const html = await renderPage(null, {}, { welcome });
+    expect(inputInForm(html, '/channel-points/settings/welcome', 'enabled')).toContain('checked');
+    expect(inputTag(html, 'welcome-cost')).toContain('value="200"');
+    expect(html).toContain('Managed by Welcome messages');
+    for (const action of ['/rewards/rwd1/delete', '/rewards/rwd1/companion-confirmation', '/rewards/rwd1/pricing']) {
+      expect(html, action).not.toContain(action);
+    }
+    for (const name of ['cost', 'is_enabled', 'is_user_input_required', 'should_redemptions_skip_request_queue']) {
+      expect(inputInForm(html, '/channel-points/rewards/rwd1', name), name).toBe('');
+    }
+  });
+
+  it('leaves other rewards as they were', async () => {
+    const html = await renderPage(null, {}, { welcome: { ...welcome, rewardId: 'other' } });
+    expect(html).toContain('/rewards/rwd1/delete');
+    expect(inputInForm(html, '/channel-points/rewards/rwd1', 'is_enabled')).not.toBe('');
+  });
+
+  it.each([
+    [{ ownsWelcomes: false }, 'reconnect Twitch before switching welcomes on'],
+    [{ warning: 'not_redeemable' }, 'save to repair it'],
+    [{ warning: 'still_visible' }, 'Save to disable it'],
+  ])('warns about %j', async (over, text) => {
+    await expect(renderPage(null, {}, { welcome: { ...welcome, ...over } })).resolves.toContain(text);
+  });
+
+  it('keeps the switch on the page while disconnected, so it can be turned off', async () => {
+    const html = await renderPage(null, {}, { welcome, isConnected: false });
+    expect(html).toContain('action="/channel-points/settings/welcome"');
+  });
+});
+

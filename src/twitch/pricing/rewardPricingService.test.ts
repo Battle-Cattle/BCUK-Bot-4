@@ -518,6 +518,13 @@ describe('resetAndDeletePricing', () => {
     expect(resetOrder).toBeLessThan(deleteOrder!);
   });
 
+  it('deletes the config without touching the cost when asked to keep it', async () => {
+    vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ id: 42 }));
+    await resetAndDeletePricing(1, 'rwd1', undefined, { keepCost: true });
+    expect(updateRewardCost).not.toHaveBeenCalled();
+    expect(deletePricingConfig).toHaveBeenCalledWith(42, 1);
+  });
+
   it('skips the reset (but still deletes) when the reward is marked unsupported', async () => {
     vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ id: 42, twitch_unsupported: true }));
     await resetAndDeletePricing(1, 'rwd1');

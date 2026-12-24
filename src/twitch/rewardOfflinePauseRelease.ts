@@ -6,6 +6,7 @@ import { getStreamerById, listBotPausedRewardIds } from '../db';
 import { holdPauses, resumePauses } from './rewardOfflinePauseState';
 import { queueForStreamer } from './rewardOfflinePauseQueue';
 import { unpauseRewards } from './rewardOfflineUnpausePass';
+import { hideWelcomeReward } from './welcome/welcomeReward';
 
 const log = createLogger('RewardOfflinePause');
 
@@ -61,8 +62,21 @@ async function releaseRewards(streamerId: number): Promise<boolean> {
 }
 
 /**
+ * Disables one streamer's welcome reward while their token can still manage it, bounded. Never rejects.
+ * @param streamerId - The streamer's `streamer.id`.
+ */
+async function hideWelcome(streamerId: number): Promise<void> {
+  try {
+    await withTimeout(hideWelcomeReward(streamerId), RELEASE_WAIT_MS, 'Hiding the welcome reward');
+  } catch (err) {
+    log.warn(`Could not hide the welcome reward of streamer ${streamerId} before the change:`, err);
+  }
+}
+
+/**
  * Makes a change that removes or replaces streamers' credentials, unpausing their rewards first while the old token still
- * works, and holding their pauses until the change is made. The change is made even when the unpause fails.
+ * works, disabling their welcome reward, and holding their pauses until the change is made. The change is made even when
+ * either fails.
  * @param streamerIds - `streamer.id` of each streamer the change affects; the caller has checked it may change them.
  * @param change - The removal, disconnect or replacement. It is told whether every streamer's rewards were unpaused or
  *   logged; when false, it must not delete ledger rows itself.
@@ -71,7 +85,9 @@ async function releaseRewards(streamerId: number): Promise<boolean> {
 export async function withRewardsReleased<T>(streamerIds: number[], change: (recorded: boolean) => Promise<T>): Promise<T> {
   streamerIds.forEach(holdPauses);
   try {
-    const recorded = await Promise.all(streamerIds.map(releaseRewards));
+    const [recorded] = await Promise.all([
+      Promise.all(streamerIds.map(releaseRewards)), Promise.all(streamerIds.map(hideWelcome)),
+    ]);
     return await change(recorded.every(Boolean));
   } finally {
     streamerIds.forEach(resumePauses);

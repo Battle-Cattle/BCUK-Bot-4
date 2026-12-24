@@ -1,0 +1,37 @@
+<%# The welcome message switch on the Channel Points page. Needs csrfToken and welcome
+     ({ enabled, rewardId, ownsWelcomes, cost, warning }, or null for a non-streamer). %>
+<% if (locals.welcome) { %>
+<section class="section">
+  <h2 class="section-title">Welcome messages</h2>
+  <p class="hint mb-075">
+    Viewers spend channel points to set their own welcome, which the bot posts on their first chat message of each stream.
+    Links, mentions, commands and messages over 300 characters are refunded; nothing else is filtered, so check
+    <a href="/welcome-messages">what your viewers have set</a>.
+  </p>
+  <div class="card">
+    <div class="card-body">
+      <form method="POST" action="/channel-points/settings/welcome" class="form-row-wrap items-end">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <label class="checkbox-input-label">
+          <input type="checkbox" name="enabled" <%= welcome.enabled ? 'checked' : '' %>>
+          Welcome my viewers
+        </label>
+        <div>
+          <label class="hint hint-compact" for="welcome-cost">Cost to set a welcome</label>
+          <input id="welcome-cost" class="input w-7rem" type="number" min="1" step="1" name="cost" value="<%= welcome.cost ?? '' %>">
+        </div>
+        <div>
+          <button type="submit" class="btn">Save</button>
+        </div>
+      </form>
+      <% if (!welcome.ownsWelcomes) { %>
+      <p class="hint hint-compact text-danger mt-05">Your Twitch account has changed — reconnect Twitch before switching welcomes on.</p>
+      <% } else if (welcome.warning === 'not_redeemable') { %>
+      <p class="hint hint-compact text-danger mt-05">Viewers can't set a welcome properly: the reward is missing, disabled or was changed on Twitch. Check the cost and save to repair it.</p>
+      <% } else if (welcome.warning === 'still_visible') { %>
+      <p class="hint hint-compact text-danger mt-05">The reward is still enabled on Twitch. Save to disable it.</p>
+      <% } %>
+    </div>
+  </div>
+</section>
+<% } %>

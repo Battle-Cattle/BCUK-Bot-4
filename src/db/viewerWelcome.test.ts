@@ -6,7 +6,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { getPool, withTransaction } from './pool';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, isViewerWelcomeUsed, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
+  claimViewerWelcome, isViewerWelcomeUsed, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
 } from './viewerWelcome';
 import { makeMockPool, type MockPool } from '../test-utils/mockMysqlPool';
 
@@ -165,9 +165,15 @@ describe('cache keys and settings', () => {
     await expect(getViewerWelcomeSettings(5)).resolves.toEqual(expected);
   });
 
-  it('saves the settings', async () => {
+  it.each([[1, true], [0, false]])('switches on only for the account that owns the welcomes (%i row)', async (affectedRows, enabled) => {
+    pool.execute.mockResolvedValue([{ affectedRows }, []]);
+    await expect(enableViewerWelcomes(5, 'r', 'acct')).resolves.toBe(enabled);
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('AND welcome_twitch_user_id = ?'), ['r', 5, 'acct', 'acct']);
+  });
+
+  it('switches off and leaves the reward ID alone', async () => {
     pool.execute.mockResolvedValue([{}, []]);
-    await setViewerWelcomeSettings(5, { enabled: true, rewardId: 'r' });
-    expect(pool.execute.mock.calls[0]![1]).toEqual([1, 'r', 5]);
+    await disableViewerWelcomes(5);
+    expect(pool.execute).toHaveBeenCalledWith('UPDATE streamer SET welcome_enabled = 0 WHERE id = ?', [5]);
   });
 });

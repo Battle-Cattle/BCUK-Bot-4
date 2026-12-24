@@ -3,10 +3,10 @@
 import {
   saveRedeemedViewerWelcome as saveRedeemedViewerWelcomeRecord,
   deleteViewerWelcome as deleteViewerWelcomeRecord,
-  setViewerWelcomeSettings as setViewerWelcomeSettingsRecord,
+  enableViewerWelcomes as enableViewerWelcomesRecord,
+  disableViewerWelcomes as disableViewerWelcomesRecord,
   adoptViewerWelcomeAccount as adoptViewerWelcomeAccountRecord,
   type RedeemedViewerWelcome,
-  type ViewerWelcomeSettings,
 } from './viewerWelcome';
 import { invalidateViewerWelcomeCache } from './viewerWelcomeCache';
 import { withInvalidation } from './withInvalidation';
@@ -34,12 +34,22 @@ export async function deleteViewerWelcome(streamerId: number, twitchUserId: stri
 }
 
 /**
- * Saves a streamer's welcome message settings and invalidates the viewer welcome cache.
+ * Switches welcomes on with their reward and invalidates the viewer welcome cache.
  * @param streamerId - The streamer's `streamer.id`.
- * @param settings - Whether welcomes are on, and the reward that sets them.
+ * @param rewardId - Twitch reward UUID of the welcome reward.
+ * @param accountId - Twitch user ID of the account the reward belongs to.
+ * @returns False when the streamer is on another account or it hasn't taken the welcomes over, so nothing changed.
  */
-export async function setViewerWelcomeSettings(streamerId: number, settings: ViewerWelcomeSettings): Promise<void> {
-  await withInvalidation(() => setViewerWelcomeSettingsRecord(streamerId, settings), invalidateViewerWelcomeCache);
+export async function enableViewerWelcomes(streamerId: number, rewardId: string, accountId: string): Promise<boolean> {
+  return withInvalidation(() => enableViewerWelcomesRecord(streamerId, rewardId, accountId), invalidateViewerWelcomeCache);
+}
+
+/**
+ * Switches welcomes off and invalidates the viewer welcome cache.
+ * @param streamerId - The streamer's `streamer.id`.
+ */
+export async function disableViewerWelcomes(streamerId: number): Promise<void> {
+  await withInvalidation(() => disableViewerWelcomesRecord(streamerId), invalidateViewerWelcomeCache);
 }
 
 /**

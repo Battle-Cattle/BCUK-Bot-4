@@ -13,6 +13,7 @@ const db = vi.hoisted(() => ({
   clearRewardPausedByBot: vi.fn(),
   getStreamerById: vi.fn(),
   deleteRewardOfflinePauseRow: vi.fn(),
+  getViewerWelcomeSettings: vi.fn(),
 }));
 vi.mock('../db', () => db);
 
@@ -164,5 +165,31 @@ describe('withRewardsReleased', () => {
     await released;
     await processStatsUpdate(['streamer'], T0 + OFFLINE_PAUSE_GRACE_MS + 120_000);
     expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'a', 'tok', { is_paused: true });
+  });
+});
+
+describe('withRewardsReleased: the welcome reward', () => {
+  beforeEach(() => {
+    db.getViewerWelcomeSettings.mockResolvedValue({ enabled: true, rewardId: 'welcome', ownsWelcomes: true });
+  });
+
+  it('disables it while the old token still works, before the change', async () => {
+    const change = vi.fn(async () => {
+      expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'welcome', 'tok', { is_enabled: false });
+      return true;
+    });
+    await withRewardsReleased([7], change);
+    expect(change).toHaveBeenCalledOnce();
+  });
+
+  it('still makes the change when disabling it stalls', async () => {
+    vi.useFakeTimers();
+    db.listBotPausedRewardIds.mockResolvedValue([]);
+    vi.mocked(updateCustomReward).mockReturnValue(deferred<never>().promise);
+    const change = vi.fn(async () => true);
+    const released = withRewardsReleased([7], change);
+    await vi.advanceTimersByTimeAsync(8000);
+    await expect(released).resolves.toBe(true);
+    expect(change).toHaveBeenCalledOnce();
   });
 });

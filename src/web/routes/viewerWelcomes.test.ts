@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mockLogger } from '../../test-utils/loggerMock';
 import { ACCESS_LEVEL_MOCK } from '../../test-utils/accessLevelMock';
 
-vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
+const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
+vi.mock('../../shared/logger', () => ({ createLogger: () => logger }));
 
 vi.mock('../../db', () => ({
   getStreamerByDiscordId: vi.fn(),
@@ -84,6 +84,7 @@ describe('POST /:twitchUserId', () => {
     const res = await post('/555', { message: '  hello  ', shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?success=welcome_saved');
     expect(updateViewerWelcomeMessage).toHaveBeenCalledWith(123, '555', 'hello', 'old');
+    expect(logger.info).toHaveBeenCalledWith('Welcome message of viewer 555 edited for streamer 123');
   });
 
   it.each(['', '!ban', 'see example.com', 'hi @someone', 'x'.repeat(301)])('refuses the message %j', async (message) => {
@@ -110,6 +111,7 @@ describe('POST /:twitchUserId/delete', () => {
     const res = await post('/555/delete', { shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?success=welcome_removed');
     expect(deleteViewerWelcome).toHaveBeenCalledWith(123, '555', 'old');
+    expect(logger.info).toHaveBeenCalledWith('Welcome message of viewer 555 removed for streamer 123');
   });
 
   it('says so when this streamer has no message for that viewer', async () => {

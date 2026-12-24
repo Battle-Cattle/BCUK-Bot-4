@@ -12,6 +12,7 @@ import { logAndRedirectError, redirectWithError } from './errorHandling';
 import { effectiveCooldownSeconds, NOT_A_STREAMER_REDIRECT } from './channelPointsAdminShared';
 import { parseRewardEdit } from './channelPointsAdminEdit';
 import { runRewardExclusive } from './channelPointsAdminRewardQueue';
+import { isWelcomeReward, lockWelcomeFields, runWelcomeExclusive, WELCOME_REWARD_TITLE } from '../../twitch/welcome/welcomeRewardGuard';
 
 const log = createLogger('ChannelPointsAdminEditMutations');
 export const router = Router();
@@ -38,6 +39,13 @@ async function prepareRewardEdit(
   // companion confirmation must never skip it. Always sent, even when the snapshot above shows the
   // queue on: the confirmation setting may have been switched on after a write that skipped it.
   if (await isCompanionConfirmationRequired(streamerId, reward.twitchRewardId)) changes.should_redemptions_skip_request_queue = false;
+  // By title too: a save that stopped before storing its new reward leaves a hidden one that must stay hidden.
+  const stored = await isWelcomeReward(streamerId, reward.twitchRewardId);
+  // What an interrupted save could have left behind: the same title, hidden and taking text. It can only be deleted.
+  const unstored = !stored && current.title === WELCOME_REWARD_TITLE && !current.is_enabled && current.is_user_input_required;
+  if (stored || unstored) lockWelcomeFields(changes);
+  // Renaming an unstored one would get past the check above on the next edit.
+  if (unstored) delete changes.title;
   return { changes, current };
 }
 
@@ -96,9 +104,9 @@ router.post('/rewards/:twitchRewardId', requireAuth, csrfProtection, async (req,
 
     // One change of a reward at a time (edits, pricing saves and deletes share the slot): an edit that read the
     // reward before a newer one finished must not mirror its stale cooldown into pricing afterwards.
-    const failure = await runRewardExclusive(streamer.id, twitchRewardId, () => applyRewardEdit(
+    const failure = await runWelcomeExclusive(streamer.id, () => runRewardExclusive(streamer.id, twitchRewardId, () => applyRewardEdit(
       { id: streamer.id, twitchUserId: streamer.twitch_user_id as string }, twitchRewardId, token, req.body as Record<string, string | string[] | undefined>,
-    ));
+    )));
     if (failure) return redirectWithError(res, '/channel-points', failure);
 
     res.redirect('/channel-points?success=reward_updated');

@@ -6,7 +6,8 @@
      edit form, where a blank field keeps the reward's current value, so title and cost aren't
      required; the create form keeps them required). A limit number that Twitch reports as 0 (the
      limit is off) renders empty, because 0 is below the inputs' min and would stop the browser
-     submitting the form. %>
+     submitting the form. Optional local: locked (the welcome reward: its cost, enabled state, text input and
+     queue setting are left out, as the welcome switch owns them). %>
 <% const required = locals.isEdit ? '' : 'required';
    const limitValue = (n) => (n > 0 ? n : ''); %>
 <div class="form-row-wrap items-end">
@@ -15,6 +16,7 @@
     <input id="title-<%= idPrefix %>" class="input w-14rem" type="text" name="title" maxlength="45"
       value="<%= values.title %>" <%= required %>>
   </div>
+  <% if (!locals.locked) { %>
   <div>
     <label class="hint hint-compact" for="cost-<%= idPrefix %>">Cost</label>
     <input id="cost-<%= idPrefix %>" class="input w-7rem" type="number" min="1" step="1" name="cost"
@@ -25,6 +27,7 @@
     <input type="checkbox" name="is_enabled" <%= values.is_enabled ? 'checked' : '' %>>
     Enabled
   </label>
+  <% } %>
 </div>
 
 <div class="mt-05">
@@ -33,6 +36,7 @@
 </div>
 
 <div class="form-row-wrap items-center mt-05">
+  <% if (!locals.locked) { %>
   <label class="checkbox-input-label">
     <input type="checkbox" name="is_user_input_required" <%= values.is_user_input_required ? 'checked' : '' %>>
     Require viewer text input
@@ -41,6 +45,7 @@
     <input type="checkbox" name="should_redemptions_skip_request_queue" <%= values.should_redemptions_skip_request_queue ? 'checked' : '' %>>
     Skip request queue (auto-fulfill)
   </label>
+  <% } %>
   <div>
     <label class="hint hint-compact" for="bg-color-<%= idPrefix %>">Background color</label>
     <input id="bg-color-<%= idPrefix %>" class="input w-8rem" type="text" name="background_color" placeholder="#00E5CB"
