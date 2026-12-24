@@ -109,32 +109,33 @@ describe('enableWelcomeReward', () => {
     expect(enableViewerWelcomes).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['disconnected', () => vi.mocked(getStreamerById).mockResolvedValueOnce({ id: 7, twitch_user_id: 'acct' } as never)
-      .mockResolvedValue({ id: 7, twitch_user_id: null } as never)],
-    ['being changed', () => vi.mocked(isHeld).mockReturnValueOnce(false).mockReturnValue(true)],
-  ])('hides the reward again when the account was %s while it was shown', async (_label, arrange) => {
-    arrange();
+  it('hides the reward again while the credentials are being changed, even if that fails', async () => {
+    vi.mocked(isHeld).mockReturnValueOnce(false).mockReturnValue(true);
     vi.mocked(updateCustomReward).mockResolvedValueOnce({} as never).mockRejectedValue(new Error('down'));
     await expect(enableWelcomeReward(7, 500)).resolves.toBe('welcome_reconnect');
     expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'new', 'tok', { is_enabled: false });
   });
 
-  it('hides the reward with the old token when the credentials go while a save is still ahead of the release', async () => {
-    let stored: string | null = null;
-    vi.mocked(getViewerWelcomeSettings).mockImplementation(async () => ({ ...SETTINGS, rewardId: stored }));
-    vi.mocked(enableViewerWelcomes).mockImplementation(async (_id, rewardId) => { stored = rewardId; return true; });
+  it.each([
+    ['disconnected, and its lookup fails', () => vi.mocked(getStreamerById).mockRejectedValue(new Error('db down'))],
+    ['replaced by another account', () => settings({ rewardId: null, ownsWelcomes: false })],
+    ['removed', () => vi.mocked(getViewerWelcomeSettings).mockResolvedValue(null)],
+  ])('hides the reward with its own token when the streamer is %s while it is shown', async (_label, change) => {
     const gate = deferred();
     vi.mocked(updateCustomReward).mockImplementationOnce(async () => { await gate.promise; return {} as never; });
     const saving = enableWelcomeReward(7, 500);
     await waitFor(() => expect(updateCustomReward).toHaveBeenCalled());
     const released = hideWelcomeReward(7);
-    // The release has read the credentials by now; then they are cleared and the save's own lookup fails.
-    await waitFor(() => expect(getValidToken).toHaveBeenCalledTimes(2));
-    vi.mocked(getStreamerById).mockRejectedValue(new Error('db down'));
+    change();
     gate.resolve();
-    await Promise.all([saving, released]);
+    await expect(saving).resolves.toBe('welcome_reconnect');
+    await released;
     expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'new', 'tok', { is_enabled: false });
+  });
+
+  it('keeps a reward shown after an earlier release', async () => {
+    await hideWelcomeReward(7);
+    await expect(enableWelcomeReward(7, 500)).resolves.toBeNull();
   });
 
   it.each([
