@@ -12,11 +12,10 @@ import {
   createCustomReward, getCustomReward, getCustomRewards, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
 import { WELCOME_MESSAGE_MAX_LENGTH } from './welcomeMessageValidation';
-import { runWelcomeExclusive } from './welcomeRewardGuard';
+import { runWelcomeExclusive, WELCOME_REWARD_TITLE } from './welcomeRewardGuard';
 
 const log = createLogger('WelcomeReward');
 
-export const WELCOME_REWARD_TITLE = 'Set your welcome message';
 export const WELCOME_REWARD_PROMPT = `Posted when you first chat each stream. Up to ${WELCOME_MESSAGE_MAX_LENGTH} characters, `
   + 'no links or @, and it can\'t start with ! / or .';
 
@@ -182,13 +181,14 @@ export function enableWelcomeReward(streamerId: number, cost: number): Promise<W
 /**
  * Disables the streamer's reward on Twitch, unless there is none or another account has taken their place.
  * @param streamerId - The streamer's `streamer.id`.
+ * @param captured - Credentials read earlier, used in place of the stored ones when given.
  * @returns False when it may still be redeemable.
  */
-async function hide(streamerId: number): Promise<boolean> {
+async function hide(streamerId: number, captured?: Broadcaster | null): Promise<boolean> {
   try {
     const settings = await getViewerWelcomeSettings(streamerId);
     if (!settings?.rewardId || !settings.ownsWelcomes) return true;
-    const broadcaster = await broadcasterOf(await getStreamerById(streamerId));
+    const broadcaster = captured ?? await broadcasterOf(await getStreamerById(streamerId));
     // It can't be reached, so it may still be enabled.
     if (!broadcaster) return false;
     // Gone from Twitch already counts as hidden.
@@ -202,14 +202,18 @@ async function hide(streamerId: number): Promise<boolean> {
 }
 
 /**
- * Disables the reward without changing the switch, before the credentials that manage it go. A save still ahead in the
- * queue is told, as the caller may stop waiting and remove them first.
+ * Disables the reward without changing the switch, before the credentials that manage it go. The caller only waits so
+ * long, so they are read at once, and a save still ahead in the queue is told to hide what it shows.
  * @param streamerId - The streamer's `streamer.id`.
  * @returns Resolves once tried. Never rejects.
  */
 export async function hideWelcomeReward(streamerId: number): Promise<void> {
   releases.set(streamerId, (releases.get(streamerId) ?? 0) + 1);
-  await runWelcomeExclusive(streamerId, () => hide(streamerId));
+  const captured = await getStreamerById(streamerId).then(broadcasterOf).catch((err: unknown) => {
+    log.warn(`Could not read the credentials of streamer ${streamerId} to hide their welcome reward:`, err);
+    return null;
+  });
+  await runWelcomeExclusive(streamerId, () => hide(streamerId, captured));
 }
 
 /**

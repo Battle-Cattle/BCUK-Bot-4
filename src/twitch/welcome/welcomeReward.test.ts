@@ -30,8 +30,9 @@ import {
   createCustomReward, getCustomReward, getCustomRewards, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
 import {
-  enableWelcomeReward, disableWelcomeReward, hideWelcomeReward, WELCOME_REWARD_TITLE, WELCOME_REWARD_PROMPT,
+  enableWelcomeReward, disableWelcomeReward, hideWelcomeReward, WELCOME_REWARD_PROMPT,
 } from './welcomeReward';
+import { runWelcomeExclusive, WELCOME_REWARD_TITLE } from './welcomeRewardGuard';
 import { deferred } from '../../test-utils/deferredPromise';
 import { waitFor } from '../../test-utils/waitFor';
 
@@ -131,6 +132,18 @@ describe('enableWelcomeReward', () => {
     await expect(saving).resolves.toBe('welcome_reconnect');
     await released;
     expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'new', 'tok', { is_enabled: false });
+  });
+
+  it('hides it with the old token even when another reward change holds the queue past the credentials', async () => {
+    settings({ rewardId: 'old' });
+    const gate = deferred();
+    const busy = runWelcomeExclusive(7, () => gate.promise);
+    const released = hideWelcomeReward(7);
+    await waitFor(() => expect(getValidToken).toHaveBeenCalled());
+    vi.mocked(getStreamerById).mockResolvedValue({ id: 7, twitch_user_id: null } as never);
+    gate.resolve();
+    await Promise.all([busy, released]);
+    expect(updateCustomReward).toHaveBeenCalledWith('acct', 'old', 'tok', { is_enabled: false });
   });
 
   it('keeps a reward shown after an earlier release', async () => {

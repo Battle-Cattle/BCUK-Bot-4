@@ -4,6 +4,9 @@ import { getViewerWelcomeSettings } from '../../db';
 import { createMutationQueue } from '../../shared/mutationQueue';
 import type { CustomRewardInput } from '../twitchRewardsApi';
 
+/** The title the welcome reward is created with. */
+export const WELCOME_REWARD_TITLE = 'Set your welcome message';
+
 const queue = createMutationQueue();
 
 /**
