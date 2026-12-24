@@ -4,6 +4,7 @@ import {
   saveRedeemedViewerWelcome as saveRedeemedViewerWelcomeRecord,
   deleteViewerWelcome as deleteViewerWelcomeRecord,
   setViewerWelcomeSettings as setViewerWelcomeSettingsRecord,
+  adoptViewerWelcomeAccount as adoptViewerWelcomeAccountRecord,
   type RedeemedViewerWelcome,
   type ViewerWelcomeSettings,
 } from './viewerWelcome';
@@ -23,10 +24,11 @@ export async function saveRedeemedViewerWelcome(streamerId: number, welcome: Red
  * Removes a viewer's message and invalidates the viewer welcome cache.
  * @param streamerId - The streamer's `streamer.id`.
  * @param twitchUserId - Twitch user ID of the viewer.
- * @returns False when the streamer has no message stored for that viewer.
+ * @param shown - The message being removed, as the streamer saw it.
+ * @returns False when the viewer's message is no longer that one, or there is none.
  */
-export async function deleteViewerWelcome(streamerId: number, twitchUserId: string): Promise<boolean> {
-  return withInvalidation(() => deleteViewerWelcomeRecord(streamerId, twitchUserId), invalidateViewerWelcomeCache);
+export async function deleteViewerWelcome(streamerId: number, twitchUserId: string, shown: string): Promise<boolean> {
+  return withInvalidation(() => deleteViewerWelcomeRecord(streamerId, twitchUserId, shown), invalidateViewerWelcomeCache);
 }
 
 /**
@@ -36,4 +38,14 @@ export async function deleteViewerWelcome(streamerId: number, twitchUserId: stri
  */
 export async function setViewerWelcomeSettings(streamerId: number, settings: ViewerWelcomeSettings): Promise<void> {
   await withInvalidation(() => setViewerWelcomeSettingsRecord(streamerId, settings), invalidateViewerWelcomeCache);
+}
+
+/**
+ * Records the Twitch account a streamer's welcomes belong to and invalidates the viewer welcome cache.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param twitchUserId - Twitch user ID of the account being connected.
+ * @returns True when another account's welcomes were retired.
+ */
+export async function adoptViewerWelcomeAccount(streamerId: number, twitchUserId: string): Promise<boolean> {
+  return withInvalidation(() => adoptViewerWelcomeAccountRecord(streamerId, twitchUserId), invalidateViewerWelcomeCache);
 }

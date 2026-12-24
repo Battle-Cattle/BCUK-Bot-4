@@ -1,7 +1,7 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import {
-  getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows, type DbStreamerEventSub,
+  getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows, adoptViewerWelcomeAccount, type DbStreamerEventSub,
 } from '../../db';
 import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { withTokenLock } from '../../twitch/twitchUserTokens';
@@ -72,12 +72,16 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
 /**
  * Saves a new connection's tokens. When the row was connected to a different Twitch account, the rewards the offline
  * pause paused on that account are unpaused with its token first, and its ledger rows are then dropped, unless rewards left
- * paused couldn't be logged.
+ * paused couldn't be logged. Another account's viewer welcomes are deleted before the save.
  * @param streamer - The streamer row as it is before the save.
  * @param token - The new connection's tokens.
  * @returns Resolves once saved.
  */
 async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
+  // Before the save, so the new channel never posts the old one's welcomes.
+  if (await adoptViewerWelcomeAccount(streamer.id, token.twitchUserId)) {
+    log.info(`Deleted the old Twitch account's viewer welcomes of streamer ${streamer.id}`);
+  }
   const save = (): Promise<void> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token));
   if (!streamer.twitch_user_id || streamer.twitch_user_id === token.twitchUserId) return save();
   await withRewardsReleased([streamer.id], async (recorded) => {

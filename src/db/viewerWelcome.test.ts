@@ -6,7 +6,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { getPool, withTransaction } from './pool';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, isViewerWelcomeUsed, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
+  claimViewerWelcome, isViewerWelcomeUsed, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
 } from './viewerWelcome';
 import { makeMockPool, type MockPool } from '../test-utils/mockMysqlPool';
 
@@ -48,10 +48,38 @@ describe('listViewerWelcomes', () => {
 describe('streamer edits', () => {
   it.each([[1, true], [0, false]])('report whether a row of that streamer changed (%i)', async (affectedRows, changed) => {
     pool.execute.mockResolvedValue([{ affectedRows }, []]);
-    await expect(updateViewerWelcomeMessage(5, '42', 'new')).resolves.toBe(changed);
-    await expect(deleteViewerWelcome(5, '42')).resolves.toBe(changed);
-    expect(pool.execute.mock.calls[0]![1]).toEqual(['new', 5, '42']);
-    expect(pool.execute.mock.calls[1]![1]).toEqual([5, '42']);
+    await expect(updateViewerWelcomeMessage(5, '42', 'new', 'old')).resolves.toBe(changed);
+    await expect(deleteViewerWelcome(5, '42', 'old')).resolves.toBe(changed);
+    expect(pool.execute.mock.calls[0]![1]).toEqual(['new', 5, '42', 'old']);
+    expect(pool.execute.mock.calls[1]![1]).toEqual([5, '42', 'old']);
+  });
+});
+
+describe('adoptViewerWelcomeAccount', () => {
+  /**
+   * Runs the adoption against a streamer row holding `stored`.
+   * @param stored - The account the welcomes belong to, or undefined for no such streamer.
+   * @returns The result and the statements run.
+   */
+  async function adopt(stored: string | null | undefined) {
+    const execute = vi.fn().mockResolvedValue([stored === undefined ? [] : [{ welcome_twitch_user_id: stored }], []]);
+    vi.mocked(withTransaction).mockImplementation((work) => work({ execute } as never));
+    const retired = await adoptViewerWelcomeAccount(5, 'new');
+    return { retired, statements: execute.mock.calls.map((c) => String(c[0]).split(' ').slice(0, 2).join(' ')) };
+  }
+
+  it('deletes another account\'s welcomes and switches them off', async () => {
+    await expect(adopt('old')).resolves.toEqual({
+      retired: true, statements: ['SELECT welcome_twitch_user_id', 'DELETE FROM', 'UPDATE streamer', 'UPDATE streamer'],
+    });
+  });
+
+  it('only records the first account connected', async () => {
+    await expect(adopt(null)).resolves.toEqual({ retired: false, statements: ['SELECT welcome_twitch_user_id', 'UPDATE streamer'] });
+  });
+
+  it.each(['new', undefined])('changes nothing for the same account or an unknown streamer (%s)', async (stored) => {
+    await expect(adopt(stored)).resolves.toEqual({ retired: false, statements: ['SELECT welcome_twitch_user_id'] });
   });
 });
 

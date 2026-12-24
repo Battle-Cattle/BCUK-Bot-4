@@ -82,33 +82,35 @@ export async function listViewerWelcomes(streamerId: number): Promise<ViewerWelc
 }
 
 /**
- * Replaces a viewer's message on the streamer's behalf.
+ * Replaces a viewer's message on the streamer's behalf, if it is still the one the streamer was shown.
  * @param streamerId - The streamer's `streamer.id`; another streamer's row is never touched.
  * @param twitchUserId - Twitch user ID of the viewer.
  * @param message - The new message, already validated.
- * @returns False when the streamer has no message stored for that viewer.
+ * @param shown - The message being replaced, as the streamer saw it.
+ * @returns False when the viewer's message is no longer that one, or there is none.
  */
-export async function updateViewerWelcomeMessage(streamerId: number, twitchUserId: string, message: string): Promise<boolean> {
+export async function updateViewerWelcomeMessage(streamerId: number, twitchUserId: string, message: string, shown: string): Promise<boolean> {
   const [result] = await getPool().execute<mysql.ResultSetHeader>(
     `UPDATE viewer_welcome_message SET message = ?, updated_by = 'streamer', updated_at = CURRENT_TIMESTAMP
-     WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL`,
-    [message, streamerId, twitchUserId],
+     WHERE streamer_id = ? AND twitch_user_id = ? AND message = ? COLLATE utf8mb4_bin`,
+    [message, streamerId, twitchUserId, shown],
   );
   return result.affectedRows > 0;
 }
 
 /**
- * Removes a viewer's message. The row stays with a NULL message, so that replaying the redemption that set
+ * Removes a viewer's message, if it is still the one the streamer was shown. The row stays with a NULL message, so that replaying the redemption that set
  * it doesn't bring it back, and the viewer's welcome for the current stream stays used up.
  * @param streamerId - The streamer's `streamer.id`; another streamer's row is never touched.
  * @param twitchUserId - Twitch user ID of the viewer.
- * @returns False when the streamer has no message stored for that viewer.
+ * @param shown - The message being removed, as the streamer saw it.
+ * @returns False when the viewer's message is no longer that one, or there is none.
  */
-export async function deleteViewerWelcome(streamerId: number, twitchUserId: string): Promise<boolean> {
+export async function deleteViewerWelcome(streamerId: number, twitchUserId: string, shown: string): Promise<boolean> {
   const [result] = await getPool().execute<mysql.ResultSetHeader>(
     `UPDATE viewer_welcome_message SET message = NULL, updated_by = 'streamer', updated_at = CURRENT_TIMESTAMP
-     WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL`,
-    [streamerId, twitchUserId],
+     WHERE streamer_id = ? AND twitch_user_id = ? AND message = ? COLLATE utf8mb4_bin`,
+    [streamerId, twitchUserId, shown],
   );
   return result.affectedRows > 0;
 }
@@ -220,4 +222,29 @@ export async function setViewerWelcomeSettings(streamerId: number, settings: Vie
   await getPool().execute('UPDATE streamer SET welcome_enabled = ?, welcome_reward_id = ? WHERE id = ?', [
     settings.enabled ? 1 : 0, settings.rewardId, streamerId,
   ]);
+}
+
+/**
+ * Records which Twitch account a streamer's welcomes belong to. When they belonged to another one, that
+ * channel's welcomes are deleted and welcomes are switched off, forgetting its reward.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param twitchUserId - Twitch user ID of the account being connected.
+ * @returns True when another account's welcomes were retired.
+ */
+export async function adoptViewerWelcomeAccount(streamerId: number, twitchUserId: string): Promise<boolean> {
+  return withTransaction(async (conn) => {
+    const [rows] = await conn.execute<mysql.RowDataPacket[]>(
+      'SELECT welcome_twitch_user_id FROM streamer WHERE id = ? FOR UPDATE',
+      [streamerId],
+    );
+    const row = rows[0];
+    if (!row || row.welcome_twitch_user_id === twitchUserId) return false;
+    const changed = row.welcome_twitch_user_id !== null;
+    if (changed) {
+      await conn.execute('DELETE FROM viewer_welcome_message WHERE streamer_id = ?', [streamerId]);
+      await conn.execute('UPDATE streamer SET welcome_enabled = 0, welcome_reward_id = NULL WHERE id = ?', [streamerId]);
+    }
+    await conn.execute('UPDATE streamer SET welcome_twitch_user_id = ? WHERE id = ?', [twitchUserId, streamerId]);
+    return changed;
+  });
 }

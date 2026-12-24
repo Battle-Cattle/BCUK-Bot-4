@@ -11,6 +11,7 @@ vi.mock('../../db', () => ({
   initEventConfig: vi.fn(),
   initAlertConfigs: vi.fn(),
   deleteRewardOfflinePauseRows: vi.fn(),
+  adoptViewerWelcomeAccount: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 
@@ -42,7 +43,7 @@ vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
 
 import supertest from 'supertest';
 import router, { isExpectedTwitchAccount, validateOAuthCallback } from './eventsubCallback';
-import { getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows } from '../../db';
+import { getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows, adoptViewerWelcomeAccount } from '../../db';
 import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { exchangeCode, getUserFromToken } from '../../twitch/twitchUserTokens';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
@@ -185,6 +186,15 @@ describe('GET /twitch/eventsub/callback — connecting a different Twitch accoun
     await supertest(buildApp()).get(CALLBACK_URL);
     expect(saveStreamerToken).toHaveBeenCalled();
     expect(deleteRewardOfflinePauseRows).not.toHaveBeenCalled();
+  });
+
+  it('hands the new account to the viewer welcomes before saving it', async () => {
+    vi.mocked(adoptViewerWelcomeAccount).mockResolvedValueOnce(true);
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(adoptViewerWelcomeAccount).toHaveBeenCalledWith(MOCK_STREAMER.id, 'twitch123');
+    // Both ran, so each order list has its first entry.
+    expect(vi.mocked(adoptViewerWelcomeAccount).mock.invocationCallOrder[0]!)
+      .toBeLessThan(vi.mocked(saveStreamerToken).mock.invocationCallOrder[0]!);
   });
 
   it('still connects when dropping the old rows fails', async () => {

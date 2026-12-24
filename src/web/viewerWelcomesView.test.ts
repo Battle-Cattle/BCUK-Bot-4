@@ -28,6 +28,7 @@ describe('viewerWelcomes view', () => {
     for (const action of ['/welcome-messages/555', '/welcome-messages/555/delete']) {
       const form = new RegExp(`<form[^>]*action="${action}"[\\s\\S]*?</form>`).exec(html)?.[0] ?? '';
       expect(form, action).toContain('name="_csrf" value="tok"');
+      expect(form, action).toContain('name="shown" value="hello &lt;b&gt;all&lt;/b&gt;"');
     }
     expect(html).toContain('value="hello &lt;b&gt;all&lt;/b&gt;"');
     expect(html).toContain('Last changed 2026-12-01 18:30 UTC by the viewer');
@@ -49,7 +50,7 @@ describe('viewerWelcomes view', () => {
 
   it.each([
     [{ error: 'welcome_invalid' }, 'isn’t allowed'],
-    [{ error: 'welcome_not_found' }, 'no longer has a welcome message'],
+    [{ error: 'welcome_not_found' }, 'has changed or been removed'],
     [{ success: 'welcome_removed' }, 'Welcome message removed.'],
   ])('shows the result %j', async (result, text) => {
     await expect(renderPage(result)).resolves.toContain(text);
