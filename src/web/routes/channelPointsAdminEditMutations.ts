@@ -40,7 +40,11 @@ async function prepareRewardEdit(
   // queue on: the confirmation setting may have been switched on after a write that skipped it.
   if (await isCompanionConfirmationRequired(streamerId, reward.twitchRewardId)) changes.should_redemptions_skip_request_queue = false;
   // By title too: a save that stopped before storing its new reward leaves a hidden one that must stay hidden.
-  if (current.title === WELCOME_REWARD_TITLE || await isWelcomeReward(streamerId, reward.twitchRewardId)) lockWelcomeFields(changes);
+  const stored = await isWelcomeReward(streamerId, reward.twitchRewardId);
+  const unstored = !stored && current.title === WELCOME_REWARD_TITLE;
+  if (stored || unstored) lockWelcomeFields(changes);
+  // Renaming an unstored one would get past the check above on the next edit.
+  if (unstored) delete changes.title;
   return { changes, current };
 }
 
