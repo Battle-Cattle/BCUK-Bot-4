@@ -117,11 +117,15 @@ async function enable(
  * @param cost - Channel point cost.
  * @param releasedBefore - The streamer's release count when the save began.
  * @returns Null when Twitch accepted it, `welcome_reward_pending` when it may not have, or `welcome_reconnect` when
- *   the credentials were being removed and it was hidden again.
+ *   the credentials were being removed, leaving it hidden.
  */
 async function show(
   streamerId: number, broadcaster: Broadcaster, rewardId: string, cost: number, releasedBefore: number | undefined,
 ): Promise<WelcomeRewardError | null> {
+  // A release only waits so long for this save, then removes the credentials. One that began before now may not have
+  // seen this reward's ID, so it must not be shown at all.
+  const releasing = (): boolean => releases.get(streamerId) !== releasedBefore || isHeld(streamerId);
+  if (releasing()) return 'welcome_reconnect';
   let shown: WelcomeRewardError | null = null;
   try {
     // Never `is_paused`: that belongs to the offline pause.
@@ -133,8 +137,8 @@ async function show(
     log.warn(`Could not show the welcome reward of streamer ${streamerId}:`, err);
     shown = 'welcome_reward_pending';
   }
-  // A release only waits so long for this save, then removes the credentials, so hide it again with the token held here.
-  if (releases.get(streamerId) === releasedBefore && !isHeld(streamerId)) return shown;
+  // One that began while Twitch was answering: hide it again with the token held here.
+  if (!releasing()) return shown;
   try {
     await updateCustomReward(broadcaster.accountId, rewardId, broadcaster.token, { is_enabled: false });
   } catch (err) {
@@ -221,7 +225,7 @@ async function hide(streamerId: number, reading: Promise<HideTarget | null>): Pr
 /**
  * Disables the reward without changing the switch, before the credentials that manage it go. The caller only waits so
  * long, after which the account can change or the streamer go, so the reward and credentials are read at once. A save
- * still ahead in the queue is told to hide what it shows.
+ * still ahead in the queue is told not to leave its reward shown.
  * @param streamerId - The streamer's `streamer.id`.
  * @returns Resolves once tried. Never rejects.
  */
@@ -230,8 +234,7 @@ export async function hideWelcomeReward(streamerId: number): Promise<void> {
   const reading = hideTargetOf(streamerId);
   // Reported by `hide` once its turn comes.
   reading.catch(() => {});
-  // With nothing stored at the time of asking, a save ahead in the queue may have stored a reward since.
-  await runWelcomeExclusive(streamerId, () => hide(streamerId, reading.then((target) => target ?? hideTargetOf(streamerId))));
+  await runWelcomeExclusive(streamerId, () => hide(streamerId, reading));
 }
 
 /**
