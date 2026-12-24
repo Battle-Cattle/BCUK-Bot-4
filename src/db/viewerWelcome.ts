@@ -250,14 +250,29 @@ export async function getViewerWelcomeSettings(streamerId: number): Promise<View
 }
 
 /**
- * Saves a streamer's welcome message settings.
+ * Switches welcomes on with their reward, only while the streamer's connected account is the one given and owns
+ * the welcomes, so a change of account meanwhile can't bring another channel's reward back.
  * @param streamerId - The streamer's `streamer.id`.
- * @param settings - Whether welcomes are on, and the reward that sets them.
+ * @param rewardId - Twitch reward UUID of the welcome reward, created for that account.
+ * @param accountId - Twitch user ID of the account the reward belongs to.
+ * @returns False when the streamer is on another account or it hasn't taken the welcomes over, so nothing changed.
  */
-export async function setViewerWelcomeSettings(streamerId: number, settings: ViewerWelcomeSettings): Promise<void> {
-  await getPool().execute('UPDATE streamer SET welcome_enabled = ?, welcome_reward_id = ? WHERE id = ?', [
-    settings.enabled ? 1 : 0, settings.rewardId, streamerId,
-  ]);
+export async function enableViewerWelcomes(streamerId: number, rewardId: string, accountId: string): Promise<boolean> {
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE streamer SET welcome_enabled = 1, welcome_reward_id = ?
+     WHERE id = ? AND twitch_user_id = ? AND welcome_twitch_user_id = ?`,
+    [rewardId, streamerId, accountId, accountId],
+  );
+  // Matched rows are counted, so saving the same settings again still reports true.
+  return result.affectedRows > 0;
+}
+
+/**
+ * Switches welcomes off. The reward ID is kept, so switching them on again reuses the reward.
+ * @param streamerId - The streamer's `streamer.id`.
+ */
+export async function disableViewerWelcomes(streamerId: number): Promise<void> {
+  await getPool().execute('UPDATE streamer SET welcome_enabled = 0 WHERE id = ?', [streamerId]);
 }
 
 /**

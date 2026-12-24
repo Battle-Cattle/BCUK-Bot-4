@@ -14,6 +14,7 @@ import {
   NOT_A_STREAMER_REDIRECT,
 } from './channelPointsAdminShared';
 import { deleteRewardAndPricing } from '../../twitch/pricing/rewardPricingService';
+import { isWelcomeReward } from '../../twitch/welcome/welcomeRewardGuard';
 
 const log = createLogger('ChannelPointsAdminMutations');
 export const router = Router();
@@ -59,7 +60,11 @@ router.post('/rewards', requireAuth, csrfProtection, async (req, res) => {
 router.post('/rewards/:twitchRewardId/delete', requireAuth, csrfProtection, (req, res) =>
   handleRewardDeleteAction(
     req, res,
-    (streamer, twitchRewardId) => deleteRewardAndPricing(streamer.id, twitchRewardId),
+    async (streamer, twitchRewardId) => {
+      if (await isWelcomeReward(streamer.id, twitchRewardId)) return 'welcome_reward_managed';
+      await deleteRewardAndPricing(streamer.id, twitchRewardId);
+      return undefined;
+    },
     { log, successCode: 'reward_deleted', errorLogLabel: 'Reward delete error:', errorCode: 'delete_failed' },
   ));
 
@@ -88,6 +93,8 @@ router.post('/rewards/:twitchRewardId/companion-confirmation', requireAuth, csrf
     // Shares the reward's slot with edits, so an edit can't read the queue setting between the Twitch change and the saved
     // requirement below, and put auto-fulfilment back on.
     const saved = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
+      // A welcome redemption is never held for the companion app, so the setting would do nothing.
+      if (required && await isWelcomeReward(streamer.id, twitchRewardId)) return 'welcome';
       if (required) {
         const token = streamer.twitch_user_id ? await getValidToken(streamer) : null;
         if (!streamer.twitch_user_id || !token) return false;
@@ -96,6 +103,7 @@ router.post('/rewards/:twitchRewardId/companion-confirmation', requireAuth, csrf
       await setCompanionConfirmationRequired(streamer.id, twitchRewardId, required);
       return true;
     });
+    if (saved === 'welcome') return redirectWithError(res, '/channel-points', 'welcome_reward_managed');
     if (!saved) return redirectWithError(res, '/channel-points', 'confirmation_failed');
 
     res.redirect('/channel-points?success=confirmation_saved');

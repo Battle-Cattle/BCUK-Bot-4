@@ -2,6 +2,7 @@
   "_comment": "Illustrative data for ui-check only. Channel Points admin for a connected streamer with one reward and no pricing config: the page has several <details> disclosure toggles (.disclosure-toggle), so it shows their keyboard focus ring.",
   "view": "channelPointsAdmin",
   "locals": {
+    "welcome": { "enabled": false, "rewardId": null, "ownsWelcomes": true, "cost": 1000, "warning": null },
     "user": {
       "discordId": "1",
       "discordName": "Streamer",

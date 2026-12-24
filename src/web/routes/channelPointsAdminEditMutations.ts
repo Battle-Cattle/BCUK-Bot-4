@@ -12,6 +12,7 @@ import { logAndRedirectError, redirectWithError } from './errorHandling';
 import { effectiveCooldownSeconds, NOT_A_STREAMER_REDIRECT } from './channelPointsAdminShared';
 import { parseRewardEdit } from './channelPointsAdminEdit';
 import { runRewardExclusive } from './channelPointsAdminRewardQueue';
+import { isWelcomeReward, lockWelcomeFields } from '../../twitch/welcome/welcomeRewardGuard';
 
 const log = createLogger('ChannelPointsAdminEditMutations');
 export const router = Router();
@@ -38,6 +39,7 @@ async function prepareRewardEdit(
   // companion confirmation must never skip it. Always sent, even when the snapshot above shows the
   // queue on: the confirmation setting may have been switched on after a write that skipped it.
   if (await isCompanionConfirmationRequired(streamerId, reward.twitchRewardId)) changes.should_redemptions_skip_request_queue = false;
+  if (await isWelcomeReward(streamerId, reward.twitchRewardId)) lockWelcomeFields(changes);
   return { changes, current };
 }
 

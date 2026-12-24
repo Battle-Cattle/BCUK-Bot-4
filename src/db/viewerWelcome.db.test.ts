@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, adoptViewerWelcomeAccount, getViewerWelcomeMessage, isViewerWelcomeUsed, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
+  claimViewerWelcome, adoptViewerWelcomeAccount, getViewerWelcomeMessage, isViewerWelcomeUsed, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
 } from './viewerWelcome';
 import { getPool } from './pool';
 import { insertRow } from '../test-utils/realDbRows';
@@ -21,9 +21,18 @@ async function newStreamer(): Promise<number> {
 async function newWelcomingStreamer(): Promise<number> {
   const id = await newStreamer();
   await getPool().execute('UPDATE streamer SET welcome_twitch_user_id = ? WHERE id = ?', ['acct', id]);
+  await switchOn(id);
   await getPool().execute('UPDATE streamer SET twitch_user_id = NULL WHERE id = ?', [id]);
-  await setViewerWelcomeSettings(id, { enabled: true, rewardId: null });
   return id;
+}
+
+/**
+ * Connects account `acct` as the owner of the streamer's welcomes and switches them on.
+ * @param id - The streamer's `streamer.id`.
+ */
+async function switchOn(id: number): Promise<void> {
+  await getPool().execute('UPDATE streamer SET twitch_user_id = ?, welcome_twitch_user_id = ? WHERE id = ?', ['acct', 'acct', id]);
+  await expect(enableViewerWelcomes(id, 'rwd', 'acct')).resolves.toBe(true);
 }
 
 /**
@@ -42,7 +51,7 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(getViewerWelcomeSettings(id)).resolves.toMatchObject({ enabled: false, rewardId: null });
     await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'), 'acct');
     await expect(listEnabledViewerWelcomeKeys()).resolves.not.toContainEqual({ streamerId: id, twitchUserId: '42' });
-    await setViewerWelcomeSettings(id, { enabled: true, rewardId: 'rwd' });
+    await switchOn(id);
     await expect(getViewerWelcomeSettings(id)).resolves.toMatchObject({ enabled: true, rewardId: 'rwd' });
     await expect(listEnabledViewerWelcomeKeys()).resolves.toContainEqual({ streamerId: id, twitchUserId: '42' });
   });
@@ -63,8 +72,7 @@ describe('viewer_welcome_message (real MySQL)', () => {
     const id = await newStreamer();
     await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'), 'acct');
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-02T18:00:00Z'), 'acct')).resolves.toBeNull();
-    await setViewerWelcomeSettings(id, { enabled: true, rewardId: null });
-    await getPool().execute('UPDATE streamer SET twitch_user_id = NULL, welcome_twitch_user_id = ? WHERE id = ?', ['acct', id]);
+    await switchOn(id);
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-02T18:00:00Z'), 'acct')).resolves.toBe('hi');
   });
 
@@ -72,9 +80,10 @@ describe('viewer_welcome_message (real MySQL)', () => {
     const id = await newWelcomingStreamer();
     await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'), 'acct');
     await expect(getViewerWelcomeMessage(id, '42')).resolves.toBe('hi');
-    await setViewerWelcomeSettings(id, { enabled: false, rewardId: null });
+    await disableViewerWelcomes(id);
     await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
-    await setViewerWelcomeSettings(id, { enabled: true, rewardId: null });
+    await expect(getViewerWelcomeSettings(id)).resolves.toMatchObject({ enabled: false, rewardId: 'rwd' });
+    await switchOn(id);
     await deleteViewerWelcome(id, '42', 'hi');
     await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
   });
@@ -157,5 +166,14 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(deleteViewerWelcome(other, '42', 'hi')).resolves.toBe(false);
     await getPool().execute('DELETE FROM streamer WHERE id = ?', [id]);
     await expect(listViewerWelcomes(id)).resolves.toEqual([]);
+  });
+
+  it('switches on only for the connected account that owns the welcomes, and again without error', async () => {
+    const id = await newStreamer();
+    await getPool().execute('UPDATE streamer SET twitch_user_id = ?, welcome_twitch_user_id = ? WHERE id = ?', ['new', 'new', id]);
+    await expect(enableViewerWelcomes(id, 'old-reward', 'old')).resolves.toBe(false);
+    await expect(getViewerWelcomeSettings(id)).resolves.toMatchObject({ enabled: false, rewardId: null });
+    await expect(enableViewerWelcomes(id, 'rwd', 'new')).resolves.toBe(true);
+    await expect(enableViewerWelcomes(id, 'rwd', 'new')).resolves.toBe(true);
   });
 });

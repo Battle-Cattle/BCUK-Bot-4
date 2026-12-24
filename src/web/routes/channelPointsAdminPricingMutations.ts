@@ -17,6 +17,7 @@ import {
 } from './channelPointsAdminShared';
 import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 import { applyDecayTick, resetAndDeletePricing } from '../../twitch/pricing/rewardPricingService';
+import { isWelcomeReward } from '../../twitch/welcome/welcomeRewardGuard';
 
 const log = createLogger('ChannelPointsAdminPricingMutations');
 export const router = Router();
@@ -78,7 +79,7 @@ function parsePricingForm(body: Record<string, string | string[] | undefined>): 
  * Why a pricing save was refused: its config is gone, the page it came from no longer matches what is stored, or a blank
  * first setup had no Twitch cost to start from.
  */
-type SaveRefusal = 'pricing_removed' | 'pricing_changed' | 'no_twitch_cost';
+type SaveRefusal = 'pricing_removed' | 'pricing_changed' | 'no_twitch_cost' | 'welcome_reward_managed';
 
 /**
  * Sets up a reward's first pricing config, filling blank fields from the reward and the form's defaults.
@@ -155,6 +156,8 @@ router.post('/rewards/:twitchRewardId/pricing', requireAuth, csrfProtection, asy
     // One change of a reward at a time (edits, pricing saves and deletes share the slot), so a save can't write a
     // cooldown read before a newer reward edit landed.
     const refused = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
+      // The welcome switch owns that reward's cost.
+      if (await isWelcomeReward(streamer.id, twitchRewardId)) return 'welcome_reward_managed';
       const refusal = await savePricingForm(streamer, twitchRewardId, config, body);
       if (refusal) return refusal;
 

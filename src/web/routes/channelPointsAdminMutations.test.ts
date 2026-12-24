@@ -4,6 +4,7 @@ import { mockLogger } from '../../test-utils/loggerMock';
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 vi.mock('../../db', () => ({
+  getViewerWelcomeSettings: vi.fn(),
   getStreamerByDiscordId: vi.fn(),
   setCompanionConfirmationRequired: vi.fn(),
 }));
@@ -35,7 +36,7 @@ vi.mock('../../twitch/pricing/rewardPricingService', () => ({
 import supertest from 'supertest';
 import { router } from './channelPointsAdminMutations';
 import {
-  getStreamerByDiscordId, setCompanionConfirmationRequired,
+  getStreamerByDiscordId, setCompanionConfirmationRequired, getViewerWelcomeSettings,
 } from '../../db';
 import { createCustomReward, updateCustomReward, TwitchRewardUnsupportedError } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
@@ -211,5 +212,34 @@ describe('POST /rewards/:twitchRewardId/companion-confirmation', () => {
     vi.mocked(setCompanionConfirmationRequired).mockRejectedValueOnce(new Error('DB down'));
     const dbDown = await supertest(buildApp()).post(path).type('form').send({});
     expect(dbDown.headers.location).toBe('/channel-points?error=confirmation_failed');
+  });
+});
+
+describe('the welcome reward', () => {
+  beforeEach(() => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true });
+  });
+
+  it.each([VALID_REWARD_ID, VALID_REWARD_ID.toUpperCase()])('cannot be deleted as %s', async (id) => {
+    const res = await supertest(buildApp()).post(`/rewards/${id}/delete`);
+    expect(res.headers.location).toBe('/channel-points?error=welcome_reward_managed');
+    expect(deleteRewardAndPricing).not.toHaveBeenCalled();
+  });
+
+  it('is not deleted when the setting cannot be read', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockRejectedValue(new Error('db down'));
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/delete`);
+    expect(res.headers.location).toBe('/channel-points?error=delete_failed');
+    expect(deleteRewardAndPricing).not.toHaveBeenCalled();
+  });
+
+  it('cannot be made to wait for the companion app, but that can be switched off', async () => {
+    const url = `/rewards/${VALID_REWARD_ID}/companion-confirmation`;
+    const on = await supertest(buildApp()).post(url).type('form').send({ enabled: 'on' });
+    expect(on.headers.location).toBe('/channel-points?error=welcome_reward_managed');
+    expect(setCompanionConfirmationRequired).not.toHaveBeenCalled();
+    const off = await supertest(buildApp()).post(url).type('form').send({});
+    expect(off.headers.location).toBe('/channel-points?success=confirmation_saved');
   });
 });

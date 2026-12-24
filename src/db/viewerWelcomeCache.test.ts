@@ -5,12 +5,13 @@ vi.mock('./viewerWelcome', () => ({
   listEnabledViewerWelcomeKeys: keys,
   saveRedeemedViewerWelcome: vi.fn(async () => {}),
   deleteViewerWelcome: vi.fn(async () => true),
-  setViewerWelcomeSettings: vi.fn(async () => {}),
+  enableViewerWelcomes: vi.fn(async () => true),
+  disableViewerWelcomes: vi.fn(async () => {}),
   adoptViewerWelcomeAccount: vi.fn(async () => true),
 }));
 
 import { hasViewerWelcome, invalidateViewerWelcomeCache } from './viewerWelcomeCache';
-import { saveRedeemedViewerWelcome, deleteViewerWelcome, setViewerWelcomeSettings, adoptViewerWelcomeAccount } from './viewerWelcomeWrites';
+import { saveRedeemedViewerWelcome, deleteViewerWelcome, enableViewerWelcomes, disableViewerWelcomes, adoptViewerWelcomeAccount } from './viewerWelcomeWrites';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -31,7 +32,8 @@ describe('viewer welcome cache', () => {
     ['a redemption', () => saveRedeemedViewerWelcome(5, { twitchUserId: '42', twitchLogin: 'v', displayName: 'V', message: 'hi', redeemedAt: new Date(0) }, 'acct')],
     ['a removal', () => deleteViewerWelcome(5, '42', 'hi')],
     ['an account change', () => adoptViewerWelcomeAccount(5, 'new-account')],
-    ['a settings change', () => setViewerWelcomeSettings(5, { enabled: false, rewardId: null })],
+    ['switching on', () => enableViewerWelcomes(5, 'rwd', 'acct')],
+    ['switching off', () => disableViewerWelcomes(5)],
   ])('reloads after %s', async (_label, write) => {
     await hasViewerWelcome(5, '42');
     keys.mockResolvedValue([]);

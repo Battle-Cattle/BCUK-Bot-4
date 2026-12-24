@@ -4,6 +4,7 @@ import { mockLogger } from '../../test-utils/loggerMock';
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 vi.mock('../../db', () => ({
+  getViewerWelcomeSettings: vi.fn(),
   getStreamerByDiscordId: vi.fn(),
   updatePricingCooldownForReward: vi.fn(),
   isCompanionConfirmationRequired: vi.fn(),
@@ -32,7 +33,7 @@ vi.mock('../../twitch/twitchUserTokens', () => ({
 import supertest from 'supertest';
 import { router } from './channelPointsAdminEditMutations';
 import {
-  getStreamerByDiscordId, updatePricingCooldownForReward, isCompanionConfirmationRequired,
+  getStreamerByDiscordId, updatePricingCooldownForReward, isCompanionConfirmationRequired, getViewerWelcomeSettings,
 } from '../../db';
 import { getCustomReward, updateCustomReward } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
@@ -235,3 +236,16 @@ describe('POST /rewards/:twitchRewardId', () => {
   });
 });
 
+describe('editing the welcome reward', () => {
+  it('changes the title but not the cost or enabled state, and keeps what a refund needs', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true });
+    vi.mocked(getCustomReward).mockResolvedValue({ ...CURRENT_REWARD, should_redemptions_skip_request_queue: true } as any);
+    vi.mocked(updateCustomReward).mockResolvedValue(CURRENT_REWARD as any);
+    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
+      .send({ title: 'New Title', cost: '5', is_global_cooldown_enabled: 'on', global_cooldown_seconds: '300' });
+    expect(updateCustomReward).toHaveBeenCalledWith('twitch123', VALID_REWARD_ID, 'user-token', {
+      title: 'New Title', is_user_input_required: true, should_redemptions_skip_request_queue: false,
+    });
+  });
+});

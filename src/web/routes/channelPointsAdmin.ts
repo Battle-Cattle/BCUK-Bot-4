@@ -22,6 +22,7 @@ import { router as channelPointsEditMutationsRouter } from './channelPointsAdmin
 import { router as channelPointsPricingMutationsRouter } from './channelPointsAdminPricingMutations';
 import { router as channelPointsOfflinePauseRouter } from './channelPointsAdminOfflinePause';
 import channelPointsEventsRouter from './channelPointsEvents';
+import { router as channelPointsWelcomeRouter, loadWelcomePanel } from './channelPointsAdminWelcome';
 
 const log = createLogger('ChannelPointsAdmin');
 const router = Router();
@@ -30,10 +31,12 @@ const KNOWN_ERRORS = new Set([
   'not_a_streamer', 'invalid_reward_id', 'invalid_config', 'save_failed',
   'delete_failed', 'invalid_settings', 'invalid_reward_fields', 'create_failed', 'update_failed',
   'confirmation_failed', 'confirmation_unsupported', 'reward_not_found', 'pricing_removed', 'pricing_changed', 'no_twitch_cost', 'offline_pause_failed',
+  'welcome_reward_managed', 'welcome_invalid_cost', 'welcome_reconnect', 'welcome_not_owner', 'welcome_unsupported',
+  'welcome_create_refused', 'welcome_reward_pending', 'welcome_hide_failed', 'welcome_switch_failed',
 ]);
 const KNOWN_SUCCESSES = new Set([
   'pricing_saved', 'pricing_deleted', 'pricing_settings_saved', 'reward_created', 'reward_updated', 'reward_deleted',
-  'confirmation_saved', 'offline_pause_saved',
+  'confirmation_saved', 'offline_pause_saved', 'welcome_on', 'welcome_off',
 ]);
 
 /** Selectable "last N hours" ranges for the price history chart; streams here typically run ~3h. */
@@ -163,6 +166,8 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       ? { ...offlinePauseSettings, optedOut: [...offlinePauseSettings.optedOut], botPaused: [...offlinePauseSettings.botPaused] }
       : null;
 
+    const welcome = await loadWelcomePanel(streamer, { isConnected, needsReconnect }, twitchRewards);
+
     const historyHours = parseHistoryHours(req.query.hours);
     const rangeEndMs = Date.now();
     const rangeStartMs = rangeEndMs - historyHours * 60 * 60 * 1000;
@@ -234,6 +239,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       rewards,
       pricingSettings,
       offlinePause,
+      welcome,
       historyHours,
       historyHourOptions: HISTORY_HOUR_OPTIONS,
       error: filterQueryParam(req.query.error, KNOWN_ERRORS),
@@ -250,5 +256,6 @@ router.use(channelPointsMutationsRouter);
 router.use(channelPointsEditMutationsRouter);
 router.use(channelPointsPricingMutationsRouter);
 router.use(channelPointsOfflinePauseRouter);
+router.use(channelPointsWelcomeRouter);
 
 export default router;
