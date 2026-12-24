@@ -226,7 +226,8 @@ export async function setViewerWelcomeSettings(streamerId: number, settings: Vie
 
 /**
  * Records which Twitch account a streamer's welcomes belong to. When they belonged to another one, that
- * channel's welcomes are deleted and welcomes are switched off, forgetting its reward.
+ * channel's welcomes are deleted and welcomes are switched off, forgetting its reward. Does nothing unless the
+ * row's token is still that account's, so a connection since replaced or disconnected can't retire anything.
  * @param streamerId - The streamer's `streamer.id`.
  * @param twitchUserId - Twitch user ID of the account being connected.
  * @returns True when another account's welcomes were retired.
@@ -234,11 +235,11 @@ export async function setViewerWelcomeSettings(streamerId: number, settings: Vie
 export async function adoptViewerWelcomeAccount(streamerId: number, twitchUserId: string): Promise<boolean> {
   return withTransaction(async (conn) => {
     const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-      'SELECT welcome_twitch_user_id FROM streamer WHERE id = ? FOR UPDATE',
+      'SELECT twitch_user_id, welcome_twitch_user_id FROM streamer WHERE id = ? FOR UPDATE',
       [streamerId],
     );
     const row = rows[0];
-    if (!row || row.welcome_twitch_user_id === twitchUserId) return false;
+    if (row?.twitch_user_id !== twitchUserId || row.welcome_twitch_user_id === twitchUserId) return false;
     const changed = row.welcome_twitch_user_id !== null;
     if (changed) {
       await conn.execute('DELETE FROM viewer_welcome_message WHERE streamer_id = ?', [streamerId]);

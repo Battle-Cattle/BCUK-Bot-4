@@ -59,10 +59,11 @@ describe('adoptViewerWelcomeAccount', () => {
   /**
    * Runs the adoption against a streamer row holding `stored`.
    * @param stored - The account the welcomes belong to, or undefined for no such streamer.
+   * @param token - The account the row's token belongs to.
    * @returns The result and the statements run.
    */
-  async function adopt(stored: string | null | undefined) {
-    const execute = vi.fn().mockResolvedValue([stored === undefined ? [] : [{ welcome_twitch_user_id: stored }], []]);
+  async function adopt(stored: string | null | undefined, token: string | null = 'new') {
+    const execute = vi.fn().mockResolvedValue([stored === undefined ? [] : [{ twitch_user_id: token, welcome_twitch_user_id: stored }], []]);
     vi.mocked(withTransaction).mockImplementation((work) => work({ execute } as never));
     const retired = await adoptViewerWelcomeAccount(5, 'new');
     return { retired, statements: execute.mock.calls.map((c) => String(c[0]).split(' ').slice(0, 2).join(' ')) };
@@ -70,16 +71,20 @@ describe('adoptViewerWelcomeAccount', () => {
 
   it('deletes another account\'s welcomes and switches them off', async () => {
     await expect(adopt('old')).resolves.toEqual({
-      retired: true, statements: ['SELECT welcome_twitch_user_id', 'DELETE FROM', 'UPDATE streamer', 'UPDATE streamer'],
+      retired: true, statements: ['SELECT twitch_user_id,', 'DELETE FROM', 'UPDATE streamer', 'UPDATE streamer'],
     });
   });
 
   it('only records the first account connected', async () => {
-    await expect(adopt(null)).resolves.toEqual({ retired: false, statements: ['SELECT welcome_twitch_user_id', 'UPDATE streamer'] });
+    await expect(adopt(null)).resolves.toEqual({ retired: false, statements: ['SELECT twitch_user_id,', 'UPDATE streamer'] });
+  });
+
+  it.each(['other', null])('retires nothing once the token is no longer that account\'s (%s)', async (token) => {
+    await expect(adopt('old', token)).resolves.toEqual({ retired: false, statements: ['SELECT twitch_user_id,'] });
   });
 
   it.each(['new', undefined])('changes nothing for the same account or an unknown streamer (%s)', async (stored) => {
-    await expect(adopt(stored)).resolves.toEqual({ retired: false, statements: ['SELECT welcome_twitch_user_id'] });
+    await expect(adopt(stored)).resolves.toEqual({ retired: false, statements: ['SELECT twitch_user_id,'] });
   });
 });
 

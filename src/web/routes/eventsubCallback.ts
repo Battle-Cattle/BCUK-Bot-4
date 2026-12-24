@@ -77,7 +77,7 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
  * @param token - The new connection's tokens.
  * @returns Resolves once saved.
  */
-async function saveTokenAndPauseRows(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
+async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
   const save = (): Promise<void> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token));
   if (!streamer.twitch_user_id || streamer.twitch_user_id === token.twitchUserId) return save();
   await withRewardsReleased([streamer.id], async (recorded) => {
@@ -90,16 +90,13 @@ async function saveTokenAndPauseRows(streamer: DbStreamerEventSub, token: Parame
 }
 
 /**
- * Saves a new connection, then deletes the viewer welcomes of any other Twitch account the row held them for. That
- * comes last, so a connection that fails deletes nothing; if the deletion itself fails, connecting again retries it.
- * @param streamer - The streamer row as it is before the save.
- * @param token - The new connection's tokens.
- * @returns Resolves once saved.
+ * Deletes the viewer welcomes of any other Twitch account the row held them for. Connecting again retries a failure.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param twitchUserId - Twitch user ID of the account just connected.
  */
-async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
-  await saveTokenAndPauseRows(streamer, token);
-  if (await adoptViewerWelcomeAccount(streamer.id, token.twitchUserId)) {
-    log.info(`Deleted the old Twitch account's viewer welcomes of streamer ${streamer.id}`);
+async function retireOtherAccountsWelcomes(streamerId: number, twitchUserId: string): Promise<void> {
+  if (await adoptViewerWelcomeAccount(streamerId, twitchUserId)) {
+    log.info(`Deleted the old Twitch account's viewer welcomes of streamer ${streamerId}`);
   }
 }
 
@@ -171,6 +168,8 @@ router.get('/twitch/eventsub/callback', async (req, res) => {
     await initAlertConfigs(checked.streamerId);
     clearAuthFailedSubs(twitchUser.login.toLowerCase());
     reloadEventSubSubscriptions();
+    // Last, so a failure here leaves the new connection fully set up.
+    await retireOtherAccountsWelcomes(checked.streamerId, twitchUser.id);
     log.info(`EventSub OAuth connected for ${streamer.twitch_name}`);
     res.redirect('/user/settings?success=twitch_connected');
   } catch (err) {

@@ -114,10 +114,15 @@ describe('viewer_welcome_message (real MySQL)', () => {
 
   it('retires the welcomes only when a different account is connected', async () => {
     const id = await newWelcomingStreamer();
+    const connect = (account: string) => getPool().execute('UPDATE streamer SET twitch_user_id = ? WHERE id = ?', [account, id]);
+    await connect('first');
     await expect(adoptViewerWelcomeAccount(id, 'first')).resolves.toBe(false);
     await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'));
     await expect(adoptViewerWelcomeAccount(id, 'first')).resolves.toBe(false);
+    // A connection that the row no longer holds retires nothing.
+    await expect(adoptViewerWelcomeAccount(id, 'second')).resolves.toBe(false);
     await expect(listViewerWelcomes(id)).resolves.toHaveLength(1);
+    await connect('second');
     await expect(adoptViewerWelcomeAccount(id, 'second')).resolves.toBe(true);
     await expect(listViewerWelcomes(id)).resolves.toEqual([]);
     await expect(getViewerWelcomeSettings(id)).resolves.toEqual({ enabled: false, rewardId: null });
