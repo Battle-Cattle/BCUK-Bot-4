@@ -254,12 +254,22 @@ describe('editing a welcome reward that was never stored', () => {
   it('leaves it hidden and keeps its title, which is how it is recognised', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue(null);
-    vi.mocked(getCustomReward).mockResolvedValue({ ...CURRENT_REWARD, title: 'Set your welcome message', is_enabled: false } as any);
+    vi.mocked(getCustomReward).mockResolvedValue({ ...CURRENT_REWARD, title: 'Set your welcome message', is_enabled: false, is_user_input_required: true } as any);
     vi.mocked(updateCustomReward).mockResolvedValue(CURRENT_REWARD as any);
     await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
       .send({ title: 'Renamed', is_enabled: 'on', is_global_cooldown_enabled: 'on', global_cooldown_seconds: '300' });
     const changes = vi.mocked(updateCustomReward).mock.calls[0]![3];
     expect(changes).not.toHaveProperty('is_enabled');
     expect(changes).not.toHaveProperty('title');
+  });
+
+  it('edits an ordinary reward with that title as usual', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue(null);
+    vi.mocked(getCustomReward).mockResolvedValue({ ...CURRENT_REWARD, title: 'Set your welcome message', is_enabled: true } as any);
+    vi.mocked(updateCustomReward).mockResolvedValue(CURRENT_REWARD as any);
+    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
+      .send({ title: 'Renamed', is_global_cooldown_enabled: 'on', global_cooldown_seconds: '300' });
+    expect(vi.mocked(updateCustomReward).mock.calls[0]![3]).toMatchObject({ title: 'Renamed', is_enabled: false });
   });
 });

@@ -150,6 +150,21 @@ describe('enableWelcomeReward', () => {
     expect(updateCustomReward).toHaveBeenCalledWith('acct', 'old', 'tok', { is_enabled: false });
   });
 
+  it('still hides a reward stored after it was asked to, when the save could not hide it itself', async () => {
+    const gate = deferred<{ id: string }>();
+    vi.mocked(createCustomReward).mockReturnValue(gate.promise as never);
+    const save = enableWelcomeReward(7, 500);
+    await waitFor(() => expect(createCustomReward).toHaveBeenCalled());
+    const released = hideWelcomeReward(7);
+    await waitFor(() => expect(getViewerWelcomeSettings).toHaveBeenCalledTimes(2));
+    settings({ rewardId: 'new' });
+    // Showing works, the save's own hide fails, and the queued one must try again.
+    vi.mocked(updateCustomReward).mockResolvedValueOnce(undefined as never).mockRejectedValueOnce(new Error('down'));
+    gate.resolve({ id: 'new' });
+    await Promise.all([save, released]);
+    expect(vi.mocked(updateCustomReward).mock.calls.filter((call) => !call[3].is_enabled)).toHaveLength(2);
+  });
+
   it('keeps a reward shown after an earlier release', async () => {
     await hideWelcomeReward(7);
     await expect(enableWelcomeReward(7, 500)).resolves.toBeNull();

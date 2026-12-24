@@ -41,7 +41,8 @@ async function prepareRewardEdit(
   if (await isCompanionConfirmationRequired(streamerId, reward.twitchRewardId)) changes.should_redemptions_skip_request_queue = false;
   // By title too: a save that stopped before storing its new reward leaves a hidden one that must stay hidden.
   const stored = await isWelcomeReward(streamerId, reward.twitchRewardId);
-  const unstored = !stored && current.title === WELCOME_REWARD_TITLE;
+  // What a save could have left behind, and would take over: the same title, hidden and taking text.
+  const unstored = !stored && current.title === WELCOME_REWARD_TITLE && !current.is_enabled && current.is_user_input_required;
   if (stored || unstored) lockWelcomeFields(changes);
   // Renaming an unstored one would get past the check above on the next edit.
   if (unstored) delete changes.title;

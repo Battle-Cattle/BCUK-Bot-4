@@ -230,7 +230,8 @@ export async function hideWelcomeReward(streamerId: number): Promise<void> {
   const reading = hideTargetOf(streamerId);
   // Reported by `hide` once its turn comes.
   reading.catch(() => {});
-  await runWelcomeExclusive(streamerId, () => hide(streamerId, reading));
+  // With nothing stored at the time of asking, a save ahead in the queue may have stored a reward since.
+  await runWelcomeExclusive(streamerId, () => hide(streamerId, reading.then((target) => target ?? hideTargetOf(streamerId))));
 }
 
 /**
