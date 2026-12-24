@@ -23,8 +23,8 @@ export interface WelcomePanel {
   /** Twitch reward UUID, or null when none has been created. */
   rewardId: string | null;
   ownsWelcomes: boolean;
-  /** The cost to fill the form with. */
-  cost: number;
+  /** The cost to fill the form with, or null to leave it blank because the reward's own cost couldn't be read. */
+  cost: number | null;
   /** What is wrong with the reward on Twitch, if anything: a `welcome_*` warning key, or null. */
   warning: 'not_redeemable' | 'still_visible' | null;
 }
@@ -58,7 +58,8 @@ export async function loadWelcomePanel(
   const listed = connection.isConnected && !connection.needsReconnect;
   return {
     enabled, rewardId, ownsWelcomes,
-    cost: reward?.cost ?? DEFAULT_WELCOME_COST,
+    // A default in place of a cost that couldn't be read would overwrite it on the next save.
+    cost: reward?.cost ?? (rewardId ? null : DEFAULT_WELCOME_COST),
     warning: listed ? rewardWarning(enabled, reward) : null,
   };
 }

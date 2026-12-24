@@ -202,7 +202,7 @@ describe('channelPointsAdmin view: welcome messages', () => {
 
   it.each([
     [{ ownsWelcomes: false }, 'reconnect Twitch before switching welcomes on'],
-    [{ warning: 'not_redeemable' }, 'Save to repair it'],
+    [{ warning: 'not_redeemable' }, 'save to repair it'],
     [{ warning: 'still_visible' }, 'Save to disable it'],
   ])('warns about %j', async (over, text) => {
     await expect(renderPage(null, {}, { welcome: { ...welcome, ...over } })).resolves.toContain(text);

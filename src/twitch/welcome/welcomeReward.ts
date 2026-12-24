@@ -146,7 +146,7 @@ export function enableWelcomeReward(streamerId: number, cost: number): Promise<W
 }
 
 /**
- * Disables the reward on Twitch, when the streamer's connected account has it.
+ * Disables the streamer's reward on Twitch, unless there is none or another account has taken their place.
  * @param streamerId - The streamer's `streamer.id`.
  * @returns False when it may still be redeemable.
  */
@@ -155,7 +155,8 @@ async function hide(streamerId: number): Promise<boolean> {
     const settings = await getViewerWelcomeSettings(streamerId);
     if (!settings?.rewardId || !settings.ownsWelcomes) return true;
     const broadcaster = await broadcasterOf(await getStreamerById(streamerId));
-    if (!broadcaster) return true;
+    // It can't be reached, so it may still be enabled.
+    if (!broadcaster) return false;
     // Gone from Twitch already counts as hidden.
     if (!(await getCustomReward(broadcaster.accountId, settings.rewardId, broadcaster.token))) return true;
     await updateCustomReward(broadcaster.accountId, settings.rewardId, broadcaster.token, { is_enabled: false });

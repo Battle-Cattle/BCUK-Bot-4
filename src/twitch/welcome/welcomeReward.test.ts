@@ -149,11 +149,18 @@ describe('disableWelcomeReward', () => {
   it.each([
     ['there is no reward', () => settings()],
     ['another account owns it', () => settings({ rewardId: 'old', ownsWelcomes: false })],
-    ['the streamer is disconnected', () => { settings({ rewardId: 'old' }); vi.mocked(getValidToken).mockResolvedValue(null); }],
     ['Twitch no longer has it', () => { settings({ rewardId: 'old' }); vi.mocked(getCustomReward).mockResolvedValue(null); }],
   ])('saves the switch and leaves Twitch alone when %s', async (_label, arrange) => {
     arrange();
     await expect(disableWelcomeReward(7)).resolves.toBeNull();
+    expect(disableViewerWelcomes).toHaveBeenCalledWith(7);
+    expect(updateCustomReward).not.toHaveBeenCalled();
+  });
+
+  it('saves the switch but says the reward may still be enabled when there is no usable token', async () => {
+    settings({ rewardId: 'old' });
+    vi.mocked(getValidToken).mockResolvedValue(null);
+    await expect(disableWelcomeReward(7)).resolves.toBe('welcome_hide_failed');
     expect(disableViewerWelcomes).toHaveBeenCalledWith(7);
     expect(updateCustomReward).not.toHaveBeenCalled();
   });

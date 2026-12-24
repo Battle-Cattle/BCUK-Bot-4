@@ -6,7 +6,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('../../db', () => ({ getStreamerByDiscordId: vi.fn(), getViewerWelcomeSettings: vi.fn(), AccessLevel: ACCESS_LEVEL_MOCK }));
 vi.mock('../../twitch/welcome/welcomeReward', () => ({ enableWelcomeReward: vi.fn(), disableWelcomeReward: vi.fn() }));
 vi.mock('../csrf', () => ({
-  csrfProtection: (req: any, _res: any, next: any) => { req.csrfToken = () => 'test-csrf-token'; next(); },
+  csrfProtection: (req: any, res: any, next: any) => (req.headers['x-bad-csrf'] ? res.status(403).end() : next()),
 }));
 vi.mock('../middleware', () => ({ requireAuth: (_req: any, _res: any, next: any) => next() }));
 
@@ -35,6 +35,13 @@ describe('POST /settings/welcome', () => {
     const res = await post({ enabled: 'on', cost: '500' });
     expect(res.headers.location).toBe('/channel-points?success=welcome_on');
     expect(enableWelcomeReward).toHaveBeenCalledWith(7, 500);
+  });
+
+  it('needs a CSRF token', async () => {
+    const app = buildTestApp({ router, bodyParser: 'urlencoded', sessionUser: makeSessionUser({}) });
+    const res = await supertest(app).post('/settings/welcome').set('x-bad-csrf', '1').type('form').send({ enabled: 'on', cost: '5' });
+    expect(res.status).toBe(403);
+    expect(enableWelcomeReward).not.toHaveBeenCalled();
   });
 
   it('switches off whatever the cost field holds', async () => {
@@ -68,16 +75,21 @@ describe('loadWelcomePanel', () => {
   const stored = { enabled: true, rewardId: 'r', connectedAccountId: 'a', ownsWelcomes: true };
   const good = { id: 'r', cost: 900, is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false };
 
+  it('starts from the default cost before there is a reward', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ ...stored, enabled: false, rewardId: null });
+    await expect(loadWelcomePanel({ id: 7 }, CONNECTED, [])).resolves.toMatchObject({ cost: 1000 });
+  });
+
   it('is null for someone who is not a streamer', async () => {
     await expect(loadWelcomePanel(null, CONNECTED, [])).resolves.toBeNull();
   });
 
   it.each([
     ['a working reward', true, [good], null, 900],
-    ['a missing reward', true, [], 'not_redeemable', 1000],
+    ['a missing reward', true, [], 'not_redeemable', null],
     ['a reward that skips the queue', true, [{ ...good, should_redemptions_skip_request_queue: true }], 'not_redeemable', 900],
     ['a reward still enabled while off', false, [good], 'still_visible', 900],
-    ['rewards that could not be listed', true, [], null, 1000, { isConnected: false, needsReconnect: false }],
+    ['rewards that could not be listed', true, [], null, null, { isConnected: false, needsReconnect: false }],
   ])('describes %s', async (_label, enabled, rewards, warning, cost, connection = CONNECTED) => {
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ ...stored, enabled });
     await expect(loadWelcomePanel({ id: 7 }, connection, rewards as never)).resolves.toEqual({ enabled, rewardId: 'r', ownsWelcomes: true, warning, cost });

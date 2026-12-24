@@ -62,7 +62,7 @@ import supertest from 'supertest';
 import router from './channelPointsAdmin';
 import {
   getStreamerByDiscordId, getPricingConfigsForStreamer, getPricingSettingsForStreamer, getPricingHistoryForRewards,
-  listCompanionConfirmationRewardIds, getOfflinePauseSettings,
+  listCompanionConfirmationRewardIds, getOfflinePauseSettings, getViewerWelcomeSettings,
 } from '../../db';
 import { getCustomRewards } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
@@ -414,5 +414,20 @@ describe('GET /', () => {
       expect(res.body.rewards[0].twitchReward).toBeNull();
       expect(res.body.rewards[0].simulationChartSafeHtml).toContain('<svg');
     });
+  });
+});
+
+describe('welcome messages on the page', () => {
+  it('passes the welcome section to the view', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: false, rewardId: null, connectedAccountId: 'twitch123', ownsWelcomes: true });
+    const res = await supertest(buildApp()).get('/?success=welcome_on');
+    expect(res.body.welcome).toEqual({ enabled: false, rewardId: null, ownsWelcomes: true, cost: 1000, warning: null });
+    expect(res.body.success).toBe('welcome_on');
+  });
+
+  it('serves the switch\'s form post', async () => {
+    const res = await supertest(buildApp()).post('/settings/welcome').type('form').send({});
+    expect(res.headers.location).toBe('/channel-points?error=not_a_streamer');
   });
 });
