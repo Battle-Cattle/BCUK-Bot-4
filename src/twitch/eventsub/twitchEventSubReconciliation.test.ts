@@ -108,6 +108,22 @@ describe('runReconciliationTick', () => {
     );
   });
 
+  it('keeps the cursor behind an in-flight redemption when a newer one succeeds', async () => {
+    vi.mocked(getAllStreamerInfo).mockReturnValue(new Map([['uid1', info]]));
+    mockFulfilledOnly({
+      redemptions: [redemption('newer', new Date().toISOString()), redemption('older', new Date(Date.now() - 1000).toISOString())],
+      cursor: null,
+    });
+    pendingRedemptionIds.add('older');
+    await runReconciliationTick();
+
+    pendingRedemptionIds.delete('older');
+    vi.mocked(handleRedemption).mockClear();
+    vi.advanceTimersByTime(60_000);
+    await runReconciliationTick();
+    expect(handleRedemption).toHaveBeenCalledWith('streamerA', expect.objectContaining({ id: 'older' }), config, 1, 'reconciliation');
+  });
+
   it('lists only rewards this app can manage, since Twitch refuses redemptions for any other', async () => {
     vi.mocked(getAllStreamerInfo).mockReturnValue(new Map([['uid1', info]]));
 
