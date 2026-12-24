@@ -64,9 +64,9 @@ describe('viewer_welcome_message (real MySQL)', () => {
     for (const stale of [redeemed('first', '2026-01-02T10:00:00.500Z'), redeemed('older', '2026-01-01T10:00:00Z')]) {
       await saveRedeemedViewerWelcome(id, stale, 'acct');
     }
-    await expect(listViewerWelcomes(id)).resolves.toMatchObject([{ message: 'edited', updatedBy: 'streamer' }]);
+    await expect(listViewerWelcomes(id, 50, 0)).resolves.toMatchObject([{ message: 'edited', updatedBy: 'streamer' }]);
     await saveRedeemedViewerWelcome(id, redeemed('second', '2026-01-02T10:00:00.501Z'), 'acct');
-    await expect(listViewerWelcomes(id)).resolves.toMatchObject([{ message: 'second', updatedBy: 'viewer' }]);
+    await expect(listViewerWelcomes(id, 50, 0)).resolves.toMatchObject([{ message: 'second', updatedBy: 'viewer' }]);
   });
 
   it('claims nothing while welcomes are off', async () => {
@@ -135,11 +135,11 @@ describe('viewer_welcome_message (real MySQL)', () => {
     for (const stale of [redeemed('hi', '2026-01-02T10:00:00Z'), redeemed('older', '2026-01-01T10:00:00Z')]) {
       await saveRedeemedViewerWelcome(id, stale, 'acct');
     }
-    await expect(listViewerWelcomes(id)).resolves.toEqual([]);
+    await expect(listViewerWelcomes(id, 50, 0)).resolves.toEqual([]);
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-04T18:00:00Z'), 'acct')).resolves.toBeNull();
     await saveRedeemedViewerWelcome(id, redeemed('new', '2026-01-03T19:00:00Z'), 'acct');
     await expect(claimViewerWelcome(id, '42', stream, 'acct')).resolves.toBeNull();
-    await expect(listViewerWelcomes(id)).resolves.toMatchObject([{ message: 'new' }]);
+    await expect(listViewerWelcomes(id, 50, 0)).resolves.toMatchObject([{ message: 'new' }]);
   });
 
   it('retires the welcomes only when a different account is connected', async () => {
@@ -158,13 +158,13 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(getViewerWelcomeMessage(id, '42')).resolves.toBe('hi');
     // A connection that the row no longer holds retires nothing.
     await expect(adoptViewerWelcomeAccount(id, 'second')).resolves.toBe(false);
-    await expect(listViewerWelcomes(id)).resolves.toHaveLength(1);
+    await expect(listViewerWelcomes(id, 50, 0)).resolves.toHaveLength(1);
     await connect('second');
     await expect(adoptViewerWelcomeAccount(id, 'second')).resolves.toBe(true);
-    await expect(listViewerWelcomes(id)).resolves.toEqual([]);
+    await expect(listViewerWelcomes(id, 50, 0)).resolves.toEqual([]);
     // A redemption assessed on the old channel is not stored after the change.
     await expect(saveRedeemedViewerWelcome(id, redeemed('late', '2026-01-05T10:00:00Z'), 'first')).resolves.toBe(false);
-    await expect(listViewerWelcomes(id)).resolves.toEqual([]);
+    await expect(listViewerWelcomes(id, 50, 0)).resolves.toEqual([]);
     await expect(getViewerWelcomeSettings(id)).resolves.toMatchObject({ enabled: false, rewardId: null });
   });
 
@@ -183,7 +183,7 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(updateViewerWelcomeMessage(other, '42', 'x', 'hi')).resolves.toBe(false);
     await expect(deleteViewerWelcome(other, '42', 'hi')).resolves.toBe(false);
     await getPool().execute('DELETE FROM streamer WHERE id = ?', [id]);
-    await expect(listViewerWelcomes(id)).resolves.toEqual([]);
+    await expect(listViewerWelcomes(id, 50, 0)).resolves.toEqual([]);
   });
 
   it('switches on only for the connected account that owns the welcomes, and again without error', async () => {

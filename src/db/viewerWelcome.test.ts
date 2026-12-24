@@ -60,9 +60,10 @@ describe('listViewerWelcomes', () => {
   it('maps the rows of one streamer', async () => {
     const updatedAt = new Date(0);
     pool.execute.mockResolvedValue([[{ twitch_user_id: '42', twitch_login: 'v', display_name: 'V', message: 'hi', updated_by: 'viewer', updated_at: updatedAt }], []]);
-    await expect(listViewerWelcomes(5)).resolves.toEqual([
+    await expect(listViewerWelcomes(5, 10, 20)).resolves.toEqual([
       { twitchUserId: '42', twitchLogin: 'v', displayName: 'V', message: 'hi', updatedBy: 'viewer', updatedAt },
     ]);
+    expect(pool.execute.mock.calls[0]![0]).toContain('LIMIT 10 OFFSET 20');
     expect(pool.execute.mock.calls[0]![1]).toEqual([5]);
   });
 });

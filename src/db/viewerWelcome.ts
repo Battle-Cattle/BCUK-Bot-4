@@ -81,14 +81,17 @@ export async function saveRedeemedViewerWelcome(streamerId: number, welcome: Red
 }
 
 /**
- * Lists a streamer's stored welcome messages for the web panel, newest change first.
+ * Lists a page of a streamer's stored welcome messages for the web panel, newest change first.
  * @param streamerId - The streamer's `streamer.id`.
+ * @param limit - Most messages to return; a whole number.
+ * @param offset - Messages to skip, newest first; a whole number.
  * @returns Each viewer with their message and who changed it last.
  */
-export async function listViewerWelcomes(streamerId: number): Promise<ViewerWelcome[]> {
+export async function listViewerWelcomes(streamerId: number, limit: number, offset: number): Promise<ViewerWelcome[]> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT twitch_user_id, twitch_login, display_name, message, updated_by, updated_at
-     FROM viewer_welcome_message WHERE streamer_id = ? AND message IS NOT NULL ORDER BY updated_at DESC, twitch_user_id`,
+     FROM viewer_welcome_message WHERE streamer_id = ? AND message IS NOT NULL ORDER BY updated_at DESC, twitch_user_id
+     LIMIT ${Math.trunc(limit)} OFFSET ${Math.trunc(offset)}`,
     [streamerId],
   );
   return rows.map((r) => ({

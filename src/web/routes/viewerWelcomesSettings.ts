@@ -1,18 +1,22 @@
-// The welcome message switch and cost on the Channel Points page (#1518).
+// The welcome message switch and cost on the Welcome Messages page (#1518, #1633).
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
-import { getViewerWelcomeSettings } from '../../db';
+import { getViewerWelcomeSettings, type DbStreamerEventSub } from '../../db';
 import type { TwitchCustomReward } from '../../twitch/twitchRewardsApi';
 import { enableWelcomeReward, disableWelcomeReward } from '../../twitch/welcome/welcomeReward';
 import { parsePositiveIntId, parseCheckboxField } from './validation';
 import { requireStreamer } from './viewHelpers';
 import { logAndRedirectError, redirectWithError } from './errorHandling';
-import { NOT_A_STREAMER_REDIRECT } from './channelPointsAdminShared';
+import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
+import { fetchStreamerRewards } from './streamerRewards';
 
-const log = createLogger('ChannelPointsAdminWelcome');
+const log = createLogger('ViewerWelcomesSettings');
 export const router = Router();
+
+const PAGE = '/welcome-messages';
+const NOT_A_STREAMER_REDIRECT = `${PAGE}?error=not_a_streamer`;
 
 /** The cost the form starts from before there is a reward. */
 const DEFAULT_WELCOME_COST = 1000;
@@ -20,6 +24,8 @@ const DEFAULT_WELCOME_COST = 1000;
 /** What the welcome section of the page shows. */
 export interface WelcomePanel {
   enabled: boolean;
+  /** Whether Twitch is connected with a working authorisation, so the reward can be read and changed. */
+  connected: boolean;
   /** Twitch reward UUID, or null when none has been created. */
   rewardId: string | null;
   ownsWelcomes: boolean;
@@ -42,37 +48,34 @@ function rewardWarning(enabled: boolean, reward: TwitchCustomReward | undefined)
 }
 
 /**
- * Reads the welcome section's state.
+ * Reads the welcome section's state, listing the streamer's rewards on Twitch when their connection allows it.
  * @param streamer - The signed-in user's streamer row, or nothing when they aren't a streamer.
- * @param connection - Whether their Twitch account is connected and whether it needs reconnecting.
- * @param rewards - Their rewards as listed on Twitch; ignored when the connection can't list them.
  * @returns The state, or null for a non-streamer.
  */
-export async function loadWelcomePanel(
-  streamer: { id: number } | null | undefined, connection: { isConnected: boolean; needsReconnect: boolean }, rewards: TwitchCustomReward[],
-): Promise<WelcomePanel | null> {
+export async function loadWelcomePanel(streamer: DbStreamerEventSub | null | undefined): Promise<WelcomePanel | null> {
   const settings = streamer ? await getViewerWelcomeSettings(streamer.id) : null;
-  if (!settings) return null;
+  if (!streamer || !settings) return null;
   const { enabled, rewardId, ownsWelcomes } = settings;
+  const connected = !!streamer.eventsub_access_token && !(streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name));
+  const rewards = connected ? await fetchStreamerRewards(streamer, log) : [];
   const reward = rewards.find((r) => r.id === rewardId);
-  const listed = connection.isConnected && !connection.needsReconnect;
   return {
-    enabled, rewardId, ownsWelcomes,
+    enabled, connected, rewardId, ownsWelcomes,
     // A default in place of a cost that couldn't be read would overwrite it on the next save.
     cost: reward?.cost ?? (rewardId ? null : DEFAULT_WELCOME_COST),
-    warning: listed ? rewardWarning(enabled, reward) : null,
+    warning: connected ? rewardWarning(enabled, reward) : null,
   };
 }
 
 /**
- * POST /channel-points/settings/welcome — switches the streamer's welcome messages on (creating or updating the
+ * POST /welcome-messages/settings — switches the streamer's welcome messages on (creating or updating the
  * reward with the submitted cost) or off.
  * @param req - Express request; reads the `enabled` checkbox and, when it is ticked, `cost`.
- * @param res - Express response; redirects to `/channel-points?success=welcome_on` or `welcome_off`, or to
- *   `/channel-points?error=<code>`: `not_a_streamer`, `welcome_invalid_cost`, `welcome_switch_failed`, or a
+ * @param res - Express response; redirects to `/welcome-messages?success=welcome_on` or `welcome_off`, or to
+ *   `/welcome-messages?error=<code>`: `not_a_streamer`, `welcome_invalid_cost`, `welcome_switch_failed`, or a
  *   code from `enableWelcomeReward` / `disableWelcomeReward`.
  */
-router.post('/settings/welcome', requireAuth, csrfProtection, async (req, res) => {
+router.post('/settings', requireAuth, csrfProtection, async (req, res) => {
   try {
     const streamer = await requireStreamer(req, res, NOT_A_STREAMER_REDIRECT);
     if (!streamer) return;
@@ -80,12 +83,12 @@ router.post('/settings/welcome', requireAuth, csrfProtection, async (req, res) =
     const body = req.body as Record<string, string | string[] | undefined>;
     const enabled = parseCheckboxField(body.enabled);
     const cost = enabled ? parsePositiveIntId(body.cost) : null;
-    if (enabled && cost === null) return redirectWithError(res, '/channel-points', 'welcome_invalid_cost');
+    if (enabled && cost === null) return redirectWithError(res, PAGE, 'welcome_invalid_cost');
 
     const failure = cost === null ? await disableWelcomeReward(streamer.id) : await enableWelcomeReward(streamer.id, cost);
-    if (failure) return redirectWithError(res, '/channel-points', failure);
-    res.redirect(`/channel-points?success=${enabled ? 'welcome_on' : 'welcome_off'}`);
+    if (failure) return redirectWithError(res, PAGE, failure);
+    res.redirect(`${PAGE}?success=${enabled ? 'welcome_on' : 'welcome_off'}`);
   } catch (err) {
-    logAndRedirectError({ res, log, logLabel: 'Welcome switch error:', err, basePath: '/channel-points', errorCode: 'welcome_switch_failed' });
+    logAndRedirectError({ res, log, logLabel: 'Welcome switch error:', err, basePath: PAGE, errorCode: 'welcome_switch_failed' });
   }
 });

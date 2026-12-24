@@ -97,23 +97,25 @@ export async function triggerImmediateLiveCheck(login: string): Promise<void> {
   const matching = streamersData.filter((s) => s.twitch_name?.toLowerCase() === loginKey);
   if (matching.length === 0) return;
 
-  try {
-    const streams = await getStreams([userId]);
-    const liveByUserId = new Map(
-      streams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
-    );
-    // A restart may have removed or remapped the login while getStreams was in flight: recording then would write a
-    // removed channel's stats back after the restart pruned them.
-    if (loginToUserId.get(loginKey) === userId) recordStreamStatsPoll(new Map([[loginKey, userId]]), liveByUserId);
-    for (const streamer of matching) {
-      try {
-        await withLoginLock(loginKey, () => handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId));
-      } catch (err) {
-        log.error(`Immediate live check failed for ${loginKey} in group ${streamer.group.name}:`, err);
-      }
+  for (const streamer of matching) {
+    try {
+      // The snapshot is taken inside the lock: one taken before it could be applied after a newer poll tick's, marking
+      // an ended stream live again or restoring the previous stream's start.
+      await withLoginLock(loginKey, async (isCurrent) => {
+        const streams = await getStreams([userId]);
+        // Timed out and superseded: this snapshot is no longer the newest.
+        if (!isCurrent()) return;
+        const liveByUserId = new Map(
+          streams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
+        );
+        // A restart may have removed or remapped the login while getStreams was in flight: recording then would write a
+        // removed channel's stats back after the restart pruned them.
+        if (loginToUserId.get(loginKey) === userId) recordStreamStatsPoll(new Map([[loginKey, userId]]), liveByUserId);
+        await handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId);
+      });
+    } catch (err) {
+      log.error(`Immediate live check failed for ${loginKey} in group ${streamer.group.name}:`, err);
     }
-  } catch (err) {
-    log.error(`Immediate live check failed for ${loginKey}:`, err);
   }
 }
 

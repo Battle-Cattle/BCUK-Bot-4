@@ -9,6 +9,8 @@ const WELCOME = {
   updatedAt: new Date('2026-12-01T18:30:00Z'),
 };
 
+const WELCOME_PANEL = { enabled: true, connected: true, rewardId: 'rwd1', ownsWelcomes: true, cost: 200, warning: null };
+
 /** Renders the Welcome Messages page for a streamer, with `page` overriding any local. */
 function renderPage(page: Record<string, unknown> = {}) {
   return ejs.renderFile(VIEW_PATH, {
@@ -16,6 +18,9 @@ function renderPage(page: Record<string, unknown> = {}) {
     csrfToken: 'tok',
     streamer: { id: 7, twitch_name: 'streamer' },
     welcomes: [WELCOME],
+    welcome: WELCOME_PANEL,
+    page: 1,
+    hasNextPage: false,
     error: null,
     success: null,
     ...page,
@@ -54,5 +59,37 @@ describe('viewerWelcomes view', () => {
     [{ success: 'welcome_removed' }, 'Welcome message removed.'],
   ])('shows the result %j', async (result, text) => {
     await expect(renderPage(result)).resolves.toContain(text);
+  });
+
+  it('shows the switch with its cost, even before anyone has set a message', async () => {
+    const html = await renderPage({ welcomes: [] });
+    const form = /<form[^>]*action="\/welcome-messages\/settings"[\s\S]*?<\/form>/.exec(html)?.[0] ?? '';
+    expect(form).toContain('name="_csrf" value="tok"');
+    expect(form).toMatch(/name="enabled" checked/);
+    expect(form).toContain('value="200"');
+  });
+
+  it.each([
+    [{ ownsWelcomes: false }, 'reconnect Twitch before switching welcomes on'],
+    [{ connected: false }, 'href="/user/settings/twitch-connect"'],
+    [{ warning: 'not_redeemable' }, 'save to repair it'],
+    [{ warning: 'still_visible' }, 'Save to disable it'],
+  ])('warns about %j', async (over, text) => {
+    await expect(renderPage({ welcome: { ...WELCOME_PANEL, ...over } })).resolves.toContain(text);
+  });
+
+  it.each([
+    [1, false, [], ['aria-label="Pages of welcome messages"']],
+    [1, true, ['?page=2'], ['>Newer<']],
+    [3, false, ['?page=2', 'Page 3'], ['>Older<']],
+  ])('links the pages around page %i', async (page, hasNextPage, shown, hidden) => {
+    const html = await renderPage({ page, hasNextPage });
+    for (const text of shown) expect(html).toContain(text);
+    for (const text of hidden) expect(html).not.toContain(text);
+    expect(html).toContain(`name="page" value="${page}"`);
+  });
+
+  it('does not claim nobody has set a message on an empty later page', async () => {
+    await expect(renderPage({ welcomes: [], page: 2 })).resolves.toContain('No messages on this page.');
   });
 });

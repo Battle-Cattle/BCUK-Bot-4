@@ -1,5 +1,5 @@
 {
-  "_comment": "Illustrative data for ui-check only. A streamer's viewers' welcome messages, one with a long name and message.",
+  "_comment": "Illustrative data for ui-check only. A streamer's welcome switch, with a warning, and a middle page of their viewers' messages, one with a long name and message.",
   "view": "viewerWelcomes",
   "locals": {
     "user": {
@@ -33,6 +33,9 @@
         "updatedAt": "2026-12-02T09:05:00Z"
       }
     ],
+    "welcome": { "enabled": true, "connected": true, "rewardId": "rwd1", "ownsWelcomes": true, "cost": 200, "warning": "not_redeemable" },
+    "page": 2,
+    "hasNextPage": true,
     "error": null,
     "success": null
   },

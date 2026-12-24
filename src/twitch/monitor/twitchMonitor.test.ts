@@ -31,6 +31,7 @@ import {
   shutdownTwitchMonitor, restartTwitchMonitor, getMultiTwitchDataForChannel, isChannelLive,
   getChannelStreamStart, isChannelInOfflineGrace,
 } from './twitchMonitor';
+import { withLoginLock } from './twitchMonitorLoginLock';
 import { getAllStreamersWithGroups, clearStreamerLive } from '../../db';
 import { getUsers, getStreams } from '../twitchApi';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
@@ -178,6 +179,20 @@ describe('triggerImmediateLiveCheck', () => {
     expect(editAnnouncementSpy).toHaveBeenCalledWith(
       expect.anything(), expect.anything(), expect.objectContaining({ game_name: 'Valorant' }), 'new_game_message', expect.any(Function),
     );
+  });
+
+  it('asks Twitch only once the login lock is free, so an older snapshot cannot follow a newer one', async () => {
+    let release!: () => void;
+    const earlier = withLoginLock('teststreamer', () => new Promise<void>((resolve) => { release = resolve; }));
+    vi.mocked(getStreams).mockResolvedValue([]);
+
+    const check = triggerImmediateLiveCheck('teststreamer');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(getStreams).not.toHaveBeenCalled();
+
+    release();
+    await Promise.all([earlier, check]);
+    expect(getStreams).toHaveBeenCalledTimes(1);
   });
 
   it('logs and resolves without throwing when the Twitch API call fails', async () => {
