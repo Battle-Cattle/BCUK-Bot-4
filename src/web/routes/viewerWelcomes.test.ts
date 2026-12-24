@@ -81,46 +81,46 @@ describe('GET /', () => {
 
 describe('POST /:twitchUserId', () => {
   it('saves the trimmed message against the requester\'s own channel', async () => {
-    const res = await post('/555', { message: '  hello  ' });
+    const res = await post('/555', { message: '  hello  ', shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?success=welcome_saved');
-    expect(updateViewerWelcomeMessage).toHaveBeenCalledWith(123, '555', 'hello');
+    expect(updateViewerWelcomeMessage).toHaveBeenCalledWith(123, '555', 'hello', 'old');
   });
 
   it.each(['', '!ban', 'see example.com', 'hi @someone', 'x'.repeat(301)])('refuses the message %j', async (message) => {
-    const res = await post('/555', { message });
+    const res = await post('/555', { message, shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?error=welcome_invalid');
     expect(updateViewerWelcomeMessage).not.toHaveBeenCalled();
   });
 
   it('says so when this streamer has no message for that viewer', async () => {
     vi.mocked(updateViewerWelcomeMessage).mockResolvedValue(false);
-    const res = await post('/999', { message: 'hello' });
+    const res = await post('/999', { message: 'hello', shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?error=welcome_not_found');
   });
 
   it('reports a failed save', async () => {
     vi.mocked(updateViewerWelcomeMessage).mockRejectedValue(new Error('db down'));
-    const res = await post('/555', { message: 'hello' });
+    const res = await post('/555', { message: 'hello', shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?error=welcome_save_failed');
   });
 });
 
 describe('POST /:twitchUserId/delete', () => {
   it('removes the message from the requester\'s own channel', async () => {
-    const res = await post('/555/delete');
+    const res = await post('/555/delete', { shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?success=welcome_removed');
-    expect(deleteViewerWelcome).toHaveBeenCalledWith(123, '555');
+    expect(deleteViewerWelcome).toHaveBeenCalledWith(123, '555', 'old');
   });
 
   it('says so when this streamer has no message for that viewer', async () => {
     vi.mocked(deleteViewerWelcome).mockResolvedValue(false);
-    const res = await post('/999/delete');
+    const res = await post('/999/delete', { shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?error=welcome_not_found');
   });
 
   it('reports a failed removal', async () => {
     vi.mocked(deleteViewerWelcome).mockRejectedValue(new Error('db down'));
-    const res = await post('/555/delete');
+    const res = await post('/555/delete', { shown: 'old' });
     expect(res.headers.location).toBe('/welcome-messages?error=welcome_save_failed');
   });
 });

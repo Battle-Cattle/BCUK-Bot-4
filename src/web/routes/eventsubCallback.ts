@@ -1,7 +1,7 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import {
-  getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows, type DbStreamerEventSub,
+  getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows, adoptViewerWelcomeAccount, type DbStreamerEventSub,
 } from '../../db';
 import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { withTokenLock } from '../../twitch/twitchUserTokens';
@@ -89,6 +89,17 @@ async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<ty
   });
 }
 
+/**
+ * Deletes the viewer welcomes of any other Twitch account the row held them for. Connecting again retries a failure.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param twitchUserId - Twitch user ID of the account just connected.
+ */
+async function retireOtherAccountsWelcomes(streamerId: number, twitchUserId: string): Promise<void> {
+  if (await adoptViewerWelcomeAccount(streamerId, twitchUserId)) {
+    log.info(`Deleted the old Twitch account's viewer welcomes of streamer ${streamerId}`);
+  }
+}
+
 // GET /auth/twitch/eventsub/callback
 // No requireAuth — Twitch redirects here outside the normal session flow.
 // CSRF is handled via the session state set during OAuth initiation.
@@ -157,6 +168,8 @@ router.get('/twitch/eventsub/callback', async (req, res) => {
     await initAlertConfigs(checked.streamerId);
     clearAuthFailedSubs(twitchUser.login.toLowerCase());
     reloadEventSubSubscriptions();
+    // Last, so a failure here leaves the new connection fully set up.
+    await retireOtherAccountsWelcomes(checked.streamerId, twitchUser.id);
     log.info(`EventSub OAuth connected for ${streamer.twitch_name}`);
     res.redirect('/user/settings?success=twitch_connected');
   } catch (err) {

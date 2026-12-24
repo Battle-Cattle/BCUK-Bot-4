@@ -10,7 +10,7 @@
       <% const errorMessages = {
         not_a_streamer:      'You are not configured as a monitored streamer.',
         welcome_invalid:     'That welcome message isn’t allowed. Use up to 300 characters, with no links or @ mentions, and don’t start it with !, / or a full stop.',
-        welcome_not_found:   'That viewer no longer has a welcome message — reload the page.',
+        welcome_not_found:   'That viewer’s message has changed or been removed. Check it below and try again.',
         welcome_save_failed: 'Failed to change the welcome message — please try again.',
       }; %>
       <%= errorMessages[error] ?? `An error occurred (${error}).` %>
@@ -48,6 +48,7 @@
           </p>
           <form method="POST" action="/welcome-messages/<%= w.twitchUserId %>" class="form-row-wrap items-end mt-05">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="shown" value="<%= w.message %>">
             <input class="input form-col-grow" type="text" name="message" value="<%= w.message %>" aria-label="Welcome message for <%= w.displayName %>" required>
             <div>
               <button type="submit" class="btn">Save</button>
@@ -55,6 +56,7 @@
           </form>
           <form method="POST" action="/welcome-messages/<%= w.twitchUserId %>/delete" class="mt-05">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="shown" value="<%= w.message %>">
             <button type="submit" class="btn btn-ghost btn-sm" aria-label="Remove welcome message for <%= w.displayName %>">Remove</button>
           </form>
         </div>
