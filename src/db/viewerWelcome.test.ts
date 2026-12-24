@@ -6,7 +6,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { getPool, withTransaction } from './pool';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, isViewerWelcomeUsed, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
+  claimViewerWelcome, isViewerWelcomeUsed, releaseViewerWelcome, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
 } from './viewerWelcome';
 import { makeMockPool, type MockPool } from '../test-utils/mockMysqlPool';
 
@@ -175,5 +175,14 @@ describe('cache keys and settings', () => {
     pool.execute.mockResolvedValue([{}, []]);
     await disableViewerWelcomes(5);
     expect(pool.execute).toHaveBeenCalledWith('UPDATE streamer SET welcome_enabled = 0 WHERE id = ?', [5]);
+  });
+});
+
+describe('releaseViewerWelcome', () => {
+  it('moves the claim back to just before the stream, only where it still holds this start', async () => {
+    pool.execute.mockResolvedValue([{ affectedRows: 1 }, []]);
+    await releaseViewerWelcome(5, '42', new Date('2026-01-01T10:00:00.750Z'));
+    const whole = new Date('2026-01-01T10:00:00.000Z');
+    expect(pool.execute.mock.calls[0]![1]).toEqual([new Date('2026-01-01T09:59:59.000Z'), 5, '42', whole]);
   });
 });

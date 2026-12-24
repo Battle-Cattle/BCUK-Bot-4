@@ -12,20 +12,22 @@ import { withInvalidation } from './withInvalidation';
  * Invalidates every cache keyed by a user's Twitch channel: custom commands (assigned per
  * channel), advanced commands (routed by their streamer's channel), the timer scheduler's rows
  * (joined to each assignee's channel and bot-enabled flag) and chat's channel-to-user lookup.
+ * @param discordId - Discord snowflake of the user who was written.
  */
-function invalidateTwitchChannelCaches(): void {
+function invalidateTwitchChannelCaches(discordId: string): void {
   invalidateCustomCommandLookupCache();
   invalidateAdvancedCommandLookupCache();
   invalidateTimerCommandCache();
-  notifyTwitchChannelLinksChanged();
+  notifyTwitchChannelLinksChanged(discordId);
 }
 
 /**
  * Invalidates the Twitch-channel-keyed caches and tells guild-info listeners that any guild's Twitch-enabled
  * members may have changed: a user can belong to several guilds, so a Twitch-name or bot-enabled change isn't one guild's.
+ * @param discordId - Discord snowflake of the user who was written.
  */
-function onTwitchSettingsChanged(): void {
-  invalidateTwitchChannelCaches();
+function onTwitchSettingsChanged(discordId: string): void {
+  invalidateTwitchChannelCaches(discordId);
   notifyGuildInfoChanged(null);
 }
 
@@ -44,7 +46,7 @@ export async function upsertUser(
 ): Promise<void> {
   const twitchNameProvided = await upsertUserRecord(discordId, discordName, twitchName);
   if (twitchNameProvided) {
-    onTwitchSettingsChanged();
+    onTwitchSettingsChanged(discordId);
   }
 }
 
@@ -56,7 +58,7 @@ export async function upsertUser(
  * @returns Resolves once the update (and cache invalidation) completes.
  */
 export async function updateTwitchBotEnabled(discordId: string, enabled: boolean): Promise<void> {
-  await withInvalidation(() => setTwitchBotEnabledRecord(discordId, enabled), onTwitchSettingsChanged);
+  await withInvalidation(() => setTwitchBotEnabledRecord(discordId, enabled), () => onTwitchSettingsChanged(discordId));
 }
 
 /**
@@ -68,5 +70,5 @@ export async function updateTwitchBotEnabled(discordId: string, enabled: boolean
  * @returns True if the row was deleted; false if it didn't exist or is still referenced.
  */
 export async function deleteUnlinkedUser(discordId: string): Promise<boolean> {
-  return withInvalidation(() => deleteUnlinkedUserRecord(discordId), invalidateTwitchChannelCaches);
+  return withInvalidation(() => deleteUnlinkedUserRecord(discordId), () => invalidateTwitchChannelCaches(discordId));
 }

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
   claimViewerWelcome, adoptViewerWelcomeAccount, getViewerWelcomeMessage, isViewerWelcomeUsed, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
+  releaseViewerWelcome,
 } from './viewerWelcome';
 import { getPool } from './pool';
 import { insertRow } from '../test-utils/realDbRows';
@@ -101,6 +102,23 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-04T18:00:00Z'), 'acct')).resolves.toBe('again');
     // An earlier start arriving late isn't a new stream.
     await expect(claimViewerWelcome(id, '42', stream, 'acct')).resolves.toBeNull();
+  });
+
+  it('gives back an unsent claim for that stream only', async () => {
+    const id = await newWelcomingStreamer();
+    await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'), 'acct');
+    const stream = new Date('2026-01-03T18:00:00.500Z');
+    await claimViewerWelcome(id, '42', stream, 'acct');
+    await releaseViewerWelcome(id, '42', stream);
+    await expect(isViewerWelcomeUsed(id, '42', stream)).resolves.toBe(false);
+    // An earlier stream is still refused.
+    await expect(claimViewerWelcome(id, '42', new Date('2026-01-02T18:00:00Z'), 'acct')).resolves.toBeNull();
+    await expect(claimViewerWelcome(id, '42', stream, 'acct')).resolves.toBe('hi');
+    // A release for an older stream leaves a later claim alone.
+    const next = new Date('2026-01-04T18:00:00Z');
+    await claimViewerWelcome(id, '42', next, 'acct');
+    await releaseViewerWelcome(id, '42', stream);
+    await expect(isViewerWelcomeUsed(id, '42', next)).resolves.toBe(true);
   });
 
   it('keeps a removed message removed through a replay, without a second welcome that stream', async () => {

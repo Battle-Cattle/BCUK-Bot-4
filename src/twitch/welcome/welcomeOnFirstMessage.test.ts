@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-vi.mock('../../db', () => ({ claimViewerWelcome: vi.fn(), getViewerWelcomeMessage: vi.fn(), isViewerWelcomeUsed: vi.fn(), hasViewerWelcome: vi.fn() }));
+vi.mock('../../db', () => ({ claimViewerWelcome: vi.fn(), getViewerWelcomeMessage: vi.fn(), isViewerWelcomeUsed: vi.fn(), hasViewerWelcome: vi.fn(), releaseViewerWelcome: vi.fn() }));
+const log = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock('../../shared/logger', () => ({ createLogger: () => log }));
 vi.mock('../monitor/twitchMonitor', () => ({ getChannelStreamStart: vi.fn(), isChannelInOfflineGrace: vi.fn() }));
 vi.mock('../twitchChannelResolution', () => ({ resolveDiscordIdForTwitchChannel: vi.fn(), resolveStreamerIdForDiscordId: vi.fn() }));
 vi.mock('../../shared/config', () => ({ GLOBAL_COOLDOWN_MS: 3000 }));
 
-import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome, isViewerWelcomeUsed } from '../../db';
+import { claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome, isViewerWelcomeUsed, releaseViewerWelcome } from '../../db';
 import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
-import { resolveStreamerIdForDiscordId } from '../twitchChannelResolution';
+import { resolveDiscordIdForTwitchChannel, resolveStreamerIdForDiscordId } from '../twitchChannelResolution';
 import { notifyTwitchChannelLinksChanged } from '../../shared/twitchChannelLinkEvents';
 import { registerWelcomeTwitchRuntime, welcomeOnFirstMessage } from './welcomeOnFirstMessage';
 
@@ -23,9 +25,15 @@ beforeEach(() => {
   streamerId += 1;
   channel = `channel${streamerId}`;
   registerWelcomeTwitchRuntime({ send });
+  vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Hello there');
+  // As the send queue does: ask the check, then post and report it.
+  send.mockImplementation(async (_channel, _message, stillWanted: () => Promise<boolean>, onSent: () => void) => {
+    if (await stillWanted()) onSent();
+  });
   vi.mocked(hasViewerWelcome).mockResolvedValue(true);
   vi.mocked(getChannelStreamStart).mockReturnValue(stream);
   vi.mocked(claimViewerWelcome).mockResolvedValue('Hello there');
+  vi.mocked(resolveDiscordIdForTwitchChannel).mockResolvedValue('owner');
   vi.mocked(resolveStreamerIdForDiscordId).mockImplementation(() => Promise.resolve(streamerId));
 });
 
@@ -41,7 +49,7 @@ describe('welcomeOnFirstMessage', () => {
     vi.advanceTimersByTime(10_000);
     await chat();
     expect(claimViewerWelcome).toHaveBeenCalledExactlyOnceWith(streamerId, 'v1', stream, 'chan-id');
-    expect(send).toHaveBeenCalledExactlyOnceWith(channel, 'Hello there', expect.any(Function));
+    expect(send).toHaveBeenCalledExactlyOnceWith(channel, 'Hello there', expect.any(Function), expect.any(Function));
   });
 
   it('welcomes again when a new stream starts', async () => {
@@ -144,7 +152,7 @@ describe('welcomeOnFirstMessage', () => {
     ['was removed or switched off', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue(null), false],
     ['belongs to a stream since replaced', () => vi.mocked(getChannelStreamStart).mockReturnValue(new Date('2030-01-01T00:00:00Z')), false],
     ['is for a channel relinked while the message was read', () => vi.mocked(getViewerWelcomeMessage).mockImplementation(() => {
-      notifyTwitchChannelLinksChanged();
+      notifyTwitchChannelLinksChanged('owner');
       return Promise.resolve('Hello there');
     }), false],
     ['was changed', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Different'), false],
@@ -156,5 +164,84 @@ describe('welcomeOnFirstMessage', () => {
     await chat();
     change();
     await expect(send.mock.calls[0]![2]()).resolves.toBe(wanted);
+  });
+
+  it('still sends when another user\'s link is written during the check', async () => {
+    vi.mocked(getViewerWelcomeMessage).mockImplementation(() => {
+      notifyTwitchChannelLinksChanged('someone-else');
+      return Promise.resolve('Hello there');
+    });
+    await chat();
+    await expect(send.mock.calls[0]![2]()).resolves.toBe(true);
+  });
+
+  it.each([
+    ['the check refuses it', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValueOnce('Edited')],
+    ['the check fails', () => vi.mocked(getViewerWelcomeMessage).mockRejectedValueOnce(new Error('db down'))],
+  ])('gives the claim back and tries again when %s', async (_case, arrange) => {
+    arrange();
+    await chat().catch(() => {});
+    expect(releaseViewerWelcome).toHaveBeenCalledExactlyOnceWith(streamerId, 'v1', stream);
+    vi.advanceTimersByTime(5_000);
+    await chat().catch(() => {});
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
+    // The second attempt posted: it gave nothing back.
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]![1]).toBe('Hello there');
+    expect(releaseViewerWelcome).toHaveBeenCalledOnce();
+  });
+
+  it('gives the claim back when the send fails before asking the check', async () => {
+    send.mockRejectedValueOnce(new Error('not connected'));
+    await expect(chat()).rejects.toThrow('not connected');
+    expect(releaseViewerWelcome).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the claim once a line has been posted, even if the next one fails', async () => {
+    send.mockImplementationOnce((_channel, _message, _stillWanted, onSent: () => void) => {
+      onSent();
+      return Promise.reject(new Error('send timed out'));
+    });
+    await expect(chat()).rejects.toThrow('send timed out');
+    vi.advanceTimersByTime(5_000);
+    await chat();
+    expect(releaseViewerWelcome).not.toHaveBeenCalled();
+    expect(claimViewerWelcome).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['fails after the check passed', () => Promise.reject(new Error('not connected'))],
+    ['is dropped after the check passed', () => Promise.resolve()],
+  ])('gives the claim back when the send %s with nothing posted', async (_case, finish) => {
+    send.mockImplementationOnce(async (_channel, _message, stillWanted: () => Promise<boolean>) => {
+      await stillWanted();
+      return finish();
+    });
+    await chat().catch(() => {});
+    expect(releaseViewerWelcome).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the new stream\'s handled viewers when an old stream\'s welcome is given back', async () => {
+    let drop: () => void = () => {};
+    send.mockImplementationOnce(() => new Promise<void>((resolve) => { drop = resolve; }));
+    const old = chat('v1');
+    await vi.advanceTimersByTimeAsync(5_000);
+    vi.mocked(getChannelStreamStart).mockReturnValue(new Date('2026-12-24T12:00:00Z'));
+    await chat('v2');
+    drop();
+    await old;
+    vi.advanceTimersByTime(5_000);
+    await chat('v2');
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the welcome used, and logs, when giving the claim back fails', async () => {
+    vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Edited');
+    vi.mocked(releaseViewerWelcome).mockRejectedValue(new Error('db down'));
+    await expect(chat()).resolves.toBeUndefined();
+    vi.advanceTimersByTime(5_000);
+    await chat();
+    expect(log.error).toHaveBeenCalledOnce();
+    expect(claimViewerWelcome).toHaveBeenCalledOnce();
   });
 });
