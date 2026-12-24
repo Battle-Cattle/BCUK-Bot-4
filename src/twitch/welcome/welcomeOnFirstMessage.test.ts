@@ -176,8 +176,8 @@ describe('welcomeOnFirstMessage', () => {
   });
 
   it.each([
-    ['the check refuses it', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Edited')],
-    ['the check fails', () => vi.mocked(getViewerWelcomeMessage).mockRejectedValue(new Error('db down'))],
+    ['the check refuses it', () => vi.mocked(getViewerWelcomeMessage).mockResolvedValueOnce('Edited')],
+    ['the check fails', () => vi.mocked(getViewerWelcomeMessage).mockRejectedValueOnce(new Error('db down'))],
   ])('gives the claim back and tries again when %s', async (_case, arrange) => {
     arrange();
     await chat().catch(() => {});
@@ -185,6 +185,10 @@ describe('welcomeOnFirstMessage', () => {
     vi.advanceTimersByTime(5_000);
     await chat().catch(() => {});
     expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
+    // The second attempt posted: it gave nothing back.
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]![1]).toBe('Hello there');
+    expect(releaseViewerWelcome).toHaveBeenCalledOnce();
   });
 
   it('gives the claim back when the send fails before asking the check', async () => {
