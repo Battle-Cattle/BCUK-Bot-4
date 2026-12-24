@@ -1,7 +1,21 @@
 // Keeps the generic channel point reward actions from breaking the welcome reward (#1518). Separate from
 // welcomeReward.ts so the routes' tests don't load the Twitch calls.
 import { getViewerWelcomeSettings } from '../../db';
+import { createMutationQueue } from '../../shared/mutationQueue';
 import type { CustomRewardInput } from '../twitchRewardsApi';
+
+const queue = createMutationQueue();
+
+/**
+ * Runs `operation` while nothing else is changing which reward is the streamer's welcome reward. A generic reward
+ * action checks `isWelcomeReward` and acts inside one call, so a save can't claim the reward in between.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param operation - The work; keep it to calls that are bounded.
+ * @returns `operation`'s own result.
+ */
+export function runWelcomeExclusive<T>(streamerId: number, operation: () => Promise<T>): Promise<T> {
+  return queue.run(String(streamerId), operation);
+}
 
 /**
  * Whether a reward is the streamer's welcome reward, switched on or off.

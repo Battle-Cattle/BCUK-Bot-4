@@ -1,16 +1,18 @@
 // The streamer's switch for custom welcome messages (#1518) and the channel point reward behind it. The reward
 // is created disabled and its ID stored before viewers can see it, so no redemption is ever treated as an
 // ordinary reward's, and a part-way failure leaves at most a hidden reward that the next save takes over.
-import { getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes } from '../../db';
+import {
+  getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes, getPricingForReward,
+} from '../../db';
 import type { DbStreamerEventSub, ViewerWelcomeState } from '../../db';
 import { createLogger } from '../../shared/logger';
-import { createMutationQueue } from '../../shared/mutationQueue';
 import { isHeld } from '../rewardOfflinePauseQueue';
 import { getValidToken } from '../twitchUserTokens';
 import {
   createCustomReward, getCustomReward, getCustomRewards, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
 import { WELCOME_MESSAGE_MAX_LENGTH } from './welcomeMessageValidation';
+import { runWelcomeExclusive } from './welcomeRewardGuard';
 
 const log = createLogger('WelcomeReward');
 
@@ -25,9 +27,6 @@ export type WelcomeRewardError =
 
 /** Thrown when Twitch won't create the reward and there is no earlier one of ours to take over. */
 class RewardCreateRefusedError extends Error {}
-
-/** One change of a streamer's welcome reward at a time: two saves must not each create a reward. */
-const queue = createMutationQueue();
 
 /** A connected broadcaster: the account and a usable token for it. */
 interface Broadcaster {
@@ -47,26 +46,29 @@ async function broadcasterOf(streamer: DbStreamerEventSub | null): Promise<Broad
 }
 
 /**
- * Finds a reward an earlier attempt created but never stored: ours by title, still hidden and taking text.
+ * Finds a reward an earlier attempt created but never stored: ours by title, still hidden, taking text and without
+ * dynamic pricing, which would go on changing its cost.
+ * @param streamerId - The streamer's `streamer.id`.
  * @param broadcaster - The account to look in.
  * @returns Its ID.
  * @throws {RewardCreateRefusedError} When there is none.
  */
-async function takeOverOrphan(broadcaster: Broadcaster): Promise<string> {
+async function takeOverOrphan(streamerId: number, broadcaster: Broadcaster): Promise<string> {
   const rewards = await getCustomRewards(broadcaster.accountId, broadcaster.token, { onlyManageable: true });
   const orphan = rewards.find((r) => r.title === WELCOME_REWARD_TITLE && !r.is_enabled && r.is_user_input_required);
-  if (!orphan) throw new RewardCreateRefusedError('Twitch refused to create the welcome reward');
+  if (!orphan || await getPricingForReward(streamerId, orphan.id)) throw new RewardCreateRefusedError('Twitch refused to create the welcome reward');
   return orphan.id;
 }
 
 /**
  * The welcome reward's ID: the stored one while Twitch still has it, else a new hidden reward.
+ * @param streamerId - The streamer's `streamer.id`.
  * @param broadcaster - The account the reward belongs to.
  * @param storedId - The stored reward ID, or null.
  * @param cost - Channel point cost for a new reward.
  * @returns The reward's ID.
  */
-async function ensureReward(broadcaster: Broadcaster, storedId: string | null, cost: number): Promise<string> {
+async function ensureReward(streamerId: number, broadcaster: Broadcaster, storedId: string | null, cost: number): Promise<string> {
   if (storedId && await getCustomReward(broadcaster.accountId, storedId, broadcaster.token)) return storedId;
   try {
     const reward = await createCustomReward(broadcaster.accountId, broadcaster.token, {
@@ -80,7 +82,7 @@ async function ensureReward(broadcaster: Broadcaster, storedId: string | null, c
     return reward.id;
   } catch (err) {
     // Twitch answers 400 for a title already in use.
-    if (err instanceof Error && err.message.endsWith(' 400')) return takeOverOrphan(broadcaster);
+    if (err instanceof Error && err.message.endsWith(' 400')) return takeOverOrphan(streamerId, broadcaster);
     throw err;
   }
 }
@@ -96,19 +98,50 @@ async function ensureReward(broadcaster: Broadcaster, storedId: string | null, c
 async function enable(
   streamerId: number, broadcaster: Broadcaster, settings: ViewerWelcomeState, cost: number,
 ): Promise<WelcomeRewardError | null> {
-  const rewardId = await ensureReward(broadcaster, settings.rewardId, cost);
+  const rewardId = await ensureReward(streamerId, broadcaster, settings.rewardId, cost);
   if (!(await enableViewerWelcomes(streamerId, rewardId, broadcaster.accountId))) return 'welcome_not_owner';
+  const shown = await show(streamerId, broadcaster, rewardId, cost);
+  return (await hideIfReleased(streamerId, broadcaster, rewardId)) ? 'welcome_reconnect' : shown;
+}
+
+/**
+ * Makes the stored reward redeemable at its cost.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param broadcaster - The account the reward belongs to.
+ * @param rewardId - The reward.
+ * @param cost - Channel point cost.
+ * @returns Null when Twitch accepted it, else `welcome_reward_pending`.
+ */
+async function show(streamerId: number, broadcaster: Broadcaster, rewardId: string, cost: number): Promise<WelcomeRewardError | null> {
   try {
     // Never `is_paused`: that belongs to the offline pause.
     await updateCustomReward(broadcaster.accountId, rewardId, broadcaster.token, {
       cost, is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false,
     });
+    return null;
   } catch (err) {
     // Not rolled back: Twitch may have applied it, and welcomes on with a hidden reward is safe.
     log.warn(`Could not show the welcome reward of streamer ${streamerId}:`, err);
     return 'welcome_reward_pending';
   }
-  return null;
+}
+
+/**
+ * Hides the reward again when the account was disconnected or changed while it was being shown: that change only
+ * waits so long for this save, and can't hide the reward itself once the credentials are gone.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param broadcaster - The account and token the reward was shown with.
+ * @param rewardId - The reward.
+ * @returns True when the credentials were being, or had been, changed.
+ */
+async function hideIfReleased(streamerId: number, broadcaster: Broadcaster, rewardId: string): Promise<boolean> {
+  if (!isHeld(streamerId) && (await getStreamerById(streamerId))?.twitch_user_id === broadcaster.accountId) return false;
+  try {
+    await updateCustomReward(broadcaster.accountId, rewardId, broadcaster.token, { is_enabled: false });
+  } catch (err) {
+    log.warn(`Could not hide the welcome reward of streamer ${streamerId} after their connection changed:`, err);
+  }
+  return true;
 }
 
 /**
@@ -130,7 +163,7 @@ function errorCode(err: unknown): WelcomeRewardError {
  * @returns Null when welcomes are on and redeemable, else why not.
  */
 export function enableWelcomeReward(streamerId: number, cost: number): Promise<WelcomeRewardError | null> {
-  return queue.run(String(streamerId), async () => {
+  return runWelcomeExclusive(streamerId, async () => {
     try {
       if (isHeld(streamerId)) return 'welcome_switch_failed';
       const broadcaster = await broadcasterOf(await getStreamerById(streamerId));
@@ -173,7 +206,7 @@ async function hide(streamerId: number): Promise<boolean> {
  * @returns Resolves once tried. Never rejects.
  */
 export async function hideWelcomeReward(streamerId: number): Promise<void> {
-  await queue.run(String(streamerId), () => hide(streamerId));
+  await runWelcomeExclusive(streamerId, () => hide(streamerId));
 }
 
 /**
@@ -183,7 +216,7 @@ export async function hideWelcomeReward(streamerId: number): Promise<void> {
  * @throws If the switch can't be saved.
  */
 export function disableWelcomeReward(streamerId: number): Promise<WelcomeRewardError | null> {
-  return queue.run(String(streamerId), async () => {
+  return runWelcomeExclusive(streamerId, async () => {
     await disableViewerWelcomes(streamerId);
     return (await hide(streamerId)) ? null : 'welcome_hide_failed';
   });

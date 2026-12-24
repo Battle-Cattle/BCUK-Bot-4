@@ -8,6 +8,7 @@ vi.mock('../../db', () => ({
   getViewerWelcomeSettings: vi.fn(),
   enableViewerWelcomes: vi.fn(),
   disableViewerWelcomes: vi.fn(),
+  getPricingForReward: vi.fn(),
 }));
 
 vi.mock('../twitchUserTokens', () => ({ getValidToken: vi.fn() }));
@@ -22,7 +23,7 @@ vi.mock('../twitchRewardsApi', () => {
   };
 });
 
-import { getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes } from '../../db';
+import { getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes, getPricingForReward } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
 import { isHeld } from '../rewardOfflinePauseQueue';
 import {
@@ -50,6 +51,7 @@ beforeEach(() => {
   vi.mocked(createCustomReward).mockResolvedValue({ id: 'new' } as never);
   vi.mocked(getCustomReward).mockResolvedValue({ id: 'old' } as never);
   vi.mocked(enableViewerWelcomes).mockResolvedValue(true);
+  vi.mocked(getPricingForReward).mockResolvedValue(null);
   settings();
 });
 
@@ -93,6 +95,27 @@ describe('enableWelcomeReward', () => {
     vi.mocked(getCustomRewards).mockResolvedValue(rewards as never);
     await expect(enableWelcomeReward(7, 500)).resolves.toBe(result);
     expect(vi.mocked(enableViewerWelcomes).mock.calls).toEqual(taken ? [[7, taken, 'acct']] : []);
+  });
+
+  it('does not take over a reward that has dynamic pricing', async () => {
+    vi.mocked(createCustomReward).mockRejectedValue(new Error('[TwitchAPI] createCustomReward failed: 400'));
+    vi.mocked(getCustomRewards).mockResolvedValue([
+      { id: 'orphan', title: WELCOME_REWARD_TITLE, is_enabled: false, is_user_input_required: true },
+    ] as never);
+    vi.mocked(getPricingForReward).mockResolvedValue({ id: 1 } as never);
+    await expect(enableWelcomeReward(7, 500)).resolves.toBe('welcome_create_refused');
+    expect(enableViewerWelcomes).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['disconnected', () => vi.mocked(getStreamerById).mockResolvedValueOnce({ id: 7, twitch_user_id: 'acct' } as never)
+      .mockResolvedValue({ id: 7, twitch_user_id: null } as never)],
+    ['being changed', () => vi.mocked(isHeld).mockReturnValueOnce(false).mockReturnValue(true)],
+  ])('hides the reward again when the account was %s while it was shown', async (_label, arrange) => {
+    arrange();
+    vi.mocked(updateCustomReward).mockResolvedValueOnce({} as never).mockRejectedValue(new Error('down'));
+    await expect(enableWelcomeReward(7, 500)).resolves.toBe('welcome_reconnect');
+    expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'new', 'tok', { is_enabled: false });
   });
 
   it.each([

@@ -12,7 +12,7 @@ import { logAndRedirectError, redirectWithError } from './errorHandling';
 import { effectiveCooldownSeconds, NOT_A_STREAMER_REDIRECT } from './channelPointsAdminShared';
 import { parseRewardEdit } from './channelPointsAdminEdit';
 import { runRewardExclusive } from './channelPointsAdminRewardQueue';
-import { isWelcomeReward, lockWelcomeFields } from '../../twitch/welcome/welcomeRewardGuard';
+import { isWelcomeReward, lockWelcomeFields, runWelcomeExclusive } from '../../twitch/welcome/welcomeRewardGuard';
 
 const log = createLogger('ChannelPointsAdminEditMutations');
 export const router = Router();
@@ -98,9 +98,9 @@ router.post('/rewards/:twitchRewardId', requireAuth, csrfProtection, async (req,
 
     // One change of a reward at a time (edits, pricing saves and deletes share the slot): an edit that read the
     // reward before a newer one finished must not mirror its stale cooldown into pricing afterwards.
-    const failure = await runRewardExclusive(streamer.id, twitchRewardId, () => applyRewardEdit(
+    const failure = await runWelcomeExclusive(streamer.id, () => runRewardExclusive(streamer.id, twitchRewardId, () => applyRewardEdit(
       { id: streamer.id, twitchUserId: streamer.twitch_user_id as string }, twitchRewardId, token, req.body as Record<string, string | string[] | undefined>,
-    ));
+    )));
     if (failure) return redirectWithError(res, '/channel-points', failure);
 
     res.redirect('/channel-points?success=reward_updated');

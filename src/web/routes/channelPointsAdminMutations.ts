@@ -14,7 +14,7 @@ import {
   NOT_A_STREAMER_REDIRECT,
 } from './channelPointsAdminShared';
 import { deleteRewardAndPricing } from '../../twitch/pricing/rewardPricingService';
-import { isWelcomeReward } from '../../twitch/welcome/welcomeRewardGuard';
+import { isWelcomeReward, runWelcomeExclusive } from '../../twitch/welcome/welcomeRewardGuard';
 
 const log = createLogger('ChannelPointsAdminMutations');
 export const router = Router();
@@ -60,11 +60,11 @@ router.post('/rewards', requireAuth, csrfProtection, async (req, res) => {
 router.post('/rewards/:twitchRewardId/delete', requireAuth, csrfProtection, (req, res) =>
   handleRewardDeleteAction(
     req, res,
-    async (streamer, twitchRewardId) => {
+    (streamer, twitchRewardId) => runWelcomeExclusive(streamer.id, async () => {
       if (await isWelcomeReward(streamer.id, twitchRewardId)) return 'welcome_reward_managed';
       await deleteRewardAndPricing(streamer.id, twitchRewardId);
       return undefined;
-    },
+    }),
     { log, successCode: 'reward_deleted', errorLogLabel: 'Reward delete error:', errorCode: 'delete_failed' },
   ));
 
@@ -92,7 +92,7 @@ router.post('/rewards/:twitchRewardId/companion-confirmation', requireAuth, csrf
     const required = parseCheckboxField((req.body as Record<string, string | string[] | undefined>).enabled);
     // Shares the reward's slot with edits, so an edit can't read the queue setting between the Twitch change and the saved
     // requirement below, and put auto-fulfilment back on.
-    const saved = await runRewardExclusive(streamer.id, twitchRewardId, async () => {
+    const saved = await runWelcomeExclusive(streamer.id, () => runRewardExclusive(streamer.id, twitchRewardId, async () => {
       // A welcome redemption is never held for the companion app, so the setting would do nothing.
       if (required && await isWelcomeReward(streamer.id, twitchRewardId)) return 'welcome';
       if (required) {
@@ -102,7 +102,7 @@ router.post('/rewards/:twitchRewardId/companion-confirmation', requireAuth, csrf
       }
       await setCompanionConfirmationRequired(streamer.id, twitchRewardId, required);
       return true;
-    });
+    }));
     if (saved === 'welcome') return redirectWithError(res, '/channel-points', 'welcome_reward_managed');
     if (!saved) return redirectWithError(res, '/channel-points', 'confirmation_failed');
 
