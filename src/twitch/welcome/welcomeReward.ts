@@ -178,22 +178,39 @@ export function enableWelcomeReward(streamerId: number, cost: number): Promise<W
   });
 }
 
+/** The reward to hide, and the credentials for it: null when they can't be used. */
+interface HideTarget {
+  rewardId: string;
+  broadcaster: Broadcaster | null;
+}
+
 /**
- * Disables the streamer's reward on Twitch, unless there is none or another account has taken their place.
+ * The streamer's reward as it stands now.
  * @param streamerId - The streamer's `streamer.id`.
- * @param captured - Credentials read earlier, used in place of the stored ones when given.
+ * @returns Null when there is none, or another account has taken their place.
+ */
+async function hideTargetOf(streamerId: number): Promise<HideTarget | null> {
+  const settings = await getViewerWelcomeSettings(streamerId);
+  if (!settings?.rewardId || !settings.ownsWelcomes) return null;
+  return { rewardId: settings.rewardId, broadcaster: await broadcasterOf(await getStreamerById(streamerId)) };
+}
+
+/**
+ * Disables a reward on Twitch.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param reading - The reward to hide, being read.
  * @returns False when it may still be redeemable.
  */
-async function hide(streamerId: number, captured?: Broadcaster | null): Promise<boolean> {
+async function hide(streamerId: number, reading: Promise<HideTarget | null>): Promise<boolean> {
   try {
-    const settings = await getViewerWelcomeSettings(streamerId);
-    if (!settings?.rewardId || !settings.ownsWelcomes) return true;
-    const broadcaster = captured ?? await broadcasterOf(await getStreamerById(streamerId));
+    const target = await reading;
+    if (!target) return true;
+    const { rewardId, broadcaster } = target;
     // It can't be reached, so it may still be enabled.
     if (!broadcaster) return false;
     // Gone from Twitch already counts as hidden.
-    if (!(await getCustomReward(broadcaster.accountId, settings.rewardId, broadcaster.token))) return true;
-    await updateCustomReward(broadcaster.accountId, settings.rewardId, broadcaster.token, { is_enabled: false });
+    if (!(await getCustomReward(broadcaster.accountId, rewardId, broadcaster.token))) return true;
+    await updateCustomReward(broadcaster.accountId, rewardId, broadcaster.token, { is_enabled: false });
     return true;
   } catch (err) {
     log.warn(`Could not hide the welcome reward of streamer ${streamerId}:`, err);
@@ -203,17 +220,17 @@ async function hide(streamerId: number, captured?: Broadcaster | null): Promise<
 
 /**
  * Disables the reward without changing the switch, before the credentials that manage it go. The caller only waits so
- * long, so they are read at once, and a save still ahead in the queue is told to hide what it shows.
+ * long, after which the account can change or the streamer go, so the reward and credentials are read at once. A save
+ * still ahead in the queue is told to hide what it shows.
  * @param streamerId - The streamer's `streamer.id`.
  * @returns Resolves once tried. Never rejects.
  */
 export async function hideWelcomeReward(streamerId: number): Promise<void> {
   releases.set(streamerId, (releases.get(streamerId) ?? 0) + 1);
-  const captured = await getStreamerById(streamerId).then(broadcasterOf).catch((err: unknown) => {
-    log.warn(`Could not read the credentials of streamer ${streamerId} to hide their welcome reward:`, err);
-    return null;
-  });
-  await runWelcomeExclusive(streamerId, () => hide(streamerId, captured));
+  const reading = hideTargetOf(streamerId);
+  // Reported by `hide` once its turn comes.
+  reading.catch(() => {});
+  await runWelcomeExclusive(streamerId, () => hide(streamerId, reading));
 }
 
 /**
@@ -225,6 +242,6 @@ export async function hideWelcomeReward(streamerId: number): Promise<void> {
 export function disableWelcomeReward(streamerId: number): Promise<WelcomeRewardError | null> {
   return runWelcomeExclusive(streamerId, async () => {
     await disableViewerWelcomes(streamerId);
-    return (await hide(streamerId)) ? null : 'welcome_hide_failed';
+    return (await hide(streamerId, hideTargetOf(streamerId))) ? null : 'welcome_hide_failed';
   });
 }
