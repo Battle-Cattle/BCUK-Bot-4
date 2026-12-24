@@ -164,6 +164,7 @@ Stores monitored Twitch streamers and their current Discord post state. Each row
 | `pause_rewards_offline` | `TINYINT(1)` | Master switch for pausing the streamer's channel point rewards while their stream is offline (`reward_offline_pause`). Defaults to `0`, so nothing is paused until it is turned on |
 | `welcome_enabled` | `TINYINT(1)` | Master switch for custom welcome messages (`viewer_welcome_message`). Defaults to `0` |
 | `welcome_reward_id` | `VARCHAR(255)` nullable | Twitch reward UUID of the channel point reward that sets a welcome message; `NULL` when none has been created |
+| `welcome_twitch_user_id` | `VARCHAR(50)` nullable | Twitch account the welcomes belong to; unlike `twitch_user_id` it survives a disconnect. Connecting a different account deletes the streamer's welcomes and switches them off. `NULL` when no account has been connected |
 
 Expected constraints:
 

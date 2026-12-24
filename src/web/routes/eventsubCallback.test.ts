@@ -188,13 +188,19 @@ describe('GET /twitch/eventsub/callback — connecting a different Twitch accoun
     expect(deleteRewardOfflinePauseRows).not.toHaveBeenCalled();
   });
 
-  it('hands the new account to the viewer welcomes before saving it', async () => {
+  it('hands the new account to the viewer welcomes once it is saved', async () => {
     vi.mocked(adoptViewerWelcomeAccount).mockResolvedValueOnce(true);
     await supertest(buildApp()).get(CALLBACK_URL);
     expect(adoptViewerWelcomeAccount).toHaveBeenCalledWith(MOCK_STREAMER.id, 'twitch123');
     // Both ran, so each order list has its first entry.
-    expect(vi.mocked(adoptViewerWelcomeAccount).mock.invocationCallOrder[0]!)
-      .toBeLessThan(vi.mocked(saveStreamerToken).mock.invocationCallOrder[0]!);
+    expect(vi.mocked(saveStreamerToken).mock.invocationCallOrder[0]!)
+      .toBeLessThan(vi.mocked(adoptViewerWelcomeAccount).mock.invocationCallOrder[0]!);
+  });
+
+  it('deletes no welcomes when the new token cannot be saved', async () => {
+    vi.mocked(saveStreamerToken).mockRejectedValueOnce(new Error('db down'));
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(adoptViewerWelcomeAccount).not.toHaveBeenCalled();
   });
 
   it('still connects when dropping the old rows fails', async () => {
