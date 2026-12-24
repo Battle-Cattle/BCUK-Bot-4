@@ -30,6 +30,7 @@ import {
 import {
   CURSOR_RETENTION_MS, MAX_CURSOR_LAG_MS, REDEMPTION_RECOVERY_WINDOW_MS, REDEMPTION_LEDGER_RETENTION_MS,
 } from './twitchEventSubReconciliationCursors';
+import { pendingRedemptionIds } from './twitchEventSubRedemptionDedup';
 
 const streamer = { id: 1, twitch_name: 'streamerA', eventsub_access_token: 'tok' } as any;
 const config = { follow_enabled: true } as any;
@@ -87,6 +88,23 @@ describe('runReconciliationTick', () => {
       config,
       1,
       'reconciliation',
+    );
+  });
+
+  it('leaves a redemption still being handled live, and replays it once that has failed', async () => {
+    vi.mocked(getAllStreamerInfo).mockReturnValue(new Map([['uid1', info]]));
+    mockFulfilledOnly({ redemptions: [redemption('r1', new Date().toISOString())], cursor: null });
+    pendingRedemptionIds.add('r1');
+
+    await runReconciliationTick();
+    expect(handleRedemption).not.toHaveBeenCalled();
+
+    // The cursor stayed behind it, so a later tick still sees it.
+    pendingRedemptionIds.delete('r1');
+    vi.advanceTimersByTime(60_000);
+    await runReconciliationTick();
+    expect(handleRedemption).toHaveBeenCalledWith(
+      'streamerA', expect.objectContaining({ id: 'r1', broadcaster_user_id: 'uid1' }), config, 1, 'reconciliation',
     );
   });
 

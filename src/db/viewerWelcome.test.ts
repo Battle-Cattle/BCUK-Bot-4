@@ -21,11 +21,33 @@ beforeEach(() => {
 /** The redemption stored by the save tests. */
 const REDEEMED = { twitchUserId: '42', twitchLogin: 'v', displayName: 'V', message: 'hi', redeemedAt: new Date(0) };
 
+/**
+ * Makes the next transaction read `rows` as the locked streamer row.
+ * @param rows - The rows the lock returns.
+ * @returns The transaction connection's `execute` mock.
+ */
+function lockedRow(rows: unknown[]) {
+  const execute = vi.fn().mockResolvedValue([rows, []]);
+  vi.mocked(withTransaction).mockImplementation((work) => work({ execute } as never));
+  return execute;
+}
+
 describe('saveRedeemedViewerWelcome', () => {
+  it.each([
+    [[]],
+    [[{ twitch_user_id: 'other', welcome_twitch_user_id: 'acct' }]],
+    [[{ twitch_user_id: null, welcome_twitch_user_id: 'other' }]],
+  ])('stores nothing once the channel is no longer the streamer\'s: %j', async (rows) => {
+    const execute = lockedRow(rows);
+    await expect(saveRedeemedViewerWelcome(5, REDEEMED, 'acct')).resolves.toBe(false);
+    expect(execute).toHaveBeenCalledOnce();
+  });
+
   it('upserts, assigning set_redeemed_at last so every condition reads the old value', async () => {
-    pool.execute.mockResolvedValue([{}, []]);
-    await saveRedeemedViewerWelcome(5, REDEEMED);
-    const [sql, params] = pool.execute.mock.calls[0]!;
+    const execute = lockedRow([{ twitch_user_id: 'acct', welcome_twitch_user_id: 'acct' }]);
+    await expect(saveRedeemedViewerWelcome(5, REDEEMED, 'acct')).resolves.toBe(true);
+    expect(execute.mock.calls[0]![0]).toContain('FOR SHARE');
+    const [sql, params] = execute.mock.calls[1]! as [string, unknown[]];
     expect(sql.lastIndexOf('set_redeemed_at_ms =')).toBeGreaterThan(sql.indexOf('updated_at = IF'));
     // A bare column beside the new_row alias is ambiguous to MySQL, which a mocked pool can't show.
     const updates = sql.slice(sql.indexOf('ON DUPLICATE KEY UPDATE') + 'ON DUPLICATE KEY UPDATE'.length);
@@ -100,22 +122,22 @@ describe('claimViewerWelcome', () => {
 
   it('claims and reads in one transaction, comparing the start time in whole seconds', async () => {
     conn.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([[{ message: 'hi' }], []]);
-    await expect(claimViewerWelcome(5, '42', stream)).resolves.toBe('hi');
+    await expect(claimViewerWelcome(5, '42', stream, 'acct')).resolves.toBe('hi');
     const whole = new Date('2026-01-01T10:00:00.000Z');
     expect(conn.execute.mock.calls[0]![0]).toContain('s.welcome_enabled = 1');
-    expect(conn.execute.mock.calls[0]![1]).toEqual([whole, 5, '42', whole]);
+    expect(conn.execute.mock.calls[0]![1]).toEqual([whole, 5, '42', whole, 'acct']);
     expect(pool.execute).not.toHaveBeenCalled();
   });
 
   it('returns null without reading the message when the claim is refused', async () => {
     conn.execute.mockResolvedValueOnce([{ affectedRows: 0 }, []]);
-    await expect(claimViewerWelcome(5, '42', stream)).resolves.toBeNull();
+    await expect(claimViewerWelcome(5, '42', stream, 'acct')).resolves.toBeNull();
     expect(conn.execute).toHaveBeenCalledOnce();
   });
 
   it('rejects inside the transaction when the read fails, so the claim rolls back', async () => {
     conn.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockRejectedValueOnce(new Error('lost'));
-    await expect(claimViewerWelcome(5, '42', stream)).rejects.toThrow('lost');
+    await expect(claimViewerWelcome(5, '42', stream, 'acct')).rejects.toThrow('lost');
   });
 });
 
@@ -135,8 +157,8 @@ describe('cache keys and settings', () => {
   });
 
   it.each([
-    [[{ welcome_enabled: 1, welcome_reward_id: 'r' }], { enabled: true, rewardId: 'r' }],
-    [[{ welcome_enabled: 0, welcome_reward_id: null }], { enabled: false, rewardId: null }],
+    [[{ welcome_enabled: 1, welcome_reward_id: 'r', twitch_user_id: 'acct' }], { enabled: true, rewardId: 'r', connectedAccountId: 'acct' }],
+    [[{ welcome_enabled: 0, welcome_reward_id: null, twitch_user_id: null }], { enabled: false, rewardId: null, connectedAccountId: null }],
     [[], null],
   ])('reads the settings from %j', async (rows, expected) => {
     pool.execute.mockResolvedValue([rows, []]);

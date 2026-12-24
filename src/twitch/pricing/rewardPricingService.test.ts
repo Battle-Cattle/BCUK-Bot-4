@@ -375,7 +375,7 @@ describe('redemption idempotency', () => {
     // A's pricing committed (with its ledger flag) but a later step failed; B then priced the same
     // reward, so last_redemption_id no longer names A. The ledger flag must still stop A's retry.
     vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ demand: 0.5, last_pushed_cost: null, last_redemption_id: 'redemption-B' }));
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: false });
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, welcomeVerdict: null, handled: false });
 
     await applyRedemptionPricing(1, 'rwd1', 'redemption-A');
 
@@ -391,7 +391,7 @@ describe('redemption idempotency', () => {
     vi.mocked(getPricingForReward).mockImplementation(async () => currentRow);
     vi.mocked(markRedemptionEffect).mockImplementation(async (id) => { pricedInLedger.add(id); });
     vi.mocked(getRedemptionProgress).mockImplementation(async (id) => (
-      pricedInLedger.has(id) ? { dashboardRecorded: true, pricingApplied: true, handled: false } : null
+      pricedInLedger.has(id) ? { dashboardRecorded: true, pricingApplied: true, welcomeVerdict: null, handled: false } : null
     ));
     vi.mocked(recordPricingUpdate).mockImplementation(async (_s, _r, fields) => {
       if (fields.pricingAppliedRedemptionId) pricedInLedger.add(fields.pricingAppliedRedemptionId);
@@ -411,7 +411,7 @@ describe('redemption idempotency', () => {
 
   it('prices a redemption the ledger has no pricing record for', async () => {
     vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ demand: 0, last_pushed_cost: null, last_redemption_id: 'redemption-B' }));
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: false, handled: false });
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: false, welcomeVerdict: null, handled: false });
 
     await applyRedemptionPricing(1, 'rwd1', 'redemption-A');
 

@@ -28,7 +28,7 @@ describe('viewer welcome cache', () => {
   });
 
   it.each([
-    ['a redemption', () => saveRedeemedViewerWelcome(5, { twitchUserId: '42', twitchLogin: 'v', displayName: 'V', message: 'hi', redeemedAt: new Date(0) })],
+    ['a redemption', () => saveRedeemedViewerWelcome(5, { twitchUserId: '42', twitchLogin: 'v', displayName: 'V', message: 'hi', redeemedAt: new Date(0) }, 'acct')],
     ['a removal', () => deleteViewerWelcome(5, '42', 'hi')],
     ['an account change', () => adoptViewerWelcomeAccount(5, 'new-account')],
     ['a settings change', () => setViewerWelcomeSettings(5, { enabled: false, rewardId: null })],

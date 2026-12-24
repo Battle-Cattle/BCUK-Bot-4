@@ -4,6 +4,7 @@ import { getAllStreamerInfo, type StreamerInfo } from './twitchEventSubDispatch'
 import { getValidToken } from '../twitchUserTokens';
 import { getCustomRewards, getRewardRedemptions, TwitchRewardRedemption } from '../twitchRewardsApi';
 import { handleRedemption, RedemptionEvent } from './twitchEventSubRedemption';
+import { isRedemptionInFlight } from './twitchEventSubRedemptionDedup';
 import {
   RECONCILIATION_POLL_INTERVAL_MS,
   MAX_CURSOR_LAG_MS,
@@ -35,16 +36,18 @@ let currentTickPromise: Promise<void> = Promise.resolve();
 /**
  * Maps a Helix redemption row to the shape `handleRedemption` expects from a live EventSub notification.
  * @param broadcasterLogin - Streamer's Twitch login (Helix rows don't carry it).
+ * @param broadcasterId - Twitch user ID of the broadcaster.
  * @param r - The redemption row from Get Custom Reward Redemption.
  * @returns The equivalent `channel.channel_points_custom_reward_redemption.add` event payload.
  */
-function toRedemptionEvent(broadcasterLogin: string, r: TwitchRewardRedemption): RedemptionEvent {
+function toRedemptionEvent(broadcasterLogin: string, broadcasterId: string, r: TwitchRewardRedemption): RedemptionEvent {
   return {
     id: r.id,
     user_id: r.user_id,
     user_login: r.user_login,
     user_name: r.user_name,
     broadcaster_user_login: broadcasterLogin,
+    broadcaster_user_id: broadcasterId,
     reward: { id: r.reward.id, title: r.reward.title },
     user_input: r.user_input,
     redeemed_at: r.redeemed_at,
@@ -90,12 +93,13 @@ async function fetchRedemptionsNewerThan(
  * (its own dedup makes an already-delivered redemption a no-op, logged only at debug), logging
  * genuine catches and per-redemption failures. Redemptions with an unparseable `redeemed_at` are skipped.
  * @param info - Dispatch info for the redemption's streamer.
+ * @param uid - Broadcaster's Twitch user ID.
  * @param redemptions - Redemptions fetched for one reward this tick.
  * @returns The latest `redeemed_at` (epoch ms) that was handled successfully and the earliest one
  *   that failed, each null if there were none.
  */
 async function replayRedemptions(
-  info: StreamerInfo, redemptions: TwitchRewardRedemption[],
+  info: StreamerInfo, uid: string, redemptions: TwitchRewardRedemption[],
 ): Promise<{ succeededMax: number | null; failedMin: number | null }> {
   let succeededMax: number | null = null;
   let failedMin: number | null = null;
@@ -108,8 +112,14 @@ async function replayRedemptions(
       log.warn(`Skipping reconciliation replay of redemption ${r.id} (${info.login}): redeemed more than ${MAX_CURSOR_LAG_MS / 60_000} minutes ago, outside the dedup window`);
       continue;
     }
+    // A live delivery still being handled may yet fail, so the cursor stays behind it until a later tick. No
+    // await between this check and the call.
+    if (isRedemptionInFlight(r.id)) {
+      failedMin = Math.min(failedMin ?? redeemedAt, redeemedAt);
+      continue;
+    }
     try {
-      const processed = await handleRedemption(info.login, toRedemptionEvent(info.login, r), info.config ?? DEFAULT_EVENT_CONFIG, info.streamerId, 'reconciliation');
+      const processed = await handleRedemption(info.login, toRedemptionEvent(info.login, uid, r), info.config ?? DEFAULT_EVENT_CONFIG, info.streamerId, 'reconciliation');
       // Only log as a genuine catch when handleRedemption actually processed it — its own
       // dedup means most redemptions in this window were already delivered live, and logging
       // those as "missed" would be false (see reconcileReward's doc comment).
@@ -170,7 +180,7 @@ async function reconcileReward(info: StreamerInfo, uid: string, token: string, r
     return;
   }
 
-  const { succeededMax, failedMin } = await replayRedemptions(info, redemptions);
+  const { succeededMax, failedMin } = await replayRedemptions(info, uid, redemptions);
   recordReplayOutcome(key, cutoff, succeededMax, failedMin);
 }
 

@@ -15,9 +15,11 @@ import { withInvalidation } from './withInvalidation';
  * Stores the message from a redemption and invalidates the viewer welcome cache.
  * @param streamerId - The streamer's `streamer.id`.
  * @param welcome - The viewer, their message and when they redeemed it.
+ * @param accountId - Twitch user ID of the channel it was redeemed in.
+ * @returns False when the streamer has since moved to another account, so nothing was stored.
  */
-export async function saveRedeemedViewerWelcome(streamerId: number, welcome: RedeemedViewerWelcome): Promise<void> {
-  await withInvalidation(() => saveRedeemedViewerWelcomeRecord(streamerId, welcome), invalidateViewerWelcomeCache);
+export async function saveRedeemedViewerWelcome(streamerId: number, welcome: RedeemedViewerWelcome, accountId: string): Promise<boolean> {
+  return withInvalidation(() => saveRedeemedViewerWelcomeRecord(streamerId, welcome, accountId), invalidateViewerWelcomeCache);
 }
 
 /**

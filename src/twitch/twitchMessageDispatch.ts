@@ -191,7 +191,7 @@ export function handleTwitchMessage(channel: string, user: string, message: stri
     // A redemption with text also arrives as chat. Welcoming on it would race the message it is setting.
     if (!msg.isRedemption) {
       fireAndForget(
-        streamerIdPromise.then((streamerId) => welcomeOnFirstMessage(normalizedChannel, streamerId, msg.userInfo.userId)),
+        streamerIdPromise.then((streamerId) => welcomeOnFirstMessage(normalizedChannel, streamerId, msg.userInfo.userId, msg.channelId)),
         'Welcome message error',
         log,
       );

@@ -85,8 +85,11 @@ async function isStillWanted(
  * @param twitchUserId - Twitch user ID of the sender.
  * @returns A promise that resolves once any welcome has been sent.
  * @throws If the claim or the send fails.
+ * @param channelId - Twitch user ID of the channel the message was sent in.
  */
-export async function welcomeOnFirstMessage(channel: string, streamerId: number | null, twitchUserId: string): Promise<void> {
+export async function welcomeOnFirstMessage(
+  channel: string, streamerId: number | null, twitchUserId: string, channelId: string | null,
+): Promise<void> {
   if (streamerId === null || !(await hasViewerWelcome(streamerId, twitchUserId))) return;
   const startedAt = liveStreamStart(channel);
   const runtime = welcomeRuntime.get();
@@ -99,7 +102,7 @@ export async function welcomeOnFirstMessage(channel: string, streamerId: number 
   latestReservation.set(channel, reservation);
   let message: string | null;
   try {
-    message = await claimViewerWelcome(streamerId, twitchUserId, startedAt);
+    message = await claimViewerWelcome(streamerId, twitchUserId, startedAt, channelId);
   } catch (err) {
     viewers.delete(twitchUserId);
     throw err;

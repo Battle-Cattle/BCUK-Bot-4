@@ -226,6 +226,25 @@ describe('GET /twitch/eventsub/callback — connecting a different Twitch accoun
   });
 });
 
+describe('GET /twitch/eventsub/callback — the channel changing while connecting', () => {
+  it.each([
+    ['the same account', 'twitch123'],
+    ['a different account', 'twitch-old'],
+  ])('saves and retires nothing for %s once the streamer has another channel', async (_label, storedId) => {
+    vi.mocked(getStreamerById)
+      .mockResolvedValueOnce({ ...MOCK_STREAMER, twitch_user_id: storedId } as any)
+      .mockResolvedValue({ ...MOCK_STREAMER, twitch_name: 'renamed' } as any);
+
+    const res = await supertest(buildApp()).get('/twitch/eventsub/callback?code=abc&state=valid-state-abc');
+
+    expect(res.headers.location).toBe('/user/settings?error=eventsub_wrong_account');
+    expect(saveStreamerToken).not.toHaveBeenCalled();
+    expect(deleteRewardOfflinePauseRows).not.toHaveBeenCalled();
+    expect(adoptViewerWelcomeAccount).not.toHaveBeenCalled();
+    expect(reloadEventSubSubscriptions).not.toHaveBeenCalled();
+  });
+});
+
 describe('isExpectedTwitchAccount', () => {
   it('matches case-insensitively', () => {
     expect(isExpectedTwitchAccount('StreamerA', 'streamera')).toBe(true);
