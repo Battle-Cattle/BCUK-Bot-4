@@ -117,6 +117,30 @@ async function waitForRateLimit(privileged: boolean, channel: string): Promise<v
   if (!privileged) await waitForChannelFloor(channel);
 }
 
+/**
+ * Runs the caller's last-moment check. Privilege can change while it is awaited, so a changed status waits out
+ * that status's limits and asks again, the answer before the wait being stale by then. Bounded by
+ * {@link MAX_PRIVILEGE_RECHECKS}; a status still changing after that drops the send.
+ * @param channel - Normalized Twitch channel the send is targeting.
+ * @param isPrivileged - See {@link throttledTwitchSend}.
+ * @param privileged - The status the limits have been waited out for.
+ * @param stillWanted - The caller's check.
+ * @returns The status to account the send under, or null when it is not to be sent.
+ */
+async function checkStillWanted(
+  channel: string, isPrivileged: () => boolean, privileged: boolean, stillWanted: () => Promise<boolean>,
+): Promise<boolean | null> {
+  let waitedFor = privileged;
+  for (let attempt = 0; attempt < MAX_PRIVILEGE_RECHECKS; attempt++) {
+    if (!(await withTimeout(stillWanted(), SEND_TIMEOUT_MS, 'Twitch send check'))) return null;
+    const current = isPrivileged();
+    if (current === waitedFor) return current;
+    waitedFor = current;
+    await waitForRateLimit(current, channel);
+  }
+  return null;
+}
+
 /** Re-exported so existing importers of `withTimeout` from this module keep working unchanged. */
 export { withTimeout };
 
@@ -136,11 +160,16 @@ export { withTimeout };
  * @param send - Performs the actual send, bounded by {@link SEND_TIMEOUT_MS} so a stalled send
  *   can't wedge the queue forever. Rejecting (including via that timeout) doesn't affect the
  *   timing of later queued sends.
- * @returns Resolves once `send` has actually run and settled (successfully or not); rejects with
- *   whatever `send` rejected with, including a timeout error if it didn't settle in time.
+ * @param stillWanted - Optional check made once the send's turn has come, before it is counted against
+ *   either limit; resolving false skips `send`. Bounded by {@link SEND_TIMEOUT_MS} too, and a check that
+ *   times out or rejects never sends.
+ * @returns True once `send` has run, false if `stillWanted` skipped it; rejects with whatever either
+ *   callback rejected with, including a timeout error if it didn't settle in time.
  */
-export async function throttledTwitchSend(channel: string, isPrivileged: () => boolean, send: () => Promise<void>): Promise<void> {
-  await globalQueue.run('global', async () => {
+export async function throttledTwitchSend(
+  channel: string, isPrivileged: () => boolean, send: () => Promise<void>, stillWanted?: () => Promise<boolean>,
+): Promise<boolean> {
+  return globalQueue.run('global', async () => {
     let privileged = isPrivileged();
     for (let attempt = 0; attempt < MAX_PRIVILEGE_RECHECKS; attempt++) {
       await waitForRateLimit(privileged, channel);
@@ -160,11 +189,18 @@ export async function throttledTwitchSend(channel: string, isPrivileged: () => b
       if (attempt === MAX_PRIVILEGE_RECHECKS - 1) await waitForRateLimit(privileged, channel);
     }
 
+    if (stillWanted) {
+      const checked = await checkStillWanted(channel, isPrivileged, privileged, stillWanted);
+      if (checked === null) return false;
+      privileged = checked;
+    }
+
     const sentAt = Date.now();
     sentTimestamps.push(sentAt);
     if (!privileged) lastNonPrivilegedSendAtByChannel.set(channel, sentAt);
 
     await withTimeout(send(), SEND_TIMEOUT_MS, 'Twitch send');
+    return true;
   });
 }
 

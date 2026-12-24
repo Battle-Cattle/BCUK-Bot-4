@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
+  claimViewerWelcome, getViewerWelcomeMessage, isViewerWelcomeUsed, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, setViewerWelcomeSettings,
 } from './viewerWelcome';
 import { getPool } from './pool';
 import { insertRow } from '../test-utils/realDbRows';
@@ -65,12 +65,25 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-02T18:00:00Z'))).resolves.toBe('hi');
   });
 
+  it('reads back the current message only while welcomes are on and it is stored', async () => {
+    const id = await newWelcomingStreamer();
+    await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'));
+    await expect(getViewerWelcomeMessage(id, '42')).resolves.toBe('hi');
+    await setViewerWelcomeSettings(id, { enabled: false, rewardId: null });
+    await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
+    await setViewerWelcomeSettings(id, { enabled: true, rewardId: null });
+    await deleteViewerWelcome(id, '42');
+    await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
+  });
+
   it('gives one welcome per stream however many claims race, and another on the next stream', async () => {
     const id = await newWelcomingStreamer();
     await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'));
     const stream = new Date('2026-01-03T18:00:00Z');
     const claims = await Promise.all([1, 2, 3, 4].map(() => claimViewerWelcome(id, '42', stream)));
     expect(claims.filter((c) => c === 'hi')).toHaveLength(1);
+    await expect(isViewerWelcomeUsed(id, '42', new Date('2026-01-03T18:00:00.500Z'))).resolves.toBe(true);
+    await expect(isViewerWelcomeUsed(id, '42', new Date('2026-01-04T18:00:00Z'))).resolves.toBe(false);
     await saveRedeemedViewerWelcome(id, redeemed('again', '2026-01-03T19:00:00Z'));
     await expect(claimViewerWelcome(id, '42', stream)).resolves.toBeNull();
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-04T18:00:00Z'))).resolves.toBe('again');

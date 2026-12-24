@@ -136,7 +136,7 @@ describe('runOfflineCheck', () => {
     await runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice', 'alice');
 
     expect(deleteAnnouncement).not.toHaveBeenCalled();
-    expect(setTwitchChannelLive).not.toHaveBeenCalled();
+    expect(setTwitchChannelLive).toHaveBeenCalledWith('alice', true);
     expect(state.offlineTimer).toBeNull();
   });
 
@@ -148,6 +148,42 @@ describe('runOfflineCheck', () => {
 
     await expect(runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice', 'alice')).rejects.toThrow('API error');
     expect(state.offlineTimer).toBeNull();
+  });
+
+  it('keeps a stream marked offline when the check fails, until it is seen live again', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getStreams).mockRejectedValue(new Error('API error'));
+      const state = makeState();
+      const liveStates = new Map([['k1', state]]);
+      handleStreamOffline(liveStates, new Map([['alice', 'uid123']]), 'alice');
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      expect(state).toMatchObject({ offlineTimer: null, offline: true });
+      // Either way of seeing it live clears the mark: the poll's cancel, or the grace-period check itself.
+      cancelOfflineTimersForLogin(liveStates, 'alice');
+      expect(state.offline).toBe(false);
+      state.offline = true;
+      vi.mocked(getStreams).mockResolvedValue([{ user_id: 'uid123', type: 'live' } as any]);
+      const sibling = makeState({ groupId: 11, offline: true });
+      liveStates.set('k2', sibling);
+      const successor = { user_id: 'uid123', type: 'live', started_at: '2026-01-01T12:00:00Z' } as any;
+      vi.mocked(getStreams).mockResolvedValue([successor]);
+      await runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice', 'alice');
+      // Every group's state is cleared and takes the stream now running, not the one that ended.
+      for (const each of [state, sibling]) expect(each).toMatchObject({ offline: false, currentStream: successor });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays marked offline when removing the announcement fails', async () => {
+    vi.mocked(getStreams).mockResolvedValue([]);
+    vi.mocked(deleteAnnouncement).mockRejectedValueOnce(new Error('db down'));
+    const state = makeState({ offline: true });
+    const liveStates = new Map([['k1', state]]);
+
+    await expect(runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice', 'alice')).rejects.toThrow('db down');
+    expect(state.offline).toBe(true);
   });
 
   it('treats a non-live stream type as offline', async () => {

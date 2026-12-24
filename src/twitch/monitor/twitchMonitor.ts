@@ -272,10 +272,12 @@ export function isChannelLive(login: string): boolean {
  * Returns true while `login`'s stream has ended but the monitor is still holding it in case it comes back.
  * {@link isChannelLive} and {@link getChannelStreamStart} still report that stream during the wait.
  * @param login - Twitch login name to check.
- * @returns True during the offline grace period.
+ * @returns True during the offline grace period, and after it while its final check has failed and the stream
+ *   hasn't been seen live since.
  */
 export function isChannelInOfflineGrace(login: string): boolean {
-  return !!liveStates.getByLogin(login.toLowerCase())?.offlineTimer;
+  const state = liveStates.getByLogin(login.toLowerCase());
+  return !!(state?.offlineTimer || state?.offline);
 }
 
 /**

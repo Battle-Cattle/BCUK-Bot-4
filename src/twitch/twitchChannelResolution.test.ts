@@ -24,6 +24,7 @@ import {
   resolveStreamerIdForDiscordId,
   __resetTwitchChannelDiscordIdCacheForTests,
 } from './twitchChannelResolution';
+import { notifyTwitchChannelLinksChanged } from '../shared/twitchChannelLinkEvents';
 import { getAllTwitchLinkedUsers, findUserByTwitchName, findStreamerIdByDiscordId } from '../db';
 
 beforeEach(() => {
@@ -87,6 +88,15 @@ describe('resolveDiscordIdForTwitchChannel', () => {
     await waitFor(() => expect(getAllTwitchLinkedUsers).toHaveBeenCalledTimes(2));
 
     // A subsequent lookup picks up the refreshed mapping.
+    expect(await resolveDiscordIdForTwitchChannel('streamer')).toBe('new-streamer-discord-id');
+  });
+});
+
+describe('a relinked channel', () => {
+  it('resolves to its new user at once, without waiting for the cache to expire', async () => {
+    expect(await resolveDiscordIdForTwitchChannel('streamer')).toBe('streamer-discord-id');
+    vi.mocked(getAllTwitchLinkedUsers).mockResolvedValue([{ twitchName: 'streamer', discordId: 'new-streamer-discord-id' }]);
+    notifyTwitchChannelLinksChanged();
     expect(await resolveDiscordIdForTwitchChannel('streamer')).toBe('new-streamer-discord-id');
   });
 });

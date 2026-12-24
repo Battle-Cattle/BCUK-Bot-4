@@ -1,5 +1,5 @@
 import { createLogger } from '../../shared/logger';
-import { getStreams } from '../twitchApi';
+import { getStreams, type TwitchStream } from '../twitchApi';
 
 const log = createLogger('TwitchMonitor');
 import { LiveState } from './twitchMonitorTypes';
@@ -17,10 +17,25 @@ const OFFLINE_GRACE_MS = 5 * 60 * 1000;
  */
 export function cancelOfflineTimersForLogin(liveStates: Map<string, LiveState>, loginKey: string): void {
   for (const state of liveStates.values()) {
-    if (state.login === loginKey && state.offlineTimer) {
+    if (state.login !== loginKey) continue;
+    state.offline = false;
+    if (state.offlineTimer) {
       clearTimeout(state.offlineTimer);
       state.offlineTimer = null;
     }
+  }
+}
+
+/**
+ * Records that `key` turned out to be live at the end of its grace period, for every group it belongs to.
+ * @param liveStates Live-state map keyed by group-scoped state key.
+ * @param key Normalized Twitch login.
+ * @param stream The live stream just seen, which may be a successor of the one that ended.
+ */
+function markStreamLive(liveStates: Map<string, LiveState>, key: string, stream: TwitchStream): void {
+  cancelOfflineTimersForLogin(liveStates, key);
+  for (const state of liveStates.values()) {
+    if (state.login === key) state.currentStream = stream;
   }
 }
 
@@ -68,8 +83,11 @@ export async function runOfflineCheck(
       if (!userId) return;
       const streams = await getStreams([userId]);
       if (!isCurrent()) return; // superseded while awaiting — a newer op already owns this login's state
-      const isLive = streams.some((s) => s.user_id === userId && s.type === 'live');
-      if (!isLive) {
+      const stream = streams.find((s) => s.user_id === userId && s.type === 'live');
+      if (stream) {
+        markStreamLive(liveStates, key, stream);
+        setTwitchChannelLive(key, true);
+      } else {
         setTwitchChannelLive(key, false);
         // isCurrent is passed through so a caller superseded mid-delete (e.g. this lock timed
         // out and a newer poll re-confirmed the streamer live while Discord/DB calls were still
@@ -105,6 +123,7 @@ export function handleStreamOffline(
 
   for (const [stateKey, state] of matchingEntries) {
     if (state.offlineTimer) clearTimeout(state.offlineTimer);
+    state.offline = true;
     state.offlineTimer = setTimeout(async () => {
       try {
         await runOfflineCheck(liveStates, loginToUserId, stateKey, key, login);

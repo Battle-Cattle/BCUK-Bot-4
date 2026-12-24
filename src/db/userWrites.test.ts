@@ -8,6 +8,7 @@ vi.mock('./users', () => ({
 vi.mock('./customCommandCache', () => ({ invalidateCustomCommandLookupCache: vi.fn() }));
 vi.mock('./advancedCommandCache', () => ({ invalidateAdvancedCommandLookupCache: vi.fn() }));
 vi.mock('./timerCommandCache', () => ({ invalidateTimerCommandCache: vi.fn() }));
+vi.mock('../shared/twitchChannelLinkEvents', () => ({ notifyTwitchChannelLinksChanged: vi.fn() }));
 vi.mock('./guildInfoEvents', () => ({ notifyGuildInfoChanged: vi.fn() }));
 
 import { upsertUserRecord, setTwitchBotEnabledRecord, deleteUnlinkedUserRecord } from './users';
@@ -15,12 +16,29 @@ import { invalidateCustomCommandLookupCache } from './customCommandCache';
 import { invalidateAdvancedCommandLookupCache } from './advancedCommandCache';
 import { invalidateTimerCommandCache } from './timerCommandCache';
 import { notifyGuildInfoChanged } from './guildInfoEvents';
+import { notifyTwitchChannelLinksChanged } from '../shared/twitchChannelLinkEvents';
 import { upsertUser, updateTwitchBotEnabled, deleteUnlinkedUser } from './userWrites';
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(upsertUserRecord).mockResolvedValue(false);
   vi.mocked(setTwitchBotEnabledRecord).mockResolvedValue(undefined);
+});
+
+// ─── channel link listeners ──────────────────────────────────────────────────
+
+describe('a write that can relink a Twitch channel', () => {
+  it.each(['alice_chan', null])('tells link listeners when upsertUser sets the Twitch name to %s', async (twitchName) => {
+    vi.mocked(upsertUserRecord).mockResolvedValue(true);
+    await upsertUser('1', 'Alice', twitchName);
+    expect(notifyTwitchChannelLinksChanged).toHaveBeenCalledOnce();
+  });
+
+  it('tells link listeners when a user is deleted', async () => {
+    vi.mocked(deleteUnlinkedUserRecord).mockResolvedValue(true);
+    await deleteUnlinkedUser('1');
+    expect(notifyTwitchChannelLinksChanged).toHaveBeenCalledOnce();
+  });
 });
 
 // ─── upsertUser ───────────────────────────────────────────────────────────────

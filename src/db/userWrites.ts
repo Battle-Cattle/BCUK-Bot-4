@@ -5,17 +5,19 @@ import { invalidateCustomCommandLookupCache } from './customCommandCache';
 import { invalidateAdvancedCommandLookupCache } from './advancedCommandCache';
 import { invalidateTimerCommandCache } from './timerCommandCache';
 import { notifyGuildInfoChanged } from './guildInfoEvents';
+import { notifyTwitchChannelLinksChanged } from '../shared/twitchChannelLinkEvents';
 import { withInvalidation } from './withInvalidation';
 
 /**
  * Invalidates every cache keyed by a user's Twitch channel: custom commands (assigned per
- * channel), advanced commands (routed by their streamer's channel) and the timer scheduler's
- * rows (joined to each assignee's channel and bot-enabled flag).
+ * channel), advanced commands (routed by their streamer's channel), the timer scheduler's rows
+ * (joined to each assignee's channel and bot-enabled flag) and chat's channel-to-user lookup.
  */
 function invalidateTwitchChannelCaches(): void {
   invalidateCustomCommandLookupCache();
   invalidateAdvancedCommandLookupCache();
   invalidateTimerCommandCache();
+  notifyTwitchChannelLinksChanged();
 }
 
 /**

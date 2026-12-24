@@ -59,6 +59,23 @@ async function handleLiveStreamer(params: LiveStreamerParams): Promise<void> {
 }
 
 /**
+ * Records the stream just seen on every group's state for the login before any Discord work is awaited, so
+ * nothing reads the channel as live with an ended stream's start time.
+ * @param liveStates - Shared per-streamer live-state map.
+ * @param loginKey - Normalized Twitch login.
+ * @param stream - The live stream from this poll.
+ * @param isCurrent - See {@link withLoginLock}; a superseded poll records nothing.
+ */
+function refreshCurrentStream(
+  liveStates: Map<string, LiveState>, loginKey: string, stream: TwitchStream, isCurrent: () => boolean,
+): void {
+  if (!isCurrent()) return;
+  for (const state of liveStates.values()) {
+    if (state.login === loginKey) state.currentStream = stream;
+  }
+}
+
+/**
  * Applies the live/offline/game/title transition for one streamer based on the latest poll result.
  * @param liveStates - Shared per-streamer live-state map, keyed by streamer ID.
  * @param loginToUserId - Resolved Twitch login → user ID map for the current poll batch.
@@ -86,11 +103,12 @@ export async function handlePollStreamer(
   const existing = liveStates.get(stateKey);
 
   if (pollStream) {
-    if (existing?.offlineTimer) {
+    if (existing?.offlineTimer || existing?.offline) {
       // Came back during grace period — cancel offline timers for all groups this login belongs to
       cancelOfflineTimersForLogin(liveStates, loginKey);
       log.info(`${loginKey} came back — offline timer(s) cancelled`);
     }
+    refreshCurrentStream(liveStates, loginKey, pollStream, isCurrent);
     setTwitchChannelLive(loginKey, true);
     await handleLiveStreamer({ liveStates, streamer, loginKey, existing, pollStream, isCurrent });
   } else if (existing && !existing.offlineTimer) {

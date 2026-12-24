@@ -277,6 +277,59 @@ describe('sayInChannel', () => {
     expect(mockClient.irc.say).toHaveBeenCalledWith('#streamer', 'hello!');
   });
 
+  it('drops a queued message, and its remaining chunks, once it is no longer wanted', async () => {
+    await connectBot();
+    const stillWanted = vi.fn().mockResolvedValue(false);
+    await sayInChannel('#streamer', 'a'.repeat(600), stillWanted);
+    expect(stillWanted).toHaveBeenCalledOnce();
+    expect(mockClient.irc.say).not.toHaveBeenCalled();
+  });
+
+  it('asks whether a message is still wanted when its turn comes, not when it is queued', async () => {
+    vi.useFakeTimers();
+    try {
+      await connectBot();
+      await sayInChannel('#streamer', 'first');
+      let wanted = true;
+      const stillWanted = vi.fn(() => Promise.resolve(wanted));
+      const queued = sayInChannel('#streamer', 'second', stillWanted);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(stillWanted).not.toHaveBeenCalled();
+      wanted = false;
+      await vi.advanceTimersByTimeAsync(1);
+      await queued;
+      expect(mockClient.irc.say).toHaveBeenCalledTimes(1);
+      // The dropped message was not counted, so the next one doesn't wait behind it.
+      await sayInChannel('#streamer', 'third');
+      expect(mockClient.irc.say).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never sends a message whose check outlived its time limit', async () => {
+    vi.useFakeTimers();
+    try {
+      await connectBot();
+      let answer!: (wanted: boolean) => void;
+      const queued = sayInChannel('#streamer', 'late', () => new Promise<boolean>((resolve) => { answer = resolve; }));
+      const failed = expect(queued).rejects.toThrow('Twitch send check');
+      await vi.advanceTimersByTimeAsync(10_000);
+      await failed;
+      answer(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mockClient.irc.say).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends a queued message that is still wanted', async () => {
+    await connectBot();
+    await sayInChannel('#streamer', 'hello!', () => Promise.resolve(true));
+    expect(mockClient.irc.say).toHaveBeenCalledWith('#streamer', 'hello!');
+  });
+
   it('splits a message longer than the Twitch length limit on spaces', async () => {
     await connectBot();
     const longMessage = `${'a'.repeat(490)} ${'b'.repeat(20)}`;
