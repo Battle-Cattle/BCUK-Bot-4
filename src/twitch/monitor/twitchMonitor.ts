@@ -68,7 +68,10 @@ async function pollStreams(): Promise<void> {
       const liveByUserId = new Map(
         liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
       );
-      recordStreamStatsPoll(claimSnapshots(loginToUserId, snapshot), liveByUserId);
+      const current = claimSnapshots(loginToUserId, snapshot);
+      recordStreamStatsPoll(current, liveByUserId);
+      // Immediate checks answered for every login: nothing was written, but per-poll retries still need the tick.
+      if (current.size === 0) notifyStreamStatsPollWithoutStats();
       await dispatchStreamerPolls(liveStates, loginToUserId, streamersData, liveByUserId, snapshot);
       recordMonitorPoll(true);
     } catch (err) {

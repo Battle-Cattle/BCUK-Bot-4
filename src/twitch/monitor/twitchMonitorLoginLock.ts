@@ -79,6 +79,17 @@ export function nextSnapshot(): number {
 }
 
 /**
+ * Whether a later request's answer has already been applied to `login`. Lets a caller drop its answer before queueing
+ * for the login lock, where taking a turn would supersede the operation that applied the newer one.
+ * @param login - The already-lowercased Twitch login.
+ * @param snapshot - The number {@link nextSnapshot} gave the request.
+ * @returns True when this answer is out of date.
+ */
+export function isSnapshotStale(login: string, snapshot: number): boolean {
+  return snapshot < (appliedSnapshots.get(login) ?? 0);
+}
+
+/**
  * Claims a snapshot for applying to `login`. Call it at the point of applying: inside that login's
  * {@link withLoginLock} for state the lock guards.
  * @param login - The already-lowercased Twitch login the snapshot is about to be applied to.
@@ -86,7 +97,7 @@ export function nextSnapshot(): number {
  * @returns False when a later request's answer has already been applied, so this one must be dropped.
  */
 export function claimSnapshot(login: string, snapshot: number): boolean {
-  if (snapshot < (appliedSnapshots.get(login) ?? 0)) return false;
+  if (isSnapshotStale(login, snapshot)) return false;
   appliedSnapshots.set(login, snapshot);
   return true;
 }

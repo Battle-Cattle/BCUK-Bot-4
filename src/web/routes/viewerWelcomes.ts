@@ -126,7 +126,7 @@ router.post('/:twitchUserId', requireAuth, csrfProtection, async (req, res) => {
     redirectToPage(res, target.page, { success: 'welcome_saved' });
   } catch (err) {
     log.error('Welcome message edit error:', err);
-    redirectToPage(res, parsePage((req.body as Record<string, unknown>).page), { error: 'welcome_save_failed' });
+    redirectToPage(res, parsePage((req.body as Record<string, unknown> | undefined)?.page), { error: 'welcome_save_failed' });
   }
 });
 
@@ -150,7 +150,7 @@ router.post('/:twitchUserId/delete', requireAuth, csrfProtection, async (req, re
     redirectToPage(res, target.page, { success: 'welcome_removed' });
   } catch (err) {
     log.error('Welcome message removal error:', err);
-    redirectToPage(res, parsePage((req.body as Record<string, unknown>).page), { error: 'welcome_save_failed' });
+    redirectToPage(res, parsePage((req.body as Record<string, unknown> | undefined)?.page), { error: 'welcome_save_failed' });
   }
 });
 

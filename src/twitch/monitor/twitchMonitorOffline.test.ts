@@ -9,8 +9,9 @@ vi.mock('./twitchMonitorAnnouncements', () => ({ deleteAnnouncement: vi.fn() }))
 vi.mock('../../shared/statusStore', () => ({ setTwitchChannelLive: vi.fn() }));
 
 import { cancelOfflineTimersForLogin, runOfflineCheck, handleStreamOffline } from './twitchMonitorOffline';
-import { withLoginLock } from './twitchMonitorLoginLock';
+import { withLoginLock, nextSnapshot, claimSnapshot } from './twitchMonitorLoginLock';
 import { getStreams } from '../twitchApi';
+import { waitFor } from '../../test-utils/waitFor';
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import type { LiveState } from './twitchMonitorTypes';
@@ -137,6 +138,22 @@ describe('runOfflineCheck', () => {
 
     expect(deleteAnnouncement).not.toHaveBeenCalled();
     expect(setTwitchChannelLive).toHaveBeenCalledWith('alice', true);
+    expect(state.offlineTimer).toBeNull();
+  });
+
+  it('drops its answer when a later request\'s has been applied', async () => {
+    let answer!: (streams: any[]) => void;
+    vi.mocked(getStreams).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const state = makeState();
+    const check = runOfflineCheck(new Map([['k1', state]]), new Map([['alice', 'uid123']]), 'k1', 'alice', 'alice');
+    await waitFor(() => expect(getStreams).toHaveBeenCalled());
+    claimSnapshot('alice', nextSnapshot());
+
+    answer([]);
+    await check;
+
+    expect(setTwitchChannelLive).not.toHaveBeenCalled();
+    expect(deleteAnnouncement).not.toHaveBeenCalled();
     expect(state.offlineTimer).toBeNull();
   });
 

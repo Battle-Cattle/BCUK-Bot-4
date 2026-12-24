@@ -85,6 +85,11 @@ describe('GET /', () => {
     expect(stale.headers.location).toBe('/welcome-messages?page=2&error=welcome_not_found');
   });
 
+  it.each(['/555', '/555/delete'])('still redirects a post to %s with no body', async (path) => {
+    const res = await supertest(buildApp()).post(path);
+    expect(res.headers.location).toBe('/welcome-messages?error=welcome_save_failed');
+  });
+
   it.each(['/555', '/555/delete'])('keeps the page when the write at %s throws', async (path) => {
     vi.mocked(updateViewerWelcomeMessage).mockRejectedValue(new Error('db down'));
     vi.mocked(deleteViewerWelcome).mockRejectedValue(new Error('db down'));

@@ -270,6 +270,21 @@ describe('60s poll interval', () => {
     expect(getStreamStats('teststreamer')).toEqual(stats);
   });
 
+  it('still gives per-poll listeners their tick when later checks answered for every login', async () => {
+    let answer!: (streams: unknown[]) => void;
+    vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
+    await vi.advanceTimersByTimeAsync(60_000); // the tick asks Twitch and waits
+    vi.mocked(getStreams).mockResolvedValueOnce([]);
+    await triggerImmediateLiveCheck('teststreamer');
+    const listener = vi.fn();
+    onStreamStatsUpdated(listener);
+
+    answer([]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(listener).toHaveBeenCalledWith([]);
+  });
+
   it('does not let a tick asked before an immediate check end that check\'s offline grace', async () => {
     vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
     await triggerImmediateLiveCheck('teststreamer'); // live

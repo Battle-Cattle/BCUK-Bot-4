@@ -13,7 +13,8 @@ vi.mock('./twitchMonitorOffline', () => ({
 }));
 
 import { handlePollStreamer, dispatchStreamerPolls } from './twitchMonitorPoll';
-import { nextSnapshot } from './twitchMonitorLoginLock';
+import { nextSnapshot, claimSnapshot, withLoginLock } from './twitchMonitorLoginLock';
+import { waitFor } from '../../test-utils/waitFor';
 import { postAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { setTwitchChannelLive } from '../../shared/statusStore';
@@ -219,6 +220,23 @@ describe('dispatchStreamerPolls', () => {
 
     expect(vi.mocked(postAnnouncement).mock.calls.map((c) => c[1].id)).toEqual([1, 2]);
     expect(maxInFlight).toBe(1);
+  });
+
+  it('does not take a lock turn for an answer already out of date, so the newer operation stays current', async () => {
+    const older = nextSnapshot();
+    const newer = nextSnapshot();
+    let release!: () => void;
+    let current!: () => boolean;
+    const running = withLoginLock('teststreamer', async (isCurrent) => {
+      current = isCurrent;
+      claimSnapshot('teststreamer', newer);
+      await new Promise<void>((resolve) => { release = resolve; });
+    });
+    await waitFor(() => expect(release).toBeDefined());
+    await dispatchStreamerPolls(new Map(), new Map([['teststreamer', 'uid-5']]), [makeStreamer()], new Map(), older);
+    expect(current()).toBe(true);
+    release();
+    await running;
   });
 
   it('skips streamers with no twitch_name', async () => {

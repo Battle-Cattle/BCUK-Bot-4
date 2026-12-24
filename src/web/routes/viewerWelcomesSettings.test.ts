@@ -91,6 +91,19 @@ describe('loadWelcomePanel', () => {
     expect(fetchStreamerRewards).not.toHaveBeenCalled();
   });
 
+  it('gives up on a reward lookup that takes too long, so the page still shows', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
+      vi.mocked(fetchStreamerRewards).mockReturnValue(new Promise(() => {}));
+      const panel = load();
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(panel).resolves.toMatchObject({ cost: null });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     ['a working reward', true, [good], null, 900],
     ['a missing reward', true, [], 'not_redeemable', null],

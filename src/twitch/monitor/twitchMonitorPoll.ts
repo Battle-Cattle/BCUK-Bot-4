@@ -5,7 +5,7 @@ import { LiveState } from './twitchMonitorTypes';
 import { postAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { setTwitchChannelLive } from '../../shared/statusStore';
-import { withLoginLock, claimSnapshot } from './twitchMonitorLoginLock';
+import { withLoginLock, claimSnapshot, isSnapshotStale } from './twitchMonitorLoginLock';
 
 const log = createLogger('TwitchMonitor');
 
@@ -145,6 +145,7 @@ export async function dispatchStreamerPolls(
   await Promise.allSettled(
     Array.from(byLogin.entries()).map(async ([loginKey, group]) => {
       for (const streamer of group) {
+        if (isSnapshotStale(loginKey, snapshot)) return;
         try {
           await withLoginLock(loginKey, async (isCurrent) => {
             if (claimSnapshot(loginKey, snapshot)) await handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId, isCurrent);

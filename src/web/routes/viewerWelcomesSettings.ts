@@ -1,5 +1,6 @@
 // The welcome message switch and cost on the Welcome Messages page (#1518, #1633).
 import { createLogger } from '../../shared/logger';
+import { withTimeout } from '../../shared/withTimeout';
 import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
@@ -20,6 +21,9 @@ const NOT_A_STREAMER_REDIRECT = `${PAGE}?error=not_a_streamer`;
 
 /** The cost the form starts from before there is a reward. */
 const DEFAULT_WELCOME_COST = 1000;
+
+/** How long the page waits for Twitch to list the rewards: the stored messages below must stay removable. */
+const REWARD_LOOKUP_TIMEOUT_MS = 3000;
 
 /** What the welcome section of the page shows. */
 export interface WelcomePanel {
@@ -57,7 +61,10 @@ export async function loadWelcomePanel(streamer: DbStreamerEventSub | null | und
   if (!streamer || !settings) return null;
   const { enabled, rewardId, ownsWelcomes } = settings;
   const connected = !!streamer.eventsub_access_token && !(streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name));
-  const rewards = connected ? await fetchStreamerRewards(streamer, log) : [];
+  const rewards = connected
+    ? await withTimeout(fetchStreamerRewards(streamer, log), REWARD_LOOKUP_TIMEOUT_MS, 'Welcome reward lookup')
+      .catch((err: unknown) => { log.warn('Welcome reward lookup gave up:', err); return []; })
+    : [];
   const reward = rewards.find((r) => r.id === rewardId);
   return {
     enabled, connected, rewardId, ownsWelcomes,
