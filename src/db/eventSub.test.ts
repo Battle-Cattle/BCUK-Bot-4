@@ -317,8 +317,11 @@ describe('saveStreamerToken', () => {
     pool.execute.mockResolvedValue([{ affectedRows }, []]);
     vi.mocked(getPool).mockReturnValue(pool as any);
     await expect(saveStreamerToken(7, { twitchUserId: 'u', accessToken: 'a', refreshToken: 'r', expiryMs: 1 }, 'login')).resolves.toBe(saved);
-    expect(pool.execute.mock.calls[0]![0]).toContain('LOWER(u.twitch_name) = LOWER(?)');
-    expect(pool.execute.mock.calls[0]![1].slice(-2)).toEqual([7, 'login']);
+    expect(pool.execute).toHaveBeenCalledTimes(1);
+    // The assertion above guarantees there is a first call.
+    const [sql, params] = pool.execute.mock.calls[0]!;
+    expect(sql).toContain('LOWER(u.twitch_name) = LOWER(?)');
+    expect(params.slice(-2)).toEqual([7, 'login']);
   });
 
   it('leaves the stored scopes alone when none are given', async () => {

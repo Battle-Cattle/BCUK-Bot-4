@@ -28,3 +28,17 @@ describe('privacy view — sessions and push (#1550)', () => {
     expect(html).toContain('passkeys, push subscriptions, and your companion app token');
   });
 });
+
+describe('privacy view — welcome messages (#1615)', () => {
+  it('lists what a welcome stores, where it shows, and what removing it keeps', async () => {
+    const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
+    expect(html).toContain('we store your Twitch user ID, login and display name, the message you typed, when you redeemed it and when you were last welcomed.');
+    expect(html).toContain('The bot posts your message in that channel\'s chat on your first message of a stream.');
+    expect(html).toContain('The streamer can see it on their Welcome Messages page, and edit or remove it there.');
+    expect(html).toContain('we keep your Twitch user ID, login, display name and welcome times');
+    expect(html).toContain('deleted if the streamer connects a different Twitch account');
+    expect(html).toContain('Disconnecting Twitch does not delete it.');
+    expect(html).toContain('The Recent Events feed, Loyalty Points balances and welcome messages above are the data we store');
+    expect(html).not.toContain('are the only data we store');
+  });
+});

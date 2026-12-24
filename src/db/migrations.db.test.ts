@@ -7,6 +7,7 @@ import { getPool } from './pool';
 import { runMigrations } from './migrations';
 import { createdTables, loadMigrationFiles, MIGRATIONS_DIR } from '../shared/migrationFiles';
 import { workerDatabase } from '../test-utils/realDb';
+import { insertRow } from '../test-utils/realDbRows';
 
 // The real migration runner against a real MySQL (npm run test:db): every file in migrations/
 // applies cleanly to an empty database, end to end.
@@ -64,6 +65,33 @@ describe('migrations (real MySQL)', () => {
       expect(columns.map((c) => ({ ...c }))).toEqual([
         { name: 'content_sha256', nullable: 'YES', type: 'char(64)', dflt: null },
         { name: 'size_bytes', nullable: 'YES', type: 'int unsigned', dflt: null },
+      ]);
+    } finally {
+      fs.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
+  it('fills the welcome account of already connected streamers only (0021)', async () => {
+    const before = fs.mkdtempSync(path.join(os.tmpdir(), 'migrations-before-0021-'));
+    try {
+      for (const f of loadMigrationFiles(MIGRATIONS_DIR).filter((m) => m.version < '0021')) {
+        fs.writeFileSync(path.join(before, `${f.version}.sql`), f.sql);
+      }
+      await workerDatabase().recreateEmpty();
+      await runMigrations(before);
+      const connected = await insertRow('user');
+      const unconnected = await insertRow('user');
+      await insertRow('streamer', { discord_id: connected.discord_id, twitch_user_id: 'acct' });
+      await insertRow('streamer', { discord_id: unconnected.discord_id });
+
+      await runMigrations();
+
+      const [rows] = await getPool().query<mysql.RowDataPacket[]>(
+        'SELECT twitch_user_id, welcome_twitch_user_id FROM streamer ORDER BY id',
+      );
+      expect(rows.map((r) => ({ ...r }))).toEqual([
+        { twitch_user_id: 'acct', welcome_twitch_user_id: 'acct' },
+        { twitch_user_id: null, welcome_twitch_user_id: null },
       ]);
     } finally {
       fs.rmSync(before, { recursive: true, force: true });
