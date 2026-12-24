@@ -10,7 +10,6 @@ import { checkWelcomeMessage } from '../../twitch/welcome/welcomeMessageValidati
 import { filterQueryParam, parseIntField } from './validation';
 import { router as welcomeSettingsRouter, loadWelcomePanel } from './viewerWelcomesSettings';
 import { requireStreamer, renderError, renderView } from './viewHelpers';
-import { logAndRedirectError } from './errorHandling';
 
 const log = createLogger('ViewerWelcomes');
 const router = Router();
@@ -126,7 +125,8 @@ router.post('/:twitchUserId', requireAuth, csrfProtection, async (req, res) => {
     log.info(`Welcome message of viewer ${target.twitchUserId} edited for streamer ${target.streamerId}`);
     redirectToPage(res, target.page, { success: 'welcome_saved' });
   } catch (err) {
-    logAndRedirectError({ res, log, logLabel: 'Welcome message edit error:', err, basePath: PAGE, errorCode: 'welcome_save_failed' });
+    log.error('Welcome message edit error:', err);
+    redirectToPage(res, parsePage((req.body as Record<string, unknown>).page), { error: 'welcome_save_failed' });
   }
 });
 
@@ -149,7 +149,8 @@ router.post('/:twitchUserId/delete', requireAuth, csrfProtection, async (req, re
     log.info(`Welcome message of viewer ${target.twitchUserId} removed for streamer ${target.streamerId}`);
     redirectToPage(res, target.page, { success: 'welcome_removed' });
   } catch (err) {
-    logAndRedirectError({ res, log, logLabel: 'Welcome message removal error:', err, basePath: PAGE, errorCode: 'welcome_save_failed' });
+    log.error('Welcome message removal error:', err);
+    redirectToPage(res, parsePage((req.body as Record<string, unknown>).page), { error: 'welcome_save_failed' });
   }
 });
 

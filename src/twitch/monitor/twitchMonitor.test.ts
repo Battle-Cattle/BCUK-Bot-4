@@ -31,7 +31,6 @@ import {
   shutdownTwitchMonitor, restartTwitchMonitor, getMultiTwitchDataForChannel, isChannelLive,
   getChannelStreamStart, isChannelInOfflineGrace,
 } from './twitchMonitor';
-import { withLoginLock } from './twitchMonitorLoginLock';
 import { getAllStreamersWithGroups, clearStreamerLive } from '../../db';
 import { getUsers, getStreams } from '../twitchApi';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
@@ -181,37 +180,20 @@ describe('triggerImmediateLiveCheck', () => {
     );
   });
 
-  it('asks Twitch only once the login lock is free, so an older snapshot cannot follow a newer one', async () => {
-    let release!: () => void;
-    const earlier = withLoginLock('teststreamer', () => new Promise<void>((resolve) => { release = resolve; }));
-    vi.mocked(getStreams).mockResolvedValue([]);
+  it('drops an answer that arrives after a later request\'s has been applied', async () => {
+    let answer!: (streams: unknown[]) => void;
+    vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
+    const slow = triggerImmediateLiveCheck('teststreamer');
+    vi.mocked(getStreams).mockResolvedValueOnce([]);
+    await triggerImmediateLiveCheck('teststreamer'); // asked later, answered first: offline
+    const stats = getStreamStats('teststreamer');
 
-    const check = triggerImmediateLiveCheck('teststreamer');
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(getStreams).not.toHaveBeenCalled();
+    answer([makeStream()]);
+    await slow;
 
-    release();
-    await Promise.all([earlier, check]);
-    expect(getStreams).toHaveBeenCalledTimes(1);
-  });
-
-  it('leaves the channel offline when a slow immediate check is overtaken by a newer offline result', async () => {
-    vi.useFakeTimers();
-    try {
-      let answer!: (streams: unknown[]) => void;
-      vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
-      const check = triggerImmediateLiveCheck('teststreamer');
-      const newer = withLoginLock('teststreamer', async () => {});
-      await vi.advanceTimersByTimeAsync(20_000); // the login lock gives up on the slow check
-      await Promise.all([check, newer]);
-
-      answer([makeStream()]); // its snapshot arrives after the newer operation
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(getLiveStates('guild-1')).toHaveLength(0);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(getLiveStates('guild-1')).toHaveLength(0);
+    expect(getStreamStats('teststreamer')).toEqual(stats);
+    expect(setTwitchChannelLive).not.toHaveBeenCalledWith('teststreamer', true);
   });
 
   it('logs and resolves without throwing when the Twitch API call fails', async () => {
@@ -271,6 +253,23 @@ describe('60s poll interval', () => {
   afterEach(async () => {
     await stopTwitchMonitor();
     vi.useRealTimers();
+  });
+
+  it('does not let a tick asked before an immediate check end that check\'s offline grace', async () => {
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
+    await triggerImmediateLiveCheck('teststreamer'); // live
+    let answer!: (streams: unknown[]) => void;
+    vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
+    await vi.advanceTimersByTimeAsync(60_000); // the tick asks Twitch and waits
+    vi.mocked(getStreams).mockResolvedValueOnce([]);
+    await triggerImmediateLiveCheck('teststreamer'); // offline: grace starts
+    vi.mocked(cancelOfflineTimersForLogin).mockClear();
+
+    answer([makeStream()]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(cancelOfflineTimersForLogin).not.toHaveBeenCalled();
+    expect(isChannelInOfflineGrace('teststreamer')).toBe(true);
   });
 
   it('polls every streamer on each tick and records newly-live streamers', async () => {

@@ -5,7 +5,7 @@ import { LiveState } from './twitchMonitorTypes';
 import { postAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { setTwitchChannelLive } from '../../shared/statusStore';
-import { withLoginLock } from './twitchMonitorLoginLock';
+import { withLoginLock, claimSnapshot } from './twitchMonitorLoginLock';
 
 const log = createLogger('TwitchMonitor');
 
@@ -123,12 +123,15 @@ export async function handlePollStreamer(
  * @param loginToUserId - Resolved Twitch login (lowercased) → user ID map for the current poll batch.
  * @param streamers - Every monitored streamer row; rows without a Twitch name are skipped.
  * @param liveByUserId - Currently-live streams from the poll, keyed by Twitch user ID.
+ * @param snapshot - The `nextSnapshot` number of the request behind `liveByUserId`; a login a later request has
+ *   already been applied to is skipped.
  */
 export async function dispatchStreamerPolls(
   liveStates: Map<string, LiveState>,
   loginToUserId: Map<string, string>,
   streamers: DbStreamerFull[],
   liveByUserId: Map<string, TwitchStream>,
+  snapshot: number,
 ): Promise<void> {
   const byLogin = new Map<string, DbStreamerFull[]>();
   for (const streamer of streamers) {
@@ -143,7 +146,9 @@ export async function dispatchStreamerPolls(
     Array.from(byLogin.entries()).map(async ([loginKey, group]) => {
       for (const streamer of group) {
         try {
-          await withLoginLock(loginKey, (isCurrent) => handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId, isCurrent));
+          await withLoginLock(loginKey, async (isCurrent) => {
+            if (claimSnapshot(loginKey, snapshot)) await handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId, isCurrent);
+          });
         } catch (err) {
           log.error(`Error handling streamer poll for ${loginKey} in group ${streamer.group.name}:`, err);
         }

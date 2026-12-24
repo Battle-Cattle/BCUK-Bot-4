@@ -64,3 +64,29 @@ export function withLoginLock<T>(login: string, fn: (isCurrent: () => boolean) =
   loginQueues.set(login, run.then(() => undefined, () => undefined));
   return run;
 }
+
+// Helix snapshots are numbered in the order they were asked for. The 60s poll and immediate checks each take theirs
+// outside the login lock, so without this an older answer could be applied after a newer one.
+let snapshotCount = 0;
+const appliedSnapshots = new Map<string, number>();
+
+/**
+ * Numbers a Helix live-status request. Call it just before asking.
+ * @returns A number higher than any handed out before.
+ */
+export function nextSnapshot(): number {
+  return ++snapshotCount;
+}
+
+/**
+ * Claims a snapshot for applying to `login`. Call it at the point of applying: inside that login's
+ * {@link withLoginLock} for state the lock guards.
+ * @param login - The already-lowercased Twitch login the snapshot is about to be applied to.
+ * @param snapshot - The number {@link nextSnapshot} gave the request.
+ * @returns False when a later request's answer has already been applied, so this one must be dropped.
+ */
+export function claimSnapshot(login: string, snapshot: number): boolean {
+  if (snapshot < (appliedSnapshots.get(login) ?? 0)) return false;
+  appliedSnapshots.set(login, snapshot);
+  return true;
+}

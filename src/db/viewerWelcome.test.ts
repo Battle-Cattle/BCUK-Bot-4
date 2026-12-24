@@ -63,8 +63,7 @@ describe('listViewerWelcomes', () => {
     await expect(listViewerWelcomes(5, 10, 20)).resolves.toEqual([
       { twitchUserId: '42', twitchLogin: 'v', displayName: 'V', message: 'hi', updatedBy: 'viewer', updatedAt },
     ]);
-    expect(pool.execute.mock.calls[0]![0]).toContain('LIMIT 10 OFFSET 20');
-    expect(pool.execute.mock.calls[0]![1]).toEqual([5]);
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('LIMIT 10 OFFSET 20'), [5]);
   });
 });
 

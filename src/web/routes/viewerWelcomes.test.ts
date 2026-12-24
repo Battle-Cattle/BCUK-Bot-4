@@ -85,6 +85,13 @@ describe('GET /', () => {
     expect(stale.headers.location).toBe('/welcome-messages?page=2&error=welcome_not_found');
   });
 
+  it.each(['/555', '/555/delete'])('keeps the page when the write at %s throws', async (path) => {
+    vi.mocked(updateViewerWelcomeMessage).mockRejectedValue(new Error('db down'));
+    vi.mocked(deleteViewerWelcome).mockRejectedValue(new Error('db down'));
+    const res = await post(path, { message: 'hi', shown: 'old', page: '2' });
+    expect(res.headers.location).toBe('/welcome-messages?page=2&error=welcome_save_failed');
+  });
+
   it('serves the switch\'s form post ahead of the viewer routes', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 123 } as any);
     const res = await post('/settings', {});

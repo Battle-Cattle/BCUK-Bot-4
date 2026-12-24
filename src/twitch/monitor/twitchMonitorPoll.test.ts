@@ -13,6 +13,7 @@ vi.mock('./twitchMonitorOffline', () => ({
 }));
 
 import { handlePollStreamer, dispatchStreamerPolls } from './twitchMonitorPoll';
+import { nextSnapshot } from './twitchMonitorLoginLock';
 import { postAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { setTwitchChannelLive } from '../../shared/statusStore';
@@ -193,7 +194,7 @@ describe('dispatchStreamerPolls', () => {
       ['uid-b', makeStream({ user_id: 'uid-b', user_login: 'streamerb' })],
     ]);
 
-    await dispatchStreamerPolls(liveStates, loginToUserId, streamers, liveByUserId);
+    await dispatchStreamerPolls(liveStates, loginToUserId, streamers, liveByUserId, nextSnapshot());
 
     expect(postAnnouncement).toHaveBeenCalledTimes(2);
   });
@@ -214,7 +215,7 @@ describe('dispatchStreamerPolls', () => {
       makeStreamer({ id: 2, group: makeGroup({ id: 2, name: 'Other' }) }),
     ];
 
-    await dispatchStreamerPolls(liveStates, loginToUserId, streamers, new Map([['uid-5', makeStream()]]));
+    await dispatchStreamerPolls(liveStates, loginToUserId, streamers, new Map([['uid-5', makeStream()]]), nextSnapshot());
 
     expect(vi.mocked(postAnnouncement).mock.calls.map((c) => c[1].id)).toEqual([1, 2]);
     expect(maxInFlight).toBe(1);
@@ -223,7 +224,7 @@ describe('dispatchStreamerPolls', () => {
   it('skips streamers with no twitch_name', async () => {
     const liveStates = new Map<string, LiveState>();
     const loginToUserId = new Map<string, string>();
-    await dispatchStreamerPolls(liveStates, loginToUserId, [makeStreamer({ twitch_name: null })], new Map());
+    await dispatchStreamerPolls(liveStates, loginToUserId, [makeStreamer({ twitch_name: null })], new Map(), nextSnapshot());
     expect(postAnnouncement).not.toHaveBeenCalled();
   });
 });
