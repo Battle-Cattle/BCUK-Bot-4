@@ -62,6 +62,7 @@ describe('handleRedemption', () => {
     user_login: 'redeemer',
     user_name: 'Redeemer',
     broadcaster_user_login: 'streamer',
+    broadcaster_user_id: '900',
     reward: { id: 'reward-abc', title: 'Cool Reward' },
     user_input: '',
     redeemed_at: '2026-01-01T10:00:00Z',
@@ -73,7 +74,7 @@ describe('handleRedemption', () => {
     seenRedemptionIds.clear();
     pendingRedemptionIds.clear();
     vi.mocked(assessWelcomeRedemption).mockReset().mockResolvedValue(null);
-    vi.mocked(settleWelcomeRedemption).mockReset().mockResolvedValue(undefined);
+    vi.mocked(settleWelcomeRedemption).mockReset().mockResolvedValue(true);
   });
 
   it.each([
@@ -82,6 +83,7 @@ describe('handleRedemption', () => {
   ])('records the viewer text of a welcome redemption only when it is accepted (%o)', async (verdict, detail) => {
     vi.mocked(getVideosForReward).mockResolvedValue([]);
     vi.mocked(assessWelcomeRedemption).mockResolvedValue(verdict);
+    vi.mocked(settleWelcomeRedemption).mockResolvedValue(verdict.ok);
     const redemption = { ...event, user_input: 'hello' };
 
     await handleRedemption('streamer', redemption, CONFIG, streamerId);
@@ -96,13 +98,29 @@ describe('handleRedemption', () => {
     expect(vi.mocked(markRedemptionEffect).mock.calls.some(([, , effect]) => effect === 'pricing_applied')).toBe(verdict.ok);
   });
 
-  it('tells a retry that an earlier attempt already priced the welcome', async () => {
-    vi.mocked(getVideosForReward).mockResolvedValue([]);
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: false });
+  it.each([
+    ['a welcome that could not be stored', { ok: true, message: 'hi' } as const, 1],
+    ['another reward from a channel since left', { ok: false, problem: 'former_channel' } as const, 0],
+  ])('sends nothing live for %s', async (_label, verdict, priced) => {
+    vi.mocked(assessWelcomeRedemption).mockResolvedValue(verdict);
+    vi.mocked(settleWelcomeRedemption).mockResolvedValue(false);
 
     await handleRedemption('streamer', event, CONFIG, streamerId);
 
-    expect(assessWelcomeRedemption).toHaveBeenCalledWith(event, streamerId, true);
+    expect(getVideosForReward).not.toHaveBeenCalled();
+    expect(prepareRedemptionConfirmation).not.toHaveBeenCalled();
+    expect(mockPushCompanionEvent).not.toHaveBeenCalled();
+    expect(applyRedemptionPricing).toHaveBeenCalledTimes(priced);
+    expect(markRedemptionEffect).toHaveBeenCalledWith(event.id, streamerId, 'handled');
+  });
+
+  it('passes a retry the verdict an earlier attempt stored', async () => {
+    vi.mocked(getVideosForReward).mockResolvedValue([]);
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, welcomeVerdict: 'accepted', handled: false });
+
+    await handleRedemption('streamer', event, CONFIG, streamerId);
+
+    expect(assessWelcomeRedemption).toHaveBeenCalledWith(event, streamerId, 'accepted');
   });
 
   it('leaves the redemption unhandled and retryable when settling a welcome fails', async () => {
@@ -296,7 +314,7 @@ describe('handleRedemption', () => {
   });
 
   it('logs a reconciliation replay the durable ledger already records as handled only at debug', async () => {
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: true });
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, welcomeVerdict: null, handled: true });
 
     await expect(handleRedemption('streamer', event, CONFIG, streamerId, 'reconciliation')).resolves.toBe(false);
 
@@ -305,7 +323,7 @@ describe('handleRedemption', () => {
   });
 
   it('warns when a live redemption is one the durable ledger already records as handled', async () => {
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: true });
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, welcomeVerdict: null, handled: true });
 
     await expect(handleRedemption('streamer', event, CONFIG, streamerId)).resolves.toBe(false);
 
@@ -313,7 +331,7 @@ describe('handleRedemption', () => {
   });
 
   it('drops a redemption the durable ledger already records as handled, after the in-memory cache forgot it', async () => {
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: true });
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, welcomeVerdict: null, handled: true });
 
     await expect(handleRedemption('streamer', event, CONFIG, streamerId)).resolves.toBe(false);
 
@@ -328,7 +346,7 @@ describe('handleRedemption', () => {
   });
 
   it('resumes a partly-handled redemption without re-applying the effects the ledger records as done', async () => {
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: false });
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, welcomeVerdict: null, handled: false });
     vi.mocked(getVideosForReward).mockResolvedValue([{ file: 'clip1.mp4', weight: 1 }] as any[]);
     vi.mocked(pickWeightedRandom).mockReturnValue('clip1.mp4');
 
@@ -343,7 +361,7 @@ describe('handleRedemption', () => {
   });
 
   it('applies pricing on resume when only the dashboard record had completed', async () => {
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: false, handled: false });
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: false, welcomeVerdict: null, handled: false });
     vi.mocked(getVideosForReward).mockResolvedValue([]);
 
     await handleRedemption('streamer', event, CONFIG, streamerId);
@@ -375,7 +393,7 @@ describe('handleRedemption', () => {
     expect(mockPushCompanionEvent).not.toHaveBeenCalled();
 
     // Retry: the ledger now records dashboard + pricing as done; the handled write succeeds.
-    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, handled: false });
+    vi.mocked(getRedemptionProgress).mockResolvedValue({ dashboardRecorded: true, pricingApplied: true, welcomeVerdict: null, handled: false });
     vi.mocked(markRedemptionEffect).mockResolvedValue(undefined);
     await expect(handleRedemption('streamer', event, CONFIG, streamerId)).resolves.toBe(true);
 

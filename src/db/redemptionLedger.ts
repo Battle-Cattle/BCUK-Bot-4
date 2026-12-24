@@ -12,12 +12,14 @@ export interface RedemptionProgress {
   dashboardRecorded: boolean;
   /** The redemption's dynamic-pricing increment was applied. */
   pricingApplied: boolean;
+  /** What was decided about a welcome reward redemption, or null when nothing has been. */
+  welcomeVerdict: 'accepted' | 'refunded' | null;
   /** Every required effect succeeded; the redemption must not be processed again. */
   handled: boolean;
 }
 
 /** One effect {@link markRedemptionEffect} can record for a redemption. */
-export type RedemptionEffect = 'dashboard_recorded' | 'pricing_applied' | 'handled';
+export type RedemptionEffect = 'dashboard_recorded' | 'pricing_applied' | 'welcome_accepted' | 'welcome_refunded' | 'handled';
 
 /**
  * Fixed column/value SQL per effect. Interpolated into the upsert below, so it must only ever come
@@ -26,6 +28,8 @@ export type RedemptionEffect = 'dashboard_recorded' | 'pricing_applied' | 'handl
 const EFFECT_COLUMNS: Record<RedemptionEffect, { column: string; value: string }> = {
   dashboard_recorded: { column: 'dashboard_recorded', value: '1' },
   pricing_applied: { column: 'pricing_applied', value: '1' },
+  welcome_accepted: { column: 'welcome_verdict', value: "'accepted'" },
+  welcome_refunded: { column: 'welcome_verdict', value: "'refunded'" },
   handled: { column: 'handled_at', value: 'NOW()' },
 };
 
@@ -36,7 +40,7 @@ const EFFECT_COLUMNS: Record<RedemptionEffect, { column: string; value: string }
  */
 export async function getRedemptionProgress(redemptionId: string): Promise<RedemptionProgress | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT dashboard_recorded, pricing_applied, handled_at FROM redemption_handled WHERE redemption_id = ?',
+    'SELECT dashboard_recorded, pricing_applied, welcome_verdict, handled_at FROM redemption_handled WHERE redemption_id = ?',
     [redemptionId],
   );
   const row = rows[0];
@@ -44,6 +48,7 @@ export async function getRedemptionProgress(redemptionId: string): Promise<Redem
   return {
     dashboardRecorded: fromBit(row.dashboard_recorded),
     pricingApplied: fromBit(row.pricing_applied),
+    welcomeVerdict: (row.welcome_verdict ?? null) as RedemptionProgress['welcomeVerdict'],
     handled: row.handled_at != null,
   };
 }

@@ -244,9 +244,9 @@ describe('handleTwitchMessage', () => {
   });
 
   it('hands each message to the welcome hook with the streamer id and the sender\'s user id', async () => {
-    sendMessage('#streamer', 'alice', 'hello', { userId: 'alice-id' });
+    sendMessage('#streamer', 'alice', 'hello', { userId: 'alice-id', channelId: 'streamer-id' });
 
-    await waitFor(() => expect(welcomeOnFirstMessage).toHaveBeenCalledExactlyOnceWith('streamer', 42, 'alice-id'));
+    await waitFor(() => expect(welcomeOnFirstMessage).toHaveBeenCalledExactlyOnceWith('streamer', 42, 'alice-id', 'streamer-id'));
   });
 
   it('does not treat a channel point redemption as a first message', async () => {

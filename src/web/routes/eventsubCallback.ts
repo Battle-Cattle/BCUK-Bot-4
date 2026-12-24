@@ -73,20 +73,30 @@ function grantedScopes(validated: string[] | null, issued: string[] | undefined)
  * Saves a new connection's tokens. When the row was connected to a different Twitch account, the rewards the offline
  * pause paused on that account are unpaused with its token first, and its ledger rows are then dropped, unless rewards left
  * paused couldn't be logged.
+ * A connect that started before the streamer moved to another channel saves nothing: the row is read again
+ * before any reward is released, and the save itself only matches the channel it is for.
  * @param streamer - The streamer row as it is before the save.
+ * @param login - Login of the account being connected.
  * @param token - The new connection's tokens.
- * @returns Resolves once saved.
+ * @returns False when the streamer's channel is no longer that account's, so nothing was saved.
  */
-async function saveConnection(streamer: DbStreamerEventSub, token: Parameters<typeof saveStreamerToken>[1]): Promise<void> {
-  const save = (): Promise<void> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token));
+async function saveConnection(
+  streamer: DbStreamerEventSub, login: string, token: Parameters<typeof saveStreamerToken>[1],
+): Promise<boolean> {
+  const current = await getStreamerById(streamer.id);
+  if (!current || !isExpectedTwitchAccount(current.twitch_name, login)) return false;
+  const save = (): Promise<boolean> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token, login));
   if (!streamer.twitch_user_id || streamer.twitch_user_id === token.twitchUserId) return save();
+  let saved = false;
   await withRewardsReleased([streamer.id], async (recorded) => {
-    await save();
+    saved = await save();
+    if (!saved) return;
     if (!recorded) return log.warn(`Kept the old account's offline pause rows of streamer ${streamer.id}: they couldn't be logged.`);
     await deleteRewardOfflinePauseRows(streamer.id).catch((err: unknown) => {
       log.error(`Could not drop the old account's offline pause rows of streamer ${streamer.id}:`, err);
     });
   });
+  return saved;
 }
 
 /**
@@ -98,6 +108,20 @@ async function retireOtherAccountsWelcomes(streamerId: number, twitchUserId: str
   if (await adoptViewerWelcomeAccount(streamerId, twitchUserId)) {
     log.info(`Deleted the old Twitch account's viewer welcomes of streamer ${streamerId}`);
   }
+}
+
+/**
+ * Sets up everything a newly saved connection needs.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param account - Login and Twitch user ID of the account connected.
+ */
+async function activateConnection(streamerId: number, account: { login: string; id: string }): Promise<void> {
+  await initEventConfig(streamerId);
+  await initAlertConfigs(streamerId);
+  clearAuthFailedSubs(account.login.toLowerCase());
+  reloadEventSubSubscriptions();
+  // Last, so a failure here leaves the new connection fully set up.
+  await retireOtherAccountsWelcomes(streamerId, account.id);
 }
 
 // GET /auth/twitch/eventsub/callback
@@ -157,21 +181,21 @@ router.get('/twitch/eventsub/callback', async (req, res) => {
     }
 
     const expiryMs = tokens.expires_in != null ? Date.now() + tokens.expires_in * 1000 - 60_000 : null;
-    await saveConnection(streamer, {
+    const saved = await saveConnection(streamer, twitchUser.login, {
       twitchUserId: twitchUser.id,
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token,
       expiryMs,
       scopes: grantedScopes(twitchUser.scopes, tokens.scope),
     });
-    await initEventConfig(checked.streamerId);
-    await initAlertConfigs(checked.streamerId);
-    clearAuthFailedSubs(twitchUser.login.toLowerCase());
-    reloadEventSubSubscriptions();
-    // Last, so a failure here leaves the new connection fully set up.
-    await retireOtherAccountsWelcomes(checked.streamerId, twitchUser.id);
-    log.info(`EventSub OAuth connected for ${streamer.twitch_name}`);
-    res.redirect('/user/settings?success=twitch_connected');
+    if (saved) {
+      await activateConnection(checked.streamerId, twitchUser);
+      log.info(`EventSub OAuth connected for ${streamer.twitch_name}`);
+      res.redirect('/user/settings?success=twitch_connected');
+    } else {
+      log.warn(`EventSub OAuth for streamer ${checked.streamerId} is out of date: its channel changed meanwhile`);
+      res.redirect('/user/settings?error=eventsub_wrong_account');
+    }
   } catch (err) {
     logAndRedirectError({
       res, log, logLabel: 'EventSub OAuth callback error:', err, basePath: '/user/settings', errorCode: 'eventsub_config_failed',

@@ -147,6 +147,7 @@ describe('getValidToken', () => {
     vi.mocked(getStreamerById).mockImplementation(async () => stored);
     vi.mocked(saveStreamerToken).mockImplementation(async (_id, t) => {
       stored = makeStreamer({ eventsub_access_token: t.accessToken, eventsub_refresh_token: t.refreshToken, eventsub_token_expiry: String(t.expiryMs) });
+      return true;
     });
     vi.mocked(twitchFetch).mockResolvedValue(
       mockFetch(200, { access_token: 'new-token', refresh_token: 'new-refresh', expires_in: 3600 }),

@@ -27,6 +27,7 @@ export interface RedemptionEvent {
   user_login: string;
   user_name: string;
   broadcaster_user_login: string;
+  broadcaster_user_id: string;
   reward: { id: string; title: string };
   user_input: string;
   /** ISO 8601 time the viewer redeemed the reward. */
@@ -97,7 +98,9 @@ async function recordAndPushDashboardEventOrThrow(
  * A redemption of the streamer's welcome message reward (#1513) is also stored as the viewer's message, or
  * cancelled to refund it (see `welcomeRedemption.ts`). Storing and refunding are part of the required chain,
  * and the welcome reward never waits for companion confirmation. A refunded one records no viewer text on the
- * dashboard feed, raises no price and triggers neither the overlay nor the companion app.
+ * dashboard feed, raises no price and triggers neither the overlay nor the companion app. The same goes for a
+ * redemption of any reward from a channel the streamer has since left, which is also left in Twitch's queue: the
+ * old welcome reward is forgotten by then, so its text can't be told apart.
  * Only once all of those have succeeded does it forward the redemption to the streamer's
  * companion app (if any device is connected) — this isolates its own errors internally
  * (try/catch) and is intentionally best-effort, so a companion-push failure can't reject this
@@ -161,14 +164,13 @@ export async function handleRedemption(
       logDuplicate(source, `Redemption "${event.reward.title}" (id=${event.id}) from ${source} already handled (durable record) — ignoring`);
       return false;
     }
-    const welcome = await assessWelcomeRedemption(event, streamerId, progress?.pricingApplied);
+    const welcome = await assessWelcomeRedemption(event, streamerId, progress?.welcomeVerdict);
     await applyRecordedRedemptionEffects(event, streamerId, progress, welcome);
-    await settleWelcomeRedemption(welcome, event, streamerId);
-
-    // A refunded welcome redemption never happened as far as the overlay and companion app are concerned, and
-    // the welcome reward is settled here, so it never also waits for companion confirmation.
-    const refunded = welcome?.ok === false;
-    const videos = refunded ? [] : await getVideosForReward(event.reward.id, streamerId);
+    // A welcome redemption that was refunded or not stored, or one from a channel since left, never happened as
+    // far as the overlay and companion app are concerned. The welcome reward is settled here, so it never also
+    // waits for companion confirmation.
+    const live = await settleWelcomeRedemption(welcome, event, streamerId);
+    const videos = !live ? [] : await getVideosForReward(event.reward.id, streamerId);
     const confirmation = welcome ? 'none' : await prepareRedemptionConfirmation({
       id: event.id, rewardId: event.reward.id, rewardTitle: event.reward.title, userLogin: event.user_login,
     }, streamerId, login);
@@ -180,7 +182,7 @@ export async function handleRedemption(
     // case is the process dying between this write and the pushes, which suits best-effort pushes.
     await markRedemptionEffect(event.id, streamerId, 'handled');
 
-    if (!refunded) await pushLiveEffects(event, { login, streamerId }, videos, confirmation);
+    if (live) await pushLiveEffects(event, { login, streamerId }, videos, confirmation);
 
     markRedemptionHandled(event.id);
     return true;
@@ -257,8 +259,7 @@ async function applyRecordedRedemptionEffects(
     await recordAndPushDashboardEventOrThrow(streamerId, 'redemption', event.user_name, detail, event.id);
     await markRedemptionEffect(event.id, streamerId, 'dashboard_recorded');
   }
-  // A welcome about to be refunded adds no demand, and isn't marked as priced: the mark is what tells a
-  // retry that an earlier attempt accepted the message.
+  // A welcome about to be refunded, or a redemption from a channel since left, adds no demand.
   if (!progress?.pricingApplied && welcome?.ok !== false) {
     await applyRedemptionPricing(streamerId, event.reward.id, event.id);
     await markRedemptionEffect(event.id, streamerId, 'pricing_applied');

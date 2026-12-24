@@ -35,19 +35,37 @@ export interface ViewerWelcomeSettings {
   rewardId: string | null;
 }
 
+/** A streamer's settings as a redemption is assessed against them. */
+export interface ViewerWelcomeState extends ViewerWelcomeSettings {
+  /** Twitch user ID of the connected account, or null while disconnected. */
+  connectedAccountId: string | null;
+  /** False while the connected account hasn't taken the welcomes over yet, so none can be stored or posted. */
+  ownsWelcomes: boolean;
+}
+
 /**
  * Stores the message from a redemption. An existing row changes only when this redemption is newer than the
  * one that set it, so a redemption replayed or delivered out of order never brings back an older message.
- * When the viewer was last welcomed is kept.
+ * When the viewer was last welcomed is kept. The streamer row stays locked while storing, so a change of
+ * account can't retire welcomes in between and leave this one behind.
  * @param streamerId - The streamer's `streamer.id`.
  * @param welcome - The viewer, their message and when they redeemed it.
+ * @param accountId - Twitch user ID of the channel it was redeemed in.
+ * @returns False when the streamer has since moved to another account, so nothing was stored.
  */
-export async function saveRedeemedViewerWelcome(streamerId: number, welcome: RedeemedViewerWelcome): Promise<void> {
+export async function saveRedeemedViewerWelcome(streamerId: number, welcome: RedeemedViewerWelcome, accountId: string): Promise<boolean> {
   // With the new_row alias a bare column name is ambiguous, so old values are read through the table name.
   // MySQL applies the assignments left to right, so set_redeemed_at_ms must stay last: every condition reads the old value.
   const newer = 'new_row.set_redeemed_at_ms > viewer_welcome_message.set_redeemed_at_ms';
-  await getPool().execute(
-    `INSERT INTO viewer_welcome_message (streamer_id, twitch_user_id, twitch_login, display_name, message, set_redeemed_at_ms)
+  return withTransaction(async (conn) => {
+    const [rows] = await conn.execute<mysql.RowDataPacket[]>(
+      'SELECT twitch_user_id, welcome_twitch_user_id FROM streamer WHERE id = ? FOR SHARE',
+      [streamerId],
+    );
+    const row = rows[0];
+    if (!row || [row.twitch_user_id, row.welcome_twitch_user_id].some((id) => id !== null && id !== accountId)) return false;
+    await conn.execute(
+      `INSERT INTO viewer_welcome_message (streamer_id, twitch_user_id, twitch_login, display_name, message, set_redeemed_at_ms)
      VALUES (?, ?, ?, ?, ?, ?) AS new_row
      ON DUPLICATE KEY UPDATE
        twitch_login = IF(${newer}, new_row.twitch_login, viewer_welcome_message.twitch_login),
@@ -57,7 +75,9 @@ export async function saveRedeemedViewerWelcome(streamerId: number, welcome: Red
        updated_at = IF(${newer}, CURRENT_TIMESTAMP, viewer_welcome_message.updated_at),
        set_redeemed_at_ms = GREATEST(viewer_welcome_message.set_redeemed_at_ms, new_row.set_redeemed_at_ms)`,
     [streamerId, welcome.twitchUserId, welcome.twitchLogin, welcome.displayName, welcome.message, welcome.redeemedAt.getTime()],
-  );
+    );
+    return true;
+  });
 }
 
 /**
@@ -169,10 +189,14 @@ export async function isViewerWelcomeUsed(streamerId: number, twitchUserId: stri
  * @param streamerId - The streamer's `streamer.id`.
  * @param twitchUserId - Twitch user ID of the viewer.
  * @param streamStartedAt - When the current stream began; it identifies the stream.
+ * @param channelId - Twitch user ID of the channel the viewer chatted in. Only its own welcomes are claimed, which
+ * covers a streamer renamed to a new channel but not yet reconnected.
  * @returns The message to post, or null when there is none, welcomes are off, they belong to another account or this
  * stream's is already claimed.
  */
-export async function claimViewerWelcome(streamerId: number, twitchUserId: string, streamStartedAt: Date): Promise<string | null> {
+export async function claimViewerWelcome(
+  streamerId: number, twitchUserId: string, streamStartedAt: Date, channelId: string | null,
+): Promise<string | null> {
   const stream = wholeSeconds(streamStartedAt);
   return withTransaction(async (conn) => {
     const [result] = await conn.execute<mysql.ResultSetHeader>(
@@ -180,8 +204,8 @@ export async function claimViewerWelcome(streamerId: number, twitchUserId: strin
        WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL
          AND (last_welcomed_stream_started_at IS NULL OR last_welcomed_stream_started_at < ?)
          AND EXISTS (SELECT 1 FROM streamer s WHERE s.id = viewer_welcome_message.streamer_id AND s.welcome_enabled = 1
-           AND ${WELCOMES_OF_CONNECTED_ACCOUNT})`,
-      [stream, streamerId, twitchUserId, stream],
+           AND s.welcome_twitch_user_id = ? AND ${WELCOMES_OF_CONNECTED_ACCOUNT})`,
+      [stream, streamerId, twitchUserId, stream, channelId],
     );
     if (result.affectedRows !== 1) return null;
     const [rows] = await conn.execute<mysql.RowDataPacket[]>(
@@ -208,16 +232,21 @@ export async function listEnabledViewerWelcomeKeys(): Promise<{ streamerId: numb
 /**
  * Reads a streamer's welcome message settings.
  * @param streamerId - The streamer's `streamer.id`.
- * @returns The switch and reward, or null when no streamer has that ID.
+ * @returns The switch, reward and connected account, or null when no streamer has that ID.
  */
-export async function getViewerWelcomeSettings(streamerId: number): Promise<ViewerWelcomeSettings | null> {
+export async function getViewerWelcomeSettings(streamerId: number): Promise<ViewerWelcomeState | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT welcome_enabled, welcome_reward_id FROM streamer WHERE id = ?',
+    'SELECT welcome_enabled, welcome_reward_id, twitch_user_id, welcome_twitch_user_id FROM streamer WHERE id = ?',
     [streamerId],
   );
   const row = rows[0];
   if (!row) return null;
-  return { enabled: fromBit(row.welcome_enabled), rewardId: row.welcome_reward_id === null ? null : String(row.welcome_reward_id) };
+  return {
+    enabled: fromBit(row.welcome_enabled),
+    rewardId: row.welcome_reward_id === null ? null : String(row.welcome_reward_id),
+    connectedAccountId: row.twitch_user_id === null ? null : String(row.twitch_user_id),
+    ownsWelcomes: row.twitch_user_id === null || row.twitch_user_id === row.welcome_twitch_user_id,
+  };
 }
 
 /**

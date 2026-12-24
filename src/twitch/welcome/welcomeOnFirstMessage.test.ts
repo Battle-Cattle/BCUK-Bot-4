@@ -33,14 +33,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const chat = (viewer = 'v1') => welcomeOnFirstMessage(channel, streamerId, viewer);
+const chat = (viewer = 'v1') => welcomeOnFirstMessage(channel, streamerId, viewer, 'chan-id');
 
 describe('welcomeOnFirstMessage', () => {
   it('posts the message once per stream', async () => {
     await chat();
     vi.advanceTimersByTime(10_000);
     await chat();
-    expect(claimViewerWelcome).toHaveBeenCalledExactlyOnceWith(streamerId, 'v1', stream);
+    expect(claimViewerWelcome).toHaveBeenCalledExactlyOnceWith(streamerId, 'v1', stream, 'chan-id');
     expect(send).toHaveBeenCalledExactlyOnceWith(channel, 'Hello there', expect.any(Function));
   });
 
@@ -53,7 +53,7 @@ describe('welcomeOnFirstMessage', () => {
   });
 
   it('does nothing for a channel with no streamer', async () => {
-    await welcomeOnFirstMessage(channel, null, 'v1');
+    await welcomeOnFirstMessage(channel, null, 'v1', 'chan-id');
     expect(hasViewerWelcome).not.toHaveBeenCalled();
     expect(claimViewerWelcome).not.toHaveBeenCalled();
   });
@@ -103,7 +103,7 @@ describe('welcomeOnFirstMessage', () => {
     expect(claimViewerWelcome).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(5_000);
     await chat('v2');
-    expect(claimViewerWelcome).toHaveBeenLastCalledWith(streamerId, 'v2', stream);
+    expect(claimViewerWelcome).toHaveBeenLastCalledWith(streamerId, 'v2', stream, 'chan-id');
     expect(send).toHaveBeenCalledTimes(2);
   });
 

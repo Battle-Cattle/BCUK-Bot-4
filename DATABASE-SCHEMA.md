@@ -233,6 +233,7 @@ Durable per-redemption progress for `handleRedemption`. The in-memory dedup cach
 | `streamer_id` | `INT` | FK to `streamer.id` ON DELETE CASCADE |
 | `dashboard_recorded` | `TINYINT(1)` | 1 once the redemption's `streamer_event_log` row was recorded |
 | `pricing_applied` | `TINYINT(1)` | 1 once its dynamic-pricing increment was applied. Written in the same transaction as the `reward_pricing` update (`recordPricingUpdate`), and checked inside the reward's pricing queue, so a retry never applies pricing twice |
+| `welcome_verdict` | `ENUM('accepted','refunded')` NULL | What was decided about a welcome message redemption, written before anything acts on it so a retry reaches the same verdict. `NULL` for other rewards |
 | `handled_at` | `DATETIME` NULL | Set once every required effect succeeded. The redemption is then skipped entirely |
 | `created_at` | `DATETIME` | Defaults to `CURRENT_TIMESTAMP`. The prune key (`idx_redemption_handled_created`) |
 

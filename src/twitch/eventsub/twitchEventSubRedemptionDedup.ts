@@ -68,3 +68,12 @@ export function markRedemptionHandled(redemptionId: string): void {
 export function clearPendingRedemption(redemptionId: string): void {
   pendingRedemptionIds.delete(redemptionId);
 }
+
+/**
+ * Tells whether another call is processing a redemption right now, so its outcome isn't known yet.
+ * @param redemptionId - Twitch channel-points redemption ID.
+ * @returns True while claimed by {@link isDuplicateRedemption} and neither handled nor released.
+ */
+export function isRedemptionInFlight(redemptionId: string): boolean {
+  return pendingRedemptionIds.has(redemptionId);
+}
