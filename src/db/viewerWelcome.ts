@@ -115,16 +115,21 @@ export async function deleteViewerWelcome(streamerId: number, twitchUserId: stri
   return result.affectedRows > 0;
 }
 
+// SQL: the streamer's welcomes belong to the connected account. While an account change hasn't retired them
+// yet, nothing is claimed or posted. A disconnected streamer has no account to disagree with.
+const WELCOMES_OF_CONNECTED_ACCOUNT = '(s.twitch_user_id IS NULL OR s.twitch_user_id = s.welcome_twitch_user_id)';
+
 /**
  * Reads what a viewer's welcome says right now, to check a claimed one just before it is posted.
  * @param streamerId - The streamer's `streamer.id`.
  * @param twitchUserId - Twitch user ID of the viewer.
- * @returns The message, or null when there is none or welcomes are off.
+ * @returns The message, or null when there is none, welcomes are off or they belong to another account.
  */
 export async function getViewerWelcomeMessage(streamerId: number, twitchUserId: string): Promise<string | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT w.message FROM viewer_welcome_message w JOIN streamer s ON s.id = w.streamer_id
-     WHERE w.streamer_id = ? AND w.twitch_user_id = ? AND w.message IS NOT NULL AND s.welcome_enabled = 1`,
+     WHERE w.streamer_id = ? AND w.twitch_user_id = ? AND w.message IS NOT NULL AND s.welcome_enabled = 1
+       AND ${WELCOMES_OF_CONNECTED_ACCOUNT}`,
     [streamerId, twitchUserId],
   );
   return rows[0] ? String(rows[0].message) : null;
@@ -164,7 +169,8 @@ export async function isViewerWelcomeUsed(streamerId: number, twitchUserId: stri
  * @param streamerId - The streamer's `streamer.id`.
  * @param twitchUserId - Twitch user ID of the viewer.
  * @param streamStartedAt - When the current stream began; it identifies the stream.
- * @returns The message to post, or null when there is none, welcomes are off or this stream's is already claimed.
+ * @returns The message to post, or null when there is none, welcomes are off, they belong to another account or this
+ * stream's is already claimed.
  */
 export async function claimViewerWelcome(streamerId: number, twitchUserId: string, streamStartedAt: Date): Promise<string | null> {
   const stream = wholeSeconds(streamStartedAt);
@@ -173,7 +179,8 @@ export async function claimViewerWelcome(streamerId: number, twitchUserId: strin
       `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?
        WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL
          AND (last_welcomed_stream_started_at IS NULL OR last_welcomed_stream_started_at < ?)
-         AND EXISTS (SELECT 1 FROM streamer s WHERE s.id = viewer_welcome_message.streamer_id AND s.welcome_enabled = 1)`,
+         AND EXISTS (SELECT 1 FROM streamer s WHERE s.id = viewer_welcome_message.streamer_id AND s.welcome_enabled = 1
+           AND ${WELCOMES_OF_CONNECTED_ACCOUNT})`,
       [stream, streamerId, twitchUserId, stream],
     );
     if (result.affectedRows !== 1) return null;
