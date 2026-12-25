@@ -2,7 +2,8 @@ import { createLogger } from '../../shared/logger';
 import { DbStreamerFull } from '../../db';
 import { TwitchStream } from '../twitchApi';
 import { LiveState } from './twitchMonitorTypes';
-import { postAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
+import { postAnnouncement } from './twitchMonitorAnnouncements';
+import { refreshAnnouncement } from './twitchMonitorRefresh';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import { withLoginLock } from './twitchMonitorLoginLock';
@@ -44,20 +45,7 @@ async function handleLiveStreamer(params: LiveStreamerParams): Promise<void> {
     return;
   }
 
-  if (existing.currentGame !== pollStream.game_name) {
-    // Game changed
-    await editAnnouncement(liveStates, existing, pollStream, 'new_game_message', isCurrent);
-    if (isCurrent()) log.info(`${loginKey} game changed to ${pollStream.game_name}`);
-  } else if (existing.title !== pollStream.title) {
-    // Title-only change — refresh the existing post without re-announcing a game change
-    await editAnnouncement(liveStates, existing, pollStream, 'live_message', isCurrent);
-    if (isCurrent()) log.info(`${loginKey} title changed`);
-  } else if (isCurrent()) {
-    // Still live, nothing changed — keep currentStream in sync (e.g. thumbnail refresh)
-    existing.currentGame = pollStream.game_name;
-    existing.title = pollStream.title;
-    existing.currentStream = pollStream;
-  }
+  await refreshAnnouncement(liveStates, existing, pollStream, isCurrent);
 }
 
 /**

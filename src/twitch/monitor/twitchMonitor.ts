@@ -35,6 +35,8 @@ const POLL_INTERVAL_MS = 60_000;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pollRunning = false;
 let currentPollPromise: Promise<void> = Promise.resolve();
+/** The latest startup live-check. Immediate checks wait for it, so only it reconciles the stored announcements. */
+let startupCheck: Promise<void> = Promise.resolve();
 
 // ─── Polling ───────────────────────────────────────────────────────────────
 
@@ -86,13 +88,17 @@ async function pollStreams(): Promise<void> {
  * to react faster than the 60s poll while reusing the same announcement and
  * offline-grace-period logic as the poller. The per-login `withLoginLock` ensures this
  * never runs concurrently with a 60s poll tick (or another immediate check) for the same
- * login, so the two triggers can't race on the same `liveStates` entry.
+ * login, so the two triggers can't race on the same `liveStates` entry. A check made while the monitor is starting waits
+ * for the startup live-check, which alone decides what happens to the announcements stored before a restart.
  *
  * @param login - Twitch login name of the streamer to check.
  */
 export async function triggerImmediateLiveCheck(login: string): Promise<void> {
   const loginKey = login.toLowerCase();
-  const userId = loginToUserId.get(loginKey);
+  // A failed startup is reported by its own caller.
+  await startupCheck.catch(() => undefined);
+  const userIds = loginToUserId;
+  const userId = userIds.get(loginKey);
   if (!userId) return;
   const matching = streamersData.filter((s) => s.twitch_name?.toLowerCase() === loginKey);
   if (matching.length === 0) return;
@@ -100,9 +106,9 @@ export async function triggerImmediateLiveCheck(login: string): Promise<void> {
   try {
     const snapshot = nextSnapshot();
     const streams = await getStreams([userId]);
-    // A restart may have removed or remapped the login while getStreams was in flight: recording then would write a
-    // removed channel's stats back after the restart pruned them.
-    if (loginToUserId.get(loginKey) !== userId) return;
+    // A restart may have happened while getStreams was in flight: this answer belongs to the run that asked, and could
+    // write a removed channel's stats back after the restart pruned them.
+    if (loginToUserId !== userIds || userIds.get(loginKey) !== userId) return;
     const liveByUserId = new Map(
       streams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
     );
@@ -155,7 +161,8 @@ export async function startTwitchMonitor(): Promise<void> {
   dropUnmonitoredStreamStats(loginToUserId.keys());
 
   // Startup live-check: sync with any streams that went live/offline while bot was down
-  await performStartupLiveCheck(liveStates, loginToUserId, streamersData);
+  startupCheck = performStartupLiveCheck(liveStates, loginToUserId, streamersData);
+  await startupCheck;
 
   pollTimer = setInterval(() => {
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));

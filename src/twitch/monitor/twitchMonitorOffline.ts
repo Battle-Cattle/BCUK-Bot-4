@@ -4,6 +4,7 @@ import { getStreams, type TwitchStream } from '../twitchApi';
 const log = createLogger('TwitchMonitor');
 import { LiveState } from './twitchMonitorTypes';
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
+import { refreshAnnouncement } from './twitchMonitorRefresh';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { nextSnapshot, applyAnswers, newestStream } from './twitchMonitorSnapshots';
@@ -41,6 +42,23 @@ function markStreamLive(liveStates: Map<string, LiveState>, key: string, stream:
 }
 
 /**
+ * Updates the login's posted announcements from a live grace-period answer. That answer may have displaced a poll or
+ * immediate check that saw a new game or title, so those edits are not left to the next poll.
+ * @param liveStates Live-state map keyed by group-scoped state key.
+ * @param key Normalized Twitch login.
+ * @param stream The live stream.
+ * @param isCurrent See {@link withLoginLock}; false once a newer operation has superseded this one.
+ * @returns Resolves once every posted announcement is up to date.
+ */
+async function refreshAnnouncements(
+  liveStates: Map<string, LiveState>, key: string, stream: TwitchStream, isCurrent: () => boolean,
+): Promise<void> {
+  for (const state of liveStates.values()) {
+    if (state.login === key && state.messageId) await refreshAnnouncement(liveStates, state, stream, isCurrent);
+  }
+}
+
+/**
  * Ends a grace period on the newest Helix answer for the login, which may be from a later read than the grace check's.
  * Call it inside the login's lock.
  * @param liveStates Live-state map keyed by group-scoped state key.
@@ -65,6 +83,7 @@ async function finishOfflineCheck(
   if (stream) {
     markStreamLive(liveStates, key, stream);
     setTwitchChannelLive(key, true);
+    await refreshAnnouncements(liveStates, key, stream, isCurrent);
     return;
   }
   setTwitchChannelLive(key, false);
@@ -109,7 +128,10 @@ export async function runOfflineCheck(
     // A later read found the stream live and is already queued to apply that: nothing is left to clean up.
     if (!current.has(key) && newestStream(key)) return;
     // Otherwise, out of date or not, the check finishes the grace period on whichever answer is newest.
-    await withLoginLock(key, (isCurrent) => finishOfflineCheck(liveStates, stateKey, key, ownedTimer, isCurrent));
+    await withLoginLock(key, async (isCurrent) => {
+      // A restart may have removed or remapped the login while this waited for its turn.
+      if (loginToUserId.get(key) === userId) await finishOfflineCheck(liveStates, stateKey, key, ownedTimer, isCurrent);
+    });
   } finally {
     if (state.offlineTimer === ownedTimer) state.offlineTimer = null;
   }

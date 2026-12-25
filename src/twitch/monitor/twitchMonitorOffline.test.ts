@@ -5,14 +5,14 @@ const { logMock } = vi.hoisted(() => ({
 }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => logMock }));
 vi.mock('../twitchApi', () => ({ getStreams: vi.fn() }));
-vi.mock('./twitchMonitorAnnouncements', () => ({ deleteAnnouncement: vi.fn() }));
+vi.mock('./twitchMonitorAnnouncements', () => ({ deleteAnnouncement: vi.fn(), editAnnouncement: vi.fn() }));
 vi.mock('../../shared/statusStore', () => ({ setTwitchChannelLive: vi.fn() }));
 
 import { cancelOfflineTimersForLogin, runOfflineCheck, handleStreamOffline } from './twitchMonitorOffline';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { getStreams } from '../twitchApi';
-import { deleteAnnouncement } from './twitchMonitorAnnouncements';
+import { deleteAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import type { LiveState } from './twitchMonitorTypes';
 
@@ -308,6 +308,35 @@ describe('runOfflineCheck', () => {
 
       expect(deleteAnnouncement).not.toHaveBeenCalled();
       expect(state.offlineTimer).toBe(newer);
+    });
+
+    it('edits the posted announcement when the live answer shows a new game', async () => {
+      const { state, liveStates, check, answer } = startSlowCheck('slownewgame');
+      state.messageId = 'msg1';
+
+      answer([{ ...makeStream(), game_name: 'Chess' }]);
+      await check;
+
+      expect(editAnnouncement).toHaveBeenCalledWith(
+        liveStates, state, expect.objectContaining({ game_name: 'Chess' }), 'new_game_message', expect.any(Function),
+      );
+    });
+
+    it('does nothing when the login is remapped while it waits for the lock', async () => {
+      const login = 'slowlockremap';
+      let release!: () => void;
+      const held = withLoginLock(login, () => new Promise<void>((resolve) => { release = resolve; }));
+      vi.mocked(getStreams).mockResolvedValue([]);
+      const loginToUserId = new Map([[login, 'uid123']]);
+      const check = runOfflineCheck(new Map([['k1', makeState({ login })]]), loginToUserId, 'k1', login);
+      await vi.advanceTimersByTimeAsync(0);
+      loginToUserId.set(login, 'uid999');
+
+      release();
+      await Promise.all([held, check]);
+
+      expect(deleteAnnouncement).not.toHaveBeenCalled();
+      expect(setTwitchChannelLive).not.toHaveBeenCalled();
     });
 
     it('drops the answer when the login was remapped while it was reading', async () => {
