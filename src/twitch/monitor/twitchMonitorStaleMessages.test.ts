@@ -5,7 +5,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('../../discord/discordClientStore', () => ({ getDiscordClient: vi.fn() }));
 vi.mock('../../discord/discordUtils', () => ({ tryDeleteDiscordMessage: vi.fn() }));
 
-import { rememberUndeleted, retryUndeleted, claimMessage } from './twitchMonitorStaleMessages';
+import { rememberUndeleted, retryUndeleted, claimMessage, retryWithNothingWatched } from './twitchMonitorStaleMessages';
 import { getDiscordClient } from '../../discord/discordClientStore';
 import { tryDeleteDiscordMessage } from '../../discord/discordUtils';
 import type { LiveState } from './twitchMonitorTypes';
@@ -17,6 +17,18 @@ beforeEach(async () => {
   vi.mocked(tryDeleteDiscordMessage).mockReset().mockResolvedValue(undefined);
   await retryUndeleted(none); // empties the list left by the previous test
   vi.mocked(tryDeleteDiscordMessage).mockClear();
+});
+
+describe('retryWithNothingWatched', () => {
+  it('retries only when no streamer is configured', async () => {
+    rememberUndeleted('ch', 'm9');
+
+    retryWithNothingWatched(none, 1);
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+    retryWithNothingWatched(none, 0);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch', 'm9');
+  });
 });
 
 describe('retryUndeleted', () => {

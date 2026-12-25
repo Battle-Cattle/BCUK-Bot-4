@@ -43,14 +43,26 @@ export function claimMessage(messageId: string): Promise<boolean> | undefined {
   return deleting.get(messageId);
 }
 
+/** Message ID → the newest claim holding an owed delete of it. */
+const owedClaims = new Map<string, symbol>();
+
 /**
- * Whether a delete is still owed for a message. Ask before {@link claimMessage}, which takes it off the list, so that a
- * caller that ends up not using the message can remember it again.
+ * Takes over the delete owed for a message, for a caller about to use it. Call it before {@link claimMessage}, which
+ * takes the message off the retry list. A later call for the same message takes the delete over from this one.
+ * @param channelId - Discord channel holding the message.
  * @param messageId - ID of the message.
- * @returns True while the message is on the retry list.
+ * @returns Undefined when no delete is owed. Otherwise a function to call once done, with true if the message was
+ *   adopted or deleted; with false, the delete is remembered again, unless a later caller has taken it over.
  */
-export function isAwaitingDelete(messageId: string): boolean {
-  return undeleted.has(messageId);
+export function takeOwedDelete(channelId: string, messageId: string): ((settled: boolean) => void) | undefined {
+  if (!undeleted.has(messageId) && !owedClaims.has(messageId)) return undefined;
+  const claim = Symbol(messageId);
+  owedClaims.set(messageId, claim);
+  return (settled) => {
+    if (owedClaims.get(messageId) !== claim) return;
+    owedClaims.delete(messageId);
+    if (!settled) rememberUndeleted(channelId, messageId);
+  };
 }
 
 /** True while a pass is running, so a slow one isn't joined by the next poll's. */
@@ -70,6 +82,17 @@ export async function retryUndeleted(liveStates: Map<string, LiveState>): Promis
   } finally {
     retrying = false;
   }
+}
+
+/**
+ * Retries the remembered deletes on a tick that polls nothing: removing the last streamer can leave some owed, and with
+ * none configured the poll ends before its own retry.
+ * @param liveStates - Shared per-streamer live-state map.
+ * @param watchedCount - How many streamer rows the monitor holds; with any, the poll retries instead.
+ */
+export function retryWithNothingWatched(liveStates: Map<string, LiveState>, watchedCount: number): void {
+  if (watchedCount > 0) return;
+  void retryUndeleted(liveStates).catch((err: unknown) => log.error('Retrying stale announcement deletes failed:', err));
 }
 
 /**

@@ -47,7 +47,8 @@ export function buildMultiTwitchContext(states: Iterable<LiveState>): MultiTwitc
   const participantSets = new Map<string, Set<string>>();
 
   for (const state of states) {
-    const key = groupGameKey(state.groupId, state.currentGame);
+    // The game the embed shows: currentGame lags it while an edit is failing.
+    const key = groupGameKey(state.groupId, state.currentStream.game_name);
     const participants = participantSets.get(key);
     if (participants) {
       participants.add(state.login);
@@ -76,7 +77,7 @@ export function buildMultiTwitchContext(states: Iterable<LiveState>): MultiTwitc
  * @returns The MultiTwitch preview: enabled/applicable flags, participant logins, and URL (or null).
  */
 export function getMultitwitchPreview(state: LiveState, context: MultiTwitchContext): MultiTwitchPreview {
-  const participants = context.participantsByGroupAndGame.get(groupGameKey(state.groupId, state.currentGame));
+  const participants = context.participantsByGroupAndGame.get(groupGameKey(state.groupId, state.currentStream.game_name));
   const applicable = !!participants && participants.length >= 2;
 
   if (!applicable) {

@@ -9,7 +9,7 @@ import { LiveState, makeLiveState } from './twitchMonitorTypes';
 import { buildEmbed, renderAnnouncementContent, templateVars } from './twitchMonitorEmbed';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
-import { rememberUndeleted, claimMessage, isAwaitingDelete } from './twitchMonitorStaleMessages';
+import { rememberUndeleted, claimMessage, takeOwedDelete } from './twitchMonitorStaleMessages';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import { setTwitchChannelLive } from '../../shared/statusStore';
@@ -156,7 +156,7 @@ export async function handleLiveStreamerOnStartup(
 ): Promise<void> {
   const { discord_channel_id: channelId, discord_message_id: messageId } = streamer;
   if (messageId && channelId) {
-    const owed = isAwaitingDelete(messageId);
+    const settleOwed = takeOwedDelete(channelId, messageId);
     // A retry left over from before a restart must not delete the message being adopted here.
     const pendingDelete = claimMessage(messageId);
     const deleted = pendingDelete ? await pendingDelete : false;
@@ -164,7 +164,7 @@ export async function handleLiveStreamerOnStartup(
       && await reuseStoredMessage(liveStates, streamer, liveStream, groupsWithChanges, isCurrent);
     // Claiming took an owed delete off the retry list. A run that lost its lock may not have adopted the message, so it
     // is put back; the retry leaves alone one a live state is using.
-    if (owed && !deleted && !isCurrent()) rememberUndeleted(channelId, messageId);
+    settleOwed?.(deleted || isCurrent());
     if (reused || !isCurrent()) return;
   }
   await postAnnouncement(liveStates, streamer, liveStream, isCurrent);
@@ -208,6 +208,24 @@ export async function handleOfflineStreamerOnStartup(
 let latestRun = 0;
 /** The number of the newest startup live-check to have had an answer. */
 let answeredRun = 0;
+/** What the last startup live-check to have started is watching: an older one must not act on anything else. */
+let watched: { logins: ReadonlyMap<string, string>; ids: ReadonlySet<number> } = { logins: new Map(), ids: new Set() };
+
+/**
+ * Narrows an older check's streamers to the rows and logins the newest check still watches, so that an answer a restart
+ * overtook can't post for, or record the stats of, one that was removed.
+ * @param loginToUserId - The logins this check asked about, by lowercased Twitch login.
+ * @param streamersData - The streamer records this check loaded.
+ * @returns The logins and records still watched.
+ */
+function stillWatched(
+  loginToUserId: ReadonlyMap<string, string>, streamersData: DbStreamerFull[],
+): { logins: Map<string, string>; streamers: DbStreamerFull[] } {
+  return {
+    logins: new Map([...loginToUserId].filter(([login, userId]) => watched.logins.get(login) === userId)),
+    streamers: streamersData.filter((s) => watched.ids.has(s.id)),
+  };
+}
 
 /**
  * Runs the one-time live-status reconciliation performed when the bot starts:
@@ -227,6 +245,7 @@ export async function performStartupLiveCheck(
   streamersData: DbStreamerFull[],
 ): Promise<void> {
   const userIds = Array.from(loginToUserId.values());
+  watched = { logins: loginToUserId, ids: new Set(streamersData.map((s) => s.id)) };
   if (userIds.length === 0) return;
 
   let liveStreams: TwitchStream[];
@@ -249,7 +268,9 @@ export async function performStartupLiveCheck(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
   );
 
-  applyAnswers(loginToUserId, liveByUserId, snapshot);
+  const { logins, streamers } = stillWatched(loginToUserId, streamersData);
+  // Logins a later read has already answered are left to it.
+  const current = applyAnswers(logins, liveByUserId, snapshot);
   const groupsWithChanges = new Set<number>();
 
   // Each streamer's reconciliation (a different Discord message/channel) is independent, and
@@ -260,9 +281,9 @@ export async function performStartupLiveCheck(
   // while this startup pass is still posting/editing that streamer's announcement, and without
   // the lock both could see no liveStates entry and each post a "now live" message.
   await Promise.allSettled(
-    streamersData.map(async (streamer) => {
+    streamers.map(async (streamer) => {
       const loginKey = streamer.twitch_name?.toLowerCase();
-      const userId = loginKey ? loginToUserId.get(loginKey) : undefined;
+      const userId = loginKey ? current.get(loginKey) : undefined;
       if (!loginKey || !userId) return;
 
       const liveStream = liveByUserId.get(userId);

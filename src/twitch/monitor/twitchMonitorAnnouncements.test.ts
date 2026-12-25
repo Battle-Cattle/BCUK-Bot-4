@@ -260,6 +260,22 @@ describe('postAnnouncement for a streamer removed while it was posting', () => {
     expect(liveStates.size).toBe(0);
   });
 
+  it('keeps the delete to be retried when the client went away while sending', async () => {
+    const client = makeDiscordClient(makeTextChannel()) as any;
+    vi.mocked(getDiscordClient).mockReturnValue(client);
+    vi.mocked(setStreamerLive).mockImplementationOnce(async () => {
+      vi.mocked(getDiscordClient).mockReturnValue(null);
+      return false;
+    });
+
+    await postAnnouncement(new Map(), makeStreamer(), makeStream());
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+    vi.mocked(getDiscordClient).mockReturnValue(client);
+    await retryUndeleted(new Map());
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+  });
+
   it('keeps a failed delete of that post to be retried', async () => {
     vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
     vi.mocked(setStreamerLive).mockResolvedValueOnce(false);

@@ -78,6 +78,11 @@ async function discardRemovedStreamerPost(
 ): Promise<void> {
   log.warn(`${login} was removed while its announcement was sending — deleting message ${msg.id}`);
   liveStates.delete(key);
+  // Without a client the delete does nothing and reports success.
+  if (!getDiscordClient()) {
+    rememberUndeleted(msg.channelId, msg.id);
+    return;
+  }
   try {
     await tryDeleteDiscordMessage(msg.channelId, msg.id);
   } catch {

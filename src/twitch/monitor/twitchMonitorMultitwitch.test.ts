@@ -18,7 +18,7 @@ function makeState(overrides: Partial<LiveState> = {}): LiveState {
     groupId: 10,
     currentGame: 'Minecraft',
     title: 'Playing',
-    currentStream: {} as any,
+    currentStream: { game_name: overrides.currentGame ?? 'Minecraft' } as any,
     messageId: 'msg1',
     channelId: 'chan1',
     offlineTimer: null,
@@ -57,6 +57,13 @@ describe('buildMultiTwitchContext', () => {
   it('returns empty map for no states', () => {
     const ctx = buildMultiTwitchContext([]);
     expect(ctx).toBeDefined();
+  });
+
+  it('groups by the game the embed shows while currentGame lags a failing edit', () => {
+    const stale = makeState({ login: 'alice', groupId: 1, currentGame: 'Minecraft' });
+    stale.currentStream = { game_name: 'Fortnite' } as LiveState['currentStream'];
+    const context = buildMultiTwitchContext([stale, makeState({ login: 'bob', groupId: 1, currentGame: 'Fortnite' })]);
+    expect(context.participantsByGroupAndGame.get(groupGameKey(1, 'Fortnite'))).toEqual(['alice', 'bob']);
   });
 
   it('groups participants by group+game key', () => {

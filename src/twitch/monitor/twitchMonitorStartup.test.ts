@@ -73,7 +73,7 @@ import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
-import { retryUndeleted, rememberUndeleted } from './twitchMonitorStaleMessages';
+import { retryUndeleted, rememberUndeleted, claimMessage, takeOwedDelete } from './twitchMonitorStaleMessages';
 import type { DbStreamGroup, DbStreamerFull } from '../../db';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
@@ -577,6 +577,70 @@ describe('performStartupLiveCheck when the newer check fails', () => {
     await older;
 
     expect(postAnnouncement).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('an older startup answer arriving while a newer check has not answered', () => {
+  /**
+   * Starts a check whose read stays open, then a second one whose read fails.
+   * @param newer - Logins and streamer records the second check watches.
+   * @returns Resolves once the older check, answered as live, has finished.
+   */
+  async function answerAfterFailedCheck(newer: { logins: Map<string, string>; streamers: DbStreamerFull[] }) {
+    vi.clearAllMocks();
+    vi.mocked(getDiscordClient).mockReturnValue(null);
+    let answerOld!: (streams: TwitchStream[]) => void;
+    // Reset, not just cleared: a check that watches nothing leaves its queued answer unused.
+    vi.mocked(getStreams).mockReset()
+      .mockImplementationOnce(() => new Promise((resolve) => { answerOld = resolve; }))
+      .mockRejectedValueOnce(new Error('Helix down'));
+
+    const older = performStartupLiveCheck(new Map(), new Map([['alice', 'u1']]), [makeStreamer()]);
+    await performStartupLiveCheck(new Map(), newer.logins, newer.streamers);
+    answerOld([makeStream()]);
+    await older;
+  }
+
+  it.each([
+    ['the login was removed', new Map<string, string>(), []],
+    ['the streamer row was removed', new Map([['alice', 'u1']]), [makeStreamer({ id: 99 })]],
+  ])('posts nothing when %s', async (_case, logins, streamers) => {
+    await answerAfterFailedCheck({ logins, streamers });
+
+    expect(postAnnouncement).not.toHaveBeenCalled();
+  });
+
+  it('leaves alone a login a later read has already answered', async () => {
+    vi.clearAllMocks();
+    vi.mocked(getDiscordClient).mockReturnValue(null);
+    let answer!: (streams: TwitchStream[]) => void;
+    vi.mocked(getStreams).mockReset().mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const logins = new Map([['alice', 'u1']]);
+    const check = performStartupLiveCheck(new Map(), logins, [makeStreamer()]);
+    applyAnswers(logins, new Map(), nextSnapshot());
+    answer([makeStream()]);
+    await check;
+
+    expect(postAnnouncement).not.toHaveBeenCalled();
+  });
+});
+
+describe('two startup runs claiming the same queued message', () => {
+  it('does not let the first put the delete back once the second has taken it over', async () => {
+    vi.clearAllMocks();
+    rememberUndeleted('ch1', 'shared1');
+    const first = takeOwedDelete('ch1', 'shared1')!;
+    void claimMessage('shared1');
+    const second = takeOwedDelete('ch1', 'shared1')!;
+
+    first(false);
+    await retryUndeleted(new Map());
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalledWith('ch1', 'shared1');
+
+    second(false);
+    vi.mocked(getDiscordClient).mockReturnValue({} as any);
+    await retryUndeleted(new Map());
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'shared1');
   });
 });
 

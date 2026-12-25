@@ -36,6 +36,7 @@ import { getUsers, getStreams } from '../twitchApi';
 import { performStartupLiveCheck } from './twitchMonitorStartup';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { getDiscordClient } from '../../discord/discordClientStore';
+import * as staleMessages from './twitchMonitorStaleMessages';
 import * as twitchMonitorAnnouncements from './twitchMonitorAnnouncements';
 import { getHealthSnapshot } from '../../shared/healthStore';
 import { getStreamStats, resetStreamStatsForTests, onStreamStatsUpdated } from './streamStatsStore';
@@ -531,6 +532,22 @@ describe('startTwitchMonitor with no configured streamers', () => {
 
     expect(logMock.warn).toHaveBeenCalledWith('No streamers configured in DB — nothing to monitor');
     expect(getUsers).toHaveBeenCalledWith([]);
+  });
+
+  it('still retries owed announcement deletes on each poll', async () => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue([]);
+    vi.mocked(getUsers).mockResolvedValue([]);
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient() as any);
+    const retry = vi.spyOn(staleMessages, 'retryWithNothingWatched');
+
+    await startTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(retry).toHaveBeenCalledWith(expect.anything(), 0);
+    retry.mockRestore();
+    vi.useRealTimers();
   });
 });
 

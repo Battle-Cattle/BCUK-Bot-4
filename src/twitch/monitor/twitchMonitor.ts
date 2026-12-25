@@ -16,6 +16,7 @@ import {
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
 import { performStartupLiveCheck } from './twitchMonitorStartup';
 import { applyPollAnswer, dispatchStreamerPolls } from './twitchMonitorPoll';
+import { retryWithNothingWatched } from './twitchMonitorStaleMessages';
 import { nextSnapshot, applyAnswers, holdImmediateChecks, startupSettled, applyWhileOpen, closeChecks } from './twitchMonitorSnapshots';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
@@ -164,6 +165,7 @@ export async function startTwitchMonitor(): Promise<void> {
   await holdImmediateChecks(performStartupLiveCheck(liveStates, loginToUserId, streamersData));
 
   pollTimer = setInterval(() => {
+    retryWithNothingWatched(liveStates, streamersData.length);
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));
   }, POLL_INTERVAL_MS);
   log.info(`Polling ${loginToUserId.size} streamer(s) every ${POLL_INTERVAL_MS / 1000}s`);
