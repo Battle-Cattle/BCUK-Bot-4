@@ -478,17 +478,22 @@ describe('performStartupLiveCheck with an announcement recorded after the record
 });
 
 describe('performStartupLiveCheck with a late post in a channel the group has left', () => {
-  it('posts to the current channel and deletes the late post', async () => {
+  it.each([
+    ['not yet in the loaded record', null],
+    ['already in the loaded record', 'left1'],
+  ])('posts to the current channel and deletes the late post (%s)', async (_case, storedId) => {
     vi.clearAllMocks();
     vi.mocked(getDiscordClient).mockReturnValue({} as any);
     vi.mocked(getStreams).mockResolvedValue([makeStream()]);
-    const streamer = makeStreamer({ group: makeGroup({ discord_channel: 'newch' }) });
+    const streamer = makeStreamer({
+      group: makeGroup({ discord_channel: 'newch' }), discord_message_id: storedId, discord_channel_id: storedId && 'oldch',
+    });
     const login = streamer.twitch_name!.toLowerCase();
     const liveStates = new Map([[String(streamer.id), { messageId: 'left1', channelId: 'oldch' } as LiveState]]);
 
     await performStartupLiveCheck(liveStates, new Map([[login, makeStream().user_id]]), [streamer]);
 
-    expect(vi.mocked(postAnnouncement).mock.calls[0]?.[1]).toBe(streamer);
+    expect(vi.mocked(postAnnouncement).mock.calls[0]?.[1]).toMatchObject({ discord_message_id: null });
     expect(setStreamerLive).not.toHaveBeenCalled();
     await retryUndeleted(liveStates);
     expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('oldch', 'left1');
@@ -496,23 +501,6 @@ describe('performStartupLiveCheck with a late post in a channel the group has le
 });
 
 describe('performStartupLiveCheck overtaken by a newer one', () => {
-  it('still reconciles when the newer check could not read', async () => {
-    vi.clearAllMocks();
-    let answerOld!: (streams: TwitchStream[]) => void;
-    vi.mocked(getStreams)
-      .mockImplementationOnce(() => new Promise((resolve) => { answerOld = resolve; }))
-      .mockRejectedValueOnce(new Error('API down'));
-    const streamer = makeStreamer();
-    const logins = new Map([[streamer.twitch_name!.toLowerCase(), makeStream().user_id]]);
-
-    const older = performStartupLiveCheck(new Map(), logins, [streamer]);
-    await performStartupLiveCheck(new Map(), logins, [streamer]);
-    answerOld([makeStream()]);
-    await older;
-
-    expect(postAnnouncement).toHaveBeenCalled();
-  });
-
   it('does nothing when its answer arrives after a newer check has started', async () => {
     vi.clearAllMocks();
     let answerOld!: (streams: TwitchStream[]) => void;

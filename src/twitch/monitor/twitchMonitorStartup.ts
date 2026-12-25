@@ -73,7 +73,9 @@ function withRecordedMessage(liveStates: Map<string, LiveState>, streamer: DbStr
     // Dropped from the live states, or the retry would take the message to still be in use.
     liveStates.delete(String(streamer.id));
     rememberUndeleted(recorded.channelId, recorded.messageId);
-    return streamer;
+    // Loaded after that post was saved, the record names it too: claiming it would take it back off the retry list.
+    if (streamer.discord_message_id !== recorded.messageId) return streamer;
+    return { ...streamer, discord_message_id: null, discord_channel_id: null };
   }
   const { discord_channel_id: oldChannel, discord_message_id: oldMessage } = streamer;
   // Nothing else refers to an older stored message once the recorded one replaces it.
@@ -190,8 +192,6 @@ export async function handleOfflineStreamerOnStartup(
 
 /** The number of the newest startup live-check to have started. */
 let latestRun = 0;
-/** The number of the newest startup live-check to have had an answer to reconcile. */
-let appliedRun = 0;
 
 /**
  * Runs the one-time live-status reconciliation performed when the bot starts:
@@ -224,10 +224,9 @@ export async function performStartupLiveCheck(
     return;
   }
 
-  // Teardown doesn't wait for a boot-time check, so a restart's check can start while it is still reading. A newer one
-  // that has answered reconciles instead; one still reading, or one whose read failed, leaves this answer to be used.
-  if (run < appliedRun) return;
-  appliedRun = run;
+  // Teardown doesn't wait for a boot-time check, so a restart's check can start while it is still reading. The newer one
+  // reconciles; this answer is older than its own.
+  if (run !== latestRun) return;
 
   const liveByUserId = new Map(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
