@@ -110,4 +110,19 @@ describe('retryUndeleted', () => {
 
     expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(60);
   });
+
+  it('counts earlier failures when a message is remembered again, and leaves a given-up one alone', async () => {
+    rememberUndeleted('ch', 'm11');
+    vi.mocked(tryDeleteDiscordMessage).mockRejectedValue(new Error('no permission'));
+    for (let i = 0; i < 40; i++) await retryUndeleted(none);
+
+    // Claimed for reuse, then handed back.
+    void claimMessage('m11');
+    rememberUndeleted('ch', 'm11');
+    for (let i = 0; i < 40; i++) await retryUndeleted(none);
+    rememberUndeleted('ch', 'm11');
+    await retryUndeleted(none);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(60);
+  });
 });

@@ -11,16 +11,19 @@ const log = createLogger('TwitchMonitor');
 /** How many polls retry one message before it is given up on: about an hour. */
 const MAX_ATTEMPTS = 60;
 
-/** Message ID → where it is, and how many retries it has had. */
-const undeleted = new Map<string, { channelId: string; attempts: number }>();
+/** Message ID → the channel holding it. */
+const undeleted = new Map<string, string>();
+
+/** Message ID → how many retries of it have failed. Outlives a claim, so that being remembered again doesn't reset it. */
+const failures = new Map<string, number>();
 
 /**
- * Keeps a stale announcement whose delete failed, to be retried on later polls.
+ * Keeps a stale announcement whose delete failed, to be retried on later polls. One already given up on stays so.
  * @param channelId - Discord channel holding the message.
  * @param messageId - ID of the message.
  */
 export function rememberUndeleted(channelId: string, messageId: string): void {
-  undeleted.set(messageId, { channelId, attempts: 0 });
+  if ((failures.get(messageId) ?? 0) < MAX_ATTEMPTS) undeleted.set(messageId, channelId);
 }
 
 /**
@@ -65,7 +68,7 @@ export async function retryUndeleted(liveStates: Map<string, LiveState>): Promis
  * @returns Resolves once each has been tried.
  */
 async function retryEach(liveStates: Map<string, LiveState>): Promise<void> {
-  for (const [messageId, entry] of undeleted) {
+  for (const [messageId, channelId] of undeleted) {
     if (Array.from(liveStates.values()).some((state) => state.messageId === messageId)) {
       undeleted.delete(messageId);
       continue;
@@ -73,7 +76,7 @@ async function retryEach(liveStates: Map<string, LiveState>): Promise<void> {
     // A client lost mid-pass would make the delete a no-op that looks like success.
     if (!getDiscordClient()) return;
     try {
-      const run = tryDeleteDiscordMessage(entry.channelId, messageId);
+      const run = tryDeleteDiscordMessage(channelId, messageId);
       deleting.set(messageId, run.then(() => true, () => {
         deleting.delete(messageId);
         return false;
@@ -82,9 +85,11 @@ async function retryEach(liveStates: Map<string, LiveState>): Promise<void> {
       undeleted.delete(messageId);
     } catch {
       // Already logged by tryDeleteDiscordMessage.
-      if (++entry.attempts >= MAX_ATTEMPTS) {
+      const failed = (failures.get(messageId) ?? 0) + 1;
+      failures.set(messageId, failed);
+      if (failed >= MAX_ATTEMPTS) {
         undeleted.delete(messageId);
-        log.warn(`Giving up on deleting stale announcement ${messageId} in channel ${entry.channelId}`);
+        log.warn(`Giving up on deleting stale announcement ${messageId} in channel ${channelId}`);
       }
     }
   }
