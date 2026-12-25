@@ -659,12 +659,13 @@ describe('two startup runs claiming the same queued message', () => {
     void claimMessage('shared1');
     const second = takeOwedDelete('ch1', 'shared1')!;
 
+    // Before the first retry: with no client it returns at once, and the check below would pass whatever was queued.
+    vi.mocked(getDiscordClient).mockReturnValue({} as any);
     first(false);
     await retryUndeleted(new Map());
     expect(tryDeleteDiscordMessage).not.toHaveBeenCalledWith('ch1', 'shared1');
 
     second(false);
-    vi.mocked(getDiscordClient).mockReturnValue({} as any);
     await retryUndeleted(new Map());
     expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'shared1');
   });

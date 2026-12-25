@@ -216,6 +216,16 @@ describe('updateMultitwitch', () => {
     expect(inStep.embedAhead).toBeUndefined();
   });
 
+  it('does not mark a post the edit could not reach', async () => {
+    vi.mocked(tryEditDiscordMessage).mockResolvedValue(false);
+    const behind = makeState({ groupId: 10, currentGame: 'Minecraft' });
+    behind.currentStream = { game_name: 'Fortnite', title: behind.title } as LiveState['currentStream'];
+
+    await updateMultitwitch(10, new Map([['a', behind]]));
+
+    expect(behind.embedAhead).toBeUndefined();
+  });
+
   it('skips states with no messageId or channelId', async () => {
     const liveStates = new Map<string, LiveState>([
       ['k', makeState({ messageId: null, channelId: null })],
