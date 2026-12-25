@@ -5,7 +5,7 @@ const log = createLogger('TwitchMonitor');
 import { LiveState } from './twitchMonitorTypes';
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
 import { setTwitchChannelLive } from '../../shared/statusStore';
-import { withLoginLock, nextSnapshot, claimSnapshot } from './twitchMonitorLoginLock';
+import { withLoginLock } from './twitchMonitorLoginLock';
 
 const OFFLINE_GRACE_MS = 5 * 60 * 1000;
 
@@ -81,10 +81,8 @@ export async function runOfflineCheck(
     try {
       const userId = loginToUserId.get(key);
       if (!userId) return;
-      const snapshot = nextSnapshot();
       const streams = await getStreams([userId]);
-      // Superseded while awaiting (a newer op owns this login's state), or a later request's answer is already applied.
-      if (!isCurrent() || !claimSnapshot(key, snapshot)) return;
+      if (!isCurrent()) return; // superseded while awaiting — a newer op already owns this login's state
       const stream = streams.find((s) => s.user_id === userId && s.type === 'live');
       if (stream) {
         markStreamLive(liveStates, key, stream);

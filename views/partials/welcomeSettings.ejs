@@ -1,5 +1,9 @@
 <%# The welcome message switch on the Welcome Messages page. Needs csrfToken and welcome
-     ({ enabled, connected, rewardId, ownsWelcomes, cost, warning }, or null for a non-streamer). %>
+     ({ enabled, connected, rewardId, ownsWelcomes, cost, warning }, or null for a non-streamer), and welcomeFailed
+     when the settings couldn't be read. %>
+<% if (locals.welcomeFailed) { %>
+<p class="hint text-danger">The welcome message switch couldn't be loaded — reload the page to try again.</p>
+<% } %>
 <% if (locals.welcome) { %>
 <section class="section">
   <h2 class="section-title">Welcome messages</h2>

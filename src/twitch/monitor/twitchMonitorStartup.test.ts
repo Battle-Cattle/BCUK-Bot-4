@@ -71,7 +71,7 @@ import { setStreamerLive, clearStreamerLive } from '../../db';
 import { getStreams } from '../twitchApi';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
-import { withLoginLock, nextSnapshot, claimSnapshot } from './twitchMonitorLoginLock';
+import { withLoginLock } from './twitchMonitorLoginLock';
 import type { DbStreamGroup, DbStreamerFull } from '../../db';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
@@ -290,15 +290,6 @@ describe('performStartupLiveCheck', () => {
     const streamer = makeStreamer({ twitch_name: 'alice', discord_message_id: 'msg1', discord_channel_id: 'ch1' });
     await performStartupLiveCheck(new Map(), new Map([['alice', 'u1']]), [streamer]);
     expect(clearStreamerLive).toHaveBeenCalledWith(10, 'msg1');
-  });
-
-  it('leaves the live flag alone when a later request has already answered', async () => {
-    vi.mocked(getStreams).mockImplementationOnce(async () => {
-      claimSnapshot('alice', nextSnapshot());
-      return [];
-    });
-    await performStartupLiveCheck(new Map(), new Map([['alice', 'u1']]), [makeStreamer({ discord_message_id: null })]);
-    expect(setTwitchChannelLive).not.toHaveBeenCalled();
   });
 
   it('sets the live flag for a live streamer straight away, and clears it for an offline one with no message (#1013)', async () => {

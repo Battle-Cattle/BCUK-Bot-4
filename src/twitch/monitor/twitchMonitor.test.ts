@@ -180,22 +180,6 @@ describe('triggerImmediateLiveCheck', () => {
     );
   });
 
-  it('drops an answer that arrives after a later request\'s has been applied', async () => {
-    let answer!: (streams: unknown[]) => void;
-    vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
-    const slow = triggerImmediateLiveCheck('teststreamer');
-    vi.mocked(getStreams).mockResolvedValueOnce([]);
-    await triggerImmediateLiveCheck('teststreamer'); // asked later, answered first: offline
-    const stats = getStreamStats('teststreamer');
-
-    answer([makeStream()]);
-    await slow;
-
-    expect(getLiveStates('guild-1')).toHaveLength(0);
-    expect(getStreamStats('teststreamer')).toEqual(stats);
-    expect(setTwitchChannelLive).not.toHaveBeenCalledWith('teststreamer', true);
-  });
-
   it('logs and resolves without throwing when the Twitch API call fails', async () => {
     vi.mocked(getStreams).mockRejectedValueOnce(new Error('API down'));
 
@@ -253,55 +237,6 @@ describe('60s poll interval', () => {
   afterEach(async () => {
     await stopTwitchMonitor();
     vi.useRealTimers();
-  });
-
-  it('drops an immediate check\'s answer once a later tick has found the channel offline', async () => {
-    let answer!: (streams: unknown[]) => void;
-    vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
-    const slow = triggerImmediateLiveCheck('teststreamer');
-    vi.mocked(getStreams).mockResolvedValueOnce([]);
-    await vi.advanceTimersByTimeAsync(60_000); // asked later, answered first: offline
-    const stats = getStreamStats('teststreamer');
-
-    answer([makeStream()]);
-    await slow;
-
-    expect(getLiveStates('guild-1')).toHaveLength(0);
-    expect(getStreamStats('teststreamer')).toEqual(stats);
-  });
-
-  it('still gives per-poll listeners their tick when later checks answered for every login', async () => {
-    let answer!: (streams: unknown[]) => void;
-    vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
-    await vi.advanceTimersByTimeAsync(60_000); // the tick asks Twitch and waits
-    vi.mocked(getStreams).mockResolvedValueOnce([]);
-    await triggerImmediateLiveCheck('teststreamer');
-    const listener = vi.fn();
-    onStreamStatsUpdated(listener);
-
-    answer([]);
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(listener).toHaveBeenCalledWith([]);
-  });
-
-  it('does not let a tick asked before an immediate check end that check\'s offline grace', async () => {
-    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
-    await triggerImmediateLiveCheck('teststreamer'); // live
-    let answer!: (streams: unknown[]) => void;
-    vi.mocked(getStreams).mockReturnValueOnce(new Promise((resolve) => { answer = resolve as typeof answer; }));
-    await vi.advanceTimersByTimeAsync(60_000); // the tick asks Twitch and waits
-    vi.mocked(getStreams).mockResolvedValueOnce([]);
-    await triggerImmediateLiveCheck('teststreamer'); // offline: grace starts
-    vi.mocked(cancelOfflineTimersForLogin).mockClear();
-    const stats = getStreamStats('teststreamer');
-
-    answer([makeStream()]);
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(getStreamStats('teststreamer')).toEqual(stats);
-    expect(cancelOfflineTimersForLogin).not.toHaveBeenCalled();
-    expect(isChannelInOfflineGrace('teststreamer')).toBe(true);
   });
 
   it('polls every streamer on each tick and records newly-live streamers', async () => {

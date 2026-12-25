@@ -9,7 +9,7 @@ import { LiveState, makeLiveState } from './twitchMonitorTypes';
 import { buildEmbed, renderAnnouncementContent, templateVars } from './twitchMonitorEmbed';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
-import { withLoginLock, nextSnapshot, claimSnapshot } from './twitchMonitorLoginLock';
+import { withLoginLock } from './twitchMonitorLoginLock';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 
 /**
@@ -152,7 +152,6 @@ export async function performStartupLiveCheck(
   if (userIds.length === 0) return;
 
   let liveStreams: TwitchStream[];
-  const snapshot = nextSnapshot();
   try {
     liveStreams = await getStreams(userIds);
   } catch (err) {
@@ -183,8 +182,7 @@ export async function performStartupLiveCheck(
       // The dashboard's and shared overlay's live flag follows this check straight away, rather
       // than waiting up to a poll interval to be set, or, for a stream that ended while the bot
       // was down or the monitor was restarting, never being cleared (#1013).
-      // Not when an immediate check asked after this pass did and has already answered.
-      if (claimSnapshot(loginKey, snapshot)) setTwitchChannelLive(loginKey, liveStream !== undefined);
+      setTwitchChannelLive(loginKey, liveStream !== undefined);
 
       if (liveStream) {
         await withLoginLock(loginKey, (isCurrent) => handleLiveStreamerOnStartup(liveStates, streamer, liveStream, groupsWithChanges, isCurrent));

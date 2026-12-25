@@ -85,6 +85,15 @@ describe('GET /', () => {
     expect(stale.headers.location).toBe('/welcome-messages?page=2&error=welcome_not_found');
   });
 
+  it('still lists the messages when the welcome settings cannot be read', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 123 } as any);
+    vi.mocked(listViewerWelcomes).mockResolvedValue([{ twitchUserId: '555' } as any]);
+    vi.mocked(getViewerWelcomeSettings).mockRejectedValueOnce(new Error('db down'));
+    const res = await supertest(buildApp()).get('/');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ welcomes: [{ twitchUserId: '555' }], welcome: null, welcomeFailed: true });
+  });
+
   it.each(['/555', '/555/delete'])('still redirects a post to %s with no body', async (path) => {
     const res = await supertest(buildApp()).post(path);
     expect(res.headers.location).toBe('/welcome-messages?error=welcome_save_failed');

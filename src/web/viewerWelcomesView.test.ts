@@ -99,6 +99,12 @@ describe('viewerWelcomes view', () => {
     expect(html).toContain(`name="page" value="${page}"`);
   });
 
+  it('says the switch could not be loaded while still offering removal', async () => {
+    const html = await renderPage({ welcome: null, welcomeFailed: true });
+    expect(html).toContain('be loaded — reload the page');
+    expect(html).toContain('action="/welcome-messages/555/delete"');
+  });
+
   it('does not claim nobody has set a message on an empty later page', async () => {
     await expect(renderPage({ welcomes: [], page: 2 })).resolves.toContain('No messages on this page.');
   });

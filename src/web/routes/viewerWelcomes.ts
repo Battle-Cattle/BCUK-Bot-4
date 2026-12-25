@@ -83,11 +83,17 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
     const page = parsePage(req.query.page);
     // One row more than a page shows, to tell whether there is another.
     const rows = streamer ? await listViewerWelcomes(streamer.id, WELCOMES_PER_PAGE + 1, (page - 1) * WELCOMES_PER_PAGE) : [];
+    // A settings read that fails mustn't take the removal forms with it.
+    const welcome = await loadWelcomePanel(streamer).catch((err: unknown) => {
+      log.error('Welcome settings read error:', err);
+      return undefined;
+    });
     renderView(res, 'viewerWelcomes', {
       user: req.session.user,
       csrfToken: req.csrfToken(),
       streamer: streamer ?? null,
-      welcome: await loadWelcomePanel(streamer),
+      welcome: welcome ?? null,
+      welcomeFailed: welcome === undefined,
       welcomes: rows.slice(0, WELCOMES_PER_PAGE),
       page,
       hasNextPage: rows.length > WELCOMES_PER_PAGE,

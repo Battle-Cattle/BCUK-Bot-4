@@ -13,8 +13,6 @@ vi.mock('./twitchMonitorOffline', () => ({
 }));
 
 import { handlePollStreamer, dispatchStreamerPolls } from './twitchMonitorPoll';
-import { nextSnapshot, claimSnapshot, withLoginLock } from './twitchMonitorLoginLock';
-import { waitFor } from '../../test-utils/waitFor';
 import { postAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { setTwitchChannelLive } from '../../shared/statusStore';
@@ -195,7 +193,7 @@ describe('dispatchStreamerPolls', () => {
       ['uid-b', makeStream({ user_id: 'uid-b', user_login: 'streamerb' })],
     ]);
 
-    await dispatchStreamerPolls(liveStates, loginToUserId, streamers, liveByUserId, nextSnapshot());
+    await dispatchStreamerPolls(liveStates, loginToUserId, streamers, liveByUserId);
 
     expect(postAnnouncement).toHaveBeenCalledTimes(2);
   });
@@ -216,33 +214,16 @@ describe('dispatchStreamerPolls', () => {
       makeStreamer({ id: 2, group: makeGroup({ id: 2, name: 'Other' }) }),
     ];
 
-    await dispatchStreamerPolls(liveStates, loginToUserId, streamers, new Map([['uid-5', makeStream()]]), nextSnapshot());
+    await dispatchStreamerPolls(liveStates, loginToUserId, streamers, new Map([['uid-5', makeStream()]]));
 
     expect(vi.mocked(postAnnouncement).mock.calls.map((c) => c[1].id)).toEqual([1, 2]);
     expect(maxInFlight).toBe(1);
   });
 
-  it('does not take a lock turn for an answer already out of date, so the newer operation stays current', async () => {
-    const older = nextSnapshot();
-    const newer = nextSnapshot();
-    let release!: () => void;
-    let current!: () => boolean;
-    const running = withLoginLock('teststreamer', async (isCurrent) => {
-      current = isCurrent;
-      claimSnapshot('teststreamer', newer);
-      await new Promise<void>((resolve) => { release = resolve; });
-    });
-    await waitFor(() => expect(release).toBeDefined());
-    await dispatchStreamerPolls(new Map(), new Map([['teststreamer', 'uid-5']]), [makeStreamer()], new Map(), older);
-    expect(current()).toBe(true);
-    release();
-    await running;
-  });
-
   it('skips streamers with no twitch_name', async () => {
     const liveStates = new Map<string, LiveState>();
     const loginToUserId = new Map<string, string>();
-    await dispatchStreamerPolls(liveStates, loginToUserId, [makeStreamer({ twitch_name: null })], new Map(), nextSnapshot());
+    await dispatchStreamerPolls(liveStates, loginToUserId, [makeStreamer({ twitch_name: null })], new Map());
     expect(postAnnouncement).not.toHaveBeenCalled();
   });
 });
