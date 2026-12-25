@@ -72,6 +72,7 @@ import { getStreams } from '../twitchApi';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
 import { withLoginLock } from './twitchMonitorLoginLock';
+import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import type { DbStreamGroup, DbStreamerFull } from '../../db';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
@@ -412,5 +413,55 @@ describe('performStartupLiveCheck', () => {
 
     rejectFirst(new Error('multitwitch failed'));
     await expect(check).resolves.not.toThrow();
+  });
+});
+
+// An immediate check can ask after the startup read did and answer first: the startup answer is then out of date.
+describe('performStartupLiveCheck overtaken by a later read', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  /**
+   * Runs a startup check whose Helix read is answered only after a later read for `login` has been applied.
+   * @param login - Login unique to the test.
+   * @param startupAnswer - What the startup read says.
+   * @param later - The stream the later read found, or undefined for offline.
+   * @param liveStates - Live state already tracked when the startup answer arrives.
+   * @returns Resolves once the startup check has finished.
+   */
+  async function runOvertaken(
+    login: string, startupAnswer: TwitchStream[], later: TwitchStream | undefined, liveStates = new Map<string, LiveState>(),
+  ): Promise<void> {
+    let answer!: (streams: TwitchStream[]) => void;
+    vi.mocked(getStreams).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const streamer = makeStreamer({ twitch_name: login, discord_message_id: 'msg1', discord_channel_id: 'ch1' });
+    const userIds = new Map([[login, 'u1']]);
+    const check = performStartupLiveCheck(liveStates, userIds, [streamer]);
+    applyAnswers(userIds, new Map(later ? [['u1', later]] : []), nextSnapshot());
+    answer(startupAnswer);
+    await check;
+  }
+
+  it('leaves the announcement to the later check that is already tracking the stream', async () => {
+    await runOvertaken('overtaken-tracked', [], makeStream(), new Map([['10', {} as LiveState]]));
+
+    expect(clearStreamerLive).not.toHaveBeenCalled();
+    expect(postAnnouncement).not.toHaveBeenCalled();
+    expect(setTwitchChannelLive).toHaveBeenCalledWith('overtaken-tracked', true);
+  });
+
+  it('cleans up the stored announcement when the later read found the channel offline', async () => {
+    await runOvertaken('overtaken-offline', [makeStream()], undefined);
+
+    expect(clearStreamerLive).toHaveBeenCalledWith(10, 'msg1');
+    expect(setTwitchChannelLive).toHaveBeenCalledWith('overtaken-offline', false);
+  });
+
+  it('announces from the later read when nothing is tracking the stream yet', async () => {
+    vi.mocked(getDiscordClient).mockReturnValue(null as any);
+    const liveStates = new Map<string, LiveState>();
+    await runOvertaken('overtaken-untracked', [], makeStream(), liveStates);
+
+    expect(liveStates.has('10')).toBe(true);
+    expect(clearStreamerLive).not.toHaveBeenCalled();
   });
 });

@@ -10,6 +10,7 @@ import { buildEmbed, renderAnnouncementContent, templateVars } from './twitchMon
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
 import { withLoginLock } from './twitchMonitorLoginLock';
+import { nextSnapshot, applyAnswers, newestStream } from './twitchMonitorSnapshots';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 
 /**
@@ -152,6 +153,7 @@ export async function performStartupLiveCheck(
   if (userIds.length === 0) return;
 
   let liveStreams: TwitchStream[];
+  const snapshot = nextSnapshot();
   try {
     liveStreams = await getStreams(userIds);
   } catch (err) {
@@ -163,6 +165,7 @@ export async function performStartupLiveCheck(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
   );
 
+  const current = applyAnswers(loginToUserId, liveByUserId, snapshot);
   const groupsWithChanges = new Set<number>();
 
   // Each streamer's reconciliation (a different Discord message/channel) is independent, and
@@ -175,20 +178,23 @@ export async function performStartupLiveCheck(
   await Promise.allSettled(
     streamersData.map(async (streamer) => {
       const loginKey = streamer.twitch_name?.toLowerCase();
-      const userId = loginKey ? loginToUserId.get(loginKey) : undefined;
-      if (!loginKey || !userId) return;
+      if (!loginKey || !loginToUserId.has(loginKey)) return;
 
-      const liveStream = liveByUserId.get(userId);
       // The dashboard's and shared overlay's live flag follows this check straight away, rather
       // than waiting up to a poll interval to be set, or, for a stream that ended while the bot
       // was down or the monitor was restarting, never being cleared (#1013).
-      setTwitchChannelLive(loginKey, liveStream !== undefined);
+      setTwitchChannelLive(loginKey, newestStream(loginKey) !== undefined);
 
-      if (liveStream) {
-        await withLoginLock(loginKey, (isCurrent) => handleLiveStreamerOnStartup(liveStates, streamer, liveStream, groupsWithChanges, isCurrent));
-      } else if (streamer.discord_message_id) {
-        await withLoginLock(loginKey, (isCurrent) => handleOfflineStreamerOnStartup(streamer, groupsWithChanges, isCurrent));
-      }
+      await withLoginLock(loginKey, async (isCurrent) => {
+        // An immediate check asked after this pass did and has already tracked the stream: the announcement is its own.
+        if (!current.has(loginKey) && liveStates.has(String(streamer.id))) return;
+        const liveStream = newestStream(loginKey);
+        if (liveStream) {
+          await handleLiveStreamerOnStartup(liveStates, streamer, liveStream, groupsWithChanges, isCurrent);
+        } else if (streamer.discord_message_id) {
+          await handleOfflineStreamerOnStartup(streamer, groupsWithChanges, isCurrent);
+        }
+      });
     }).map((work) => work.catch((err: unknown) => log.error('Startup reconciliation failed for a streamer:', err))),
   );
 

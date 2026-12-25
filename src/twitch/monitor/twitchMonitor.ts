@@ -15,11 +15,11 @@ import {
 } from './twitchMonitorMultitwitch';
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
 import { performStartupLiveCheck } from './twitchMonitorStartup';
-import { handlePollStreamer, dispatchStreamerPolls } from './twitchMonitorPoll';
-import { withLoginLock } from './twitchMonitorLoginLock';
+import { applyPollAnswer, dispatchStreamerPolls } from './twitchMonitorPoll';
+import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
-import { recordStreamStatsPoll, dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
+import { dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
 
 const log = createLogger('TwitchMonitor');
 
@@ -60,6 +60,7 @@ async function pollStreams(): Promise<void> {
         return;
       }
 
+      const snapshot = nextSnapshot();
       const liveStreams = await getStreams(userIds);
       // Helix answered for every login in the batch: each is now known live or offline, whether or not that changed. A
       // failed `getStreams` throws above, so a stalled monitor leaves this time behind (the dashboard can show it as stale).
@@ -67,8 +68,7 @@ async function pollStreams(): Promise<void> {
       const liveByUserId = new Map(
         liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
       );
-      recordStreamStatsPoll(loginToUserId, liveByUserId);
-      await dispatchStreamerPolls(liveStates, loginToUserId, streamersData, liveByUserId);
+      await applyPollAnswer(liveStates, loginToUserId, streamersData, liveByUserId, snapshot);
       recordMonitorPoll(true);
     } catch (err) {
       log.error('Poll error:', err);
@@ -98,20 +98,17 @@ export async function triggerImmediateLiveCheck(login: string): Promise<void> {
   if (matching.length === 0) return;
 
   try {
+    const snapshot = nextSnapshot();
     const streams = await getStreams([userId]);
+    // A restart may have removed or remapped the login while getStreams was in flight: recording then would write a
+    // removed channel's stats back after the restart pruned them.
+    if (loginToUserId.get(loginKey) !== userId) return;
     const liveByUserId = new Map(
       streams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
     );
-    // A restart may have removed or remapped the login while getStreams was in flight: recording then would write a
-    // removed channel's stats back after the restart pruned them.
-    if (loginToUserId.get(loginKey) === userId) recordStreamStatsPoll(new Map([[loginKey, userId]]), liveByUserId);
-    for (const streamer of matching) {
-      try {
-        await withLoginLock(loginKey, () => handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId));
-      } catch (err) {
-        log.error(`Immediate live check failed for ${loginKey} in group ${streamer.group.name}:`, err);
-      }
-    }
+    // A later read has already answered, which makes this answer out of date.
+    if (!applyAnswers(new Map([[loginKey, userId]]), liveByUserId, snapshot).has(loginKey)) return;
+    await dispatchStreamerPolls(liveStates, loginToUserId, matching, liveByUserId);
   } catch (err) {
     log.error(`Immediate live check failed for ${loginKey}:`, err);
   }

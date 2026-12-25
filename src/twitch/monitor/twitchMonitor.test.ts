@@ -189,6 +189,67 @@ describe('triggerImmediateLiveCheck', () => {
   });
 });
 
+// The poll and immediate checks ask Helix outside the login lock, so their answers can arrive out of order.
+describe('out-of-order Helix answers', () => {
+  type Streams = Awaited<ReturnType<typeof getStreams>>;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue([makeStreamer()] as any);
+    vi.mocked(getUsers).mockResolvedValue([{ login: 'teststreamer', id: 'uid-5' }]);
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient() as any);
+    await startTwitchMonitor();
+  });
+
+  afterEach(async () => {
+    await stopTwitchMonitor();
+    vi.useRealTimers();
+  });
+
+  /**
+   * Holds back the next Helix answer.
+   * @returns A function that gives that answer.
+   */
+  function holdNextAnswer(): (streams: Streams) => void {
+    let answer!: (streams: Streams) => void;
+    vi.mocked(getStreams).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    return (streams) => answer(streams);
+  }
+
+  it('drops an immediate check answer older than a tick that found the channel offline (#1612)', async () => {
+    const answerImmediate = holdNextAnswer();
+    const immediate = triggerImmediateLiveCheck('teststreamer');
+    vi.mocked(getStreams).mockResolvedValueOnce([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    answerImmediate([makeStream()] as any);
+    await immediate;
+
+    expect(getLiveStates('guild-1')).toHaveLength(0);
+    expect(getStreamStats('teststreamer')).toMatchObject({ live: false });
+    expect(setTwitchChannelLive).not.toHaveBeenCalledWith('teststreamer', true);
+  });
+
+  it('drops a tick answer older than an applied immediate check, but still tells the listeners (#1635)', async () => {
+    const updates: string[][] = [];
+    onStreamStatsUpdated((logins) => updates.push(logins));
+    const answerTick = holdNextAnswer();
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
+    await triggerImmediateLiveCheck('teststreamer');
+    updates.length = 0;
+
+    answerTick([]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(handleStreamOffline).not.toHaveBeenCalled();
+    expect(getLiveStates('guild-1')).toHaveLength(1);
+    expect(getStreamStats('teststreamer')).toMatchObject({ live: true });
+    expect(updates).toEqual([['teststreamer']]);
+  });
+});
+
 // A login can map to multiple monitored streamer rows (the same Twitch name posted
 // to several Discord groups) — a failure for one must not skip the others.
 describe('triggerImmediateLiveCheck with multiple streamer rows for one login', () => {
