@@ -76,6 +76,7 @@ describe('retryUndeleted', () => {
     expect(claimed).toBe(false);
     finish();
     await Promise.all([pass, claim]);
+    expect(claimMessage('m6')).toBeUndefined();
 
     expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(1);
   });

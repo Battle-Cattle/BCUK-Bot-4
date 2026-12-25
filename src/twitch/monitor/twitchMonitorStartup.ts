@@ -74,9 +74,45 @@ function withRecordedMessage(liveStates: Map<string, LiveState>, streamer: DbStr
 }
 
 /**
+ * Carries the streamer's stored announcement over to this run: edits it, or tracks it unedited when Discord can't be
+ * reached or the edit fails.
+ * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
+ * @param streamer - Streamer record holding a stored message and channel ID.
+ * @param liveStream - The current live Twitch stream data.
+ * @param groupsWithChanges - Accumulator of stream group IDs whose MultiTwitch state needs refreshing.
+ * @param isCurrent - See {@link withLoginLock}.
+ * @returns False when the stored message can't be edited and a new one is needed.
+ */
+async function reuseStoredMessage(
+  liveStates: Map<string, LiveState>,
+  streamer: DbStreamerFull,
+  liveStream: TwitchStream,
+  groupsWithChanges: Set<number>,
+  isCurrent: () => boolean,
+): Promise<boolean> {
+  const track = () => liveStates.set(
+    String(streamer.id), makeLiveState(streamer, liveStream, streamer.discord_message_id, streamer.discord_channel_id),
+  );
+  if (!getDiscordClient()) {
+    track();
+    return true;
+  }
+  try {
+    if (!await tryEditStartupMessage(liveStates, streamer, liveStream, isCurrent)) return false;
+    groupsWithChanges.add(streamer.group.id);
+  } catch {
+    // Edit failed (already logged): post nothing for this streamer, but still track the stored message as live (as the
+    // no-client branch above does) so later polls edit it via editAnnouncement instead of posting a duplicate and
+    // orphaning the original.
+    if (isCurrent()) track();
+  }
+  return true;
+}
+
+/**
  * Handles a streamer found to already be live at bot startup: if a previous
  * announcement message is recorded, tries to edit it in place via
- * {@link tryEditStartupMessage}; otherwise (or if the edit isn't possible)
+ * {@link reuseStoredMessage}; otherwise (or if the edit isn't possible)
  * falls back to posting a fresh announcement via {@link postAnnouncement}. If the edit
  * throws a non-not-found error, no new announcement is posted; the stored message is
  * tracked in `liveStates` so subsequent polls keep editing it.
@@ -99,23 +135,9 @@ export async function handleLiveStreamerOnStartup(
   if (streamer.discord_message_id && streamer.discord_channel_id) {
     // A retry left over from before a restart must not delete the message being adopted here.
     const pendingDelete = claimMessage(streamer.discord_message_id);
-    if (pendingDelete) await pendingDelete;
-    if (!getDiscordClient()) {
-      liveStates.set(String(streamer.id), makeLiveState(streamer, liveStream, streamer.discord_message_id, streamer.discord_channel_id));
-      return;
-    }
-    try {
-      if (await tryEditStartupMessage(liveStates, streamer, liveStream, isCurrent)) {
-        groupsWithChanges.add(streamer.group.id);
-        return;
-      }
-    } catch {
-      // Edit failed (already logged) — skip postAnnouncement for this streamer, but still track
-      // the stored message as live (as the no-client branch above does) so later polls edit it
-      // via editAnnouncement instead of posting a duplicate and orphaning the original.
-      if (isCurrent()) liveStates.set(String(streamer.id), makeLiveState(streamer, liveStream, streamer.discord_message_id, streamer.discord_channel_id));
-      return;
-    }
+    const deleted = pendingDelete ? await pendingDelete : false;
+    if (!isCurrent()) return; // the wait outlived the lock
+    if (!deleted && await reuseStoredMessage(liveStates, streamer, liveStream, groupsWithChanges, isCurrent)) return;
   }
   await postAnnouncement(liveStates, streamer, liveStream, isCurrent);
 }

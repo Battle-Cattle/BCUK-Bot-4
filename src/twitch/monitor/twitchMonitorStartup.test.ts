@@ -73,7 +73,7 @@ import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
-import { retryUndeleted } from './twitchMonitorStaleMessages';
+import { retryUndeleted, rememberUndeleted } from './twitchMonitorStaleMessages';
 import type { DbStreamGroup, DbStreamerFull } from '../../db';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
@@ -497,3 +497,46 @@ describe('performStartupLiveCheck overtaken by a newer one', () => {
     expect(postAnnouncement).not.toHaveBeenCalled();
   });
 });
+
+describe('startup adopting a message a delete retry is working on', () => {
+  /**
+   * Starts a retry whose delete of `stale2` stays open.
+   * @returns A function that lets the delete succeed, and the promise of the retry pass.
+   */
+  async function startSlowDelete() {
+    vi.clearAllMocks();
+    vi.mocked(getDiscordClient).mockReturnValue({} as any);
+    let finish!: () => void;
+    vi.mocked(tryDeleteDiscordMessage).mockImplementation((_channel, id) =>
+      id === 'stale2' ? new Promise<void>((resolve) => { finish = resolve; }) : Promise.resolve());
+    rememberUndeleted('ch1', 'stale2');
+    const pass = retryUndeleted(new Map());
+    await Promise.resolve();
+    return { pass, finish: () => finish() };
+  }
+  const stored = () => makeStreamer({ discord_message_id: 'stale2', discord_channel_id: 'ch1' });
+
+  it('posts afresh once the message is deleted, rather than tracking it', async () => {
+    const { pass, finish } = await startSlowDelete();
+    const liveStates = new Map<string, LiveState>();
+    const start = handleLiveStreamerOnStartup(liveStates, stored(), makeStream(), new Set());
+    vi.mocked(getDiscordClient).mockReturnValue(null);
+    finish();
+    await Promise.all([pass, start]);
+
+    expect(liveStates.size).toBe(0);
+    expect(postAnnouncement).toHaveBeenCalled();
+  });
+
+  it('does nothing when the wait outlived the login lock', async () => {
+    const { pass, finish } = await startSlowDelete();
+    const liveStates = new Map<string, LiveState>();
+    const start = handleLiveStreamerOnStartup(liveStates, stored(), makeStream(), new Set(), () => false);
+    finish();
+    await Promise.all([pass, start]);
+
+    expect(liveStates.size).toBe(0);
+    expect(postAnnouncement).not.toHaveBeenCalled();
+  });
+});
+

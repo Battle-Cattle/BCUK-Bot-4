@@ -23,16 +23,16 @@ export function rememberUndeleted(channelId: string, messageId: string): void {
   undeleted.set(messageId, { channelId, attempts: 0 });
 }
 
-/** Message ID → the retry's delete of it, while one is running. Never rejects. */
-const deleting = new Map<string, Promise<void>>();
+/** Message ID → the retry's delete of it, while one is running. Resolves to whether it deleted; never rejects. */
+const deleting = new Map<string, Promise<boolean>>();
 
 /**
  * Takes a message back from the retry list, for a caller about to use it, and waits for a delete of it already running.
  * @param messageId - ID of the message.
- * @returns Resolves once a delete already running has finished, or undefined when none is, so that the usual caller
- *   waits for nothing.
+ * @returns For a delete already running, resolves to whether it deleted the message; undefined when none is running,
+ *   so that the usual caller waits for nothing.
  */
-export function claimMessage(messageId: string): Promise<void> | undefined {
+export function claimMessage(messageId: string): Promise<boolean> | undefined {
   undeleted.delete(messageId);
   return deleting.get(messageId);
 }
@@ -71,7 +71,8 @@ async function retryEach(liveStates: Map<string, LiveState>): Promise<void> {
     if (!getDiscordClient()) return;
     try {
       const run = tryDeleteDiscordMessage(entry.channelId, messageId);
-      deleting.set(messageId, run.catch(() => undefined).then(() => { deleting.delete(messageId); }));
+      const outcome = run.then(() => true, () => false);
+      deleting.set(messageId, outcome.finally(() => deleting.delete(messageId)));
       await run;
       undeleted.delete(messageId);
     } catch {
