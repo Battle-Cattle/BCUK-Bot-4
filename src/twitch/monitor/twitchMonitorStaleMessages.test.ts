@@ -76,9 +76,19 @@ describe('retryUndeleted', () => {
     expect(claimed).toBe(false);
     finish();
     await Promise.all([pass, claim]);
-    expect(claimMessage('m6')).toBeUndefined();
+    // A later caller still learns that the message is gone.
+    await expect(claimMessage('m6')).resolves.toBe(true);
 
     expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports nothing for a delete that failed', async () => {
+    rememberUndeleted('ch', 'm10');
+    vi.mocked(tryDeleteDiscordMessage).mockRejectedValueOnce(new Error('no permission'));
+
+    await retryUndeleted(none);
+
+    expect(claimMessage('m10')).toBeUndefined();
   });
 
   it('keeps the rest of the list when Discord is lost mid-pass', async () => {
