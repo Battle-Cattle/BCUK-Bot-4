@@ -9,7 +9,7 @@ import { LiveState, makeLiveState } from './twitchMonitorTypes';
 import { buildEmbed, renderAnnouncementContent, templateVars } from './twitchMonitorEmbed';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
-import { rememberUndeleted } from './twitchMonitorStaleMessages';
+import { rememberUndeleted, claimMessage } from './twitchMonitorStaleMessages';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import { setTwitchChannelLive } from '../../shared/statusStore';
@@ -67,6 +67,9 @@ export async function tryEditStartupMessage(
 function withRecordedMessage(liveStates: Map<string, LiveState>, streamer: DbStreamerFull): DbStreamerFull {
   const recorded = liveStates.get(String(streamer.id));
   if (!recorded?.messageId) return streamer;
+  const { discord_channel_id: oldChannel, discord_message_id: oldMessage } = streamer;
+  // Nothing else refers to an older stored message once the recorded one replaces it.
+  if (oldChannel && oldMessage && oldMessage !== recorded.messageId) rememberUndeleted(oldChannel, oldMessage);
   return { ...streamer, discord_message_id: recorded.messageId, discord_channel_id: recorded.channelId };
 }
 
@@ -94,6 +97,9 @@ export async function handleLiveStreamerOnStartup(
   isCurrent: () => boolean = () => true,
 ): Promise<void> {
   if (streamer.discord_message_id && streamer.discord_channel_id) {
+    // A retry left over from before a restart must not delete the message being adopted here.
+    const pendingDelete = claimMessage(streamer.discord_message_id);
+    if (pendingDelete) await pendingDelete;
     if (!getDiscordClient()) {
       liveStates.set(String(streamer.id), makeLiveState(streamer, liveStream, streamer.discord_message_id, streamer.discord_channel_id));
       return;
@@ -148,6 +154,9 @@ export async function handleOfflineStreamerOnStartup(
   groupsWithChanges.add(streamer.group.id);
 }
 
+/** The number of the newest startup live-check to have started. */
+let latestRun = 0;
+
 /**
  * Runs the one-time live-status reconciliation performed when the bot starts:
  * fetches current live streams for all tracked streamers, reconciles each
@@ -171,12 +180,17 @@ export async function performStartupLiveCheck(
   let liveStreams: TwitchStream[];
   // Numbered so a check that asked before a restart, and answers after this one, is dropped.
   const snapshot = nextSnapshot();
+  const run = ++latestRun;
   try {
     liveStreams = await getStreams(userIds);
   } catch (err) {
     log.error('Startup live-check failed:', err);
     return;
   }
+
+  // Teardown doesn't wait for a boot-time check, so a restart's check can start while it is still reading. The newer one
+  // reconciles; this answer is older than its own.
+  if (run !== latestRun) return;
 
   const liveByUserId = new Map(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),

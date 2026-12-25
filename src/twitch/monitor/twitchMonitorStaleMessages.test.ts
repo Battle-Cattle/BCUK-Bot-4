@@ -5,7 +5,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('../../discord/discordClientStore', () => ({ getDiscordClient: vi.fn() }));
 vi.mock('../../discord/discordUtils', () => ({ tryDeleteDiscordMessage: vi.fn() }));
 
-import { rememberUndeleted, retryUndeleted } from './twitchMonitorStaleMessages';
+import { rememberUndeleted, retryUndeleted, claimMessage } from './twitchMonitorStaleMessages';
 import { getDiscordClient } from '../../discord/discordClientStore';
 import { tryDeleteDiscordMessage } from '../../discord/discordUtils';
 import type { LiveState } from './twitchMonitorTypes';
@@ -61,6 +61,34 @@ describe('retryUndeleted', () => {
     expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(1);
     finish();
     await first;
+  });
+
+  it('lets a caller claim a message, waiting out a delete already running', async () => {
+    rememberUndeleted('ch', 'm6');
+    rememberUndeleted('ch', 'm7');
+    let finish!: () => void;
+    vi.mocked(tryDeleteDiscordMessage).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const pass = retryUndeleted(none);
+
+    let claimed = false;
+    const claim = claimMessage('m6')!.then(() => { claimed = true; });
+    expect(claimMessage('m7')).toBeUndefined();
+    expect(claimed).toBe(false);
+    finish();
+    await Promise.all([pass, claim]);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the rest of the list when Discord is lost mid-pass', async () => {
+    rememberUndeleted('ch', 'm8');
+    rememberUndeleted('ch', 'm9');
+    vi.mocked(getDiscordClient).mockReturnValueOnce({} as any).mockReturnValueOnce({} as any).mockReturnValueOnce(null as any);
+
+    await retryUndeleted(none);
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(1);
+    await retryUndeleted(none);
+    expect(tryDeleteDiscordMessage).toHaveBeenLastCalledWith('ch', 'm9');
   });
 
   it('gives up after sixty attempts', async () => {

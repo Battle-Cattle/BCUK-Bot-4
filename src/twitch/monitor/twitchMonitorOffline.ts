@@ -54,6 +54,8 @@ async function refreshAnnouncements(
   liveStates: Map<string, LiveState>, key: string, stream: TwitchStream, isCurrent: () => boolean,
 ): Promise<void> {
   for (const state of liveStates.values()) {
+    // Stop once superseded: editAnnouncement records the stream before it checks ownership.
+    if (!isCurrent()) return;
     if (state.login !== key) continue;
     if (state.messageId) {
       await refreshAnnouncement(liveStates, state, stream, isCurrent);
@@ -136,7 +138,10 @@ export async function runOfflineCheck(
     // Otherwise, out of date or not, the check finishes the grace period on whichever answer is newest.
     await applyWhileOpen(() => withLoginLock(key, async (isCurrent) => {
       // A restart may have removed or remapped the login while this waited for its turn.
-      if (loginToUserId.get(key) === userId) await finishOfflineCheck(liveStates, stateKey, key, ownedTimer, isCurrent);
+      if (loginToUserId.get(key) !== userId) return;
+      // A teardown that stopped waiting clears the map: a post still sending then is discarded, not left behind for a
+      // streamer the restart may have removed.
+      await finishOfflineCheck(liveStates, stateKey, key, ownedTimer, () => isCurrent() && loginToUserId.has(key));
     }));
   } finally {
     if (state.offlineTimer === ownedTimer) state.offlineTimer = null;

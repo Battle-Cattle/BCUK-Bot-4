@@ -470,5 +470,30 @@ describe('performStartupLiveCheck with an announcement recorded after the record
 
     expect(postAnnouncement).not.toHaveBeenCalled();
     expect(setStreamerLive).toHaveBeenCalledWith(streamer.id, 'late1', 'ch1', expect.anything());
+    // The replaced message has no other reference left, so it is queued for deletion.
+    await retryUndeleted(liveStates);
+    const deleted = vi.mocked(tryDeleteDiscordMessage).mock.calls.filter(([, id]) => id === 'old1');
+    expect(deleted).toEqual(storedId ? [['ch1', 'old1']] : []);
+  });
+});
+
+describe('performStartupLiveCheck overtaken by a newer one', () => {
+  it('does nothing when its answer arrives after a newer check has started', async () => {
+    vi.clearAllMocks();
+    let answerOld!: (streams: TwitchStream[]) => void;
+    vi.mocked(getStreams)
+      .mockImplementationOnce(() => new Promise((resolve) => { answerOld = resolve; }))
+      .mockResolvedValueOnce([]);
+    const streamer = makeStreamer();
+    const logins = new Map([[streamer.twitch_name!.toLowerCase(), makeStream().user_id]]);
+
+    const older = performStartupLiveCheck(new Map(), logins, [streamer]);
+    await performStartupLiveCheck(new Map(), logins, [streamer]);
+    vi.mocked(setTwitchChannelLive).mockClear();
+    answerOld([makeStream()]);
+    await older;
+
+    expect(setTwitchChannelLive).not.toHaveBeenCalled();
+    expect(postAnnouncement).not.toHaveBeenCalled();
   });
 });

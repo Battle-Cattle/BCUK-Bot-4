@@ -252,8 +252,9 @@ describe('runOfflineCheck', () => {
       vi.mocked(getStreams).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
       const state = makeState({ login, offline: true, offlineTimer: setTimeout(() => {}, 99999) });
       const liveStates = new Map([['k1', state]]);
-      const check = runOfflineCheck(liveStates, new Map([[login, 'uid123']]), 'k1', login);
-      return { state, liveStates, check, answer: (streams: Awaited<ReturnType<typeof getStreams>>) => answer(streams) };
+      const loginToUserId = new Map([[login, 'uid123']]);
+      const check = runOfflineCheck(liveStates, loginToUserId, 'k1', login);
+      return { state, liveStates, loginToUserId, check, answer: (streams: Awaited<ReturnType<typeof getStreams>>) => answer(streams) };
     }
 
     it('still ends the stream when an older poll answer was applied while it was reading', async () => {
@@ -322,6 +323,40 @@ describe('runOfflineCheck', () => {
       expect(editAnnouncement).toHaveBeenCalledWith(
         liveStates, state, expect.objectContaining({ game_name: 'Chess' }), 'new_game_message', expect.any(Function),
       );
+    });
+
+    it('stops updating further rows once superseded', async () => {
+      const { state, liveStates, check, answer } = startSlowCheck('slowsuperseded');
+      liveStates.set('k2', makeState({ login: state.login, offline: true }));
+      state.messageId = 'm1';
+      liveStates.get('k2')!.messageId = 'm2';
+      vi.mocked(editAnnouncement).mockImplementationOnce(async () => {
+        // A newer operation takes over the login while this edit is with Discord.
+        await vi.advanceTimersByTimeAsync(20_000);
+        await withLoginLock(state.login, async () => {});
+      });
+
+      answer([{ ...makeStream(), game_name: 'Other' }]);
+      await check.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(editAnnouncement).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up a post still sending once a teardown has cleared the login map', async () => {
+      const { state, loginToUserId, check, answer } = startSlowCheck('slowtorndown');
+      state.messageId = null;
+      let current!: () => boolean;
+      vi.mocked(postAnnouncement).mockImplementationOnce(async (_states, _row, _stream, isCurrent) => {
+        current = isCurrent!;
+        expect(current()).toBe(true);
+        loginToUserId.clear();
+      });
+
+      answer([makeStream()]);
+      await check;
+
+      expect(current()).toBe(false);
     });
 
     it('posts the announcement for a live entry that has none', async () => {
