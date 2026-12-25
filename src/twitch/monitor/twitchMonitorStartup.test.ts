@@ -443,3 +443,32 @@ describe('a stored announcement whose delete fails at startup', () => {
     expect(vi.mocked(tryDeleteDiscordMessage).mock.calls.filter(([, id]) => id === 'stale1')).toEqual([['ch1', 'stale1'], ['ch1', 'stale1']]);
   });
 });
+
+// A post that outlasts a restart's teardown wait records its message after startup loaded the streamer records.
+describe('performStartupLiveCheck with an announcement recorded after the records were loaded', () => {
+  it.each([
+    ['nothing stored', null],
+    ['an older message stored', 'old1'],
+  ])('edits the recorded message rather than posting or restoring another (%s)', async (_case, storedId) => {
+    vi.clearAllMocks();
+    const channel = makeChannel();
+    vi.mocked(getDiscordClient).mockReturnValue({ channels: { fetch: vi.fn().mockResolvedValue(channel) } } as any);
+    vi.mocked(getStreams).mockResolvedValue([makeStream()]);
+    const streamer = makeStreamer({ discord_message_id: storedId, discord_channel_id: storedId && 'ch1' });
+    const login = streamer.twitch_name!.toLowerCase();
+    const liveStates = new Map<string, LiveState>();
+    let finishPost!: () => void;
+    const latePost = withLoginLock(login, async () => {
+      await new Promise<void>((resolve) => { finishPost = resolve; });
+      liveStates.set(String(streamer.id), { messageId: 'late1', channelId: 'ch1' } as LiveState);
+    });
+
+    const check = performStartupLiveCheck(liveStates, new Map([[login, makeStream().user_id]]), [streamer]);
+    await Promise.resolve();
+    finishPost();
+    await Promise.all([latePost, check]);
+
+    expect(postAnnouncement).not.toHaveBeenCalled();
+    expect(setStreamerLive).toHaveBeenCalledWith(streamer.id, 'late1', 'ch1', expect.anything());
+  });
+});

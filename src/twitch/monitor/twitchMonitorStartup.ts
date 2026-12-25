@@ -58,6 +58,19 @@ export async function tryEditStartupMessage(
 }
 
 /**
+ * Gives the streamer record the announcement this process has already recorded for that row. A post that outlasted a
+ * restart's teardown wait records its message after the record was loaded, so the loaded ID is stale or missing.
+ * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
+ * @param streamer - Streamer record as loaded from the database.
+ * @returns The record, pointing at the recorded message when there is one.
+ */
+function withRecordedMessage(liveStates: Map<string, LiveState>, streamer: DbStreamerFull): DbStreamerFull {
+  const recorded = liveStates.get(String(streamer.id));
+  if (!recorded?.messageId) return streamer;
+  return { ...streamer, discord_message_id: recorded.messageId, discord_channel_id: recorded.channelId };
+}
+
+/**
  * Handles a streamer found to already be live at bot startup: if a previous
  * announcement message is recorded, tries to edit it in place via
  * {@link tryEditStartupMessage}; otherwise (or if the edit isn't possible)
@@ -192,7 +205,8 @@ export async function performStartupLiveCheck(
       setTwitchChannelLive(loginKey, liveStream !== undefined);
 
       if (liveStream) {
-        await withLoginLock(loginKey, (isCurrent) => handleLiveStreamerOnStartup(liveStates, streamer, liveStream, groupsWithChanges, isCurrent));
+        await withLoginLock(loginKey, (isCurrent) =>
+          handleLiveStreamerOnStartup(liveStates, withRecordedMessage(liveStates, streamer), liveStream, groupsWithChanges, isCurrent));
       } else if (streamer.discord_message_id) {
         await withLoginLock(loginKey, (isCurrent) => handleOfflineStreamerOnStartup(streamer, groupsWithChanges, isCurrent));
       }
