@@ -73,6 +73,7 @@ import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
+import { retryUndeleted } from './twitchMonitorStaleMessages';
 import type { DbStreamGroup, DbStreamerFull } from '../../db';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
@@ -425,5 +426,20 @@ describe('performStartupLiveCheck answer ordering', () => {
     await performStartupLiveCheck(new Map(), userIds, []);
 
     expect(applyAnswers(userIds, new Map(), older).size).toBe(0);
+  });
+});
+
+describe('a stored announcement whose delete fails at startup', () => {
+  it('is retried on a later poll, after the stream has gone live again', async () => {
+    vi.clearAllMocks();
+    vi.mocked(getDiscordClient).mockReturnValue({} as any);
+    vi.mocked(tryDeleteDiscordMessage).mockRejectedValueOnce(new Error('no permission'));
+    const streamer = makeStreamer({ discord_message_id: 'stale1', discord_channel_id: 'ch1' });
+    await handleOfflineStreamerOnStartup(streamer, new Set());
+
+    await retryUndeleted(new Map([['10', { messageId: 'new1' } as LiveState]]));
+
+    // Once at startup and once on the retry; earlier tests' failed deletes may be retried alongside.
+    expect(vi.mocked(tryDeleteDiscordMessage).mock.calls.filter(([, id]) => id === 'stale1')).toEqual([['ch1', 'stale1'], ['ch1', 'stale1']]);
   });
 });

@@ -301,6 +301,28 @@ describe('out-of-order Helix answers', () => {
     expect(getLiveStates('guild-1')).toHaveLength(0);
   });
 
+  it('lets an immediate check finish posting before a restart reloads the stored announcements', async () => {
+    const channel = makeTextChannel();
+    let finishSend!: (msg: unknown) => void;
+    channel.send.mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    vi.mocked(getStreams).mockResolvedValue([makeStream()] as any);
+    const immediate = triggerImmediateLiveCheck('teststreamer');
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(getAllStreamersWithGroups).mockClear();
+
+    const restart = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getAllStreamersWithGroups).not.toHaveBeenCalled();
+    // A check arriving during the teardown applies nothing: the startup live-check covers it.
+    await triggerImmediateLiveCheck('teststreamer');
+
+    finishSend({ id: 'msg1', channelId: '111' });
+    await Promise.all([immediate, restart]);
+    expect(getAllStreamersWithGroups).toHaveBeenCalledTimes(1);
+    expect(channel.send).toHaveBeenCalledTimes(1);
+  });
+
   it('drops a tick answer older than an applied immediate check, but still tells the listeners (#1635)', async () => {
     const updates: string[][] = [];
     onStreamStatsUpdated((logins) => updates.push(logins));

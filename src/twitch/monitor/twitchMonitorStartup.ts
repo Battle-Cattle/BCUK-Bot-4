@@ -9,6 +9,7 @@ import { LiveState, makeLiveState } from './twitchMonitorTypes';
 import { buildEmbed, renderAnnouncementContent, templateVars } from './twitchMonitorEmbed';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
+import { rememberUndeleted } from './twitchMonitorStaleMessages';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import { setTwitchChannelLive } from '../../shared/statusStore';
@@ -123,7 +124,9 @@ export async function handleOfflineStreamerOnStartup(
     try {
       await tryDeleteDiscordMessage(streamer.discord_channel_id, streamer.discord_message_id);
     } catch {
-      // Delete failed (already logged) — skip DB clear to avoid orphaning the announcement
+      // Delete failed (already logged) — skip DB clear to avoid orphaning the announcement, and retry on later polls:
+      // the stored ID is overwritten if the stream goes live again first.
+      rememberUndeleted(streamer.discord_channel_id, streamer.discord_message_id);
       return;
     }
   }

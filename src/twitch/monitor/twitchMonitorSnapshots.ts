@@ -64,6 +64,7 @@ let startup: Promise<void> | null = null;
  * @returns The same promise.
  */
 export function holdImmediateChecks(check: Promise<void>): Promise<void> {
+  closed = false;
   startup = check;
   /** Releases the hold, unless a later startup has taken it over. */
   const release = () => {
@@ -81,4 +82,35 @@ export function holdImmediateChecks(check: Promise<void>): Promise<void> {
 export function startupSettled(): Promise<void> | null {
   if (!startup) return null;
   return startup.catch(() => undefined).then(() => startupSettled() ?? undefined);
+}
+
+/** True from the start of a teardown until the next startup live-check begins. */
+let closed = false;
+/** Immediate checks now applying their answer, which may be posting an announcement. */
+const applying = new Set<Promise<void>>();
+
+/**
+ * Applies an immediate check's answer, unless the monitor is being torn down: the next startup live-check covers it.
+ * @param apply - Applies the answer. Called before this returns, so it keeps its place in the login queue.
+ * @returns Resolves once the answer is applied, or at once when it was dropped.
+ */
+export async function applyImmediately(apply: () => Promise<void>): Promise<void> {
+  if (closed) return;
+  const run = apply();
+  applying.add(run);
+  try {
+    await run;
+  } finally {
+    applying.delete(run);
+  }
+}
+
+/**
+ * Stops immediate checks applying answers, and waits for the ones already doing so, so that an announcement being posted
+ * is recorded before the stored ones are reloaded.
+ * @returns Resolves once none is applying.
+ */
+export async function closeImmediateChecks(): Promise<void> {
+  closed = true;
+  await Promise.allSettled(applying);
 }

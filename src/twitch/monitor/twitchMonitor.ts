@@ -16,7 +16,7 @@ import {
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
 import { performStartupLiveCheck } from './twitchMonitorStartup';
 import { applyPollAnswer, dispatchStreamerPolls } from './twitchMonitorPoll';
-import { nextSnapshot, applyAnswers, holdImmediateChecks, startupSettled } from './twitchMonitorSnapshots';
+import { nextSnapshot, applyAnswers, holdImmediateChecks, startupSettled, applyImmediately, closeImmediateChecks } from './twitchMonitorSnapshots';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
 import { dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
@@ -112,7 +112,7 @@ export async function triggerImmediateLiveCheck(login: string): Promise<void> {
     );
     // A later read has already answered, which makes this answer out of date.
     if (!applyAnswers(new Map([[loginKey, userId]]), liveByUserId, snapshot).has(loginKey)) return;
-    await dispatchStreamerPolls(liveStates, loginToUserId, matching, liveByUserId);
+    await applyImmediately(() => dispatchStreamerPolls(liveStates, loginToUserId, matching, liveByUserId));
   } catch (err) {
     log.error(`Immediate live check failed for ${loginKey}:`, err);
   }
@@ -121,14 +121,16 @@ export async function triggerImmediateLiveCheck(login: string): Promise<void> {
 // ─── Internal teardown ────────────────────────────────────────────────────────
 
 /**
- * Stops the poll timer, waits for any in-flight poll to finish, and clears every pending
+ * Stops the poll timer, waits for any in-flight poll and immediate check to finish, and clears every pending
  * offline timer.
- * @returns Resolves once no poll is running.
+ * @returns Resolves once neither is running.
  */
 async function teardown(): Promise<void> {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  // Wait for any in-flight poll to complete before callers mutate liveStates.
+  // Wait for any in-flight poll or immediate check to complete before callers mutate liveStates.
+  const immediate = closeImmediateChecks();
   await currentPollPromise;
+  await immediate;
   for (const state of liveStates.values()) {
     if (state.offlineTimer) clearTimeout(state.offlineTimer);
   }

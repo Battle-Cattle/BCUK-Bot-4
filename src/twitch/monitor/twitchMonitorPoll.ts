@@ -8,6 +8,7 @@ import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonito
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { applyAnswers } from './twitchMonitorSnapshots';
+import { retryUndeleted } from './twitchMonitorStaleMessages';
 import { notifyStreamStatsPollWithoutStats } from './streamStatsStore';
 
 const log = createLogger('TwitchMonitor');
@@ -157,4 +158,5 @@ export async function applyPollAnswer(
   if (overtaken.length > 0) notifyStreamStatsPollWithoutStats(overtaken);
   const due = streamers.filter((s) => current.has(s.twitch_name?.toLowerCase() ?? ''));
   await dispatchStreamerPolls(liveStates, loginToUserId, due, liveByUserId);
+  await retryUndeleted(liveStates);
 }

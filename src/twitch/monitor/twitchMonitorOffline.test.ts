@@ -5,14 +5,16 @@ const { logMock } = vi.hoisted(() => ({
 }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => logMock }));
 vi.mock('../twitchApi', () => ({ getStreams: vi.fn() }));
-vi.mock('./twitchMonitorAnnouncements', () => ({ deleteAnnouncement: vi.fn(), editAnnouncement: vi.fn() }));
+vi.mock('./twitchMonitorAnnouncements', () => ({
+  deleteAnnouncement: vi.fn(), editAnnouncement: vi.fn(), postAnnouncement: vi.fn(),
+}));
 vi.mock('../../shared/statusStore', () => ({ setTwitchChannelLive: vi.fn() }));
 
 import { cancelOfflineTimersForLogin, runOfflineCheck, handleStreamOffline } from './twitchMonitorOffline';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { getStreams } from '../twitchApi';
-import { deleteAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
+import { deleteAnnouncement, editAnnouncement, postAnnouncement } from './twitchMonitorAnnouncements';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import type { LiveState } from './twitchMonitorTypes';
 
@@ -319,6 +321,18 @@ describe('runOfflineCheck', () => {
 
       expect(editAnnouncement).toHaveBeenCalledWith(
         liveStates, state, expect.objectContaining({ game_name: 'Chess' }), 'new_game_message', expect.any(Function),
+      );
+    });
+
+    it('posts the announcement for a live entry that has none', async () => {
+      const { state, liveStates, check, answer } = startSlowCheck('slownomessage');
+      state.messageId = null;
+
+      answer([makeStream()]);
+      await check;
+
+      expect(postAnnouncement).toHaveBeenCalledWith(
+        liveStates, { id: state.streamerId, group: state.group }, expect.objectContaining({ user_id: 'uid123' }), expect.any(Function),
       );
     });
 

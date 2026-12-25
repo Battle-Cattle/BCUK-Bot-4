@@ -1,0 +1,62 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mockLogger } from '../../test-utils/loggerMock';
+
+vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
+vi.mock('../../discord/discordClientStore', () => ({ getDiscordClient: vi.fn() }));
+vi.mock('../../discord/discordUtils', () => ({ tryDeleteDiscordMessage: vi.fn() }));
+
+import { rememberUndeleted, retryUndeleted } from './twitchMonitorStaleMessages';
+import { getDiscordClient } from '../../discord/discordClientStore';
+import { tryDeleteDiscordMessage } from '../../discord/discordUtils';
+import type { LiveState } from './twitchMonitorTypes';
+
+const none = new Map<string, LiveState>();
+
+beforeEach(async () => {
+  vi.mocked(getDiscordClient).mockReturnValue({} as any);
+  vi.mocked(tryDeleteDiscordMessage).mockReset().mockResolvedValue(undefined);
+  await retryUndeleted(none); // empties the list left by the previous test
+  vi.mocked(tryDeleteDiscordMessage).mockClear();
+});
+
+describe('retryUndeleted', () => {
+  it('retries a failed delete until it succeeds, then forgets it', async () => {
+    rememberUndeleted('ch', 'm1');
+    vi.mocked(tryDeleteDiscordMessage).mockRejectedValueOnce(new Error('no permission'));
+
+    await retryUndeleted(none);
+    await retryUndeleted(none);
+    await retryUndeleted(none);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(2);
+    expect(tryDeleteDiscordMessage).toHaveBeenLastCalledWith('ch', 'm1');
+  });
+
+  it('leaves a message alone once a live state is using it', async () => {
+    rememberUndeleted('ch', 'm2');
+
+    await retryUndeleted(new Map([['1', { messageId: 'm2' } as LiveState]]));
+    await retryUndeleted(none);
+
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+  });
+
+  it('waits while Discord is unavailable', async () => {
+    rememberUndeleted('ch', 'm3');
+    vi.mocked(getDiscordClient).mockReturnValueOnce(null as any);
+
+    await retryUndeleted(none);
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+    await retryUndeleted(none);
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch', 'm3');
+  });
+
+  it('gives up after sixty attempts', async () => {
+    rememberUndeleted('ch', 'm4');
+    vi.mocked(tryDeleteDiscordMessage).mockRejectedValue(new Error('no permission'));
+
+    for (let i = 0; i < 65; i++) await retryUndeleted(none);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(60);
+  });
+});

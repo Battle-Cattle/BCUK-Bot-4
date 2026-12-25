@@ -3,7 +3,7 @@ import { getStreams, type TwitchStream } from '../twitchApi';
 
 const log = createLogger('TwitchMonitor');
 import { LiveState } from './twitchMonitorTypes';
-import { deleteAnnouncement } from './twitchMonitorAnnouncements';
+import { deleteAnnouncement, postAnnouncement } from './twitchMonitorAnnouncements';
 import { refreshAnnouncement } from './twitchMonitorRefresh';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import { withLoginLock } from './twitchMonitorLoginLock';
@@ -42,19 +42,25 @@ function markStreamLive(liveStates: Map<string, LiveState>, key: string, stream:
 }
 
 /**
- * Updates the login's posted announcements from a live grace-period answer. That answer may have displaced a poll or
- * immediate check that saw a new game or title, so those edits are not left to the next poll.
+ * Posts or updates the login's announcements from a live grace-period answer. That answer may have displaced a poll or
+ * immediate check that would have done so, so it is not left to the next poll.
  * @param liveStates Live-state map keyed by group-scoped state key.
  * @param key Normalized Twitch login.
  * @param stream The live stream.
  * @param isCurrent See {@link withLoginLock}; false once a newer operation has superseded this one.
- * @returns Resolves once every posted announcement is up to date.
+ * @returns Resolves once every announcement is up to date.
  */
 async function refreshAnnouncements(
   liveStates: Map<string, LiveState>, key: string, stream: TwitchStream, isCurrent: () => boolean,
 ): Promise<void> {
   for (const state of liveStates.values()) {
-    if (state.login === key && state.messageId) await refreshAnnouncement(liveStates, state, stream, isCurrent);
+    if (state.login !== key) continue;
+    if (state.messageId) {
+      await refreshAnnouncement(liveStates, state, stream, isCurrent);
+    } else {
+      // Nothing was posted yet (Discord wasn't ready), and the check that would have posted it may have been dropped.
+      await postAnnouncement(liveStates, { id: state.streamerId, group: state.group }, stream, isCurrent);
+    }
   }
 }
 
