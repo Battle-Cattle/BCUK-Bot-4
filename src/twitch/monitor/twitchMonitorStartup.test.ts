@@ -449,6 +449,13 @@ describe('performStartupLiveCheck overtaken by a later read', () => {
     expect(setTwitchChannelLive).toHaveBeenCalledWith('overtaken-tracked', true);
   });
 
+  it('deletes the stored announcement once the later check has posted a new one', async () => {
+    await runOvertaken('overtaken-replaced', [makeStream()], makeStream(), new Map([['10', { messageId: 'msg2' } as LiveState]]));
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+    expect(clearStreamerLive).not.toHaveBeenCalled();
+  });
+
   it('cleans up the stored announcement when the later read found the channel offline', async () => {
     await runOvertaken('overtaken-offline', [makeStream()], undefined);
 

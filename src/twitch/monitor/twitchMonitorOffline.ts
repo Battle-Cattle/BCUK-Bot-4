@@ -105,8 +105,10 @@ export async function runOfflineCheck(
     const streams = await getStreams([userId]);
     if (loginToUserId.get(key) !== userId) return; // a restart removed or remapped the login while we were asking
     const live = streams.filter((s) => s.user_id === userId && s.type === 'live');
-    // Out of date or not, the check still has to finish the grace period, on whichever answer is newest.
-    applyAnswers(new Map([[key, userId]]), new Map(live.map((s) => [s.user_id, s])), snapshot);
+    const current = applyAnswers(new Map([[key, userId]]), new Map(live.map((s) => [s.user_id, s])), snapshot);
+    // A later read found the stream live and is already queued to apply that: nothing is left to clean up.
+    if (!current.has(key) && newestStream(key)) return;
+    // Otherwise, out of date or not, the check finishes the grace period on whichever answer is newest.
     await withLoginLock(key, (isCurrent) => finishOfflineCheck(liveStates, stateKey, key, ownedTimer, isCurrent));
   } finally {
     if (state.offlineTimer === ownedTimer) state.offlineTimer = null;

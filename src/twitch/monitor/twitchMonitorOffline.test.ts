@@ -281,7 +281,8 @@ describe('runOfflineCheck', () => {
       await check;
 
       expect(deleteAnnouncement).not.toHaveBeenCalled();
-      expect(setTwitchChannelLive).toHaveBeenCalledWith(login, true);
+      // The later read's own dispatch marks it live.
+      expect(setTwitchChannelLive).not.toHaveBeenCalled();
     });
 
     it('still finishes the cleanup when a later read answered offline first', async () => {

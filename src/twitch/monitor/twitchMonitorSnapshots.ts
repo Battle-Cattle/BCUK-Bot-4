@@ -2,8 +2,10 @@
 // startup check each ask outside the login lock, so answers can arrive out of order.
 //
 // Each read takes a number before asking, and passes its answer to `applyAnswers` as soon as it has it. A caller that
-// then queues for the login lock must do so before its next `await`: the queue is first in, first out, and an overtaken
-// answer never joins it, so answers are applied in the order they were asked for.
+// then queues for the login lock must do so before its next `await`: the queue is first in, first out, so answers are
+// applied in the order they were asked for. An overtaken poll or immediate answer never joins the queue, so it can't
+// supersede an announcement still sending. The grace-period and startup checks may still take a turn when overtaken, to
+// finish their cleanup, and then act on the newest answer.
 import type { TwitchStream } from '../twitchApi';
 import { recordStreamStatsPoll } from './streamStatsStore';
 

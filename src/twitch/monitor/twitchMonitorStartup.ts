@@ -133,6 +133,19 @@ export async function handleOfflineStreamerOnStartup(
 }
 
 /**
+ * Deletes the announcement stored before the restart when a later check has posted a new one for the same streamer, so
+ * the old one isn't left saying "now live".
+ * @param streamer - The streamer row, still holding the stored message's location.
+ * @param tracked - The live state the later check recorded.
+ * @returns Resolves once the old message is deleted, or at once when there is nothing to delete.
+ */
+async function discardReplacedMessage(streamer: DbStreamerFull, tracked: LiveState): Promise<void> {
+  const { discord_channel_id: channelId, discord_message_id: messageId } = streamer;
+  if (!channelId || !messageId || !tracked.messageId || tracked.messageId === messageId) return;
+  await tryDeleteDiscordMessage(channelId, messageId);
+}
+
+/**
  * Runs the one-time live-status reconciliation performed when the bot starts:
  * fetches current live streams for all tracked streamers, reconciles each
  * streamer's announcement state via {@link handleLiveStreamerOnStartup} or
@@ -187,7 +200,11 @@ export async function performStartupLiveCheck(
 
       await withLoginLock(loginKey, async (isCurrent) => {
         // An immediate check asked after this pass did and has already tracked the stream: the announcement is its own.
-        if (!current.has(loginKey) && liveStates.has(String(streamer.id))) return;
+        const tracked = current.has(loginKey) ? undefined : liveStates.get(String(streamer.id));
+        if (tracked) {
+          await discardReplacedMessage(streamer, tracked);
+          return;
+        }
         const liveStream = newestStream(loginKey);
         if (liveStream) {
           await handleLiveStreamerOnStartup(liveStates, streamer, liveStream, groupsWithChanges, isCurrent);

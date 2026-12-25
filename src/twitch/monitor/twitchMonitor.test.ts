@@ -231,6 +231,27 @@ describe('out-of-order Helix answers', () => {
     expect(setTwitchChannelLive).not.toHaveBeenCalledWith('teststreamer', true);
   });
 
+  it('does not let a dropped answer supersede an announcement still sending after the lock timed out', async () => {
+    const channel = makeTextChannel();
+    let finishSend!: (msg: unknown) => void;
+    channel.send.mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    const answerOlder = holdNextAnswer();
+    const older = triggerImmediateLiveCheck('teststreamer');
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
+    const newer = triggerImmediateLiveCheck('teststreamer');
+    await vi.advanceTimersByTimeAsync(20_000); // LOGIN_LOCK_TIMEOUT_MS
+    await newer;
+
+    answerOlder([makeStream()] as any);
+    await older;
+    finishSend({ id: 'msg1', channelId: '111' });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(getLiveStates('guild-1')[0]!.messageId).toBe('msg1');
+    expect(channel.send).toHaveBeenCalledTimes(1);
+  });
+
   it('drops a tick answer older than an applied immediate check, but still tells the listeners (#1635)', async () => {
     const updates: string[][] = [];
     onStreamStatsUpdated((logins) => updates.push(logins));
