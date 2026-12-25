@@ -53,9 +53,10 @@ interface ReconciliationCursor {
  *
  * By design (#1625), redemptions made while the bot was down are not replayed, so their effects
  * can't fire late after a restart: the first tick runs one interval after startup and looks back
- * one interval, to about when the bot started. They stay in Twitch's request queue for the streamer
- * to fulfil or refund, including welcome and confirmation-required rewards, which the bot would
- * otherwise have handled itself.
+ * one interval, to about when the bot started. Redemptions of queued rewards (including welcome and
+ * confirmation-required ones, which the bot would otherwise have handled itself) stay in Twitch's
+ * request queue for the streamer to fulfil or refund. Those of rewards that skip the queue are
+ * already marked fulfilled, so their effects are simply lost.
  */
 const lastSeenRedeemedAt = new Map<string, ReconciliationCursor>();
 
