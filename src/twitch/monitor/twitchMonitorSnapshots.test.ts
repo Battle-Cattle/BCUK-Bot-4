@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { nextSnapshot, applyAnswers, newestStream } from './twitchMonitorSnapshots';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import {
+  nextSnapshot, applyAnswers, newestStream, applyWhileOpen, closeChecks, holdImmediateChecks,
+} from './twitchMonitorSnapshots';
 import { getStreamStats, resetStreamStatsForTests } from './streamStatsStore';
 import type { TwitchStream } from '../twitchApi';
 
@@ -30,5 +32,25 @@ describe('applyAnswers', () => {
 
     expect(applyAnswers(new Map([['snap-c', 'u1']]), new Map(), second).size).toBe(1);
     expect(newestStream('snap-c')).toBeUndefined();
+  });
+});
+
+describe('closeChecks', () => {
+  it('waits for a check that is applying, and drops later ones until the next startup', async () => {
+    let finish!: () => void;
+    const running = applyWhileOpen(() => new Promise<void>((resolve) => { finish = resolve; }));
+    let closed = false;
+    const close = closeChecks().then(() => { closed = true; });
+    const late = vi.fn(async () => {});
+
+    await applyWhileOpen(late);
+    expect(late).not.toHaveBeenCalled();
+    expect(closed).toBe(false);
+    finish();
+    await Promise.all([running, close]);
+
+    await holdImmediateChecks(Promise.resolve());
+    await applyWhileOpen(late);
+    expect(late).toHaveBeenCalledTimes(1);
   });
 });

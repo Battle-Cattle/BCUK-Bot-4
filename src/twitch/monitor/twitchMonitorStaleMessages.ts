@@ -23,16 +23,33 @@ export function rememberUndeleted(channelId: string, messageId: string): void {
   undeleted.set(messageId, { channelId, attempts: 0 });
 }
 
+/** True while a pass is running, so a slow one isn't joined by the next poll's. */
+let retrying = false;
+
 /**
- * Retries every remembered delete. A message a live state has since taken over is left alone.
+ * Retries every remembered delete. A message a live state has since taken over is left alone. Call it without waiting:
+ * a delete can spend many seconds on Discord's transient errors, and polling and shutdown must not wait for that.
  * @param liveStates - Shared per-streamer live-state map.
- * @returns Resolves once each remembered message has been tried.
+ * @returns Resolves once each remembered message has been tried, or at once if a pass is already running.
  */
 export async function retryUndeleted(liveStates: Map<string, LiveState>): Promise<void> {
-  if (undeleted.size === 0 || !getDiscordClient()) return;
-  const tracked = new Set(Array.from(liveStates.values(), (state) => state.messageId));
+  if (retrying || undeleted.size === 0 || !getDiscordClient()) return;
+  retrying = true;
+  try {
+    await retryEach(liveStates);
+  } finally {
+    retrying = false;
+  }
+}
+
+/**
+ * One pass over the remembered deletes, one at a time.
+ * @param liveStates - Shared per-streamer live-state map.
+ * @returns Resolves once each has been tried.
+ */
+async function retryEach(liveStates: Map<string, LiveState>): Promise<void> {
   for (const [messageId, entry] of undeleted) {
-    if (tracked.has(messageId)) {
+    if (Array.from(liveStates.values()).some((state) => state.messageId === messageId)) {
       undeleted.delete(messageId);
       continue;
     }

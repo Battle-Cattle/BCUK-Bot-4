@@ -7,7 +7,7 @@ import { deleteAnnouncement, postAnnouncement } from './twitchMonitorAnnouncemen
 import { refreshAnnouncement } from './twitchMonitorRefresh';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import { withLoginLock } from './twitchMonitorLoginLock';
-import { nextSnapshot, applyAnswers, newestStream } from './twitchMonitorSnapshots';
+import { nextSnapshot, applyAnswers, newestStream, applyWhileOpen } from './twitchMonitorSnapshots';
 
 const OFFLINE_GRACE_MS = 5 * 60 * 1000;
 
@@ -134,10 +134,10 @@ export async function runOfflineCheck(
     // A later read found the stream live and is already queued to apply that: nothing is left to clean up.
     if (!current.has(key) && newestStream(key)) return;
     // Otherwise, out of date or not, the check finishes the grace period on whichever answer is newest.
-    await withLoginLock(key, async (isCurrent) => {
+    await applyWhileOpen(() => withLoginLock(key, async (isCurrent) => {
       // A restart may have removed or remapped the login while this waited for its turn.
       if (loginToUserId.get(key) === userId) await finishOfflineCheck(liveStates, stateKey, key, ownedTimer, isCurrent);
-    });
+    }));
   } finally {
     if (state.offlineTimer === ownedTimer) state.offlineTimer = null;
   }

@@ -8,6 +8,7 @@
 // cleanup, and then acts on the newest answer. Immediate checks wait for the startup check, so nothing asked in the same
 // run can overtake it.
 import type { TwitchStream } from '../twitchApi';
+import { withTimeout } from '../twitchSendQueue';
 import { recordStreamStatsPoll } from './streamStatsStore';
 
 let lastSnapshot = 0;
@@ -86,15 +87,18 @@ export function startupSettled(): Promise<void> | null {
 
 /** True from the start of a teardown until the next startup live-check begins. */
 let closed = false;
-/** Immediate checks now applying their answer, which may be posting an announcement. */
+/** Immediate and grace-period checks now applying their answer, which may be posting an announcement. */
 const applying = new Set<Promise<void>>();
+/** How long a teardown waits for them: short of the 25s the whole shutdown has. */
+const CLOSE_WAIT_MS = 15_000;
 
 /**
- * Applies an immediate check's answer, unless the monitor is being torn down: the next startup live-check covers it.
+ * Applies an immediate or grace-period check's answer, unless the monitor is being torn down: the next startup
+ * live-check covers it.
  * @param apply - Applies the answer. Called before this returns, so it keeps its place in the login queue.
  * @returns Resolves once the answer is applied, or at once when it was dropped.
  */
-export async function applyImmediately(apply: () => Promise<void>): Promise<void> {
+export async function applyWhileOpen(apply: () => Promise<void>): Promise<void> {
   if (closed) return;
   const run = apply();
   applying.add(run);
@@ -106,11 +110,13 @@ export async function applyImmediately(apply: () => Promise<void>): Promise<void
 }
 
 /**
- * Stops immediate checks applying answers, and waits for the ones already doing so, so that an announcement being posted
- * is recorded before the stored ones are reloaded.
- * @returns Resolves once none is applying.
+ * Stops immediate and grace-period checks applying answers, and waits for the ones already doing so, so that an
+ * announcement being posted is recorded before the stored ones are reloaded.
+ * @returns Resolves once none is applying, or after {@link CLOSE_WAIT_MS}.
  */
-export async function closeImmediateChecks(): Promise<void> {
+export async function closeChecks(): Promise<void> {
   closed = true;
-  await Promise.allSettled(applying);
+  if (applying.size === 0) return;
+  // A check still running after the wait is left to finish on its own.
+  await withTimeout(Promise.allSettled(applying), CLOSE_WAIT_MS, 'Monitor teardown').catch(() => undefined);
 }

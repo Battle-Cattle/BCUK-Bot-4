@@ -51,6 +51,18 @@ describe('retryUndeleted', () => {
     expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch', 'm3');
   });
 
+  it('does not start a second pass while one is waiting on Discord', async () => {
+    rememberUndeleted('ch', 'm5');
+    let finish!: () => void;
+    vi.mocked(tryDeleteDiscordMessage).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+
+    const first = retryUndeleted(none);
+    await retryUndeleted(none);
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(1);
+    finish();
+    await first;
+  });
+
   it('gives up after sixty attempts', async () => {
     rememberUndeleted('ch', 'm4');
     vi.mocked(tryDeleteDiscordMessage).mockRejectedValue(new Error('no permission'));

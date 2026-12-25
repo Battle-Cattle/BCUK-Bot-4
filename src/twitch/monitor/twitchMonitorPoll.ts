@@ -158,5 +158,6 @@ export async function applyPollAnswer(
   if (overtaken.length > 0) notifyStreamStatsPollWithoutStats(overtaken);
   const due = streamers.filter((s) => current.has(s.twitch_name?.toLowerCase() ?? ''));
   await dispatchStreamerPolls(liveStates, loginToUserId, due, liveByUserId);
-  await retryUndeleted(liveStates);
+  // Not awaited: see retryUndeleted.
+  void retryUndeleted(liveStates).catch((err: unknown) => log.error('Retrying stale announcement deletes failed:', err));
 }

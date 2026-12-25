@@ -323,6 +323,25 @@ describe('out-of-order Helix answers', () => {
     expect(channel.send).toHaveBeenCalledTimes(1);
   });
 
+  it('stops waiting for a stalled post, so a restart is not held up', async () => {
+    const channel = makeTextChannel();
+    channel.send.mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    vi.mocked(getStreams).mockResolvedValue([makeStream()] as any);
+    // Two rows would take two lock turns; a second check queued behind the first stands in for that.
+    const first = triggerImmediateLiveCheck('teststreamer');
+    const second = triggerImmediateLiveCheck('teststreamer');
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(getAllStreamersWithGroups).mockClear();
+
+    const restart = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(getAllStreamersWithGroups).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await Promise.all([first, second, restart]);
+  });
+
   it('drops a tick answer older than an applied immediate check, but still tells the listeners (#1635)', async () => {
     const updates: string[][] = [];
     onStreamStatsUpdated((logins) => updates.push(logins));
