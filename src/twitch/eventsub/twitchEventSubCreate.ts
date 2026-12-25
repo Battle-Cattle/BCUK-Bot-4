@@ -71,10 +71,10 @@ export function conditionsEqual(a: Record<string, string>, b: Record<string, str
  * in which case it isn't actually receiving notifications and must not be counted as live — deletes
  * one that's stale (bound to a different session, or not enabled) before recreating it, or creates
  * fresh if none exists. Logs the deletion at WARN when it's still bound to the live session (a
- * genuine anomaly), or at INFO when it's bound to a different session (routine post-reconnect
- * cleanup — see {@link deleteStaleSubscriptions}).
+ * genuine anomaly), or at DEBUG when it's bound to a different session (routine post-reconnect
+ * cleanup, counted in the pass's summary line).
  * @returns The create outcome (see {@link subscribe}; an existing live subscription counts as
- *   `live` with its id), and whether a stale `existing` subscription was actually deleted here — `false` on a failed delete
+ *   `live`, `kept`, with its id), and whether a stale `existing` subscription was actually deleted here — `false` on a failed delete
  *   attempt, so the caller knows not to treat that id as already gone (it must remain eligible for
  *   {@link deleteStaleSubscriptions} to retry in the same round).
  * @param sessionId - ID of the live EventSub WebSocket session the subscription must be bound to.
@@ -88,7 +88,7 @@ export async function ensureSubscription(
   existing: { id: string; sessionId?: string; status?: string } | undefined,
 ): Promise<{ result: SubscribeAttempt; deleted: boolean }> {
   if (existing?.sessionId === sessionId && existing.status === 'enabled') {
-    return { result: { kind: 'live', id: existing.id }, deleted: false };
+    return { result: { kind: 'live', id: existing.id, how: 'kept' }, deleted: false };
   }
   let deleted = false;
   if (existing) {
@@ -97,11 +97,11 @@ export async function ensureSubscription(
       // `notification_failures_exceeded`) — a genuine anomaly, not something a reconnect explains.
       log.warn(`Deleting ${spec.type} subscription (${existing.id}) for ${name} — bound to the live session but not enabled (status=${existing.status})`);
     } else {
-      // INFO, not WARN: every non-graceful reconnect (see forceReconnect in
+      // DEBUG, not WARN: every non-graceful reconnect (see forceReconnect in
       // twitchEventSubConnection.ts) starts a brand-new session, so *all* of the previous
       // session's subscriptions are legitimately "stale" here — this fires routinely on every
       // such reconnect, not just on an actual anomaly.
-      log.info(`Deleting stale ${spec.type} subscription (${existing.id}) for ${name} — bound to a different session (status=${existing.status})`);
+      log.debug(`Deleting stale ${spec.type} subscription (${existing.id}) for ${name} — bound to a different session (status=${existing.status})`);
     }
     try {
       await deleteEventSubSubscription(existing.id, token);
@@ -116,8 +116,13 @@ export async function ensureSubscription(
 
 /** Result of one subscription create attempt: `live` (created — with its id — or already
  *  existing per a 409, with `id: null` since Twitch doesn't return it), `auth` (auth/scope failure,
- *  or skipped because this token+type already auth-failed), or `transient` (any other failure). */
-export type SubscribeAttempt = { kind: 'live'; id: string | null } | { kind: 'auth' } | { kind: 'transient' };
+ *  or skipped because this token+type already auth-failed), or `transient` (any other failure).
+ *  A `live` result's `how` says whether it was `created`, `kept` (already on this session) or
+ *  `existed` (409). */
+export type SubscribeAttempt =
+  | { kind: 'live'; id: string | null; how: 'created' | 'kept' | 'existed' }
+  | { kind: 'auth' }
+  | { kind: 'transient' };
 
 /** Creates a single EventSub subscription and classifies the outcome (see {@link SubscribeAttempt}).
  *  A 409 Conflict (`createEventSubSubscription` returns null) means an identical subscription
@@ -128,7 +133,7 @@ export type SubscribeAttempt = { kind: 'live'; id: string | null } | { kind: 'au
  *  @param spec - The subscription type, version and condition to create.
  *  @param token - Streamer's user access token for the create call.
  *  @param login - Streamer's Twitch login, used in logs and the auth-failure skip key.
- *  @returns `live` with the new id (or null on 409), `auth` on a scope/auth failure or a skipped
+ *  @returns `live` with the new id (`created`, or `existed` with a null id on 409), `auth` on a scope/auth failure or a skipped
  *    known auth failure, or `transient` on any other error. */
 async function subscribe(sessionId: string, spec: SubSpec, token: string, login: string): Promise<SubscribeAttempt> {
   const skipKey = `${login}:${spec.type}:${hashToken(token)}`;
@@ -137,11 +142,11 @@ async function subscribe(sessionId: string, spec: SubSpec, token: string, login:
     const id = await createEventSubSubscription(spec.type, spec.version, spec.condition, sessionId, token);
     authFailedSubs.delete(skipKey);
     if (id !== null) {
-      log.info(`Subscribed to ${spec.type} for ${login}`);
-    } else {
-      log.info(`${spec.type} for ${login} already exists (409) — treating as live`);
+      log.debug(`Subscribed to ${spec.type} for ${login}`);
+      return { kind: 'live', id, how: 'created' };
     }
-    return { kind: 'live', id };
+    log.debug(`${spec.type} for ${login} already exists (409) — treating as live`);
+    return { kind: 'live', id, how: 'existed' };
   } catch (err) {
     if (err instanceof TwitchAuthError) {
       authFailedSubs.add(skipKey);
