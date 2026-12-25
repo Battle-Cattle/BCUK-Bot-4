@@ -179,13 +179,9 @@ describe('channelPointsAdmin view: which configuration a form is for', () => {
 });
 
 describe('channelPointsAdmin view: welcome messages', () => {
-  const welcome = { enabled: true, rewardId: 'rwd1', ownsWelcomes: true, cost: 200, warning: null };
-
-  it('shows the switch with its cost, and offers no action that would break the welcome reward', async () => {
-    const html = await renderPage(null, {}, { welcome });
-    expect(inputInForm(html, '/channel-points/settings/welcome', 'enabled')).toContain('checked');
-    expect(inputTag(html, 'welcome-cost')).toContain('value="200"');
-    expect(html).toContain('Managed by Welcome messages');
+  it('offers no action that would break the welcome reward, and links to its page', async () => {
+    const html = await renderPage(null, {}, { welcomeRewardId: 'rwd1' });
+    expect(html).toContain('Managed on the <a href="/welcome-messages">');
     for (const action of ['/rewards/rwd1/delete', '/rewards/rwd1/companion-confirmation', '/rewards/rwd1/pricing']) {
       expect(html, action).not.toContain(action);
     }
@@ -194,23 +190,17 @@ describe('channelPointsAdmin view: welcome messages', () => {
     }
   });
 
+  it('no longer holds the switch, and says where a managed reward is changed', async () => {
+    const html = await renderPage(null, {}, { welcomeRewardId: 'rwd1', error: 'welcome_reward_managed' });
+    expect(html).not.toContain('welcome-messages/settings');
+    expect(html).not.toContain('welcome-cost');
+    expect(html).toContain('change it on the Welcome Messages page');
+  });
+
   it('leaves other rewards as they were', async () => {
-    const html = await renderPage(null, {}, { welcome: { ...welcome, rewardId: 'other' } });
+    const html = await renderPage(null, {}, { welcomeRewardId: 'other' });
     expect(html).toContain('/rewards/rwd1/delete');
     expect(inputInForm(html, '/channel-points/rewards/rwd1', 'is_enabled')).not.toBe('');
-  });
-
-  it.each([
-    [{ ownsWelcomes: false }, 'reconnect Twitch before switching welcomes on'],
-    [{ warning: 'not_redeemable' }, 'save to repair it'],
-    [{ warning: 'still_visible' }, 'Save to disable it'],
-  ])('warns about %j', async (over, text) => {
-    await expect(renderPage(null, {}, { welcome: { ...welcome, ...over } })).resolves.toContain(text);
-  });
-
-  it('keeps the switch on the page while disconnected, so it can be turned off', async () => {
-    const html = await renderPage(null, {}, { welcome, isConnected: false });
-    expect(html).toContain('action="/channel-points/settings/welcome"');
   });
 });
 

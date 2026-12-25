@@ -12,6 +12,14 @@
         welcome_invalid:     'That welcome message isn’t allowed. Use up to 300 characters, with no links or @ mentions, and don’t start it with !, / or a full stop.',
         welcome_not_found:   'That viewer’s message has changed or been removed. Check it below and try again.',
         welcome_save_failed: 'Failed to change the welcome message — please try again.',
+        welcome_invalid_cost:  'The welcome reward needs a cost of at least 1 point.',
+        welcome_reconnect:     'Reconnect Twitch to switch welcome messages on.',
+        welcome_not_owner:     'Your Twitch account has changed — reconnect Twitch, then switch welcome messages on again.',
+        welcome_unsupported:   'Twitch only offers channel points to Affiliates and Partners.',
+        welcome_create_refused: 'Twitch would not create the reward. If you already have one called “Set your welcome message”, delete it and save again. Otherwise you may be at Twitch’s reward limit.',
+        welcome_reward_pending: 'Welcome messages are on, but the reward could not be shown on Twitch yet — save again.',
+        welcome_hide_failed:   'Welcome messages are off, but the reward could not be disabled on Twitch. Reconnect Twitch if needed, then save again.',
+        welcome_switch_failed: 'Failed to save the welcome message setting — please try again.',
       }; %>
       <%= errorMessages[error] ?? `An error occurred (${error}).` %>
     </div>
@@ -19,7 +27,10 @@
 
     <% if (success) { %>
     <div class="card card-alert-success">
-      <% const successMessages = { welcome_saved: 'Welcome message saved.', welcome_removed: 'Welcome message removed.' }; %>
+      <% const successMessages = {
+        welcome_saved: 'Welcome message saved.', welcome_removed: 'Welcome message removed.',
+        welcome_on: 'Welcome messages are on.', welcome_off: 'Welcome messages are off.',
+      }; %>
       <%= successMessages[success] ?? 'Done.' %>
     </div>
     <% } %>
@@ -27,16 +38,16 @@
     <% if (!streamer) { %>
     <%- include('partials/notStreamerCard') %>
     <% } else { %>
+    <%- include('partials/welcomeSettings') %>
     <section class="section">
-      <h2 class="section-title">Welcome Messages</h2>
+      <h2 class="section-title">Stored messages</h2>
       <p class="hint mb-075">
-        Messages your viewers set with channel points, posted when they first chat in a stream. Removing one doesn't refund the points.
-        Switch welcomes on or off on the <a href="/channel-points">Channel Points page</a>.
+        Messages your viewers set with channel points, newest change first. Removing one doesn't refund the points.
       </p>
       <% if (welcomes.length === 0) { %>
       <div class="card">
         <div class="card-body">
-          <p class="hint">No viewer has set a welcome message yet.</p>
+          <p class="hint"><%= page > 1 ? 'No messages on this page.' : 'No viewer has set a welcome message yet.' %></p>
         </div>
       </div>
       <% } %>
@@ -50,6 +61,7 @@
           <form method="POST" action="/welcome-messages/<%= w.twitchUserId %>" class="form-row-wrap items-end mt-05">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <input type="hidden" name="shown" value="<%= w.message %>">
+            <input type="hidden" name="page" value="<%= page %>">
             <input class="input form-col-grow" type="text" name="message" value="<%= w.message %>" aria-label="Welcome message for <%= w.displayName %>" required>
             <div>
               <button type="submit" class="btn">Save</button>
@@ -58,10 +70,18 @@
           <form method="POST" action="/welcome-messages/<%= w.twitchUserId %>/delete" class="mt-05">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <input type="hidden" name="shown" value="<%= w.message %>">
+            <input type="hidden" name="page" value="<%= page %>">
             <button type="submit" class="btn btn-ghost btn-sm" aria-label="Remove welcome message for <%= w.displayName %>">Remove</button>
           </form>
         </div>
       </div>
+      <% } %>
+      <% if (page > 1 || hasNextPage) { %>
+      <nav class="form-row-wrap items-center card-spaced" aria-label="Pages of welcome messages">
+        <% if (page > 1) { %><a class="btn btn-ghost btn-sm" href="/welcome-messages?page=<%= page - 1 %>">Newer</a><% } %>
+        <span class="hint hint-compact">Page <%= page %></span>
+        <% if (hasNextPage) { %><a class="btn btn-ghost btn-sm" href="/welcome-messages?page=<%= page + 1 %>">Older</a><% } %>
+      </nav>
       <% } %>
     </section>
     <% } %>

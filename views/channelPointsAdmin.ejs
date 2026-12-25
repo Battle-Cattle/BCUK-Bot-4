@@ -24,15 +24,7 @@
         confirmation_failed:   'Failed to save companion confirmation — please try again, or reconnect Twitch if this keeps happening.',
         confirmation_unsupported: 'Companion confirmation only works for rewards created by the bot — Twitch only lets the app that created a reward refund its redemptions.',
         offline_pause_failed:  'Failed to save the offline pause setting — please try again.',
-        welcome_reward_managed: 'That reward belongs to welcome messages — change it in the Welcome messages section.',
-        welcome_invalid_cost:  'The welcome reward needs a cost of at least 1 point.',
-        welcome_reconnect:     'Reconnect Twitch to switch welcome messages on.',
-        welcome_not_owner:     'Your Twitch account has changed — reconnect Twitch, then switch welcome messages on again.',
-        welcome_unsupported:   'Twitch only offers channel points to Affiliates and Partners.',
-        welcome_create_refused: 'Twitch would not create the reward. If you already have one called “Set your welcome message”, delete it and save again. Otherwise you may be at Twitch’s reward limit.',
-        welcome_reward_pending: 'Welcome messages are on, but the reward could not be shown on Twitch yet — save again.',
-        welcome_hide_failed:   'Welcome messages are off, but the reward could not be disabled on Twitch. Reconnect Twitch if needed, then save again.',
-        welcome_switch_failed: 'Failed to save the welcome message setting — please try again.',
+        welcome_reward_managed: 'That reward belongs to welcome messages — change it on the Welcome Messages page.',
       }; %>
       <%= errorMessages[error] ?? `An error occurred (${error}).` %>
     </div>
@@ -49,8 +41,6 @@
         pricing_settings_saved: 'Pricing settings saved.',
         confirmation_saved:     'Companion confirmation saved.',
         offline_pause_saved:    'Offline pause setting saved.',
-        welcome_on:             'Welcome messages are on.',
-        welcome_off:            'Welcome messages are off.',
       }; %>
       <%= successMessages[success] ?? 'Done.' %>
     </div>
@@ -71,7 +61,6 @@
     </section>
     <%# Shown while disconnected too, so a streamer can always turn the pause off. %>
     <%- include('partials/offlinePauseSettings') %>
-    <%- include('partials/welcomeSettings') %>
     <% } else { %>
 
     <%# ── Pricing Settings ────────────────────────────────────────── %>
@@ -105,7 +94,6 @@
     </section>
 
     <%- include('partials/offlinePauseSettings') %>
-    <%- include('partials/welcomeSettings') %>
 
     <%# ── Create Reward ───────────────────────────────────────────── %>
     <section class="section">
@@ -157,7 +145,7 @@
       </div>
       <% } else { %>
       <% for (const r of rewards) { %>
-      <% const isWelcome = !!locals.welcome && r.rewardId === locals.welcome.rewardId; %>
+      <% const isWelcome = r.rewardId === locals.welcomeRewardId; %>
       <div class="card card-spaced">
         <div class="card-body">
           <div class="form-row-wrap items-center justify-between">
@@ -178,7 +166,7 @@
               <p class="hint hint-compact">Demand: <span id="demand-<%= r.rewardId %>"><%= (r.config.demand * 100).toFixed(1) %>%</span> — computed price (updates live as demand changes): <span id="price-<%= r.rewardId %>"><%= r.previewPrice.toLocaleString() %></span> pts</p>
               <% } %>
             </div>
-            <% if (isWelcome) { %><p class="hint hint-compact">Managed by Welcome messages</p><% } %>
+            <% if (isWelcome) { %><p class="hint hint-compact">Managed on the <a href="/welcome-messages">Welcome Messages page</a></p><% } %>
             <% if (r.twitchReward && !isWelcome) { %>
             <form method="POST" action="/channel-points/rewards/<%= r.rewardId %>/delete" class="m-0">
               <input type="hidden" name="_csrf" value="<%= csrfToken %>">

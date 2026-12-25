@@ -8,19 +8,23 @@ vi.mock('../../twitch/welcome/welcomeReward', () => ({ enableWelcomeReward: vi.f
 vi.mock('../csrf', () => ({
   csrfProtection: (req: any, res: any, next: any) => (req.headers['x-bad-csrf'] ? res.status(403).end() : next()),
 }));
+vi.mock('../../twitch/eventsub/twitchEventSubCreate', () => ({ hasAuthFailedSubs: vi.fn() }));
+vi.mock('./streamerRewards', () => ({ fetchStreamerRewards: vi.fn() }));
 vi.mock('../middleware', () => ({ requireAuth: (_req: any, _res: any, next: any) => next() }));
 
 import supertest from 'supertest';
-import { router, loadWelcomePanel } from './channelPointsAdminWelcome';
+import { router, loadWelcomePanel } from './viewerWelcomesSettings';
 import { getStreamerByDiscordId, getViewerWelcomeSettings } from '../../db';
 import { enableWelcomeReward, disableWelcomeReward } from '../../twitch/welcome/welcomeReward';
+import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
+import { fetchStreamerRewards } from './streamerRewards';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { makeSessionUser } from '../../test-utils/fixtures';
 
 /** Posts the welcome form as a signed-in user. */
 function post(body: Record<string, string>) {
   return supertest(buildTestApp({ router, bodyParser: 'urlencoded', sessionUser: makeSessionUser({}) }))
-    .post('/settings/welcome').type('form').send(body);
+    .post('/settings').type('form').send(body);
 }
 
 beforeEach(() => {
@@ -30,58 +34,74 @@ beforeEach(() => {
   vi.mocked(disableWelcomeReward).mockResolvedValue(null);
 });
 
-describe('POST /settings/welcome', () => {
+describe('POST /settings', () => {
   it('switches on with the submitted cost', async () => {
     const res = await post({ enabled: 'on', cost: '500' });
-    expect(res.headers.location).toBe('/channel-points?success=welcome_on');
+    expect(res.headers.location).toBe('/welcome-messages?success=welcome_on');
     expect(enableWelcomeReward).toHaveBeenCalledWith(7, 500);
   });
 
   it('needs a CSRF token', async () => {
     const app = buildTestApp({ router, bodyParser: 'urlencoded', sessionUser: makeSessionUser({}) });
-    const res = await supertest(app).post('/settings/welcome').set('x-bad-csrf', '1').type('form').send({ enabled: 'on', cost: '5' });
+    const res = await supertest(app).post('/settings').set('x-bad-csrf', '1').type('form').send({ enabled: 'on', cost: '5' });
     expect(res.status).toBe(403);
     expect(enableWelcomeReward).not.toHaveBeenCalled();
   });
 
   it('switches off whatever the cost field holds', async () => {
     const res = await post({ cost: '' });
-    expect(res.headers.location).toBe('/channel-points?success=welcome_off');
+    expect(res.headers.location).toBe('/welcome-messages?success=welcome_off');
     expect(disableWelcomeReward).toHaveBeenCalledWith(7);
   });
 
   it.each(['', '0', 'abc'])('refuses to switch on with the cost %j', async (cost) => {
     const res = await post({ enabled: 'on', cost });
-    expect(res.headers.location).toBe('/channel-points?error=welcome_invalid_cost');
+    expect(res.headers.location).toBe('/welcome-messages?error=welcome_invalid_cost');
     expect(enableWelcomeReward).not.toHaveBeenCalled();
   });
 
   it('passes on why it failed', async () => {
     vi.mocked(enableWelcomeReward).mockResolvedValue('welcome_unsupported');
-    expect((await post({ enabled: 'on', cost: '5' })).headers.location).toBe('/channel-points?error=welcome_unsupported');
+    expect((await post({ enabled: 'on', cost: '5' })).headers.location).toBe('/welcome-messages?error=welcome_unsupported');
     vi.mocked(disableWelcomeReward).mockRejectedValue(new Error('db down'));
-    expect((await post({})).headers.location).toBe('/channel-points?error=welcome_switch_failed');
+    expect((await post({})).headers.location).toBe('/welcome-messages?error=welcome_switch_failed');
   });
 
   it('refuses someone who is not a streamer', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(null);
-    expect((await post({ enabled: 'on', cost: '5' })).headers.location).toBe('/channel-points?error=not_a_streamer');
+    expect((await post({ enabled: 'on', cost: '5' })).headers.location).toBe('/welcome-messages?error=not_a_streamer');
     expect(enableWelcomeReward).not.toHaveBeenCalled();
   });
 });
 
 describe('loadWelcomePanel', () => {
-  const CONNECTED = { isConnected: true, needsReconnect: false };
+  const STREAMER = { id: 7, twitch_name: 'streamer', eventsub_access_token: 'enc' };
   const stored = { enabled: true, rewardId: 'r', connectedAccountId: 'a', ownsWelcomes: true };
   const good = { id: 'r', cost: 900, is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false };
+  const load = (streamer: object | null = STREAMER) => loadWelcomePanel(streamer as never);
 
   it('starts from the default cost before there is a reward', async () => {
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ ...stored, enabled: false, rewardId: null });
-    await expect(loadWelcomePanel({ id: 7 }, CONNECTED, [])).resolves.toMatchObject({ cost: 1000 });
+    vi.mocked(fetchStreamerRewards).mockResolvedValue([]);
+    await expect(load()).resolves.toMatchObject({ cost: 1000 });
   });
 
   it('is null for someone who is not a streamer', async () => {
-    await expect(loadWelcomePanel(null, CONNECTED, [])).resolves.toBeNull();
+    await expect(load(null)).resolves.toBeNull();
+    expect(fetchStreamerRewards).not.toHaveBeenCalled();
+  });
+
+  it('gives up on a reward lookup that takes too long, so the page still shows', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
+      vi.mocked(fetchStreamerRewards).mockReturnValue(new Promise(() => {}));
+      const panel = load();
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(panel).resolves.toMatchObject({ cost: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
@@ -89,9 +109,19 @@ describe('loadWelcomePanel', () => {
     ['a missing reward', true, [], 'not_redeemable', null],
     ['a reward that skips the queue', true, [{ ...good, should_redemptions_skip_request_queue: true }], 'not_redeemable', 900],
     ['a reward still enabled while off', false, [good], 'still_visible', 900],
-    ['rewards that could not be listed', true, [], null, null, { isConnected: false, needsReconnect: false }],
-  ])('describes %s', async (_label, enabled, rewards, warning, cost, connection = CONNECTED) => {
+  ])('describes %s', async (_label, enabled, rewards, warning, cost) => {
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ ...stored, enabled });
-    await expect(loadWelcomePanel({ id: 7 }, connection, rewards as never)).resolves.toEqual({ enabled, rewardId: 'r', ownsWelcomes: true, warning, cost });
+    vi.mocked(fetchStreamerRewards).mockResolvedValue(rewards as never);
+    await expect(load()).resolves.toEqual({ enabled, connected: true, rewardId: 'r', ownsWelcomes: true, warning, cost });
+  });
+
+  it.each([
+    ['not connected', { ...STREAMER, eventsub_access_token: null }, false],
+    ['needing to reconnect', STREAMER, true],
+  ])('lists no rewards and warns of nothing while %s', async (_label, streamer, authFailed) => {
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
+    vi.mocked(hasAuthFailedSubs).mockReturnValue(authFailed);
+    await expect(load(streamer)).resolves.toMatchObject({ connected: false, warning: null, cost: null });
+    expect(fetchStreamerRewards).not.toHaveBeenCalled();
   });
 });

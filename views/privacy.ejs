@@ -123,8 +123,13 @@
               that browser has lost its subscription or the page can't check it. We also delete a
               subscription after the push service reports it gone, trying again after a later send if that fails.</li>
             <li>Server logs are kept for 14 days, then deleted.</li>
-            <li>If your account is removed from the system, your stored Discord/Twitch data is deleted
-              with it, including any encrypted Twitch tokens, passkeys, push subscriptions, and your companion app token.</li>
+            <li>If your account is removed from the system, the data held against that account is deleted with it,
+              including any encrypted Twitch tokens, passkeys, push subscriptions, your companion app token and, if
+              you're a streamer, your own channel's records. A Streamdeck key hash is not deleted automatically, so
+              ask for that to be removed too. Data about you as a viewer of other streamers' channels, including Recent
+              Events entries, Loyalty Points balances, welcome messages and companion confirmation records, is stored
+              against your Twitch identity and is not deleted with your account. You can ask a server administrator to
+              delete it.</li>
             <li>You can disconnect Twitch stream notifications at any time from User Settings, which
               deletes your stored Twitch tokens.</li>
             <li>You can remove your own passkeys at any time from User Settings.</li>

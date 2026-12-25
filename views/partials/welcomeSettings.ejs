@@ -1,16 +1,20 @@
-<%# The welcome message switch on the Channel Points page. Needs csrfToken and welcome
-     ({ enabled, rewardId, ownsWelcomes, cost, warning }, or null for a non-streamer). %>
+<%# The welcome message switch on the Welcome Messages page. Needs csrfToken and welcome
+     ({ enabled, connected, rewardId, ownsWelcomes, cost, warning }, or null for a non-streamer), and welcomeFailed
+     when the settings couldn't be read. %>
+<% if (locals.welcomeFailed) { %>
+<p class="hint text-danger">The welcome message switch couldn't be loaded — reload the page to try again.</p>
+<% } %>
 <% if (locals.welcome) { %>
 <section class="section">
   <h2 class="section-title">Welcome messages</h2>
   <p class="hint mb-075">
     Viewers spend channel points to set their own welcome, which the bot posts on their first chat message of each stream.
     Links, mentions, commands and messages over 300 characters are refunded; nothing else is filtered, so check
-    <a href="/welcome-messages">what your viewers have set</a>.
+    what your viewers have set below.
   </p>
   <div class="card">
     <div class="card-body">
-      <form method="POST" action="/channel-points/settings/welcome" class="form-row-wrap items-end">
+      <form method="POST" action="/welcome-messages/settings" class="form-row-wrap items-end">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>">
         <label class="checkbox-input-label">
           <input type="checkbox" name="enabled" <%= welcome.enabled ? 'checked' : '' %>>
@@ -24,6 +28,9 @@
           <button type="submit" class="btn">Save</button>
         </div>
       </form>
+      <% if (!welcome.connected) { %>
+      <p class="hint hint-compact text-danger mt-05">Twitch isn't connected, or needs new permissions. <a href="/user/settings/twitch-connect">Reconnect Twitch</a> to switch welcomes on.</p>
+      <% } %>
       <% if (!welcome.ownsWelcomes) { %>
       <p class="hint hint-compact text-danger mt-05">Your Twitch account has changed — reconnect Twitch before switching welcomes on.</p>
       <% } else if (welcome.warning === 'not_redeemable') { %>

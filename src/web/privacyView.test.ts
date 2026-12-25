@@ -25,7 +25,15 @@ describe('privacy view — sessions and push (#1550)', () => {
     expect(html).toContain('turn browser push notifications off with the Turn off button on the Health page');
     expect(html).toContain('The button isn\'t always there, for example when that browser has lost its subscription or the page can\'t check it.');
     expect(html).toContain('after the push service reports it gone, trying again after a later send if that fails');
-    expect(html).toContain('passkeys, push subscriptions, and your companion app token');
+    expect(html).toContain('passkeys, push subscriptions, your companion app token');
+  });
+});
+
+describe('privacy view — account removal (#1623)', () => {
+  it('says what is not deleted with the account', async () => {
+    const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
+    expect(html).toContain('A Streamdeck key hash is not deleted automatically');
+    expect(html).toContain('Data about you as a viewer of other streamers\' channels, including Recent Events entries, Loyalty Points balances, welcome messages and companion confirmation records, is stored against your Twitch identity and is not deleted with your account.');
   });
 });
 

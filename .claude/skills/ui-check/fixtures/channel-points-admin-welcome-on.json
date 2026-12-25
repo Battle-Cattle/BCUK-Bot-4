@@ -1,7 +1,7 @@
 {
-  "_comment": "Illustrative data for ui-check only. Welcome messages are on and the one listed reward is theirs, with a warning that it needs repair.",
+  "_comment": "Illustrative data for ui-check only. The one listed reward is the welcome messages one, so it is managed from the Welcome Messages page.",
   "extends": "channel-points-admin.json",
   "locals": {
-    "welcome": { "enabled": true, "rewardId": "rwd1", "ownsWelcomes": true, "cost": 200, "warning": "not_redeemable" }
+    "welcomeRewardId": "rwd1"
   }
 }
