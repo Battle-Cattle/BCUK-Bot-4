@@ -83,7 +83,7 @@
     "eslint": "^10.17.0",
     "eslint-plugin-jsdoc": "^65.9.0",
     "eslint-plugin-sonarjs": "^4.2.3",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "knip": "6.57.0",
     "madge": "^8.0.0",
     "postcss": "^8.5.35",
