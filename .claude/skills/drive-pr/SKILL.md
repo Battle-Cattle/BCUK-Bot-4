@@ -30,7 +30,7 @@ Subscribe to its activity (`subscribe_pr_activity`) and end the turn. Never poll
 
 A PR is done when CI is green, Qlty lists none of the PR's findings, and the latest Merge Risk and Security architecture risk are resolved or explicitly accepted. Then tell the user; don't merge. **Merge authorisation is per PR**: merge only when the owner says so for that specific PR, and only when `status.mjs` ends `Mergeable: yes` or the owner explicitly accepts the gap. An earlier "merge" for another PR doesn't carry over.
 
-**Deferred CodeRabbit findings:** a finding you move out of the PR's scope into an issue (an architecture or Security architecture finding, or anything that would widen the PR) gets the `coderabbit:deferred` label; one that came from the Security architecture risk or Architecture Findings also gets `coderabbit:security-architecture`, in addition. Don't let CodeRabbit widen the PR: fix only the in-scope inline findings and file the rest (`issue-management`, Out-of-scope findings).
+**Deferred CodeRabbit findings:** a finding you move out of the PR's scope into an issue or a leftovers checklist line (an architecture or Security architecture finding, or anything that would widen the PR) means that issue or checklist gets the `coderabbit:deferred` label; one that came from the Security architecture risk or Architecture Findings also gets `coderabbit:security-architecture`, in addition. Don't let CodeRabbit widen the PR: fix only the in-scope inline findings and file the rest (`issue-management`, Out-of-scope findings).
 
 ## Rules: Qlty
 

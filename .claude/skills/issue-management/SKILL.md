@@ -48,14 +48,36 @@ The main session adds these links in every session: `issue-gardener` has no tool
 
 ## Out-of-scope findings
 
-A failure or gap found while working on something else (a `ui-check` run, the `acceptance-checker`, CI, a review) that the current PR shouldn't fix is never left only in the PR text or the chat. That includes process, tooling and CI problems: a flaky test, a hook or skill that misbehaves, an instruction that is missing or wrong. The owner prioritises these against other issues, so **raise them, don't fix them straight away**. The exceptions are a fix inside the current PR's own scope and one the owner explicitly asks for. Each one gets an issue, in this order:
+A failure or gap found while working on something else (a `ui-check` run, the `acceptance-checker`, CI, a review) is never left only in the chat. That includes process, tooling and CI problems: a flaky test, a hook or skill that misbehaves, an instruction that is missing or wrong. The owner prioritises these against other work, so **raise them, don't fix them straight away**. Where each one goes, taking the first row that fits:
 
-1. **Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue covers it, comment there with the new evidence (page, fixture, ratio, PR) instead of opening a duplicate. If a closed one covers it, say so in a new issue that links it.
-2. **Otherwise open one**: a title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label, a `severity:*` label and an `area:*` label. Don't fix it in the PR that found it, or in a PR of its own, until the user prioritises it or asks for the fix.
-   A finding deferred out of a PR on CodeRabbit's advice also gets the `coderabbit:deferred` label, plus `coderabbit:security-architecture` when it came from the Security architecture risk or Architecture Findings, so the owner can plan the deferred work.
-3. **Add blocked-by links** (above) if the finding must be done before an existing issue, or after one.
-4. **Set Priority and Effort** yourself on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
-5. Name each issue, and each comment added to an existing one, in the PR description's out-of-scope list and in the reply to the user.
+| Finding | Where it goes |
+|---|---|
+| Inside the current PR's own scope, or the owner asked for the fix | Fix it in the PR |
+| Trivial: a few lines in code the PR already changes, with no new behaviour, migration or design choice | Fix it in the PR, and say so in the description |
+| `severity:medium` or higher, or a security weakness (the `security` type) | Its own issue |
+| Any other low-severity finding that someone should do | A line on the area's leftovers checklist |
+| Something nobody would ever schedule (a theoretical edge case with no user-visible effect) | A line in the PR description saying why it isn't filed |
+
+A rating from CodeRabbit is evidence, not the severity: judge that yourself.
+
+**Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue or checklist line covers it, comment on that issue with the new evidence (page, fixture, ratio, PR) instead of adding another. If a closed one covers it, say so in the new issue or line and link it.
+
+### An issue of its own
+
+1. A title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label, a `severity:*` label and an `area:*` label.
+2. **Add blocked-by links** (above) if the finding must be done before an existing issue, or after one. A finding that blocks or is blocked gets its own issue, never a checklist line.
+3. **Set Priority and Effort** yourself on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
+
+### Leftovers checklists
+
+- **One open checklist per area**, titled `Leftovers: <area>` (e.g. `Leftovers: twitch`), with the `chore`, `severity:low` and `area:*` labels, Priority `Low` and Effort `Medium`. Open it when the first line needs it. A finding spanning two areas goes on the one where the fix lands.
+- One line per finding in the body: ``- [ ] <problem> (`<file>`). Done when <observable result>. From PR #<n>, `<sha>`.``
+- **Re-read the body immediately before editing it**, and append without rewriting other lines: another session may have added one.
+- **A CodeRabbit deferral** says so in its line, and the checklist takes `coderabbit:deferred` (plus `coderabbit:security-architecture` when it came from the Security architecture risk or Architecture Findings).
+- A line that turns out to be medium or higher moves to its own issue; strike it through with the new number.
+- **Clearing one:** a cleanup PR takes a few related lines, says `Part of #<checklist>` (never `Closes` while lines remain), and ticks them with the PR number once merged. Propose a cleanup PR to the owner when a checklist reaches 10 open lines. Close it when every line is ticked or struck through.
+
+A deferred finding that gets its own issue takes the same `coderabbit:*` labels. Don't fix any of these in a PR of their own until the user prioritises them or asks. Name each issue, checklist line and comment added in the PR description's out-of-scope list and in the reply to the user.
 
 ## Delegating
 
