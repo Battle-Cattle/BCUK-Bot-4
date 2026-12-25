@@ -68,7 +68,7 @@ async function discardSupersededMessage(msg: { id: string; channelId: string }, 
  * resulting message location in both the in-memory live-state map and the DB.
  * No-ops (storing a state with null message fields) if the Discord client isn't ready.
  * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
- * @param streamerData - Full streamer record (including its stream group) from the database.
+ * @param streamerData - The streamer's DB row id and stream group.
  * @param stream - The live Twitch stream data.
  * @param isCurrent - See `withLoginLock` in twitchMonitorPoll.ts; checked after each `await` so a
  *   caller superseded by a newer same-login operation stops instead of mutating `liveStates` or
@@ -78,7 +78,7 @@ async function discardSupersededMessage(msg: { id: string; channelId: string }, 
  */
 export async function postAnnouncement(
   liveStates: Map<string, LiveState>,
-  streamerData: DbStreamerFull,
+  streamerData: Pick<DbStreamerFull, 'id' | 'group'>,
   stream: TwitchStream,
   isCurrent: () => boolean = () => true,
 ): Promise<void> {

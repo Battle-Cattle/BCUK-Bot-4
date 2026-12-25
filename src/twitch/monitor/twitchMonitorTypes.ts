@@ -36,7 +36,7 @@ export interface LiveState {
  * @returns A fresh live state with no offline timer.
  */
 export function makeLiveState(
-  streamer: DbStreamerFull,
+  streamer: Pick<DbStreamerFull, 'id' | 'group'>,
   stream: TwitchStream,
   messageId: string | null,
   channelId: string | null,

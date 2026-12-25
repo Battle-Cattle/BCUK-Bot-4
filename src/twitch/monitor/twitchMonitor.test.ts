@@ -33,6 +33,7 @@ import {
 } from './twitchMonitor';
 import { getAllStreamersWithGroups, clearStreamerLive } from '../../db';
 import { getUsers, getStreams } from '../twitchApi';
+import { performStartupLiveCheck } from './twitchMonitorStartup';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { getDiscordClient } from '../../discord/discordClientStore';
 import * as twitchMonitorAnnouncements from './twitchMonitorAnnouncements';
@@ -186,6 +187,177 @@ describe('triggerImmediateLiveCheck', () => {
     await expect(triggerImmediateLiveCheck('teststreamer')).resolves.toBeUndefined();
 
     expect(getLiveStates('guild-1')).toHaveLength(0);
+  });
+});
+
+// The poll and immediate checks ask Helix outside the login lock, so their answers can arrive out of order.
+describe('out-of-order Helix answers', () => {
+  type Streams = Awaited<ReturnType<typeof getStreams>>;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue([makeStreamer()] as any);
+    vi.mocked(getUsers).mockResolvedValue([{ login: 'teststreamer', id: 'uid-5' }]);
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient() as any);
+    await startTwitchMonitor();
+  });
+
+  afterEach(async () => {
+    await stopTwitchMonitor();
+    vi.useRealTimers();
+  });
+
+  /**
+   * Holds back the next Helix answer.
+   * @returns A function that gives that answer.
+   */
+  function holdNextAnswer(): (streams: Streams) => void {
+    let answer!: (streams: Streams) => void;
+    vi.mocked(getStreams).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    return (streams) => answer(streams);
+  }
+
+  it('drops an immediate check answer older than a tick that found the channel offline (#1612)', async () => {
+    const answerImmediate = holdNextAnswer();
+    const immediate = triggerImmediateLiveCheck('teststreamer');
+    vi.mocked(getStreams).mockResolvedValueOnce([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    answerImmediate([makeStream()] as any);
+    await immediate;
+
+    expect(getLiveStates('guild-1')).toHaveLength(0);
+    expect(getStreamStats('teststreamer')).toMatchObject({ live: false });
+    expect(setTwitchChannelLive).not.toHaveBeenCalledWith('teststreamer', true);
+  });
+
+  it('does not let a dropped answer supersede an announcement still sending after the lock timed out', async () => {
+    const channel = makeTextChannel();
+    let finishSend!: (msg: unknown) => void;
+    channel.send.mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    const answerOlder = holdNextAnswer();
+    const older = triggerImmediateLiveCheck('teststreamer');
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
+    const newer = triggerImmediateLiveCheck('teststreamer');
+    await vi.advanceTimersByTimeAsync(20_000); // LOGIN_LOCK_TIMEOUT_MS
+    await newer;
+
+    answerOlder([makeStream()] as any);
+    await older;
+    finishSend({ id: 'msg1', channelId: '111' });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(getLiveStates('guild-1')[0]!.messageId).toBe('msg1');
+    expect(channel.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds an immediate check back until a restart has finished its startup live-check', async () => {
+    let finishStartup!: () => void;
+    vi.mocked(performStartupLiveCheck).mockImplementationOnce(() => new Promise<void>((resolve) => { finishStartup = resolve; }));
+    const restart = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(getStreams).mockResolvedValue([]);
+
+    const immediate = triggerImmediateLiveCheck('teststreamer');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getStreams).not.toHaveBeenCalled();
+
+    finishStartup();
+    await Promise.all([restart, immediate]);
+    expect(getStreams).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps waiting when a second restart begins during the wait', async () => {
+    const finish: (() => void)[] = [];
+    const slowStartup = () => new Promise<void>((resolve) => { finish.push(resolve); });
+    vi.mocked(performStartupLiveCheck).mockImplementationOnce(slowStartup).mockImplementationOnce(slowStartup);
+    const first = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(getStreams).mockResolvedValue([]);
+    const immediate = triggerImmediateLiveCheck('teststreamer');
+    const second = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+
+    finish[0]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getStreams).not.toHaveBeenCalled();
+
+    finish[1]!();
+    await Promise.all([first, second, immediate]);
+    expect(getStreams).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the answer of a check that asked before a restart', async () => {
+    const answer = holdNextAnswer();
+    const immediate = triggerImmediateLiveCheck('teststreamer');
+    await vi.advanceTimersByTimeAsync(0);
+    await restartTwitchMonitor();
+
+    answer([makeStream()] as any);
+    await immediate;
+
+    expect(getLiveStates('guild-1')).toHaveLength(0);
+  });
+
+  it('lets an immediate check finish posting before a restart reloads the stored announcements', async () => {
+    const channel = makeTextChannel();
+    let finishSend!: (msg: unknown) => void;
+    channel.send.mockImplementationOnce(() => new Promise((resolve) => { finishSend = resolve; }));
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    vi.mocked(getStreams).mockResolvedValue([makeStream()] as any);
+    const immediate = triggerImmediateLiveCheck('teststreamer');
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(getAllStreamersWithGroups).mockClear();
+
+    const restart = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getAllStreamersWithGroups).not.toHaveBeenCalled();
+    // A check arriving during the teardown applies nothing: the startup live-check covers it.
+    await triggerImmediateLiveCheck('teststreamer');
+
+    finishSend({ id: 'msg1', channelId: '111' });
+    await Promise.all([immediate, restart]);
+    expect(getAllStreamersWithGroups).toHaveBeenCalledTimes(1);
+    expect(channel.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting for a stalled post, so a restart is not held up', async () => {
+    const channel = makeTextChannel();
+    channel.send.mockImplementationOnce(() => new Promise(() => {}));
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    vi.mocked(getStreams).mockResolvedValue([makeStream()] as any);
+    // Two rows would take two lock turns; a second check queued behind the first stands in for that.
+    const first = triggerImmediateLiveCheck('teststreamer');
+    const second = triggerImmediateLiveCheck('teststreamer');
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(getAllStreamersWithGroups).mockClear();
+
+    const restart = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(getAllStreamersWithGroups).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await Promise.all([first, second, restart]);
+  });
+
+  it('drops a tick answer older than an applied immediate check, but still tells the listeners (#1635)', async () => {
+    const updates: string[][] = [];
+    onStreamStatsUpdated((logins) => updates.push(logins));
+    const answerTick = holdNextAnswer();
+    await vi.advanceTimersByTimeAsync(60_000);
+    vi.mocked(getStreams).mockResolvedValueOnce([makeStream()] as any);
+    await triggerImmediateLiveCheck('teststreamer');
+    updates.length = 0;
+
+    answerTick([]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(handleStreamOffline).not.toHaveBeenCalled();
+    expect(getLiveStates('guild-1')).toHaveLength(1);
+    expect(getStreamStats('teststreamer')).toMatchObject({ live: true });
+    expect(updates).toEqual([['teststreamer']]);
   });
 });
 

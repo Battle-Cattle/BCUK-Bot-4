@@ -12,7 +12,10 @@ vi.mock('./twitchMonitorOffline', () => ({
   handleStreamOffline: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { handlePollStreamer, dispatchStreamerPolls } from './twitchMonitorPoll';
+vi.mock('./twitchMonitorStaleMessages', () => ({ retryUndeleted: vi.fn() }));
+
+import { handlePollStreamer, dispatchStreamerPolls, applyPollAnswer } from './twitchMonitorPoll';
+import { retryUndeleted } from './twitchMonitorStaleMessages';
 import { postAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { setTwitchChannelLive } from '../../shared/statusStore';
@@ -225,5 +228,16 @@ describe('dispatchStreamerPolls', () => {
     const loginToUserId = new Map<string, string>();
     await dispatchStreamerPolls(liveStates, loginToUserId, [makeStreamer({ twitch_name: null })], new Map());
     expect(postAnnouncement).not.toHaveBeenCalled();
+  });
+});
+
+describe('applyPollAnswer', () => {
+  it('starts the stale delete retry without waiting for it', async () => {
+    const liveStates = new Map<string, LiveState>();
+    vi.mocked(retryUndeleted).mockReturnValueOnce(new Promise<void>(() => {}));
+
+    await applyPollAnswer(liveStates, new Map(), [], new Map(), 1);
+
+    expect(retryUndeleted).toHaveBeenCalledWith(liveStates);
   });
 });

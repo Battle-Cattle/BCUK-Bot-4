@@ -15,11 +15,11 @@ import {
 } from './twitchMonitorMultitwitch';
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
 import { performStartupLiveCheck } from './twitchMonitorStartup';
-import { handlePollStreamer, dispatchStreamerPolls } from './twitchMonitorPoll';
-import { withLoginLock } from './twitchMonitorLoginLock';
+import { applyPollAnswer, dispatchStreamerPolls } from './twitchMonitorPoll';
+import { nextSnapshot, applyAnswers, holdImmediateChecks, startupSettled, applyWhileOpen, closeChecks } from './twitchMonitorSnapshots';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
-import { recordStreamStatsPoll, dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
+import { dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
 
 const log = createLogger('TwitchMonitor');
 
@@ -60,6 +60,7 @@ async function pollStreams(): Promise<void> {
         return;
       }
 
+      const snapshot = nextSnapshot();
       const liveStreams = await getStreams(userIds);
       // Helix answered for every login in the batch: each is now known live or offline, whether or not that changed. A
       // failed `getStreams` throws above, so a stalled monitor leaves this time behind (the dashboard can show it as stale).
@@ -67,8 +68,7 @@ async function pollStreams(): Promise<void> {
       const liveByUserId = new Map(
         liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
       );
-      recordStreamStatsPoll(loginToUserId, liveByUserId);
-      await dispatchStreamerPolls(liveStates, loginToUserId, streamersData, liveByUserId);
+      await applyPollAnswer(liveStates, loginToUserId, streamersData, liveByUserId, snapshot);
       recordMonitorPoll(true);
     } catch (err) {
       log.error('Poll error:', err);
@@ -86,32 +86,33 @@ async function pollStreams(): Promise<void> {
  * to react faster than the 60s poll while reusing the same announcement and
  * offline-grace-period logic as the poller. The per-login `withLoginLock` ensures this
  * never runs concurrently with a 60s poll tick (or another immediate check) for the same
- * login, so the two triggers can't race on the same `liveStates` entry.
+ * login, so the two triggers can't race on the same `liveStates` entry. A check made while the monitor is starting waits
+ * for the startup live-check, which alone decides what happens to the announcements stored before a restart.
  *
  * @param login - Twitch login name of the streamer to check.
  */
 export async function triggerImmediateLiveCheck(login: string): Promise<void> {
   const loginKey = login.toLowerCase();
-  const userId = loginToUserId.get(loginKey);
+  const startup = startupSettled();
+  if (startup) await startup;
+  const userIds = loginToUserId;
+  const userId = userIds.get(loginKey);
   if (!userId) return;
   const matching = streamersData.filter((s) => s.twitch_name?.toLowerCase() === loginKey);
   if (matching.length === 0) return;
 
   try {
+    const snapshot = nextSnapshot();
     const streams = await getStreams([userId]);
+    // A restart may have happened while getStreams was in flight: this answer belongs to the run that asked, and could
+    // write a removed channel's stats back after the restart pruned them.
+    if (loginToUserId !== userIds || userIds.get(loginKey) !== userId) return;
     const liveByUserId = new Map(
       streams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
     );
-    // A restart may have removed or remapped the login while getStreams was in flight: recording then would write a
-    // removed channel's stats back after the restart pruned them.
-    if (loginToUserId.get(loginKey) === userId) recordStreamStatsPoll(new Map([[loginKey, userId]]), liveByUserId);
-    for (const streamer of matching) {
-      try {
-        await withLoginLock(loginKey, () => handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId));
-      } catch (err) {
-        log.error(`Immediate live check failed for ${loginKey} in group ${streamer.group.name}:`, err);
-      }
-    }
+    // A later read has already answered, which makes this answer out of date.
+    if (!applyAnswers(new Map([[loginKey, userId]]), liveByUserId, snapshot).has(loginKey)) return;
+    await applyWhileOpen(() => dispatchStreamerPolls(liveStates, loginToUserId, matching, liveByUserId));
   } catch (err) {
     log.error(`Immediate live check failed for ${loginKey}:`, err);
   }
@@ -120,14 +121,16 @@ export async function triggerImmediateLiveCheck(login: string): Promise<void> {
 // ─── Internal teardown ────────────────────────────────────────────────────────
 
 /**
- * Stops the poll timer, waits for any in-flight poll to finish, and clears every pending
+ * Stops the poll timer, waits for any in-flight poll, immediate check or grace-period check to finish, and clears every pending
  * offline timer.
- * @returns Resolves once no poll is running.
+ * @returns Resolves once neither is running.
  */
 async function teardown(): Promise<void> {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  // Wait for any in-flight poll to complete before callers mutate liveStates.
+  // Wait for any in-flight poll or check to complete before callers mutate liveStates.
+  const checks = closeChecks();
   await currentPollPromise;
+  await checks;
   for (const state of liveStates.values()) {
     if (state.offlineTimer) clearTimeout(state.offlineTimer);
   }
@@ -158,7 +161,7 @@ export async function startTwitchMonitor(): Promise<void> {
   dropUnmonitoredStreamStats(loginToUserId.keys());
 
   // Startup live-check: sync with any streams that went live/offline while bot was down
-  await performStartupLiveCheck(liveStates, loginToUserId, streamersData);
+  await holdImmediateChecks(performStartupLiveCheck(liveStates, loginToUserId, streamersData));
 
   pollTimer = setInterval(() => {
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));

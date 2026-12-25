@@ -68,11 +68,12 @@ export function recordStreamStatsPoll(
 }
 
 /**
- * Tells the listeners a poll ran but wrote no stats (no configured login resolved to a Twitch user), so work that
- * retries on every poll, such as a failed reward unpause, still gets its trigger. The listeners get an empty list.
+ * Tells the listeners a poll ran but wrote no stats (no configured login resolved to a Twitch user, or a later check had
+ * already written them), so work that retries on every poll, such as a failed reward unpause, still gets its trigger.
+ * @param logins - The lowercased logins the poll wrote nothing for, whose stored stats still stand.
  */
-export function notifyStreamStatsPollWithoutStats(): void {
-  for (const listener of listeners) listener([]);
+export function notifyStreamStatsPollWithoutStats(logins: string[] = []): void {
+  for (const listener of listeners) listener(logins);
 }
 
 /**
@@ -113,8 +114,9 @@ export function dropUnmonitoredStreamStats(monitored: Iterable<string>): void {
 }
 
 /**
- * Registers a listener called after each poll with the logins whose stats were just written, and after a prune with the
- * logins it removed (which then have no stats). Never removed: it lives for
+ * Registers a listener called after each check with the logins whose stats were just written, after a poll with the
+ * logins a later check had already written (their stored stats stand), and after a prune with the logins it removed
+ * (which then have no stats). Never removed: it lives for
  * the process, like `onStatusChanged`.
  * @param listener - Called with the logins written.
  */

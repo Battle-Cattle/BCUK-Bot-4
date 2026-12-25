@@ -2,10 +2,14 @@ import { createLogger } from '../../shared/logger';
 import { DbStreamerFull } from '../../db';
 import { TwitchStream } from '../twitchApi';
 import { LiveState } from './twitchMonitorTypes';
-import { postAnnouncement, editAnnouncement } from './twitchMonitorAnnouncements';
+import { postAnnouncement } from './twitchMonitorAnnouncements';
+import { refreshAnnouncement } from './twitchMonitorRefresh';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import { withLoginLock } from './twitchMonitorLoginLock';
+import { applyAnswers } from './twitchMonitorSnapshots';
+import { retryUndeleted } from './twitchMonitorStaleMessages';
+import { notifyStreamStatsPollWithoutStats } from './streamStatsStore';
 
 const log = createLogger('TwitchMonitor');
 
@@ -42,20 +46,7 @@ async function handleLiveStreamer(params: LiveStreamerParams): Promise<void> {
     return;
   }
 
-  if (existing.currentGame !== pollStream.game_name) {
-    // Game changed
-    await editAnnouncement(liveStates, existing, pollStream, 'new_game_message', isCurrent);
-    if (isCurrent()) log.info(`${loginKey} game changed to ${pollStream.game_name}`);
-  } else if (existing.title !== pollStream.title) {
-    // Title-only change — refresh the existing post without re-announcing a game change
-    await editAnnouncement(liveStates, existing, pollStream, 'live_message', isCurrent);
-    if (isCurrent()) log.info(`${loginKey} title changed`);
-  } else if (isCurrent()) {
-    // Still live, nothing changed — keep currentStream in sync (e.g. thumbnail refresh)
-    existing.currentGame = pollStream.game_name;
-    existing.title = pollStream.title;
-    existing.currentStream = pollStream;
-  }
+  await refreshAnnouncement(liveStates, existing, pollStream, isCurrent);
 }
 
 /**
@@ -119,6 +110,8 @@ export async function handlePollStreamer(
 
 /**
  * Dispatches poll results to each streamer, serializing same-login rows (shared offline-timer state) and parallelizing across logins.
+ * Every row joins its login's queue before the first `await`, so a later answer can't get between two rows of one login
+ * (see `twitchMonitorSnapshots.ts`).
  * @param liveStates - Shared per-streamer live-state map, keyed by streamer ID.
  * @param loginToUserId - Resolved Twitch login (lowercased) → user ID map for the current poll batch.
  * @param streamers - Every monitored streamer row; rows without a Twitch name are skipped.
@@ -130,24 +123,41 @@ export async function dispatchStreamerPolls(
   streamers: DbStreamerFull[],
   liveByUserId: Map<string, TwitchStream>,
 ): Promise<void> {
-  const byLogin = new Map<string, DbStreamerFull[]>();
-  for (const streamer of streamers) {
-    const key = streamer.twitch_name?.toLowerCase() ?? '';
-    if (!key) continue;
-    const existing = byLogin.get(key);
-    if (existing) existing.push(streamer);
-    else byLogin.set(key, [streamer]);
-  }
-
   await Promise.allSettled(
-    Array.from(byLogin.entries()).map(async ([loginKey, group]) => {
-      for (const streamer of group) {
-        try {
-          await withLoginLock(loginKey, (isCurrent) => handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId, isCurrent));
-        } catch (err) {
-          log.error(`Error handling streamer poll for ${loginKey} in group ${streamer.group.name}:`, err);
-        }
+    streamers.map(async (streamer) => {
+      const loginKey = streamer.twitch_name?.toLowerCase();
+      if (!loginKey) return;
+      try {
+        await withLoginLock(loginKey, (isCurrent) => handlePollStreamer(liveStates, loginToUserId, streamer, liveByUserId, isCurrent));
+      } catch (err) {
+        log.error(`Error handling streamer poll for ${loginKey} in group ${streamer.group.name}:`, err);
       }
     }),
   );
+}
+
+/**
+ * Applies one poll's answer: records it, and dispatches to the streamers whose login no later read has answered first.
+ * @param liveStates - Shared per-streamer live-state map, keyed by streamer ID.
+ * @param loginToUserId - Every login the poll asked about (lowercased), mapped to its Twitch user ID.
+ * @param streamers - Every monitored streamer row.
+ * @param liveByUserId - Currently-live streams from the poll, keyed by Twitch user ID.
+ * @param snapshot - The `nextSnapshot` number of the poll's read.
+ * @returns Resolves once the dispatch completes.
+ */
+export async function applyPollAnswer(
+  liveStates: Map<string, LiveState>,
+  loginToUserId: Map<string, string>,
+  streamers: DbStreamerFull[],
+  liveByUserId: Map<string, TwitchStream>,
+  snapshot: number,
+): Promise<void> {
+  const current = applyAnswers(loginToUserId, liveByUserId, snapshot);
+  // Nothing was written for the overtaken logins, but per-poll retries still need their tick.
+  const overtaken = [...loginToUserId.keys()].filter((login) => !current.has(login));
+  if (overtaken.length > 0) notifyStreamStatsPollWithoutStats(overtaken);
+  const due = streamers.filter((s) => current.has(s.twitch_name?.toLowerCase() ?? ''));
+  await dispatchStreamerPolls(liveStates, loginToUserId, due, liveByUserId);
+  // Not awaited: see retryUndeleted.
+  void retryUndeleted(liveStates).catch((err: unknown) => log.error('Retrying stale announcement deletes failed:', err));
 }

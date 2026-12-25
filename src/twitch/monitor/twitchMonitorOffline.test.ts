@@ -5,13 +5,16 @@ const { logMock } = vi.hoisted(() => ({
 }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => logMock }));
 vi.mock('../twitchApi', () => ({ getStreams: vi.fn() }));
-vi.mock('./twitchMonitorAnnouncements', () => ({ deleteAnnouncement: vi.fn() }));
+vi.mock('./twitchMonitorAnnouncements', () => ({
+  deleteAnnouncement: vi.fn(), editAnnouncement: vi.fn(), postAnnouncement: vi.fn(),
+}));
 vi.mock('../../shared/statusStore', () => ({ setTwitchChannelLive: vi.fn() }));
 
 import { cancelOfflineTimersForLogin, runOfflineCheck, handleStreamOffline } from './twitchMonitorOffline';
+import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { getStreams } from '../twitchApi';
-import { deleteAnnouncement } from './twitchMonitorAnnouncements';
+import { deleteAnnouncement, editAnnouncement, postAnnouncement } from './twitchMonitorAnnouncements';
 import { setTwitchChannelLive } from '../../shared/statusStore';
 import type { LiveState } from './twitchMonitorTypes';
 
@@ -101,14 +104,14 @@ describe('cancelOfflineTimersForLogin', () => {
 describe('runOfflineCheck', () => {
   it('returns early and does nothing when state is not in liveStates', async () => {
     const map = new Map<string, LiveState>();
-    await runOfflineCheck(map, new Map(), 'missing', 'alice', 'alice');
+    await runOfflineCheck(map, new Map(), 'missing', 'alice');
     expect(getStreams).not.toHaveBeenCalled();
   });
 
   it('returns early when userId is not found in loginToUserId', async () => {
     const state = makeState();
     const map = new Map([['k1', state]]);
-    await runOfflineCheck(map, new Map(), 'k1', 'alice', 'alice');
+    await runOfflineCheck(map, new Map(), 'k1', 'alice');
     expect(getStreams).not.toHaveBeenCalled();
     expect(state.offlineTimer).toBeNull();
   });
@@ -119,7 +122,7 @@ describe('runOfflineCheck', () => {
     const liveStates = new Map([['k1', state]]);
     const loginToUserId = new Map([['alice', 'uid123']]);
 
-    await runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice', 'alice');
+    await runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice');
 
     expect(getStreams).toHaveBeenCalledWith(['uid123']);
     expect(setTwitchChannelLive).toHaveBeenCalledWith('alice', false);
@@ -133,7 +136,7 @@ describe('runOfflineCheck', () => {
     const liveStates = new Map([['k1', state]]);
     const loginToUserId = new Map([['alice', 'uid123']]);
 
-    await runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice', 'alice');
+    await runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice');
 
     expect(deleteAnnouncement).not.toHaveBeenCalled();
     expect(setTwitchChannelLive).toHaveBeenCalledWith('alice', true);
@@ -146,7 +149,7 @@ describe('runOfflineCheck', () => {
     const liveStates = new Map([['k1', state]]);
     const loginToUserId = new Map([['alice', 'uid123']]);
 
-    await expect(runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice', 'alice')).rejects.toThrow('API error');
+    await expect(runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice')).rejects.toThrow('API error');
     expect(state.offlineTimer).toBeNull();
   });
 
@@ -168,7 +171,7 @@ describe('runOfflineCheck', () => {
       liveStates.set('k2', sibling);
       const successor = { user_id: 'uid123', type: 'live', started_at: '2026-01-01T12:00:00Z' } as any;
       vi.mocked(getStreams).mockResolvedValue([successor]);
-      await runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice', 'alice');
+      await runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice');
       // Every group's state is cleared and takes the stream now running, not the one that ended.
       for (const each of [state, sibling]) expect(each).toMatchObject({ offline: false, currentStream: successor });
     } finally {
@@ -182,7 +185,7 @@ describe('runOfflineCheck', () => {
     const state = makeState({ offline: true });
     const liveStates = new Map([['k1', state]]);
 
-    await expect(runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice', 'alice')).rejects.toThrow('db down');
+    await expect(runOfflineCheck(liveStates, new Map([['alice', 'uid123']]), 'k1', 'alice')).rejects.toThrow('db down');
     expect(state.offline).toBe(true);
   });
 
@@ -192,7 +195,7 @@ describe('runOfflineCheck', () => {
     const liveStates = new Map([['k1', state]]);
     const loginToUserId = new Map([['alice', 'uid123']]);
 
-    await runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice', 'alice');
+    await runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice');
 
     expect(deleteAnnouncement).toHaveBeenCalled();
   });
@@ -211,7 +214,7 @@ describe('runOfflineCheck', () => {
     const liveStates = new Map([['k1', state]]);
     const loginToUserId = new Map([['alice', 'uid123']]);
 
-    const checkPromise = runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice', 'alice');
+    const checkPromise = runOfflineCheck(liveStates, loginToUserId, 'k1', 'alice');
     await Promise.resolve();
     await Promise.resolve();
 
@@ -228,49 +231,174 @@ describe('runOfflineCheck', () => {
     clearTimeout(newerTimer);
   });
 
-  // Regression test: runOfflineCheck must route through the same per-login withLoginLock the
-  // poll loop/triggerImmediateLiveCheck use, so a concurrent operation for the same login that
-  // takes over after this check's own Helix call is in flight is recognized as superseding it —
-  // otherwise a flap right at grace-period expiry could delete an announcement a concurrent,
-  // lock-protected poll had just confirmed live. Mirrors the timeout/supersession pattern in
-  // twitchMonitorLoginLock.test.ts's `withLoginLock` suite: a later same-login lock operation only
-  // gets to run once the earlier one's lock slot frees up, which (short of it actually finishing)
-  // happens on the lock's own timeout — so this simulates that by letting the lock time out
-  // while runOfflineCheck's Helix call is still pending, using a login key unique to this test so
-  // it can't leak lock state into other tests.
-  describe('supersession via withLoginLock', () => {
+  // #1637: the check reads Helix before it queues for the login lock, so a read slower than the lock's timeout can't
+  // free the queue for an older poll answer and then be thrown away.
+  describe('a read slower than the login lock timeout', () => {
+    /**
+     * The live stream of the user ID these tests use.
+     * @returns A minimal live Helix stream.
+     */
+    const makeStream = () => ({ user_id: 'uid123', type: 'live' }) as Awaited<ReturnType<typeof getStreams>>[number];
     beforeEach(() => { vi.useFakeTimers(); });
     afterEach(() => { vi.useRealTimers(); });
 
-    it('does not delete the announcement when superseded by a newer same-login lock operation mid-check', async () => {
-      const login = 'racecondlogin';
-      let resolveGetStreams!: (streams: Awaited<ReturnType<typeof getStreams>>) => void;
-      vi.mocked(getStreams).mockImplementation(
-        () => new Promise((resolve) => { resolveGetStreams = resolve; }),
-      );
-      const state = makeState({ login });
+    /**
+     * Starts a grace check whose Helix read stays open until the returned `answer` is called.
+     * @param login Login unique to the test, so no lock or answer state leaks between tests.
+     * @returns The state being checked, the map holding it, the pending check, and its resolver.
+     */
+    function startSlowCheck(login: string) {
+      let answer!: (streams: Awaited<ReturnType<typeof getStreams>>) => void;
+      vi.mocked(getStreams).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+      const state = makeState({ login, offline: true, offlineTimer: setTimeout(() => {}, 99999) });
       const liveStates = new Map([['k1', state]]);
       const loginToUserId = new Map([[login, 'uid123']]);
+      const check = runOfflineCheck(liveStates, loginToUserId, 'k1', login);
+      return { state, liveStates, loginToUserId, check, answer: (streams: Awaited<ReturnType<typeof getStreams>>) => answer(streams) };
+    }
 
-      const checkPromise = runOfflineCheck(liveStates, loginToUserId, 'k1', login, login);
-      const checkRejection = checkPromise.catch((err: unknown) => err);
+    it('still ends the stream when an older poll answer was applied while it was reading', async () => {
+      const login = 'slowoldpoll';
+      const older = nextSnapshot();
+      const { state, liveStates, check, answer } = startSlowCheck(login);
+      await vi.advanceTimersByTimeAsync(30_000);
 
-      // Let the lock's own timeout free the queue while runOfflineCheck's getStreams() call is
-      // still pending — the only way a later same-login operation can start before this one
-      // finishes (see withLoginLock's doc comment).
-      await vi.advanceTimersByTimeAsync(20_000); // LOGIN_LOCK_TIMEOUT_MS
-      expect(await checkRejection).toBeInstanceOf(Error);
+      // The older poll answer arrives first, and cancels the grace period as a live poll does.
+      applyAnswers(new Map([[login, 'uid123']]), new Map([['uid123', makeStream()]]), older);
+      await withLoginLock(login, async () => cancelOfflineTimersForLogin(liveStates, login));
 
-      // A newer operation for the same login (e.g. a poll tick confirming the streamer is live
-      // again) takes over the lock.
-      await withLoginLock(login, async () => {});
+      answer([]);
+      await check;
 
-      // Now let the stale getStreams() call resolve with "still offline" — runOfflineCheck's
-      // fn should notice it's been superseded (isCurrent() false) and skip the delete, even
-      // though its own Helix result says offline.
-      resolveGetStreams([]);
-      await Promise.resolve();
-      await Promise.resolve();
+      expect(state.offlineTimer).toBeNull();
+      expect(setTwitchChannelLive).toHaveBeenCalledWith(login, false);
+      expect(deleteAnnouncement).toHaveBeenCalledWith(liveStates, 'k1', expect.any(Function));
+    });
+
+    it('keeps the stream live when a later read answered live first', async () => {
+      const login = 'slowlaterlive';
+      const { check, answer } = startSlowCheck(login);
+      applyAnswers(new Map([[login, 'uid123']]), new Map([['uid123', makeStream()]]), nextSnapshot());
+
+      answer([]);
+      await check;
+
+      expect(deleteAnnouncement).not.toHaveBeenCalled();
+      // The later read's own dispatch marks it live.
+      expect(setTwitchChannelLive).not.toHaveBeenCalled();
+    });
+
+    it('still finishes the cleanup when a later read answered offline first', async () => {
+      const login = 'slowlateroffline';
+      const { state, check, answer } = startSlowCheck(login);
+      applyAnswers(new Map([[login, 'uid123']]), new Map(), nextSnapshot());
+
+      answer([]);
+      await check;
+
+      expect(deleteAnnouncement).toHaveBeenCalledTimes(1);
+      expect(state.offlineTimer).toBeNull();
+    });
+
+    it('leaves the cleanup to a newer grace period started while it was reading', async () => {
+      const login = 'slownewgrace';
+      const { state, check, answer } = startSlowCheck(login);
+      const newer = setTimeout(() => {}, 99999);
+      state.offlineTimer = newer;
+
+      answer([]);
+      await check;
+
+      expect(deleteAnnouncement).not.toHaveBeenCalled();
+      expect(state.offlineTimer).toBe(newer);
+    });
+
+    it('edits the posted announcement when the live answer shows a new game', async () => {
+      const { state, liveStates, check, answer } = startSlowCheck('slownewgame');
+      state.messageId = 'msg1';
+
+      answer([{ ...makeStream(), game_name: 'Chess' }]);
+      await check;
+
+      expect(editAnnouncement).toHaveBeenCalledWith(
+        liveStates, state, expect.objectContaining({ game_name: 'Chess' }), 'new_game_message', expect.any(Function),
+      );
+    });
+
+    it('stops updating further rows once superseded', async () => {
+      const { state, liveStates, check, answer } = startSlowCheck('slowsuperseded');
+      const sibling = makeState({ login: state.login, offline: true });
+      liveStates.set('k2', sibling);
+      state.messageId = 'm1';
+      sibling.messageId = 'm2';
+      vi.mocked(editAnnouncement).mockImplementationOnce(async () => {
+        // A newer operation takes over the login while this edit is with Discord.
+        await vi.advanceTimersByTimeAsync(20_000);
+        await withLoginLock(state.login, async () => {});
+      });
+
+      answer([{ ...makeStream(), game_name: 'Other' }]);
+      await check.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(editAnnouncement).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up a post still sending once a teardown has cleared the login map', async () => {
+      const { state, loginToUserId, check, answer } = startSlowCheck('slowtorndown');
+      state.messageId = null;
+      let current!: () => boolean;
+      vi.mocked(postAnnouncement).mockImplementationOnce(async (_states, _row, _stream, isCurrent) => {
+        current = isCurrent!;
+        expect(current()).toBe(true);
+        loginToUserId.clear();
+      });
+
+      answer([makeStream()]);
+      await check;
+
+      expect(current()).toBe(false);
+    });
+
+    it('posts the announcement for a live entry that has none', async () => {
+      const { state, liveStates, check, answer } = startSlowCheck('slownomessage');
+      state.messageId = null;
+
+      answer([makeStream()]);
+      await check;
+
+      expect(postAnnouncement).toHaveBeenCalledWith(
+        liveStates, { id: state.streamerId, group: state.group }, expect.objectContaining({ user_id: 'uid123' }), expect.any(Function),
+      );
+    });
+
+    it('does nothing when the login is remapped while it waits for the lock', async () => {
+      const login = 'slowlockremap';
+      let release!: () => void;
+      const held = withLoginLock(login, () => new Promise<void>((resolve) => { release = resolve; }));
+      vi.mocked(getStreams).mockResolvedValue([]);
+      const loginToUserId = new Map([[login, 'uid123']]);
+      const check = runOfflineCheck(new Map([['k1', makeState({ login })]]), loginToUserId, 'k1', login);
+      await vi.advanceTimersByTimeAsync(0);
+      loginToUserId.set(login, 'uid999');
+
+      release();
+      await Promise.all([held, check]);
+
+      expect(deleteAnnouncement).not.toHaveBeenCalled();
+      expect(setTwitchChannelLive).not.toHaveBeenCalled();
+    });
+
+    it('drops the answer when the login was remapped while it was reading', async () => {
+      let answer!: (streams: Awaited<ReturnType<typeof getStreams>>) => void;
+      vi.mocked(getStreams).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+      const login = 'slowremapped';
+      const loginToUserId = new Map([[login, 'uid123']]);
+      const check = runOfflineCheck(new Map([['k1', makeState({ login })]]), loginToUserId, 'k1', login);
+      loginToUserId.set(login, 'uid999');
+
+      answer([]);
+      await check;
 
       expect(deleteAnnouncement).not.toHaveBeenCalled();
       expect(setTwitchChannelLive).not.toHaveBeenCalled();
