@@ -327,9 +327,10 @@ describe('runOfflineCheck', () => {
 
     it('stops updating further rows once superseded', async () => {
       const { state, liveStates, check, answer } = startSlowCheck('slowsuperseded');
-      liveStates.set('k2', makeState({ login: state.login, offline: true }));
+      const sibling = makeState({ login: state.login, offline: true });
+      liveStates.set('k2', sibling);
       state.messageId = 'm1';
-      liveStates.get('k2')!.messageId = 'm2';
+      sibling.messageId = 'm2';
       vi.mocked(editAnnouncement).mockImplementationOnce(async () => {
         // A newer operation takes over the login while this edit is with Discord.
         await vi.advanceTimersByTimeAsync(20_000);

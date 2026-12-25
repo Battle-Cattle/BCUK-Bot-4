@@ -477,7 +477,42 @@ describe('performStartupLiveCheck with an announcement recorded after the record
   });
 });
 
+describe('performStartupLiveCheck with a late post in a channel the group has left', () => {
+  it('posts to the current channel and deletes the late post', async () => {
+    vi.clearAllMocks();
+    vi.mocked(getDiscordClient).mockReturnValue({} as any);
+    vi.mocked(getStreams).mockResolvedValue([makeStream()]);
+    const streamer = makeStreamer({ group: makeGroup({ discord_channel: 'newch' }) });
+    const login = streamer.twitch_name!.toLowerCase();
+    const liveStates = new Map([[String(streamer.id), { messageId: 'left1', channelId: 'oldch' } as LiveState]]);
+
+    await performStartupLiveCheck(liveStates, new Map([[login, makeStream().user_id]]), [streamer]);
+
+    expect(vi.mocked(postAnnouncement).mock.calls[0]?.[1]).toBe(streamer);
+    expect(setStreamerLive).not.toHaveBeenCalled();
+    await retryUndeleted(liveStates);
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('oldch', 'left1');
+  });
+});
+
 describe('performStartupLiveCheck overtaken by a newer one', () => {
+  it('still reconciles when the newer check could not read', async () => {
+    vi.clearAllMocks();
+    let answerOld!: (streams: TwitchStream[]) => void;
+    vi.mocked(getStreams)
+      .mockImplementationOnce(() => new Promise((resolve) => { answerOld = resolve; }))
+      .mockRejectedValueOnce(new Error('API down'));
+    const streamer = makeStreamer();
+    const logins = new Map([[streamer.twitch_name!.toLowerCase(), makeStream().user_id]]);
+
+    const older = performStartupLiveCheck(new Map(), logins, [streamer]);
+    await performStartupLiveCheck(new Map(), logins, [streamer]);
+    answerOld([makeStream()]);
+    await older;
+
+    expect(postAnnouncement).toHaveBeenCalled();
+  });
+
   it('does nothing when its answer arrives after a newer check has started', async () => {
     vi.clearAllMocks();
     let answerOld!: (streams: TwitchStream[]) => void;
@@ -526,6 +561,26 @@ describe('startup adopting a message a delete retry is working on', () => {
 
     expect(liveStates.size).toBe(0);
     expect(postAnnouncement).toHaveBeenCalled();
+  });
+
+  it('keeps a delete that failed on the retry list when the wait outlived the login lock', async () => {
+    vi.clearAllMocks();
+    vi.mocked(getDiscordClient).mockReturnValue({} as any);
+    let fail!: () => void;
+    vi.mocked(tryDeleteDiscordMessage).mockImplementation((_channel, id) =>
+      id === 'stale3' ? new Promise<void>((_resolve, reject) => { fail = () => reject(new Error('down')); }) : Promise.resolve());
+    rememberUndeleted('ch1', 'stale3');
+    const pass = retryUndeleted(new Map());
+    await Promise.resolve();
+    const streamer = makeStreamer({ discord_message_id: 'stale3', discord_channel_id: 'ch1' });
+
+    const start = handleLiveStreamerOnStartup(new Map(), streamer, makeStream(), new Set(), () => false);
+    fail();
+    await Promise.all([pass, start]);
+    vi.mocked(tryDeleteDiscordMessage).mockClear().mockResolvedValue(undefined);
+    await retryUndeleted(new Map());
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'stale3');
   });
 
   it('does nothing when the wait outlived the login lock', async () => {

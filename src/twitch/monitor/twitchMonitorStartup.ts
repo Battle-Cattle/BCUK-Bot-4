@@ -59,14 +59,22 @@ export async function tryEditStartupMessage(
 
 /**
  * Gives the streamer record the announcement this process has already recorded for that row. A post that outlasted a
- * restart's teardown wait records its message after the record was loaded, so the loaded ID is stale or missing.
+ * restart's teardown wait records its message after the record was loaded, so the loaded ID is stale or missing. A
+ * message in a channel the streamer's group no longer posts to is not taken over: it is queued for deletion, so that the
+ * group's text never goes to another channel's audience.
  * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
  * @param streamer - Streamer record as loaded from the database.
  * @returns The record, pointing at the recorded message when there is one.
  */
 function withRecordedMessage(liveStates: Map<string, LiveState>, streamer: DbStreamerFull): DbStreamerFull {
   const recorded = liveStates.get(String(streamer.id));
-  if (!recorded?.messageId) return streamer;
+  if (!recorded?.messageId || !recorded.channelId) return streamer;
+  if (recorded.channelId !== streamer.group.discord_channel) {
+    // Dropped from the live states, or the retry would take the message to still be in use.
+    liveStates.delete(String(streamer.id));
+    rememberUndeleted(recorded.channelId, recorded.messageId);
+    return streamer;
+  }
   const { discord_channel_id: oldChannel, discord_message_id: oldMessage } = streamer;
   // Nothing else refers to an older stored message once the recorded one replaces it.
   if (oldChannel && oldMessage && oldMessage !== recorded.messageId) rememberUndeleted(oldChannel, oldMessage);
@@ -136,7 +144,11 @@ export async function handleLiveStreamerOnStartup(
     // A retry left over from before a restart must not delete the message being adopted here.
     const pendingDelete = claimMessage(streamer.discord_message_id);
     const deleted = pendingDelete ? await pendingDelete : false;
-    if (!isCurrent()) return; // the wait outlived the lock
+    if (!isCurrent()) { // the wait outlived the lock
+      // A delete that failed is still owed; claiming the message took it off the retry list.
+      if (pendingDelete && !deleted) rememberUndeleted(streamer.discord_channel_id, streamer.discord_message_id);
+      return;
+    }
     if (!deleted && await reuseStoredMessage(liveStates, streamer, liveStream, groupsWithChanges, isCurrent)) return;
   }
   await postAnnouncement(liveStates, streamer, liveStream, isCurrent);
@@ -178,6 +190,8 @@ export async function handleOfflineStreamerOnStartup(
 
 /** The number of the newest startup live-check to have started. */
 let latestRun = 0;
+/** The number of the newest startup live-check to have had an answer to reconcile. */
+let appliedRun = 0;
 
 /**
  * Runs the one-time live-status reconciliation performed when the bot starts:
@@ -210,9 +224,10 @@ export async function performStartupLiveCheck(
     return;
   }
 
-  // Teardown doesn't wait for a boot-time check, so a restart's check can start while it is still reading. The newer one
-  // reconciles; this answer is older than its own.
-  if (run !== latestRun) return;
+  // Teardown doesn't wait for a boot-time check, so a restart's check can start while it is still reading. A newer one
+  // that has answered reconciles instead; one still reading, or one whose read failed, leaves this answer to be used.
+  if (run < appliedRun) return;
+  appliedRun = run;
 
   const liveByUserId = new Map(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
