@@ -50,6 +50,12 @@ interface ReconciliationCursor {
  * full history — this poll exists to catch redemptions missed *while the bot was running* (a
  * WebSocket reconnect gap, a keepalive timeout, a session migration window, including the window
  * right after startup), not to backfill everything that ever happened for a reward.
+ *
+ * By design (#1625), redemptions made while the bot was down are not replayed, so their effects
+ * can't fire late after a restart: the first tick runs one interval after startup and looks back
+ * one interval, to about when the bot started. They stay in Twitch's request queue for the streamer
+ * to fulfil or refund, including welcome and confirmation-required rewards, which the bot would
+ * otherwise have handled itself.
  */
 const lastSeenRedeemedAt = new Map<string, ReconciliationCursor>();
 
