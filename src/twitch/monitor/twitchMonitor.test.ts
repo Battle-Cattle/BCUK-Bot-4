@@ -8,7 +8,7 @@ vi.mock('../../shared/statusStore', () => ({ setTwitchChannelLive: vi.fn(), mark
 vi.mock('../../discord/discordClientStore', () => ({ getDiscordClient: vi.fn() }));
 vi.mock('../../db', () => ({
   getAllStreamersWithGroups: vi.fn(),
-  setStreamerLive: vi.fn().mockResolvedValue(undefined),
+  setStreamerLive: vi.fn().mockResolvedValue(true),
   clearStreamerLive: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../twitchApi', () => ({ getUsers: vi.fn(), getStreams: vi.fn() }));
@@ -22,7 +22,7 @@ vi.mock('./twitchMonitorOffline', () => ({
     }
   }),
 }));
-vi.mock('./twitchMonitorStartup', () => ({ performStartupLiveCheck: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('./twitchMonitorStartup', () => ({ performStartupLiveCheck: vi.fn().mockResolvedValue(undefined), forgetWatched: vi.fn() }));
 
 import { waitFor } from '../../test-utils/waitFor';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
@@ -33,9 +33,10 @@ import {
 } from './twitchMonitor';
 import { getAllStreamersWithGroups, clearStreamerLive } from '../../db';
 import { getUsers, getStreams } from '../twitchApi';
-import { performStartupLiveCheck } from './twitchMonitorStartup';
+import { performStartupLiveCheck, forgetWatched } from './twitchMonitorStartup';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { getDiscordClient } from '../../discord/discordClientStore';
+import * as staleMessages from './twitchMonitorStaleMessages';
 import * as twitchMonitorAnnouncements from './twitchMonitorAnnouncements';
 import { getHealthSnapshot } from '../../shared/healthStore';
 import { getStreamStats, resetStreamStatsForTests, onStreamStatsUpdated } from './streamStatsStore';
@@ -532,6 +533,25 @@ describe('startTwitchMonitor with no configured streamers', () => {
     expect(logMock.warn).toHaveBeenCalledWith('No streamers configured in DB — nothing to monitor');
     expect(getUsers).toHaveBeenCalledWith([]);
   });
+
+  it.each([
+    ['no streamer is configured', []],
+    ['no configured login resolves', [makeStreamer()]],
+  ])('still retries owed announcement deletes on each poll when %s', async (_case, streamers) => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue(streamers as any);
+    vi.mocked(getUsers).mockResolvedValue([]);
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient() as any);
+    const retry = vi.spyOn(staleMessages, 'retryWithNothingWatched');
+
+    await startTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(retry).toHaveBeenCalledWith(expect.anything(), 0);
+    retry.mockRestore();
+    vi.useRealTimers();
+  });
 });
 
 // Exercises shutdownTwitchMonitor, restartTwitchMonitor, getMultiTwitchDataForChannel, and the
@@ -618,6 +638,8 @@ describe('shutdown, restart, multitwitch lookup, and live-state ordering', () =>
 
     await restartTwitchMonitor();
 
+    // So that a check the restart overtook can't act on what was watched before it.
+    expect(forgetWatched).toHaveBeenCalled();
     expect(logMock.info).toHaveBeenCalledWith('Restarting...');
     expect(getAllStreamersWithGroups).toHaveBeenCalledTimes(2);
     expect(channel._message.delete).not.toHaveBeenCalled();

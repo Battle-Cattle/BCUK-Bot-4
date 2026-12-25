@@ -47,7 +47,8 @@ export function buildMultiTwitchContext(states: Iterable<LiveState>): MultiTwitc
   const participantSets = new Map<string, Set<string>>();
 
   for (const state of states) {
-    const key = groupGameKey(state.groupId, state.currentGame);
+    // The game the embed shows: currentGame lags it while an edit is failing.
+    const key = groupGameKey(state.groupId, state.currentStream.game_name);
     const participants = participantSets.get(key);
     if (participants) {
       participants.add(state.login);
@@ -76,7 +77,7 @@ export function buildMultiTwitchContext(states: Iterable<LiveState>): MultiTwitc
  * @returns The MultiTwitch preview: enabled/applicable flags, participant logins, and URL (or null).
  */
 export function getMultitwitchPreview(state: LiveState, context: MultiTwitchContext): MultiTwitchPreview {
-  const participants = context.participantsByGroupAndGame.get(groupGameKey(state.groupId, state.currentGame));
+  const participants = context.participantsByGroupAndGame.get(groupGameKey(state.groupId, state.currentStream.game_name));
   const applicable = !!participants && participants.length >= 2;
 
   if (!applicable) {
@@ -131,10 +132,13 @@ export async function updateMultitwitch(groupId: number, liveStates: ReadonlyMap
     if (!state.messageId || !state.channelId) continue;
     const multiTwitch = getMultitwitchPreview(state, context);
     const multitwitchUrl = multiTwitch.url ?? undefined;
-    const updated = buildEmbed(state.currentStream, multitwitchUrl);
+    const stream = state.currentStream;
+    const updated = buildEmbed(stream, multitwitchUrl);
 
     try {
-      await tryEditDiscordMessage(discordClient, state.channelId, state.messageId, { embeds: [updated] });
+      const edited = await tryEditDiscordMessage(discordClient, state.channelId, state.messageId, { embeds: [updated] });
+      // A publish that failed leaves currentGame and title behind the stream this embed now shows.
+      if (edited && (stream.game_name !== state.currentGame || stream.title !== state.title)) state.embedAhead = true;
     } catch (err) {
       log.error(`Failed to update multitwitch for ${state.login}:`, err);
     }

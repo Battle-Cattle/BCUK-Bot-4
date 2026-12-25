@@ -5,7 +5,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('../../discord/discordClientStore', () => ({ getDiscordClient: vi.fn() }));
 vi.mock('../../discord/discordUtils', () => ({ tryDeleteDiscordMessage: vi.fn() }));
 
-import { rememberUndeleted, retryUndeleted, claimMessage } from './twitchMonitorStaleMessages';
+import { rememberUndeleted, retryUndeleted, claimMessage, retryWithNothingWatched } from './twitchMonitorStaleMessages';
 import { getDiscordClient } from '../../discord/discordClientStore';
 import { tryDeleteDiscordMessage } from '../../discord/discordUtils';
 import type { LiveState } from './twitchMonitorTypes';
@@ -17,6 +17,18 @@ beforeEach(async () => {
   vi.mocked(tryDeleteDiscordMessage).mockReset().mockResolvedValue(undefined);
   await retryUndeleted(none); // empties the list left by the previous test
   vi.mocked(tryDeleteDiscordMessage).mockClear();
+});
+
+describe('retryWithNothingWatched', () => {
+  it('retries only when no login is being polled', async () => {
+    rememberUndeleted('ch', 'm9');
+
+    retryWithNothingWatched(none, 1);
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+    retryWithNothingWatched(none, 0);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch', 'm9');
+  });
 });
 
 describe('retryUndeleted', () => {
@@ -71,6 +83,7 @@ describe('retryUndeleted', () => {
     const pass = retryUndeleted(none);
 
     let claimed = false;
+    // The retry started above has a delete of m6 running, so there is a promise to claim.
     const claim = claimMessage('m6')!.then(() => { claimed = true; });
     expect(claimMessage('m7')).toBeUndefined();
     expect(claimed).toBe(false);

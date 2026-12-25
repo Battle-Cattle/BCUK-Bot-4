@@ -14,8 +14,9 @@ import {
   getMultitwitchPreview,
 } from './twitchMonitorMultitwitch';
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
-import { performStartupLiveCheck } from './twitchMonitorStartup';
+import { performStartupLiveCheck, forgetWatched } from './twitchMonitorStartup';
 import { applyPollAnswer, dispatchStreamerPolls } from './twitchMonitorPoll';
+import { retryWithNothingWatched } from './twitchMonitorStaleMessages';
 import { nextSnapshot, applyAnswers, holdImmediateChecks, startupSettled, applyWhileOpen, closeChecks } from './twitchMonitorSnapshots';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
@@ -164,6 +165,7 @@ export async function startTwitchMonitor(): Promise<void> {
   await holdImmediateChecks(performStartupLiveCheck(liveStates, loginToUserId, streamersData));
 
   pollTimer = setInterval(() => {
+    retryWithNothingWatched(liveStates, loginToUserId.size);
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));
   }, POLL_INTERVAL_MS);
   log.info(`Polling ${loginToUserId.size} streamer(s) every ${POLL_INTERVAL_MS / 1000}s`);
@@ -220,6 +222,7 @@ export async function shutdownTwitchMonitor(): Promise<void> {
 export async function restartTwitchMonitor(): Promise<void> {
   log.info('Restarting...');
   await teardown();
+  forgetWatched();
   for (const login of monitoredLogins()) loginsToRecheck.add(login);
 
   // Don't delete messages — startup live-check handles re-syncing

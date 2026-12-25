@@ -9,7 +9,7 @@ import { LiveState, makeLiveState } from './twitchMonitorTypes';
 import { buildEmbed, renderAnnouncementContent, templateVars } from './twitchMonitorEmbed';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
-import { rememberUndeleted, claimMessage } from './twitchMonitorStaleMessages';
+import { rememberUndeleted, claimMessage, takeOwedDelete } from './twitchMonitorStaleMessages';
 import { withLoginLock } from './twitchMonitorLoginLock';
 import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import { setTwitchChannelLive } from '../../shared/statusStore';
@@ -58,24 +58,36 @@ export async function tryEditStartupMessage(
 }
 
 /**
+ * Drops a stored message from the record when it is in a channel the streamer's group no longer posts to, and queues it
+ * for deletion, so that the group's text never goes to another channel's audience.
+ * @param streamer - Streamer record.
+ * @returns The record, without a message ID when the stored message was in a former channel.
+ */
+function withoutFormerChannelMessage(streamer: DbStreamerFull): DbStreamerFull {
+  const { discord_channel_id: channelId, discord_message_id: messageId } = streamer;
+  if (!channelId || !messageId || channelId === streamer.group.discord_channel) return streamer;
+  rememberUndeleted(channelId, messageId);
+  return { ...streamer, discord_message_id: null, discord_channel_id: null };
+}
+
+/**
  * Gives the streamer record the announcement this process has already recorded for that row. A post that outlasted a
  * restart's teardown wait records its message after the record was loaded, so the loaded ID is stale or missing. A
- * message in a channel the streamer's group no longer posts to is not taken over: it is queued for deletion, so that the
- * group's text never goes to another channel's audience.
+ * message in a channel the streamer's group no longer posts to, recorded or loaded, is not taken over (see
+ * {@link withoutFormerChannelMessage}).
  * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
  * @param streamer - Streamer record as loaded from the database.
- * @returns The record, pointing at the recorded message when there is one.
+ * @returns The record, pointing at the message to reuse when there is one.
  */
 function withRecordedMessage(liveStates: Map<string, LiveState>, streamer: DbStreamerFull): DbStreamerFull {
   const recorded = liveStates.get(String(streamer.id));
-  if (!recorded?.messageId || !recorded.channelId) return streamer;
+  if (!recorded?.messageId || !recorded.channelId) return withoutFormerChannelMessage(streamer);
   if (recorded.channelId !== streamer.group.discord_channel) {
     // Dropped from the live states, or the retry would take the message to still be in use.
     liveStates.delete(String(streamer.id));
     rememberUndeleted(recorded.channelId, recorded.messageId);
-    // Loaded after that post was saved, the record names it too: claiming it would take it back off the retry list.
-    if (streamer.discord_message_id !== recorded.messageId) return streamer;
-    return { ...streamer, discord_message_id: null, discord_channel_id: null };
+    // Loaded after that post was saved, the record names it too, in the same former channel.
+    return withoutFormerChannelMessage(streamer);
   }
   const { discord_channel_id: oldChannel, discord_message_id: oldMessage } = streamer;
   // Nothing else refers to an older stored message once the recorded one replaces it.
@@ -142,16 +154,18 @@ export async function handleLiveStreamerOnStartup(
   groupsWithChanges: Set<number>,
   isCurrent: () => boolean = () => true,
 ): Promise<void> {
-  if (streamer.discord_message_id && streamer.discord_channel_id) {
+  const { discord_channel_id: channelId, discord_message_id: messageId } = streamer;
+  if (messageId && channelId) {
+    const settleOwed = takeOwedDelete(channelId, messageId);
     // A retry left over from before a restart must not delete the message being adopted here.
-    const pendingDelete = claimMessage(streamer.discord_message_id);
+    const pendingDelete = claimMessage(messageId);
     const deleted = pendingDelete ? await pendingDelete : false;
-    if (!isCurrent()) { // the wait outlived the lock
-      // A delete that failed is still owed; claiming the message took it off the retry list.
-      if (pendingDelete && !deleted) rememberUndeleted(streamer.discord_channel_id, streamer.discord_message_id);
-      return;
-    }
-    if (!deleted && await reuseStoredMessage(liveStates, streamer, liveStream, groupsWithChanges, isCurrent)) return;
+    const reused = !deleted && isCurrent() // false once the wait outlived the lock
+      && await reuseStoredMessage(liveStates, streamer, liveStream, groupsWithChanges, isCurrent);
+    // Claiming took an owed delete off the retry list. A run that lost its lock may not have adopted the message, so it
+    // is put back; the retry leaves alone one a live state is using.
+    settleOwed?.(deleted || isCurrent());
+    if (reused || !isCurrent()) return;
   }
   await postAnnouncement(liveStates, streamer, liveStream, isCurrent);
 }
@@ -190,8 +204,34 @@ export async function handleOfflineStreamerOnStartup(
   groupsWithChanges.add(streamer.group.id);
 }
 
-/** The number of the newest startup live-check to have started. */
+/** The number of the last startup live-check to have started. */
 let latestRun = 0;
+/** The number of the newest startup live-check to have had an answer. */
+let answeredRun = 0;
+/** What the last startup live-check to have started is watching: an older one must act on nothing else. */
+let watched: { logins: ReadonlyMap<string, string>; streamers: DbStreamerFull[] } = { logins: new Map(), streamers: [] };
+
+/**
+ * Forgets what the last startup live-check was watching, for a restart to call before it reloads: until its own check
+ * starts, and for good if it fails first, an older check's answer acts on nothing.
+ */
+export function forgetWatched(): void {
+  watched = { logins: new Map(), streamers: [] };
+}
+
+/**
+ * Narrows a check's answer to what the newest check watches. An answer a restart overtook is reconciled against the
+ * newest records, so it can't post for a removed streamer or into a channel a group has left, or record a removed
+ * login's stats.
+ * @param loginToUserId - The logins this check asked about, by lowercased Twitch login.
+ * @returns The logins still watched under the same user ID, and the newest check's streamer records.
+ */
+function stillWatched(loginToUserId: ReadonlyMap<string, string>): { logins: Map<string, string>; streamers: DbStreamerFull[] } {
+  return {
+    logins: new Map([...loginToUserId].filter(([login, userId]) => watched.logins.get(login) === userId)),
+    streamers: watched.streamers,
+  };
+}
 
 /**
  * Runs the one-time live-status reconciliation performed when the bot starts:
@@ -211,6 +251,7 @@ export async function performStartupLiveCheck(
   streamersData: DbStreamerFull[],
 ): Promise<void> {
   const userIds = Array.from(loginToUserId.values());
+  watched = { logins: loginToUserId, streamers: streamersData };
   if (userIds.length === 0) return;
 
   let liveStreams: TwitchStream[];
@@ -224,15 +265,18 @@ export async function performStartupLiveCheck(
     return;
   }
 
-  // Teardown doesn't wait for a boot-time check, so a restart's check can start while it is still reading. The newer one
-  // reconciles; this answer is older than its own.
-  if (run !== latestRun) return;
+  // Teardown doesn't wait for a boot-time check, so a restart's check can start while it is still reading. An answer older
+  // than one already applied is dropped. A newer check that has not answered may yet fail, so it doesn't count.
+  if (run < answeredRun) return;
+  answeredRun = run;
 
   const liveByUserId = new Map(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
   );
 
-  applyAnswers(loginToUserId, liveByUserId, snapshot);
+  const { logins, streamers } = stillWatched(loginToUserId);
+  // Logins a later read has already answered are left to it.
+  const current = applyAnswers(logins, liveByUserId, snapshot);
   const groupsWithChanges = new Set<number>();
 
   // Each streamer's reconciliation (a different Discord message/channel) is independent, and
@@ -243,9 +287,9 @@ export async function performStartupLiveCheck(
   // while this startup pass is still posting/editing that streamer's announcement, and without
   // the lock both could see no liveStates entry and each post a "now live" message.
   await Promise.allSettled(
-    streamersData.map(async (streamer) => {
+    streamers.map(async (streamer) => {
       const loginKey = streamer.twitch_name?.toLowerCase();
-      const userId = loginKey ? loginToUserId.get(loginKey) : undefined;
+      const userId = loginKey ? current.get(loginKey) : undefined;
       if (!loginKey || !userId) return;
 
       const liveStream = liveByUserId.get(userId);

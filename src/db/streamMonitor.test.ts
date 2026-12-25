@@ -456,6 +456,13 @@ describe('setStreamerLive', () => {
     expect(params).toContain('Fortnite');
     expect(params).toContain(1);
   });
+
+  it.each([[1, true], [0, false]])('reports whether the row is still there (%i matched)', async (affectedRows, expected) => {
+    const pool = makePool();
+    pool.execute.mockResolvedValue([{ affectedRows }]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await expect(setStreamerLive(1, 'msg42', 'chan99', 'Fortnite')).resolves.toBe(expected);
+  });
 });
 
 describe('clearStreamerLive', () => {

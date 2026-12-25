@@ -18,7 +18,7 @@ function makeState(overrides: Partial<LiveState> = {}): LiveState {
     groupId: 10,
     currentGame: 'Minecraft',
     title: 'Playing',
-    currentStream: {} as any,
+    currentStream: { game_name: overrides.currentGame ?? 'Minecraft' } as any,
     messageId: 'msg1',
     channelId: 'chan1',
     offlineTimer: null,
@@ -57,6 +57,13 @@ describe('buildMultiTwitchContext', () => {
   it('returns empty map for no states', () => {
     const ctx = buildMultiTwitchContext([]);
     expect(ctx).toBeDefined();
+  });
+
+  it('groups by the game the embed shows while currentGame lags a failing edit', () => {
+    const stale = makeState({ login: 'alice', groupId: 1, currentGame: 'Minecraft' });
+    stale.currentStream = { game_name: 'Fortnite' } as LiveState['currentStream'];
+    const context = buildMultiTwitchContext([stale, makeState({ login: 'bob', groupId: 1, currentGame: 'Fortnite' })]);
+    expect(context.participantsByGroupAndGame.get(groupGameKey(1, 'Fortnite'))).toEqual(['alice', 'bob']);
   });
 
   it('groups participants by group+game key', () => {
@@ -195,6 +202,28 @@ describe('updateMultitwitch', () => {
     await updateMultitwitch(10, liveStates);
 
     expect(tryEditDiscordMessage).not.toHaveBeenCalled();
+  });
+
+  it('marks a post whose embed now shows a game that was never published', async () => {
+    const behind = makeState({ groupId: 10, currentGame: 'Minecraft' });
+    behind.currentStream = { game_name: 'Fortnite', title: behind.title } as LiveState['currentStream'];
+    const inStep = makeState({ groupId: 10, login: 'bob' });
+    inStep.currentStream = { game_name: inStep.currentGame, title: inStep.title } as LiveState['currentStream'];
+
+    await updateMultitwitch(10, new Map([['a', behind], ['b', inStep]]));
+
+    expect(behind.embedAhead).toBe(true);
+    expect(inStep.embedAhead).toBeUndefined();
+  });
+
+  it('does not mark a post the edit could not reach', async () => {
+    vi.mocked(tryEditDiscordMessage).mockResolvedValue(false);
+    const behind = makeState({ groupId: 10, currentGame: 'Minecraft' });
+    behind.currentStream = { game_name: 'Fortnite', title: behind.title } as LiveState['currentStream'];
+
+    await updateMultitwitch(10, new Map([['a', behind]]));
+
+    expect(behind.embedAhead).toBeUndefined();
   });
 
   it('skips states with no messageId or channelId', async () => {
