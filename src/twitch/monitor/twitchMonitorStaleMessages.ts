@@ -43,6 +43,16 @@ export function claimMessage(messageId: string): Promise<boolean> | undefined {
   return deleting.get(messageId);
 }
 
+/**
+ * Whether a delete is still owed for a message. Ask before {@link claimMessage}, which takes it off the list, so that a
+ * caller that ends up not using the message can remember it again.
+ * @param messageId - ID of the message.
+ * @returns True while the message is on the retry list.
+ */
+export function isAwaitingDelete(messageId: string): boolean {
+  return undeleted.has(messageId);
+}
+
 /** True while a pass is running, so a slow one isn't joined by the next poll's. */
 let retrying = false;
 

@@ -358,17 +358,20 @@ export async function removeStreamGroupAndStreamers(groupId: number, guildId: st
  * @param messageId - Discord message snowflake of the live announcement post.
  * @param channelId - Discord channel snowflake where the post was sent.
  * @param game - Game title reported at the time of going live.
+ * @returns False when there is no streamer row with that ID, such as one removed while the post was being sent.
  */
 export async function setStreamerLive(
   id: number,
   messageId: string,
   channelId: string,
   game: string,
-): Promise<void> {
-  await getPool().execute(
+): Promise<boolean> {
+  // affectedRows counts matched rows (mysql2 sets FOUND_ROWS), so rewriting the same values still counts.
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
     'UPDATE streamer SET discord_message_id=?, discord_channel_id=?, live_game=? WHERE id=?',
     [messageId, channelId, game, id],
   );
+  return result.affectedRows > 0;
 }
 
 /**

@@ -8,7 +8,7 @@ vi.mock('../../shared/statusStore', () => ({ setTwitchChannelLive: vi.fn(), mark
 vi.mock('../../discord/discordClientStore', () => ({ getDiscordClient: vi.fn() }));
 vi.mock('../../db', () => ({
   getAllStreamersWithGroups: vi.fn(),
-  setStreamerLive: vi.fn().mockResolvedValue(undefined),
+  setStreamerLive: vi.fn().mockResolvedValue(true),
   clearStreamerLive: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../twitchApi', () => ({ getUsers: vi.fn(), getStreams: vi.fn() }));

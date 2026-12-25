@@ -37,7 +37,7 @@ vi.mock('../../discord/discordUtils', () => ({
   }),
 }));
 vi.mock('../../db', () => ({
-  setStreamerLive: vi.fn().mockResolvedValue(undefined),
+  setStreamerLive: vi.fn().mockResolvedValue(true),
   clearStreamerLive: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('./twitchMonitorEmbed', () => ({
@@ -63,6 +63,7 @@ import { renderAnnouncementContent } from './twitchMonitorEmbed';
 import type { DbStreamGroup, DbStreamerFull } from '../../db';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
+import { retryUndeleted } from './twitchMonitorStaleMessages';
 
 function makeGroup(overrides: Partial<DbStreamGroup> = {}): DbStreamGroup {
   return { id: 1, guild_id: 'guild-1', name: 'G1', discord_channel: 'ch1', live_message: 'Live!', new_game_message: 'New game!', multi_twitch: false, delete_old_posts: false, ...overrides };
@@ -209,7 +210,7 @@ describe('postAnnouncement', () => {
     const liveStates = new Map<string, LiveState>();
 
     const staleWrite = deferred();
-    vi.mocked(setStreamerLive).mockReturnValueOnce(staleWrite.promise);
+    vi.mocked(setStreamerLive).mockReturnValueOnce(staleWrite.promise.then(() => true));
 
     const stalePromise = postAnnouncement(liveStates, streamer, makeStream({ game_name: 'Stale Game' }));
     await flushMicrotasks(); // let the first call reach and start its (deferred) DB write
@@ -241,13 +242,59 @@ describe('postAnnouncement', () => {
     // rather than hang forever waiting on the DB write.
     await expect(hungPromise).resolves.toBeUndefined();
 
-    vi.mocked(setStreamerLive).mockResolvedValue(undefined);
+    vi.mocked(setStreamerLive).mockResolvedValue(true);
     await expect(postAnnouncement(new Map(), streamer, makeStream())).resolves.toBeUndefined();
     expect(setStreamerLive).toHaveBeenCalledTimes(2); // the later write wasn't queued behind the hung one forever
   });
 });
 
+describe('postAnnouncement for a streamer removed while it was posting', () => {
+  it('deletes the post and drops the live state', async () => {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    vi.mocked(setStreamerLive).mockResolvedValueOnce(false);
+    const liveStates = new Map<string, LiveState>();
+
+    await postAnnouncement(liveStates, makeStreamer(), makeStream());
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+    expect(liveStates.size).toBe(0);
+  });
+
+  it('keeps a failed delete of that post to be retried', async () => {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    vi.mocked(setStreamerLive).mockResolvedValueOnce(false);
+    vi.mocked(tryDeleteDiscordMessage).mockRejectedValueOnce(new Error('down'));
+
+    await postAnnouncement(new Map(), makeStreamer(), makeStream());
+    await retryUndeleted(new Map());
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledTimes(2);
+  });
+});
+
 // ─── editAnnouncement ─────────────────────────────────────────────────────────
+
+describe('editAnnouncement when publishing fails', () => {
+  it.each([
+    ['new_game_message', false],
+    ['new_game_message', true],
+    ['live_message', false],
+  ] as const)('keeps the old game and title, so a later poll tries again (%s, delete_old_posts %s)', async (template, deleteOld) => {
+    const channel = makeTextChannel();
+    channel._message.edit.mockRejectedValueOnce(new Error('down'));
+    if (deleteOld) channel.send.mockRejectedValueOnce(new Error('down'));
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    const state = makeLiveState({ group: makeGroup({ delete_old_posts: deleteOld }), currentGame: 'Old game', title: 'Old title' });
+
+    await editAnnouncement(new Map(), state, makeStream(), template);
+    expect(state).toMatchObject({ currentGame: 'Old game', title: 'Old title' });
+    expect(setStreamerLive).not.toHaveBeenCalled();
+
+    await editAnnouncement(new Map(), state, makeStream(), template);
+    expect(state).toMatchObject({ currentGame: makeStream().game_name, title: makeStream().title });
+    expect(setStreamerLive).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('editAnnouncement', () => {
   it('returns early when no discord client', async () => {

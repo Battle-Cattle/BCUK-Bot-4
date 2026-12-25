@@ -12,6 +12,7 @@ import { buildEmbed, renderAnnouncementContent, templateVars, type AnnouncementC
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { createMutationQueue } from '../../shared/mutationQueue';
 import { withTimeout } from '../twitchSendQueue';
+import { rememberUndeleted } from './twitchMonitorStaleMessages';
 
 // `setStreamerLive` performs an unconditional row UPDATE with no ordering guarantee against
 // another in-flight call for the same streamer — a stale, timed-out withLoginLock operation's
@@ -34,13 +35,13 @@ const PERSIST_TIMEOUT_MS = 10_000;
  * @param channelId - Discord channel id the announcement was posted in.
  * @param gameName - Current game name to record.
  * @param isCurrent - See `withLoginLock` in twitchMonitorPoll.ts.
- * @returns Resolves once the write has completed or been skipped as stale. Rejects if the write
- *   fails or times out.
+ * @returns Resolves to false when the streamer's row no longer exists, and true once the write has completed or been
+ *   skipped as stale. Rejects if the write fails or times out.
  */
-async function persistStreamerLive(streamerId: number, messageId: string, channelId: string, gameName: string, isCurrent: () => boolean): Promise<void> {
-  await persistQueue.run(String(streamerId), async () => {
-    if (!isCurrent()) return;
-    await withTimeout(setStreamerLive(streamerId, messageId, channelId, gameName), PERSIST_TIMEOUT_MS, 'Persist streamer live status');
+async function persistStreamerLive(streamerId: number, messageId: string, channelId: string, gameName: string, isCurrent: () => boolean): Promise<boolean> {
+  return persistQueue.run(String(streamerId), async () => {
+    if (!isCurrent()) return true;
+    return withTimeout(setStreamerLive(streamerId, messageId, channelId, gameName), PERSIST_TIMEOUT_MS, 'Persist streamer live status');
   });
 }
 
@@ -60,6 +61,28 @@ async function discardSupersededMessage(msg: { id: string; channelId: string }, 
     await tryDeleteDiscordMessage(msg.channelId, msg.id);
   } catch (err) {
     log.error(`Failed to delete superseded announcement ${msg.id} for ${login}:`, err);
+  }
+}
+
+/**
+ * Takes down a post made for a streamer whose row was removed while it was being sent: nothing stored refers to it, and
+ * the restart that follows the removal drops the in-memory reference.
+ * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
+ * @param key - The removed streamer's key in `liveStates`.
+ * @param msg - The sent message's location.
+ * @param login - Streamer login, for logging.
+ * @returns Resolves once the delete has been attempted.
+ */
+async function discardRemovedStreamerPost(
+  liveStates: Map<string, LiveState>, key: string, msg: { id: string; channelId: string }, login: string,
+): Promise<void> {
+  log.warn(`${login} was removed while its announcement was sending — deleting message ${msg.id}`);
+  liveStates.delete(key);
+  try {
+    await tryDeleteDiscordMessage(msg.channelId, msg.id);
+  } catch {
+    // Already logged by tryDeleteDiscordMessage.
+    rememberUndeleted(msg.channelId, msg.id);
   }
 }
 
@@ -112,7 +135,9 @@ export async function postAnnouncement(
 
     liveStates.set(key, makeLiveState(streamerData, stream, msg.id, msg.channelId));
 
-    await persistStreamerLive(streamerData.id, msg.id, msg.channelId, stream.game_name, isCurrent);
+    if (!await persistStreamerLive(streamerData.id, msg.id, msg.channelId, stream.game_name, isCurrent)) {
+      await discardRemovedStreamerPost(liveStates, key, msg, stream.user_login);
+    }
     if (!isCurrent()) return;
     await updateMultitwitch(group.id, liveStates);
   } catch (err) {
@@ -227,6 +252,8 @@ async function publishEditedAnnouncement(params: {
  * notifications during stream start-up can't repeatedly delete and repost the
  * announcement. If the previously-announced message is gone, falls back to
  * posting a fresh one instead of silently failing on every subsequent call.
+ * The new game and title are recorded on `state` only once published, so that a failed
+ * publish still differs from the stream and is tried again on a later poll.
  * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
  * @param state - Current live state for the streamer being updated.
  * @param stream - The updated Twitch stream data.
@@ -243,8 +270,6 @@ export async function editAnnouncement(
   templateKey: 'live_message' | 'new_game_message',
   isCurrent: () => boolean = () => true,
 ): Promise<void> {
-  state.currentGame = stream.game_name;
-  state.title = stream.title;
   state.currentStream = stream;
 
   const discordClient = getDiscordClient();
@@ -261,6 +286,8 @@ export async function editAnnouncement(
   try {
     const published = await publishEditedAnnouncement({ discordClient, state, message, embed, templateKey, isCurrent });
     if (!published) return;
+    state.currentGame = stream.game_name;
+    state.title = stream.title;
 
     await persistStreamerLive(state.streamerId, state.messageId, state.channelId, stream.game_name, isCurrent);
     if (!isCurrent()) return;

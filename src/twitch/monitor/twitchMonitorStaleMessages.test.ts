@@ -71,6 +71,7 @@ describe('retryUndeleted', () => {
     const pass = retryUndeleted(none);
 
     let claimed = false;
+    // The retry started above has a delete of m6 running, so there is a promise to claim.
     const claim = claimMessage('m6')!.then(() => { claimed = true; });
     expect(claimMessage('m7')).toBeUndefined();
     expect(claimed).toBe(false);
