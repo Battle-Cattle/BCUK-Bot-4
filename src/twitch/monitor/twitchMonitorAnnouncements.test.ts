@@ -301,6 +301,8 @@ describe('a post whose embed a group refresh moved ahead', () => {
     await refreshAnnouncement(new Map(), state, stream, () => true);
     expect(channel._message.edit).toHaveBeenCalledTimes(1);
     expect(channel.send).not.toHaveBeenCalled();
+    // The embed alone, so a game-change announcement's text is not replaced by the live message.
+    expect(channel._message.edit.mock.calls[0]![0]).not.toHaveProperty('content'); // the line above checks the one call
     expect(state.embedAhead).toBe(false);
 
     await refreshAnnouncement(new Map(), state, stream, () => true);

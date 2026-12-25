@@ -205,14 +205,18 @@ async function publishByDeleteAndRepost(ctx: PublishContext): Promise<boolean> {
 
 /**
  * Publishes via in-place edit, falling back to a fresh repost if the original message is gone,
- * for `editAnnouncement`'s non-`delete_old_posts` branch.
+ * for `editAnnouncement`'s non-`delete_old_posts` branch. Repairing an embed a group refresh moved ahead edits the embed
+ * alone, so the text keeps whatever was last announced (a game change, say); a repost still carries `message`.
  * @param ctx - See {@link PublishContext}, plus the Discord client the edit attempt needs.
  * @returns `true` if the edit (or fallback repost) succeeded and the caller wasn't superseded
  *   partway through. `false` otherwise.
  */
 async function publishByEditWithFallback(ctx: PublishContext & { discordClient: NonNullable<ReturnType<typeof getDiscordClient>> }): Promise<boolean> {
   const { discordClient, message, embed, state, isCurrent, onPublished } = ctx;
-  const edited = await tryEditDiscordMessage(discordClient, state.channelId!, state.messageId!, { ...message, embeds: [embed] });
+  const { game_name: game, title } = state.currentStream;
+  const repairOnly = state.embedAhead && game === state.currentGame && title === state.title;
+  const edit = repairOnly ? { embeds: [embed] } : { ...message, embeds: [embed] };
+  const edited = await tryEditDiscordMessage(discordClient, state.channelId!, state.messageId!, edit);
   if (!isCurrent()) return false;
   if (edited) {
     onPublished();
