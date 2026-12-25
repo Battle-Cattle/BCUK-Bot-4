@@ -86,9 +86,9 @@ export async function retryUndeleted(liveStates: Map<string, LiveState>): Promis
 
 /**
  * Retries the remembered deletes on a tick that polls nothing: removing the last streamer can leave some owed, and with
- * none configured the poll ends before its own retry.
+ * no login resolved the poll ends before its own retry.
  * @param liveStates - Shared per-streamer live-state map.
- * @param watchedCount - How many streamer rows the monitor holds; with any, the poll retries instead.
+ * @param watchedCount - How many logins the monitor polls; with any, the poll retries instead.
  */
 export function retryWithNothingWatched(liveStates: Map<string, LiveState>, watchedCount: number): void {
   if (watchedCount > 0) return;

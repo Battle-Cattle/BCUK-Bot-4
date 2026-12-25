@@ -20,7 +20,7 @@ beforeEach(async () => {
 });
 
 describe('retryWithNothingWatched', () => {
-  it('retries only when no streamer is configured', async () => {
+  it('retries only when no login is being polled', async () => {
     rememberUndeleted('ch', 'm9');
 
     retryWithNothingWatched(none, 1);

@@ -165,7 +165,7 @@ export async function startTwitchMonitor(): Promise<void> {
   await holdImmediateChecks(performStartupLiveCheck(liveStates, loginToUserId, streamersData));
 
   pollTimer = setInterval(() => {
-    retryWithNothingWatched(liveStates, streamersData.length);
+    retryWithNothingWatched(liveStates, loginToUserId.size);
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));
   }, POLL_INTERVAL_MS);
   log.info(`Polling ${loginToUserId.size} streamer(s) every ${POLL_INTERVAL_MS / 1000}s`);

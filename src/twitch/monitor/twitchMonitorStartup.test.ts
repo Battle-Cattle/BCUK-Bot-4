@@ -629,6 +629,7 @@ describe('two startup runs claiming the same queued message', () => {
   it('does not let the first put the delete back once the second has taken it over', async () => {
     vi.clearAllMocks();
     rememberUndeleted('ch1', 'shared1');
+    // A delete is owed (remembered above, then held by the first claim), so both calls return a function.
     const first = takeOwedDelete('ch1', 'shared1')!;
     void claimMessage('shared1');
     const second = takeOwedDelete('ch1', 'shared1')!;
