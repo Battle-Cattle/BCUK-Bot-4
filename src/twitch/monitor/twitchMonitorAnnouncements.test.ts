@@ -64,6 +64,7 @@ import type { DbStreamGroup, DbStreamerFull } from '../../db';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
 import { retryUndeleted } from './twitchMonitorStaleMessages';
+import { refreshAnnouncement } from './twitchMonitorRefresh';
 
 function makeGroup(overrides: Partial<DbStreamGroup> = {}): DbStreamGroup {
   return { id: 1, guild_id: 'guild-1', name: 'G1', discord_channel: 'ch1', live_message: 'Live!', new_game_message: 'New game!', multi_twitch: false, delete_old_posts: false, ...overrides };
@@ -289,6 +290,23 @@ describe('postAnnouncement for a streamer removed while it was posting', () => {
 });
 
 // ─── editAnnouncement ─────────────────────────────────────────────────────────
+
+describe('a post whose embed a group refresh moved ahead', () => {
+  it('is edited back even when the stream matches what was last published, then left alone', async () => {
+    const channel = makeTextChannel();
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    const stream = makeStream();
+    const state = makeLiveState({ currentGame: stream.game_name, title: stream.title, embedAhead: true });
+
+    await refreshAnnouncement(new Map(), state, stream, () => true);
+    expect(channel._message.edit).toHaveBeenCalledTimes(1);
+    expect(channel.send).not.toHaveBeenCalled();
+    expect(state.embedAhead).toBe(false);
+
+    await refreshAnnouncement(new Map(), state, stream, () => true);
+    expect(channel._message.edit).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('editAnnouncement reposting', () => {
   it('records the new game before a slow delete of the old message, so a later check does not repost again', async () => {

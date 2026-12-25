@@ -296,6 +296,7 @@ export async function editAnnouncement(
   const onPublished = () => {
     state.currentGame = stream.game_name;
     state.title = stream.title;
+    state.embedAhead = false;
   };
   try {
     const published = await publishEditedAnnouncement({ discordClient, state, message, embed, templateKey, isCurrent, onPublished });

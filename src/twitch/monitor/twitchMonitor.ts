@@ -14,7 +14,7 @@ import {
   getMultitwitchPreview,
 } from './twitchMonitorMultitwitch';
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
-import { performStartupLiveCheck } from './twitchMonitorStartup';
+import { performStartupLiveCheck, forgetWatched } from './twitchMonitorStartup';
 import { applyPollAnswer, dispatchStreamerPolls } from './twitchMonitorPoll';
 import { retryWithNothingWatched } from './twitchMonitorStaleMessages';
 import { nextSnapshot, applyAnswers, holdImmediateChecks, startupSettled, applyWhileOpen, closeChecks } from './twitchMonitorSnapshots';
@@ -222,6 +222,7 @@ export async function shutdownTwitchMonitor(): Promise<void> {
 export async function restartTwitchMonitor(): Promise<void> {
   log.info('Restarting...');
   await teardown();
+  forgetWatched();
   for (const login of monitoredLogins()) loginsToRecheck.add(login);
 
   // Don't delete messages — startup live-check handles re-syncing

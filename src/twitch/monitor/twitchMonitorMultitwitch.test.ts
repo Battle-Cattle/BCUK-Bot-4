@@ -204,6 +204,18 @@ describe('updateMultitwitch', () => {
     expect(tryEditDiscordMessage).not.toHaveBeenCalled();
   });
 
+  it('marks a post whose embed now shows a game that was never published', async () => {
+    const behind = makeState({ groupId: 10, currentGame: 'Minecraft' });
+    behind.currentStream = { game_name: 'Fortnite', title: behind.title } as LiveState['currentStream'];
+    const inStep = makeState({ groupId: 10, login: 'bob' });
+    inStep.currentStream = { game_name: inStep.currentGame, title: inStep.title } as LiveState['currentStream'];
+
+    await updateMultitwitch(10, new Map([['a', behind], ['b', inStep]]));
+
+    expect(behind.embedAhead).toBe(true);
+    expect(inStep.embedAhead).toBeUndefined();
+  });
+
   it('skips states with no messageId or channelId', async () => {
     const liveStates = new Map<string, LiveState>([
       ['k', makeState({ messageId: null, channelId: null })],

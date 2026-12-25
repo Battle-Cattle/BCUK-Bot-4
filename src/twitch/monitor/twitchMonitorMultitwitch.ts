@@ -132,10 +132,13 @@ export async function updateMultitwitch(groupId: number, liveStates: ReadonlyMap
     if (!state.messageId || !state.channelId) continue;
     const multiTwitch = getMultitwitchPreview(state, context);
     const multitwitchUrl = multiTwitch.url ?? undefined;
-    const updated = buildEmbed(state.currentStream, multitwitchUrl);
+    const stream = state.currentStream;
+    const updated = buildEmbed(stream, multitwitchUrl);
 
     try {
       await tryEditDiscordMessage(discordClient, state.channelId, state.messageId, { embeds: [updated] });
+      // A publish that failed leaves currentGame and title behind the stream this embed now shows.
+      if (stream.game_name !== state.currentGame || stream.title !== state.title) state.embedAhead = true;
     } catch (err) {
       log.error(`Failed to update multitwitch for ${state.login}:`, err);
     }

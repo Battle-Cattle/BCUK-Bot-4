@@ -64,6 +64,7 @@ import {
   handleLiveStreamerOnStartup,
   handleOfflineStreamerOnStartup,
   performStartupLiveCheck,
+  forgetWatched,
 } from './twitchMonitorStartup';
 import { getDiscordClient } from '../../discord/discordClientStore';
 import { isDiscordNotFoundError, tryDeleteDiscordMessage } from '../../discord/discordUtils';
@@ -601,11 +602,35 @@ describe('an older startup answer arriving while a newer check has not answered'
     await older;
   }
 
-  it.each([
-    ['the login was removed', new Map<string, string>(), []],
-    ['the streamer row was removed', new Map([['alice', 'u1']]), [makeStreamer({ id: 99 })]],
-  ])('posts nothing when %s', async (_case, logins, streamers) => {
-    await answerAfterFailedCheck({ logins, streamers });
+  it('posts nothing when the login was removed', async () => {
+    await answerAfterFailedCheck({ logins: new Map(), streamers: [] });
+
+    expect(postAnnouncement).not.toHaveBeenCalled();
+  });
+
+  it('posts for the row that replaced a removed one, not the removed one', async () => {
+    await answerAfterFailedCheck({ logins: new Map([['alice', 'u1']]), streamers: [makeStreamer({ id: 99 })] });
+
+    expect(vi.mocked(postAnnouncement).mock.calls.map(([, streamer]) => streamer.id)).toEqual([99]);
+  });
+
+  it('acts on the newer records after a group moved channel', async () => {
+    const moved = makeStreamer({ group: makeGroup({ discord_channel: 'newch' }) });
+
+    await answerAfterFailedCheck({ logins: new Map([['alice', 'u1']]), streamers: [moved] });
+
+    expect(vi.mocked(postAnnouncement).mock.calls[0]?.[1]).toMatchObject({ group: { discord_channel: 'newch' } });
+  });
+
+  it('posts nothing once a restart has forgotten what was watched', async () => {
+    vi.clearAllMocks();
+    let answer!: (streams: TwitchStream[]) => void;
+    vi.mocked(getStreams).mockReset().mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const check = performStartupLiveCheck(new Map(), new Map([['alice', 'u1']]), [makeStreamer()]);
+
+    forgetWatched(); // the restart then fails before starting its own check
+    answer([makeStream()]);
+    await check;
 
     expect(postAnnouncement).not.toHaveBeenCalled();
   });

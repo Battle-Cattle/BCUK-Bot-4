@@ -25,6 +25,11 @@ export interface LiveState {
   offlineTimer: ReturnType<typeof setTimeout> | null;
   /** Set when the stream ends and cleared only by seeing it live again, so a failed offline check keeps it. */
   offline?: boolean;
+  /**
+   * Set when a group refresh wrote a game or title into the embed that has not been published: currentGame and title no
+   * longer say what viewers see, so the next poll edits the post even if the stream matches them.
+   */
+  embedAhead?: boolean;
 }
 
 /**

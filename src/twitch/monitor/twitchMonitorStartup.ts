@@ -208,22 +208,28 @@ export async function handleOfflineStreamerOnStartup(
 let latestRun = 0;
 /** The number of the newest startup live-check to have had an answer. */
 let answeredRun = 0;
-/** What the last startup live-check to have started is watching: an older one must not act on anything else. */
-let watched: { logins: ReadonlyMap<string, string>; ids: ReadonlySet<number> } = { logins: new Map(), ids: new Set() };
+/** What the last startup live-check to have started is watching: an older one must act on nothing else. */
+let watched: { logins: ReadonlyMap<string, string>; streamers: DbStreamerFull[] } = { logins: new Map(), streamers: [] };
 
 /**
- * Narrows an older check's streamers to the rows and logins the newest check still watches, so that an answer a restart
- * overtook can't post for, or record the stats of, one that was removed.
- * @param loginToUserId - The logins this check asked about, by lowercased Twitch login.
- * @param streamersData - The streamer records this check loaded.
- * @returns The logins and records still watched.
+ * Forgets what the last startup live-check was watching, for a restart to call before it reloads: until its own check
+ * starts, and for good if it fails first, an older check's answer acts on nothing.
  */
-function stillWatched(
-  loginToUserId: ReadonlyMap<string, string>, streamersData: DbStreamerFull[],
-): { logins: Map<string, string>; streamers: DbStreamerFull[] } {
+export function forgetWatched(): void {
+  watched = { logins: new Map(), streamers: [] };
+}
+
+/**
+ * Narrows a check's answer to what the newest check watches. An answer a restart overtook is reconciled against the
+ * newest records, so it can't post for a removed streamer or into a channel a group has left, or record a removed
+ * login's stats.
+ * @param loginToUserId - The logins this check asked about, by lowercased Twitch login.
+ * @returns The logins still watched under the same user ID, and the newest check's streamer records.
+ */
+function stillWatched(loginToUserId: ReadonlyMap<string, string>): { logins: Map<string, string>; streamers: DbStreamerFull[] } {
   return {
     logins: new Map([...loginToUserId].filter(([login, userId]) => watched.logins.get(login) === userId)),
-    streamers: streamersData.filter((s) => watched.ids.has(s.id)),
+    streamers: watched.streamers,
   };
 }
 
@@ -245,7 +251,7 @@ export async function performStartupLiveCheck(
   streamersData: DbStreamerFull[],
 ): Promise<void> {
   const userIds = Array.from(loginToUserId.values());
-  watched = { logins: loginToUserId, ids: new Set(streamersData.map((s) => s.id)) };
+  watched = { logins: loginToUserId, streamers: streamersData };
   if (userIds.length === 0) return;
 
   let liveStreams: TwitchStream[];
@@ -268,7 +274,7 @@ export async function performStartupLiveCheck(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
   );
 
-  const { logins, streamers } = stillWatched(loginToUserId, streamersData);
+  const { logins, streamers } = stillWatched(loginToUserId);
   // Logins a later read has already answered are left to it.
   const current = applyAnswers(logins, liveByUserId, snapshot);
   const groupsWithChanges = new Set<number>();
