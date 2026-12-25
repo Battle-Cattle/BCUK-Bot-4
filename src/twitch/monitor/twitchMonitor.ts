@@ -16,7 +16,7 @@ import {
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
 import { performStartupLiveCheck } from './twitchMonitorStartup';
 import { applyPollAnswer, dispatchStreamerPolls } from './twitchMonitorPoll';
-import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
+import { nextSnapshot, applyAnswers, holdImmediateChecks, startupSettled } from './twitchMonitorSnapshots';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
 import { dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
@@ -35,8 +35,6 @@ const POLL_INTERVAL_MS = 60_000;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pollRunning = false;
 let currentPollPromise: Promise<void> = Promise.resolve();
-/** The latest startup live-check. Immediate checks wait for it, so only it reconciles the stored announcements. */
-let startupCheck: Promise<void> = Promise.resolve();
 
 // ─── Polling ───────────────────────────────────────────────────────────────
 
@@ -95,8 +93,8 @@ async function pollStreams(): Promise<void> {
  */
 export async function triggerImmediateLiveCheck(login: string): Promise<void> {
   const loginKey = login.toLowerCase();
-  // A failed startup is reported by its own caller.
-  await startupCheck.catch(() => undefined);
+  const startup = startupSettled();
+  if (startup) await startup;
   const userIds = loginToUserId;
   const userId = userIds.get(loginKey);
   if (!userId) return;
@@ -161,8 +159,7 @@ export async function startTwitchMonitor(): Promise<void> {
   dropUnmonitoredStreamStats(loginToUserId.keys());
 
   // Startup live-check: sync with any streams that went live/offline while bot was down
-  startupCheck = performStartupLiveCheck(liveStates, loginToUserId, streamersData);
-  await startupCheck;
+  await holdImmediateChecks(performStartupLiveCheck(liveStates, loginToUserId, streamersData));
 
   pollTimer = setInterval(() => {
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));

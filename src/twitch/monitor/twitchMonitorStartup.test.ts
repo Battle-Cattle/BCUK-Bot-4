@@ -72,6 +72,7 @@ import { getStreams } from '../twitchApi';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
 import { postAnnouncement } from './twitchMonitorAnnouncements';
 import { withLoginLock } from './twitchMonitorLoginLock';
+import { nextSnapshot, applyAnswers } from './twitchMonitorSnapshots';
 import type { DbStreamGroup, DbStreamerFull } from '../../db';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
@@ -412,5 +413,17 @@ describe('performStartupLiveCheck', () => {
 
     rejectFirst(new Error('multitwitch failed'));
     await expect(check).resolves.not.toThrow();
+  });
+});
+
+describe('performStartupLiveCheck answer ordering', () => {
+  it('drops a read that asked before the startup read and answers after it', async () => {
+    const older = nextSnapshot();
+    vi.mocked(getStreams).mockResolvedValue([]);
+    const userIds = new Map([['ordered', 'u1']]);
+
+    await performStartupLiveCheck(new Map(), userIds, []);
+
+    expect(applyAnswers(userIds, new Map(), older).size).toBe(0);
   });
 });

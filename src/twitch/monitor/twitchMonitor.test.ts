@@ -269,6 +269,26 @@ describe('out-of-order Helix answers', () => {
     expect(getStreams).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps waiting when a second restart begins during the wait', async () => {
+    const finish: (() => void)[] = [];
+    const slowStartup = () => new Promise<void>((resolve) => { finish.push(resolve); });
+    vi.mocked(performStartupLiveCheck).mockImplementationOnce(slowStartup).mockImplementationOnce(slowStartup);
+    const first = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(getStreams).mockResolvedValue([]);
+    const immediate = triggerImmediateLiveCheck('teststreamer');
+    const second = restartTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+
+    finish[0]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getStreams).not.toHaveBeenCalled();
+
+    finish[1]!();
+    await Promise.all([first, second, immediate]);
+    expect(getStreams).toHaveBeenCalledTimes(1);
+  });
+
   it('drops the answer of a check that asked before a restart', async () => {
     const answer = holdNextAnswer();
     const immediate = triggerImmediateLiveCheck('teststreamer');

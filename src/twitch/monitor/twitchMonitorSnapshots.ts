@@ -53,3 +53,32 @@ export function applyAnswers(
 export function newestStream(login: string): TwitchStream | undefined {
   return newest.get(login)?.stream;
 }
+
+/** The startup live-check now running, or null. */
+let startup: Promise<void> | null = null;
+
+/**
+ * Marks a startup live-check as running, so immediate checks wait for it: it alone decides what happens to the
+ * announcements stored before a restart.
+ * @param check - The running startup live-check.
+ * @returns The same promise.
+ */
+export function holdImmediateChecks(check: Promise<void>): Promise<void> {
+  startup = check;
+  /** Releases the hold, unless a later startup has taken it over. */
+  const release = () => {
+    if (startup === check) startup = null;
+  };
+  void check.then(release, release);
+  return check;
+}
+
+/**
+ * The wait for any startup live-check, including one a restart begins during the wait.
+ * @returns Null when none is running, so the caller can carry on without yielding; otherwise a promise that resolves
+ *   once none is. A failed startup is reported by its own caller.
+ */
+export function startupSettled(): Promise<void> | null {
+  if (!startup) return null;
+  return startup.catch(() => undefined).then(() => startupSettled() ?? undefined);
+}
