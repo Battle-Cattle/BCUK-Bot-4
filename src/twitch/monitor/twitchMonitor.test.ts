@@ -534,10 +534,13 @@ describe('startTwitchMonitor with no configured streamers', () => {
     expect(getUsers).toHaveBeenCalledWith([]);
   });
 
-  it('still retries owed announcement deletes on each poll', async () => {
+  it.each([
+    ['no streamer is configured', []],
+    ['no configured login resolves', [makeStreamer()]],
+  ])('still retries owed announcement deletes on each poll when %s', async (_case, streamers) => {
     vi.clearAllMocks();
     vi.useFakeTimers();
-    vi.mocked(getAllStreamersWithGroups).mockResolvedValue([]);
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue(streamers as any);
     vi.mocked(getUsers).mockResolvedValue([]);
     vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient() as any);
     const retry = vi.spyOn(staleMessages, 'retryWithNothingWatched');
