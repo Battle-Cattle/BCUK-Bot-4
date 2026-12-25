@@ -148,17 +148,14 @@ export async function postAnnouncement(
 /**
  * Sends a fresh announcement message and records its location on `state`. Shared by
  * `editAnnouncement`'s delete-and-repost and edit-fallback-repost branches.
- * @param textChannel - Discord channel to post into.
- * @param message - Rendered message content and the mentions it may ping.
- * @param embed - Rendered stream embed.
- * @param state - Live state to update with the new message's id/channel.
- * @param isCurrent - See {@link editAnnouncement}; checked after sending so a superseded caller
- *   doesn't record a sent message's id against state a newer operation now owns (the message is
- *   deleted again instead — see {@link discardSupersededMessage}).
+ * @param ctx - See {@link PublishContext}. `isCurrent` is checked after sending so a superseded caller doesn't record a
+ *   sent message's id against state a newer operation now owns (the message is deleted again instead, see
+ *   {@link discardSupersededMessage}).
  * @returns Resolves once the message is sent and `state` is updated (or updating is skipped
  *   because the caller has since been superseded).
  */
-async function repost(textChannel: TextChannel, message: AnnouncementContent, embed: EmbedBuilder, state: LiveState, isCurrent: () => boolean): Promise<void> {
+async function repost(ctx: PublishContext): Promise<void> {
+  const { textChannel, message, embed, state, isCurrent, onPublished } = ctx;
   const msg = await textChannel.send({ ...message, embeds: [embed] });
   if (!isCurrent()) {
     await discardSupersededMessage(msg, state.login);
@@ -166,6 +163,7 @@ async function repost(textChannel: TextChannel, message: AnnouncementContent, em
   }
   state.messageId = msg.id;
   state.channelId = msg.channelId;
+  onPublished();
 }
 
 /** Shared context for {@link publishByDeleteAndRepost}/{@link publishByEditWithFallback}. */
@@ -175,6 +173,8 @@ interface PublishContext {
   embed: EmbedBuilder;
   state: LiveState;
   isCurrent: () => boolean;
+  /** Records on `state` the game and title the announcement now shows. */
+  onPublished: () => void;
 }
 
 /**
@@ -185,10 +185,10 @@ interface PublishContext {
  *   {@link editAnnouncement}'s doc). `false` if superseded before the repost could be recorded.
  */
 async function publishByDeleteAndRepost(ctx: PublishContext): Promise<boolean> {
-  const { textChannel, message, embed, state, isCurrent } = ctx;
+  const { state, isCurrent } = ctx;
   const staleMessageId = state.messageId!;
   const staleChannelId = state.channelId!;
-  await repost(textChannel, message, embed, state, isCurrent);
+  await repost(ctx);
   if (!isCurrent()) return false;
   try {
     await tryDeleteDiscordMessage(staleChannelId, staleMessageId);
@@ -206,11 +206,14 @@ async function publishByDeleteAndRepost(ctx: PublishContext): Promise<boolean> {
  *   partway through. `false` otherwise.
  */
 async function publishByEditWithFallback(ctx: PublishContext & { discordClient: NonNullable<ReturnType<typeof getDiscordClient>> }): Promise<boolean> {
-  const { discordClient, textChannel, message, embed, state, isCurrent } = ctx;
+  const { discordClient, message, embed, state, isCurrent, onPublished } = ctx;
   const edited = await tryEditDiscordMessage(discordClient, state.channelId!, state.messageId!, { ...message, embeds: [embed] });
   if (!isCurrent()) return false;
-  if (edited) return true;
-  await repost(textChannel, message, embed, state, isCurrent);
+  if (edited) {
+    onPublished();
+    return true;
+  }
+  await repost(ctx);
   return isCurrent();
 }
 
@@ -219,7 +222,7 @@ async function publishByEditWithFallback(ctx: PublishContext & { discordClient: 
  * delete-and-repost vs. edit-in-place-with-fallback-repost rules. Split out from
  * `editAnnouncement` to keep each function's branching (and return-point count) manageable.
  * @param params - Bundles the Discord client, live state, rendered content/embed, which template
- *   was rendered, and the `isCurrent` staleness check (see {@link editAnnouncement}).
+ *   was rendered, the `isCurrent` staleness check (see {@link editAnnouncement}) and `onPublished`.
  * @returns `true` if the caller should continue on to persisting the new state — the channel was
  *   found and the caller wasn't superseded at any checkpoint. `false` otherwise (channel missing,
  *   or superseded partway through — see {@link editAnnouncement}'s doc for what "superseded" means
@@ -232,11 +235,12 @@ async function publishEditedAnnouncement(params: {
   embed: EmbedBuilder;
   templateKey: 'live_message' | 'new_game_message';
   isCurrent: () => boolean;
+  onPublished: () => void;
 }): Promise<boolean> {
-  const { discordClient, state, message, embed, templateKey, isCurrent } = params;
+  const { discordClient, state, message, embed, templateKey, isCurrent, onPublished } = params;
   const channel = await getTextChannel(discordClient, state.channelId!);
   if (!isCurrent() || !channel) return false;
-  const ctx: PublishContext = { textChannel: channel as TextChannel, message, embed, state, isCurrent };
+  const ctx: PublishContext = { textChannel: channel as TextChannel, message, embed, state, isCurrent, onPublished };
 
   if (state.group.delete_old_posts && templateKey === 'new_game_message') {
     return publishByDeleteAndRepost(ctx);
@@ -283,13 +287,21 @@ export async function editAnnouncement(
   );
   const embed = buildEmbed(stream);
 
-  try {
-    const published = await publishEditedAnnouncement({ discordClient, state, message, embed, templateKey, isCurrent });
-    if (!published) return;
+  const previousMessageId = state.messageId;
+  const onPublished = () => {
     state.currentGame = stream.game_name;
     state.title = stream.title;
+  };
+  try {
+    const published = await publishEditedAnnouncement({ discordClient, state, message, embed, templateKey, isCurrent, onPublished });
+    if (!published) return;
 
-    await persistStreamerLive(state.streamerId, state.messageId, state.channelId, stream.game_name, isCurrent);
+    const stored = await persistStreamerLive(state.streamerId, state.messageId, state.channelId, stream.game_name, isCurrent);
+    // Only a message sent just now: an edited one is the removed streamer's existing post.
+    if (!stored && state.messageId !== previousMessageId) {
+      const sent = { id: state.messageId, channelId: state.channelId };
+      await discardRemovedStreamerPost(liveStates, String(state.streamerId), sent, state.login);
+    }
     if (!isCurrent()) return;
     await updateMultitwitch(group.id, liveStates);
   } catch (err) {

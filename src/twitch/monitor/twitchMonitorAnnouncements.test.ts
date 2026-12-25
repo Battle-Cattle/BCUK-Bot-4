@@ -274,6 +274,41 @@ describe('postAnnouncement for a streamer removed while it was posting', () => {
 
 // ─── editAnnouncement ─────────────────────────────────────────────────────────
 
+describe('editAnnouncement reposting', () => {
+  it('records the new game before a slow delete of the old message, so a later check does not repost again', async () => {
+    const channel = makeTextChannel();
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    const gate = deferred();
+    vi.mocked(tryDeleteDiscordMessage).mockReturnValueOnce(gate.promise);
+    const state = makeLiveState({ group: makeGroup({ delete_old_posts: true }), currentGame: 'Old game' });
+    let current = true;
+
+    const slow = editAnnouncement(new Map(), state, makeStream(), 'new_game_message', () => current);
+    await flushMicrotasks();
+    expect(state.currentGame).toBe(makeStream().game_name);
+    current = false; // the lock times out and a newer check takes over
+    state.currentGame = 'Newer game';
+    gate.resolve();
+    await slow;
+
+    expect(state.currentGame).toBe('Newer game');
+  });
+
+  it('deletes a repost made for a streamer removed while it was sending', async () => {
+    const channel = makeTextChannel();
+    channel.send.mockResolvedValue({ id: 'msg2', channelId: 'ch1' });
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    vi.mocked(setStreamerLive).mockResolvedValueOnce(false);
+    const state = makeLiveState({ group: makeGroup({ delete_old_posts: true }) });
+    const liveStates = new Map([[String(state.streamerId), state]]);
+
+    await editAnnouncement(liveStates, state, makeStream(), 'new_game_message');
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg2');
+    expect(liveStates.size).toBe(0);
+  });
+});
+
 describe('editAnnouncement when publishing fails', () => {
   it.each([
     ['new_game_message', false],

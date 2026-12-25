@@ -524,6 +524,24 @@ describe('performStartupLiveCheck with a stored message in a channel the group h
   });
 });
 
+describe('performStartupLiveCheck with a late post in a former channel and a stored one in the current channel', () => {
+  it('keeps and edits the stored message', async () => {
+    vi.clearAllMocks();
+    const channel = makeChannel();
+    vi.mocked(getDiscordClient).mockReturnValue({ channels: { fetch: vi.fn().mockResolvedValue(channel) } } as any);
+    vi.mocked(getStreams).mockResolvedValue([makeStream()]);
+    const streamer = makeStreamer({ discord_message_id: 'kept1', discord_channel_id: 'ch1' });
+    const liveStates = new Map([[String(streamer.id), { messageId: 'left3', channelId: 'oldch' } as LiveState]]);
+
+    await performStartupLiveCheck(liveStates, new Map([['alice', 'u1']]), [streamer]);
+
+    expect(setStreamerLive).toHaveBeenCalledWith(streamer.id, 'kept1', 'ch1', 'Chess');
+    expect(postAnnouncement).not.toHaveBeenCalled();
+    await retryUndeleted(liveStates);
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('oldch', 'left3');
+  });
+});
+
 describe('startup losing its lock while adopting a queued message', () => {
   it('puts the delete back on the retry list', async () => {
     vi.clearAllMocks();
@@ -563,7 +581,7 @@ describe('performStartupLiveCheck when the newer check fails', () => {
 });
 
 describe('performStartupLiveCheck overtaken by a newer one', () => {
-  it('does nothing when its answer arrives after a newer check has started', async () => {
+  it('does nothing when its answer arrives after a newer check has answered', async () => {
     vi.clearAllMocks();
     let answerOld!: (streams: TwitchStream[]) => void;
     vi.mocked(getStreams)
