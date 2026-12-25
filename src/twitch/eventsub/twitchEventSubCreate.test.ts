@@ -54,6 +54,17 @@ describe('ensureSubscription', () => {
     expect(logMock.warn).toHaveBeenCalledWith(expect.stringContaining('bound to the live session but not enabled'));
   });
 
+  it('logs a failed stale delete at ERROR and still creates', async () => {
+    vi.mocked(deleteEventSubSubscription).mockRejectedValue(new Error('boom'));
+
+    const out = await ensureSubscription('s', spec, 't', 'ann', { id: 'old', sessionId: 'gone', status: 'enabled' });
+
+    expect(out).toEqual({ result: { kind: 'live', id: 'new-id', how: 'created' }, deleted: false });
+    expect(logMock.error).toHaveBeenCalledWith(
+      'Failed to delete stale channel.follow subscription for ann:', expect.any(Error),
+    );
+  });
+
   it('warns once when a create fails on auth', async () => {
     vi.mocked(createEventSubSubscription).mockRejectedValue(new TwitchAuthError('403'));
 

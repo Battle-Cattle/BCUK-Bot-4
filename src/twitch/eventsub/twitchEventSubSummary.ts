@@ -4,7 +4,7 @@ import type { SubscribeAttempt } from './twitchEventSubCreate';
 // so a reconnect doesn't log a line per subscription type. Used by twitchEventSubSubscriptions.ts.
 
 /** A spec that didn't end up live, and why. */
-export interface FailedSpec {
+interface FailedSpec {
   type: string;
   kind: 'auth' | 'transient';
 }
