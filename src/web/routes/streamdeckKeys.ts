@@ -273,7 +273,7 @@ async function rotateForForm(discordId: string, submittedVersion: string | null)
 const STATUS_REFRESH_TIMEOUT_MS = 5_000;
 
 /**
- * Re-reads the guild status after a rotation, which may have waited behind a revoke. The new key
+ * Re-reads the guild status after a rotation, which a revoke may have overtaken. The new key
  * can only be shown once, so a failed or stalled read falls back rather than losing it.
  * @param discordId - Discord snowflake of the key's owner.
  * @param guildId - Discord snowflake of the guild whose status is shown.
@@ -304,7 +304,7 @@ async function refreshKeyStatus(
  * The guild's approval status is read *before* the key is rotated, so a
  * transient failure of that read never strands an already-rotated (and now
  * unrecoverable — only the hash is ever stored) plaintext key behind a
- * "failed" response. It is read again afterwards, to show a revoke that was queued ahead. Rotation itself is serialized per `discordId` through
+ * "failed" response. It is read again afterwards, to show a revoke written meanwhile. Rotation itself is serialized per `discordId` through
  * `runStreamdeckKeyChange`. A rotation within `ROTATE_DEDUPE_WINDOW_MS` of the last
  * one for this user reuses that plaintext; after that, the form's `key_version`
  * marker stops a resubmitted form (refresh, Back then Forward) from rotating

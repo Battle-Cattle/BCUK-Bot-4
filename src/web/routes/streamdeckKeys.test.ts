@@ -398,7 +398,7 @@ describe('POST /streamdeck-key/rotate', () => {
 
     await supertest(buildApp()).post('/streamdeck-key/rotate');
 
-    // Read again afterwards, to show a revoke that was queued ahead of the rotation.
+    // Read again afterwards, to show a revoke written during the rotation.
     expect(callOrder).toEqual(['status', 'rotate', 'status']);
   });
 
@@ -733,6 +733,21 @@ describe('Stream Deck key change ordering', () => {
 
     expect(requestGuildAccessForExistingKey).not.toHaveBeenCalled();
     expect((res.body as any).locals.newKey).toBe('b'.repeat(64));
+  });
+
+  it('a revoke landing before a first key is created leaves none created', async () => {
+    vi.mocked(getGuildStatusForKey).mockResolvedValue(null);
+    let finishLookup = (_exists: boolean): void => {};
+    vi.mocked(hasApiKey).mockImplementationOnce(() => new Promise((resolve) => { finishLookup = resolve; }));
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(hasApiKey).toHaveBeenCalled());
+    await selfRevoke();
+
+    finishLookup(false);
+    const res = await request;
+
+    expect(createApiKeyAndRequestGuildAccess).not.toHaveBeenCalled();
+    expect((res.body as any).locals.newKey).toBeNull();
   });
 
   it('a stalled revoke leaves the user\'s other mutations and rotations running', async () => {
