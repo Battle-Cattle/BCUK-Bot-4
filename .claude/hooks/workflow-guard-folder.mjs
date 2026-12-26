@@ -8,6 +8,8 @@ import { splitCommands } from './workflow-guard-words.mjs';
 
 /** The git options that take their value as the next word. */
 const VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
+/** Words that may come before a command's name. */
+const BEFORE_COMMAND = new Set(['then', 'else', 'elif', 'if', 'while', 'until', 'do', '{', '!', 'time', 'builtin', 'command']);
 /** A git command word, with an optional path before it. */
 const GIT_WORD = /(?:^|\/)git$/;
 
@@ -44,8 +46,8 @@ function readGitWords(words, start) {
  * @returns the folder after it, unchanged when the command has no `cd` to a named folder
  */
 function folderAfter(words, from) {
-  const at = words.indexOf('cd');
-  const target = at === -1 ? undefined : words.slice(at + 1).find((word) => !word.startsWith('-'));
+  const at = words.findIndex((word) => !BEFORE_COMMAND.has(word));
+  const target = words[at] === 'cd' ? words.slice(at + 1).find((word) => !word.startsWith('-')) : undefined;
   return target === undefined ? from : resolveFolder(from, target);
 }
 
@@ -71,17 +73,22 @@ export function gitFolders(command, subcommand, cwd) {
 }
 
 /**
- * Shell syntax after which a `cd` earlier on the line may not have moved where a later command runs: a subshell or
- * substitution, `||`, a pipe, `&`, `cd -`, `pushd`/`popd` and control flow. The `&` of `&&` and of a redirection
- * doesn't count.
+ * Shell syntax after which a `cd` may not have moved where a later command runs: a subshell or substitution, a `cd`
+ * that is piped, backgrounded or on either side of `||`, `cd -`, `pushd`/`popd` and control flow.
  */
-const UNSURE = /[()|`]|(?<![&>])&(?![&>])|\bcd\s+-(?![\w-])|(?:^|[\s;])(?:pushd|popd|if|while|until|for|case)\s/;
+const UNSURE = [
+  /[()`]/,
+  /\bcd\b[^;&|\n]*(?:\||(?<!>)&(?![&>]))/,
+  /\|\s*cd\b/,
+  /\bcd\s+-(?![\w-])/,
+  /(?:^|[\s;])(?:pushd|popd|if|while|until|for|case)\s/,
+];
 
 /**
  * Says whether the folders {@link gitFolders} works out can't be relied on.
- * @param bare the command line without quoted text or heredoc bodies
- * @returns true when the session's folder has to be checked as well
+ * @param before the command line up to its last run of the git subcommand, without quoted text or heredoc bodies
+ * @returns true when the session's folder has to be checked as well; never for a line that changes no folder
  */
-export function folderUnsure(bare) {
-  return UNSURE.test(bare);
+export function folderUnsure(before) {
+  return /\b(?:cd|pushd|popd)\b/.test(before) && UNSURE.some((syntax) => syntax.test(before));
 }

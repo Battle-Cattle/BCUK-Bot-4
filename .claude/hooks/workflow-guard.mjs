@@ -120,7 +120,9 @@ function findGitCommand(command, subcommand, cwd) {
   const before = bare.slice(0, match.index + (match[1] ?? '').length);
   const unsafeBefore = before.split(/&&|\|\||[;|\n(]/).some((part) => !SAFE_BEFORE.test(part));
   const folders = gitFolders(stripHeredocBodies(command), subcommand, cwd);
-  return { folders, unsure: folderUnsure(bare), unsafeBefore };
+  // Only what comes before the last run can move it: a pipe after `git push` changes no folder.
+  const last = [...bare.matchAll(new RegExp(re, 'g'))].at(-1) ?? match;
+  return { folders, unsure: folderUnsure(bare.slice(0, last.index + (last[1] ?? '').length)), unsafeBefore };
 }
 
 /**

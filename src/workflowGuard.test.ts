@@ -262,10 +262,22 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     (sib: string) => `cd "${sib}" && git status && cd - && git commit -m x`,
     (sib: string) => `cd "${sib}" || git commit -m x`,
     (sib: string) => `if false; then cd "${sib}"; fi; git commit -m x`,
+    (sib: string) => `echo cd "${sib}" && git commit -m x`,
   ])('is not led past a commit or push here by a sibling on the same line (#1610): %s', (command) => {
     const sibling = path.join(path.dirname(repo), 'sibling');
     execFileSync('git', ['init', '-q', '-b', 'main', sibling]);
     expect(bash(command(sibling, repo)).status).toBe(2);
+  });
+
+  it.each([
+    (sib: string) => `git -C "${sib}" push 2>&1 | tail -3`,
+    (sib: string) => `git -C "${sib}" push || sleep 4`,
+    (sib: string) => `cd "${sib}" && npm test | tail && git commit -m x`,
+    (sib: string) => `cd "${sib}" && git push -u origin x 2>&1 | tail -3`,
+  ])('leaves sibling-only work with a pipe or || alone (#1610): %s', (command) => {
+    const sibling = path.join(path.dirname(repo), 'sibling');
+    execFileSync('git', ['init', '-q', '-b', 'main', sibling]);
+    expect(bash(command(sibling))).toMatchObject({ status: 0, stderr: '' });
   });
 
   it('still checks a worktree of this repository (#1610)', () => {
