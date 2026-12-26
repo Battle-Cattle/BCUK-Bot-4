@@ -95,4 +95,11 @@ describe('views/streamdeck-keys-admin.ejs', () => {
     });
     expect(html).toContain('switched server in another tab');
   });
+
+  it('explains ?error=outcome_unknown', async () => {
+    const html = await ejs.renderFile(path.join(VIEWS, 'streamdeck-keys-admin.ejs'), {
+      user: USER, csrfToken: 'tok', pending: [], all: [], error: 'outcome_unknown',
+    });
+    expect(html).toContain('may still happen');
+  });
 });

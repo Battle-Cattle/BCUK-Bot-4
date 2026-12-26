@@ -21,8 +21,10 @@ import { getSessionUser, getCurrentGuildId } from '../session';
 import { normalizeDiscordId, filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { logAndRedirectError } from './errorHandling';
-import { runUserMutation } from '../../shared/userMutationQueue';
+import { runStreamdeckKeyChange, runStreamdeckKeyRevoke } from '../../shared/streamdeckKeyQueue';
+import { TimeoutError, withTimeout } from '../../shared/withTimeout';
 import { readCurrentAccessLevel } from '../guildAccess';
+import { checkRemoveAuth } from './adminUserAuth';
 
 const log = createLogger('Web');
 const router = Router();
@@ -66,9 +68,20 @@ class RequestDeniedError extends Error {}
 /** The rotate form was rendered for a key that has since been replaced (e.g. a resubmitted form). */
 class KeyAlreadyRotatedError extends Error {}
 
+/**
+ * The banner code for a failed key change. A timeout isn't a failure: the change is still queued
+ * or running, so it is reported as unresolved.
+ * @param err - What the key change rejected with.
+ * @param failureCode - Code for a change that definitely didn't happen.
+ * @returns `outcome_unknown` for a timeout, otherwise `failureCode`.
+ */
+function keyChangeErrorCode(err: unknown, failureCode: string): string {
+  return err instanceof TimeoutError ? 'outcome_unknown' : failureCode;
+}
+
 // ─── User routes (any authenticated user) ────────────────────────────────────
 
-const USER_KNOWN_ERRORS = new Set(['request_failed', 'request_denied', 'rotate_failed', 'already_rotated', 'revoke_failed']);
+const USER_KNOWN_ERRORS = new Set(['request_failed', 'request_denied', 'rotate_failed', 'already_rotated', 'revoke_failed', 'outcome_unknown']);
 
 /**
  * Renders the current user's Streamdeck API key status page for their current guild.
@@ -138,7 +151,7 @@ function recentRotationKey(discordId: string): IssuedKey | null {
 
 /**
  * Rotates the user's key and remembers it for the dedupe window. Call only inside
- * `runUserMutation` for this user.
+ * `runStreamdeckKeyChange` for this user.
  * @param discordId - Key owner's Discord snowflake; must already have a key.
  * @returns The new key's plaintext and marker.
  */
@@ -154,7 +167,7 @@ async function rotateAndRemember(discordId: string): Promise<IssuedKey> {
 
 /**
  * Applies a request for Streamdeck access in `guildId` and returns the key to show, if any. Call
- * only inside `runUserMutation` for this user.
+ * only inside `runStreamdeckKeyChange` for this user.
  * - No key yet: mints one (shown once).
  * - Key from another guild, no row here: requests access with that key (no plaintext to show,
  *   since only its hash is stored).
@@ -194,7 +207,7 @@ async function applyKeyRequest(discordId: string, guildId: string): Promise<Issu
 /**
  * Requests Streamdeck access for the current guild and renders the result (see
  * {@link applyKeyRequest} for each starting state). The check-then-act sequence is
- * serialized per `discordId` through `runUserMutation` — without it, two concurrent
+ * serialized per `discordId` through `runStreamdeckKeyChange` — without it, two concurrent
  * requests from a brand-new user could both see "no existing key" and race on the
  * identity insert. Genuine key rotation (the "lost my key" flow) is a separate
  * explicit action — see `POST /streamdeck-key/rotate` below.
@@ -202,28 +215,29 @@ async function applyKeyRequest(discordId: string, guildId: string): Promise<Issu
  * @param req - Express request; reads `req.session.user` (discordId, currentGuildId).
  * @param res - Express response; renders the `streamdeck-keys` view with the new/existing key
  *   status on success, or redirects to `/streamdeck-key?error=request_denied` when this guild's
- *   request was denied, or `?error=request_failed` on any other failure.
+ *   request was denied, `?error=outcome_unknown` when it is still queued or running, or
+ *   `?error=request_failed` on any other failure.
  * @returns A promise that resolves once the view has been rendered or the error redirect issued.
  */
 router.post('/streamdeck-key/request', csrfProtection, async (req, res) => {
   const { discordId } = getSessionUser(req);
   const guildId = getCurrentGuildId(req);
   try {
-    const key = await runUserMutation(discordId, () => applyKeyRequest(discordId, guildId));
+    const key = await runStreamdeckKeyChange(discordId, () => applyKeyRequest(discordId, guildId));
     const [keyRow, keyVersion] = await Promise.all([
       getGuildStatusForKey(discordId, guildId),
       key ? key.version : getApiKeyVersion(discordId),
     ]);
     renderKeyStatus(req, res, { keyRow, newKey: key?.plain ?? null, keyVersion });
   } catch (err) {
-    const errorCode = err instanceof RequestDeniedError ? 'request_denied' : 'request_failed';
+    const errorCode = err instanceof RequestDeniedError ? 'request_denied' : keyChangeErrorCode(err, 'request_failed');
     logAndRedirectError({ res, log, logLabel: 'Streamdeck key request error:', err, basePath: '/streamdeck-key', errorCode });
   }
 });
 
 /**
  * Rotates the user's key for `POST /streamdeck-key/rotate`, or returns the plaintext of a
- * rotation still in the dedupe window. Call only inside `runUserMutation` for this user.
+ * rotation still in the dedupe window. Call only inside `runStreamdeckKeyChange` for this user.
  * @param discordId - Key owner's Discord snowflake.
  * @param submittedVersion - The key marker the rotate form was rendered with, or null if the
  *   form didn't carry one (e.g. a page cached from before markers existed).
@@ -243,6 +257,29 @@ async function rotateForForm(discordId: string, submittedVersion: string | null)
   return rotateAndRemember(discordId);
 }
 
+const STATUS_REFRESH_TIMEOUT_MS = 5_000;
+
+/**
+ * Re-reads the guild status after a rotation, which may have waited behind a revoke. The new key
+ * can only be shown once, so a failed or stalled read falls back rather than losing it.
+ * @param discordId - Discord snowflake of the key's owner.
+ * @param guildId - Discord snowflake of the guild whose status is shown.
+ * @param before - The status read before the rotation.
+ * @returns The current status row, or `before` when it can't be read in time.
+ */
+async function refreshKeyStatus(
+  discordId: string,
+  guildId: string,
+  before: StreamdeckKeyGuildStatusRow | null,
+): Promise<StreamdeckKeyGuildStatusRow | null> {
+  try {
+    return await withTimeout(getGuildStatusForKey(discordId, guildId), STATUS_REFRESH_TIMEOUT_MS, 'Key status read');
+  } catch (err) {
+    log.warn('Streamdeck key status refresh failed:', err);
+    return before;
+  }
+}
+
 /**
  * Rotates the current user's existing Streamdeck API key secret — the
  * explicit "lost my key" action. Every guild's approval state is left
@@ -254,8 +291,8 @@ async function rotateForForm(discordId: string, submittedVersion: string | null)
  * The guild's approval status is read *before* the key is rotated, so a
  * transient failure of that read never strands an already-rotated (and now
  * unrecoverable — only the hash is ever stored) plaintext key behind a
- * "failed" response. Rotation itself is serialized per `discordId` through
- * `runUserMutation`. A rotation within `ROTATE_DEDUPE_WINDOW_MS` of the last
+ * "failed" response. It is read again afterwards, to show a revoke that was queued ahead. Rotation itself is serialized per `discordId` through
+ * `runStreamdeckKeyChange`. A rotation within `ROTATE_DEDUPE_WINDOW_MS` of the last
  * one for this user reuses that plaintext; after that, the form's `key_version`
  * marker stops a resubmitted form (refresh, Back then Forward) from rotating
  * again and invalidating the key it already showed.
@@ -263,8 +300,8 @@ async function rotateForForm(discordId: string, submittedVersion: string | null)
  * @param req - Express request; reads `req.session.user` and the form's `key_version`.
  * @param res - Express response; renders the `streamdeck-keys` view with the freshly
  *   rotated plaintext key on success, or redirects to `?error=already_rotated` for a stale
- *   form, or `?error=rotate_failed` if the user has no key yet, the status read fails, or
- *   rotation fails.
+ *   form, `?error=outcome_unknown` when it is still queued or running, or `?error=rotate_failed`
+ *   if the user has no key yet, the status read fails, or rotation fails.
  * @returns A promise that resolves once the view has been rendered or the error redirect issued.
  */
 router.post('/streamdeck-key/rotate', csrfProtection, async (req, res) => {
@@ -273,34 +310,40 @@ router.post('/streamdeck-key/rotate', csrfProtection, async (req, res) => {
   const rawVersion = (req.body as { key_version?: unknown } | undefined)?.key_version;
   const submittedVersion = typeof rawVersion === 'string' && rawVersion ? rawVersion : null;
   try {
-    const keyRow = await getGuildStatusForKey(discordId, guildId);
-    const key = await runUserMutation(discordId, () => rotateForForm(discordId, submittedVersion));
+    const before = await getGuildStatusForKey(discordId, guildId);
+    const key = await runStreamdeckKeyChange(discordId, () => rotateForForm(discordId, submittedVersion));
+    const keyRow = await refreshKeyStatus(discordId, guildId, before);
     renderKeyStatus(req, res, { keyRow, newKey: key.plain, keyVersion: key.version });
   } catch (err) {
-    const errorCode = err instanceof KeyAlreadyRotatedError ? 'already_rotated' : 'rotate_failed';
+    const errorCode = err instanceof KeyAlreadyRotatedError ? 'already_rotated' : keyChangeErrorCode(err, 'rotate_failed');
     logAndRedirectError({ res, log, logLabel: 'Streamdeck key rotate error:', err, basePath: '/streamdeck-key', errorCode });
   }
 });
 
 /**
  * Revokes the current user's own Streamdeck access for their current guild only — other guilds' approvals are unaffected.
+ * Queued behind the user's key changes. The dedupe window is kept: the key secret is shared by
+ * every guild, so dropping it would let a duplicate rotate from another guild replace a key in use.
  * @param req - Express request; reads `req.session.user` (discordId, currentGuildId).
- * @param res - Express response; redirects to `/streamdeck-key` on success, or
- *   `/streamdeck-key?error=revoke_failed` on failure.
+ * @param res - Express response; redirects to `/streamdeck-key` on success, or with
+ *   `?error=outcome_unknown` when the revoke is still queued or running, or `?error=revoke_failed`
+ *   on failure.
  * @returns A promise that resolves once the redirect has been issued.
  */
 router.post('/streamdeck-key/revoke', csrfProtection, async (req, res) => {
   try {
-    await revokeApiKey(getSessionUser(req).discordId, getCurrentGuildId(req));
+    const { discordId } = getSessionUser(req);
+    const guildId = getCurrentGuildId(req);
+    await runStreamdeckKeyRevoke(discordId, () => revokeApiKey(discordId, guildId));
     res.redirect('/streamdeck-key');
   } catch (err) {
-    logAndRedirectError({ res, log, logLabel: 'Streamdeck key revoke error:', err, basePath: '/streamdeck-key', errorCode: 'revoke_failed' });
+    logAndRedirectError({ res, log, logLabel: 'Streamdeck key revoke error:', err, basePath: '/streamdeck-key', errorCode: keyChangeErrorCode(err, 'revoke_failed') });
   }
 });
 
 // ─── Admin routes ─────────────────────────────────────────────────────────────
 
-const ADMIN_KNOWN_ERRORS = new Set(['approve_failed', 'deny_failed', 'revoke_failed', 'invalid_discord_id', GUILD_CHANGED_ERROR]);
+const ADMIN_KNOWN_ERRORS = new Set(['approve_failed', 'deny_failed', 'revoke_failed', 'outcome_unknown', 'invalid_discord_id', GUILD_CHANGED_ERROR]);
 
 // The approve/deny/revoke forms carry the guild they were rendered for; see formGuild.ts.
 const requireKeysPageGuild = requireFormGuild('/admin/streamdeck-keys');
@@ -347,15 +390,24 @@ router.post('/admin/streamdeck-keys/deny', requireAdmin, csrfProtection, require
   }
 });
 
-/** Revokes the Streamdeck API key for the Discord ID in the request body, scoped to the admin's current guild (which the form's `guild_id` must match). */
+/** Revokes the Streamdeck API key for the Discord ID in the request body, scoped to the admin's current guild (which the form's `guild_id` must match). Queued behind that user's key changes, so the admin's access is checked again when it runs. */
 router.post('/admin/streamdeck-keys/revoke', requireAdmin, csrfProtection, requireKeysPageGuild, async (req, res) => {
   const validId = normalizeDiscordId((req.body as { discord_id?: string }).discord_id);
   if (!validId) return res.redirect('/admin/streamdeck-keys?error=invalid_discord_id');
   try {
-    await revokeApiKey(validId, getCurrentGuildId(req));
+    const guildId = getCurrentGuildId(req);
+    const actor = getSessionUser(req);
+    // Nothing to revoke without a row here, and queuing anyway would let this server's Admin hold
+    // up the key changes of a user they have no say over.
+    if (!(await getGuildStatusForKey(validId, guildId))) return res.redirect('/admin/streamdeck-keys');
+    await runStreamdeckKeyRevoke(validId, async () => {
+      // requireAdmin ran before the wait in the queue; the admin may have been demoted since.
+      if (await checkRemoveAuth(actor, guildId)) throw new Error('Streamdeck key revoke rejected: no longer an Admin of this server');
+      await revokeApiKey(validId, guildId);
+    });
     res.redirect('/admin/streamdeck-keys');
   } catch (err) {
-    logAndRedirectError({ res, log, logLabel: 'Streamdeck key admin revoke error:', err, basePath: '/admin/streamdeck-keys', errorCode: 'revoke_failed' });
+    logAndRedirectError({ res, log, logLabel: 'Streamdeck key admin revoke error:', err, basePath: '/admin/streamdeck-keys', errorCode: keyChangeErrorCode(err, 'revoke_failed') });
   }
 });
 
