@@ -72,7 +72,8 @@ describe('privacy view — viewer records and files that outlive an account (#16
     expect(html).toContain('If you use a streamer\'s advanced command in their Twitch chat: your Twitch login');
     expect(html).toContain('If you win Loyalty Points in a raffle in a streamer\'s chat: your Twitch login');
     expect(html).toContain('If they couldn\'t be added, your login and the amount also appear in that streamer\'s Recent Events.');
-    expect(html).toContain('a video you added to the public video library or the shared overlay stays there.');
+    expect(html).toContain('a video you added to the public video library or the shared overlay stays there, as do copies');
+    expect(html).toContain('other streamers imported from the library.');
     expect(html).toContain('excludes your Twitch account from earning Loyalty Points on a channel: your Twitch login.');
     expect(html).toContain('Records of advanced command uses and raffle wins are kept until the streamer\'s channel is removed');
     expect(html).toContain('A Loyalty Points exclusion is also deleted when the streamer lifts it.');
