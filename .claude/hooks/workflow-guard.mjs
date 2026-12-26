@@ -38,7 +38,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { advisorScope, git, markerCovers, readMarker, worktreeTree } from './workflow-state.mjs';
-import { gitFolder } from './workflow-guard-folder.mjs';
+import { folderUnsure, gitFolders } from './workflow-guard-folder.mjs';
 import { ghPullActions } from './workflow-guard-gh.mjs';
 import { triageReminder } from './workflow-guard-notify.mjs';
 
@@ -108,7 +108,7 @@ const SAFE_BEFORE = new RegExp(String.raw`^\s*(?:cd(?:\s+-[\w-]*)?\s+\S+|${GIT_W
  * @param command the Bash command line
  * @param subcommand commit or push
  * @param cwd the folder the command starts in
- * @returns where the subcommand runs, and whether anything before it on the line could change
+ * @returns where each run of the subcommand happens, whether those folders are unsure, and whether anything before it on the line could change
  *   the files or commits (the hook sees the state before the whole line runs); null when the
  *   command doesn't run it
  */
@@ -119,7 +119,8 @@ function findGitCommand(command, subcommand, cwd) {
   if (!match) return null;
   const before = bare.slice(0, match.index + (match[1] ?? '').length);
   const unsafeBefore = before.split(/&&|\|\||[;|\n(]/).some((part) => !SAFE_BEFORE.test(part));
-  return { dir: gitFolder(stripHeredocBodies(command), subcommand, cwd), unsafeBefore };
+  const folders = gitFolders(stripHeredocBodies(command), subcommand, cwd);
+  return { folders, unsure: folderUnsure(bare), unsafeBefore };
 }
 
 /**
@@ -251,6 +252,25 @@ function checkPullAction(action, draft, dir) {
 }
 
 /**
+ * Applies one git subcommand's rules to every repository it may run in. A run after the first one on the line counts
+ * as sharing the line with something unsafe, since the earlier run changes what it acts on.
+ * @param found what findGitCommand returned
+ * @param subcommand commit or push
+ * @param requires the checks each repository must pass
+ * @param cwd the session's working folder
+ */
+function checkGitRuns(found, subcommand, requires, cwd) {
+  const targets = found.folders.map((folder, run) => ({ folder, repeated: run > 0 }));
+  if (found.unsure) targets.push({ folder: cwd, repeated: false });
+  for (const { folder, repeated } of targets) {
+    const dir = guardedFolder(folder, cwd);
+    if (!dir) continue;
+    requireOwnCommand({ unsafeBefore: found.unsafeBefore || repeated }, subcommand);
+    for (const require of requires) require(dir);
+  }
+}
+
+/**
  * Applies the commit, push and `gh api` rules to a Bash command.
  * @param command the Bash command line
  * @param cwd the session's working folder
@@ -260,10 +280,7 @@ function checkBash(command, cwd) {
   for (const { action, draft } of ghPullActions(stripHeredocBodies(command))) checkPullAction(action, draft, cwd);
   for (const [subcommand, requires] of [['commit', [requirePrecommit]], ['push', [requireVerified, requireAdvisor]]]) {
     const found = findGitCommand(command, subcommand, cwd);
-    const dir = found && guardedFolder(found.dir, cwd);
-    if (!dir) continue;
-    requireOwnCommand(found, subcommand);
-    for (const require of requires) require(dir);
+    if (found) checkGitRuns(found, subcommand, requires, cwd);
   }
 }
 

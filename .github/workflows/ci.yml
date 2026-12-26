@@ -75,6 +75,16 @@ jobs:
           restore-keys: |
             vitest-${{ runner.os }}-${{ hashFiles('package-lock.json', 'vitest.config.mts') }}-
 
+      # The ui-check self-test (part of `test:skills`) drives a real browser. Playwright isn't a
+      # project dependency, so it goes in a folder of its own, found through NODE_PATH.
+      - name: Install Playwright for the ui-check self-test
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/playwright" playwright@1.63.0
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/playwright/node_modules" >> "$GITHUB_ENV"
+
       # The tests run straight from src/ (Vitest transforms on the fly), so nothing here depends on
       # the build's output: the build, the full type-check (the build skips test files; this covers
       # them too), lint (type-aware ESLint, about as long as the tests and mostly single-threaded), the CSS lint,

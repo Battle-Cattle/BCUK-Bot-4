@@ -50,21 +50,38 @@ function folderAfter(words, from) {
 }
 
 /**
- * Finds the folder a git subcommand runs in: the `cd`s before it on the line, then its own `-C`.
+ * Finds the folder of every run of a git subcommand on a line: the `cd`s before it, then its own `-C`.
  * @param command the Bash command line, without heredoc bodies
  * @param subcommand commit or push
  * @param cwd the folder the command starts in
- * @returns the absolute folder
+ * @returns one absolute folder per run, in order; when no run can be picked out, the folder the line ends in
  */
-export function gitFolder(command, subcommand, cwd) {
+export function gitFolders(command, subcommand, cwd) {
   let dir = cwd;
+  const folders = [];
   for (const words of splitCommands(command)) {
     const at = words.findIndex((word) => GIT_WORD.test(word));
     if (at !== -1) {
       const git = readGitWords(words.slice(at + 1), dir);
-      if (git.subcommand === subcommand) return git.dir;
+      if (git.subcommand === subcommand) folders.push(git.dir);
     }
     dir = folderAfter(words, dir);
   }
-  return dir;
+  return folders.length ? folders : [dir];
+}
+
+/**
+ * Shell syntax after which a `cd` earlier on the line may not have moved where a later command runs: a subshell or
+ * substitution, `||`, a pipe, `&`, `cd -`, `pushd`/`popd` and control flow. The `&` of `&&` and of a redirection
+ * doesn't count.
+ */
+const UNSURE = /[()|`]|(?<![&>])&(?![&>])|\bcd\s+-(?![\w-])|(?:^|[\s;])(?:pushd|popd|if|while|until|for|case)\s/;
+
+/**
+ * Says whether the folders {@link gitFolders} works out can't be relied on.
+ * @param bare the command line without quoted text or heredoc bodies
+ * @returns true when the session's folder has to be checked as well
+ */
+export function folderUnsure(bare) {
+  return UNSURE.test(bare);
 }

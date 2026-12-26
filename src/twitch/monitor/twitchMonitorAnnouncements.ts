@@ -214,8 +214,8 @@ async function deleteReplaced(channelId: string, messageId: string, login: strin
 
 /**
  * Publishes via post-new-then-delete-old, for `editAnnouncement`'s `delete_old_posts` branch. The new message is stored
- * before the old one is deleted, so the stored ID never names a deleted message, even if the caller is superseded during
- * the delete.
+ * before the old one is deleted, so losing the login lock during the delete can't leave the old ID stored. If the store
+ * itself fails, the old message is still deleted.
  * @param ctx - See {@link PublishContext}.
  * @returns `true` if the repost succeeded and the caller wasn't superseded partway through
  *   (the old message's deletion is best-effort and doesn't affect this — see

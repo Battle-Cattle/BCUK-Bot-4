@@ -179,13 +179,14 @@ describe('tryEditStartupMessage', () => {
 // ─── handleLiveStreamerOnStartup ──────────────────────────────────────────────
 
 describe('handleLiveStreamerOnStartup', () => {
-  it('sets live state without Discord call when no client and streamer has stored message', async () => {
+  it('sets live state without Discord call when no client and streamer has stored message, to be rewritten later', async () => {
     vi.mocked(getDiscordClient).mockReturnValue(null);
     const liveStates = new Map<string, LiveState>();
     const streamer = makeStreamer({ id: 10, discord_message_id: 'msg1', discord_channel_id: 'ch1' });
     await handleLiveStreamerOnStartup(liveStates, streamer, makeStream(), new Set());
     expect(liveStates.has('10')).toBe(true);
     expect(postAnnouncement).not.toHaveBeenCalled();
+    expect([...liveStates.values()]).toEqual([expect.objectContaining({ textStale: true })]);
   });
 
   it('calls postAnnouncement when streamer has no stored message', async () => {

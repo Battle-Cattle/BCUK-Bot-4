@@ -254,6 +254,20 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     expect(hook('pre', { tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: sibling }).status).toBe(0);
   });
 
+  it.each([
+    (sib: string, own: string) => `cd "${sib}" && git commit -m a && cd "${own}" && git commit -m b`,
+    (sib: string) => `git -C "${sib}" push && git push`,
+    (sib: string) => `git -C "${sib}" commit -m a && git commit -m b`,
+    (sib: string) => `(cd "${sib}" && git log) && git commit -m x`,
+    (sib: string) => `cd "${sib}" && git status && cd - && git commit -m x`,
+    (sib: string) => `cd "${sib}" || git commit -m x`,
+    (sib: string) => `if false; then cd "${sib}"; fi; git commit -m x`,
+  ])('is not led past a commit or push here by a sibling on the same line (#1610): %s', (command) => {
+    const sibling = path.join(path.dirname(repo), 'sibling');
+    execFileSync('git', ['init', '-q', '-b', 'main', sibling]);
+    expect(bash(command(sibling, repo)).status).toBe(2);
+  });
+
   it('still checks a worktree of this repository (#1610)', () => {
     const tree = path.join(path.dirname(repo), 'worktree');
     git('worktree', 'add', '-q', '-b', 'wt', tree);
