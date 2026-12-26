@@ -39,6 +39,6 @@ This is the procedure behind `CLAUDE.md`'s "ALWAYS: Before Committing". CI remai
 
 6. **Race and ordering tests:** prove a new test of ordering, queueing or races fails with the fix removed (mutate it and run it once). A one-microtask wait passed without the queue until it became a macrotask wait (#1486).
 
-7. **A Qlty comment that names no file** ("High total complexity"): with the PR's head checked out, run `node .claude/skills/precommit/qlty.mjs`, which lists every smell by file (add file paths to narrow it). Don't ask the owner or guess.
+7. **A Qlty comment that names no file** ("High total complexity"): with the PR's head checked out, run `node .claude/skills/precommit/qlty.mjs`, which lists every smell by file (add file paths to narrow it). What to do with the result, and when to ask the owner instead, is in `drive-pr` "File complexity".
 
 Report the scope the script chose and each check's result in one or two lines.

@@ -41,13 +41,14 @@ export function reportDiffCoverage(cwd, base, reportsDirs, scriptsRan) {
  * with no `.qlty/qlty.toml`. Advice only: a CLI that can't be fetched or run is reported, not failed.
  * @param cwd the repository folder
  * @param paths the paths the branch changes
+ * @param find runs the smell checks on the repository; the self-test passes a stand-in
  */
-export function reportQltySmells(cwd, paths) {
+export function reportQltySmells(cwd, paths, find = findSmells) {
   if (!existsSync(path.join(cwd, '.qlty', 'qlty.toml'))) return;
   let smells;
   try {
     const changed = new Set(paths);
-    smells = findSmells(cwd).filter((smell) => changed.has(smell.file));
+    smells = find(cwd).filter((smell) => changed.has(smell.file));
   } catch (error) {
     process.stdout.write(`\n⚠ Couldn't run the Qlty smell check, so it is left to the PR: ${error instanceof Error ? error.message : String(error)}\n`);
     return;

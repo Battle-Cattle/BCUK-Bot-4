@@ -4,6 +4,7 @@
 //   node --test .claude/skills/precommit/selftest.mjs
 
 import { CSS_LINT_PATHS } from './precommit.mjs';
+import { reportQltySmells } from './reports.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -157,6 +158,42 @@ describe('qlty smells (#1488)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('reportQltySmells (#1488)', () => {
+  /**
+   * Runs the report on a folder with a Qlty config, capturing what it prints.
+   * @param t the test context, which restores stdout and removes the folder
+   * @param paths the changed paths
+   * @param find the stand-in for the smell checks
+   * @returns the printed text
+   */
+  function report(t, paths, find) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'precommit-selftest-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(path.join(dir, '.qlty'));
+    writeFileSync(path.join(dir, '.qlty', 'qlty.toml'), '');
+    const write = t.mock.method(process.stdout, 'write', () => true);
+    reportQltySmells(dir, paths, find);
+    const printed = write.mock.calls.map((call) => call.arguments[0]).join('');
+    write.mock.restore();
+    return printed;
+  }
+  const smells = () => ['src/a.ts', 'src/b.ts'].map((file) => ({ file, line: 1, message: 'High total complexity (count = 54)', wholeFile: true }));
+
+  it('lists only the smells in changed files', (t) => {
+    const printed = report(t, ['src/a.ts'], smells);
+    assert.match(printed, /src\/a\.ts: High total complexity/);
+    assert.doesNotMatch(printed, /src\/b\.ts/);
+  });
+
+  it('says so when the changed files have none', (t) => {
+    assert.match(report(t, ['src/c.ts'], smells), /Qlty smells: none/);
+  });
+
+  it('reports a CLI that fails, without throwing', (t) => {
+    assert.match(report(t, ['src/a.ts'], () => { throw new Error('no download'); }), /Couldn't run the Qlty smell check.*no download/);
   });
 });
 
