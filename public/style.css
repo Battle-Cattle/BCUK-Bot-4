@@ -781,7 +781,7 @@ details[open] > .disclosure-toggle::before { transform: rotate(90deg); }
 .avatar-lg { width: 48px; height: 48px; border-radius: 50%; }
 .profile-server { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .token-display { font-size: .85rem; word-break: break-all; flex: 1; min-width: 0; }
-.event-feed-sample { font-size: .8rem; white-space: pre-wrap; }
+.event-feed-sample { font-size: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .overlay-url-display { display: block; margin-top: .4rem; user-select: all; word-break: break-all; overflow-wrap: anywhere; }
 .reward-id-display { word-break: break-all; overflow-wrap: anywhere; }
 .alert-asset-preview { max-width: 6rem; max-height: 6rem; border-radius: 4px; }

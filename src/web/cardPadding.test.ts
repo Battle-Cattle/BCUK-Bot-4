@@ -45,6 +45,13 @@ describe('card content has padding', () => {
     expect(unpaddedContent(readFileSync(path.join(VIEWS, view), 'utf8'))).toEqual([]);
   });
 
+  it('gives lists, paragraphs and code blocks in a card body their spacing, and wraps long samples', () => {
+    const css = readFileSync(path.join(__dirname, '../../public/style.css'), 'utf8');
+    expect(css).toMatch(/^:where\(\.card-body ul, \.card-body ol\) \{ padding-left: [^}]+\}/m);
+    expect(css).toMatch(/^:where\(\.card-body ul, [^)]*\.card-body p, \.card-body pre\):not\(:last-child\) \{ margin-bottom: [^}]+\}/m);
+    expect(css).toMatch(/^\.event-feed-sample \{[^}]*overflow-wrap: anywhere;/m);
+  });
+
   it('catches bare text and unpadded elements', () => {
     expect(unpaddedContent('<div class="card">\n<p class="muted">x</p>\n</div>')).toEqual(['line 2: <p class="muted">']);
     expect(unpaddedContent('<div class="card card-spaced">loose</div>')).toEqual(['line 1: text "loose"']);
