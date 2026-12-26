@@ -33,7 +33,7 @@ describe('privacy view — account removal (#1623)', () => {
   it('says what is not deleted with the account', async () => {
     const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
     expect(html).toContain('A Streamdeck key hash is not deleted automatically');
-    expect(html).toContain('Data about you as a viewer of other streamers\' channels, including Recent Events entries, Loyalty Points balances, welcome messages and companion confirmation records, is stored against your Twitch identity and is not deleted with your account.');
+    expect(html).toContain('Data about you as a viewer of other streamers\' channels, including Recent Events entries, Loyalty Points balances and exclusions, welcome messages, companion confirmation records, advanced command uses and raffle wins, is stored against your Twitch identity and is not deleted with your account.');
   });
 });
 
@@ -46,7 +46,7 @@ describe('privacy view — welcome messages (#1615)', () => {
     expect(html).toContain('we keep your Twitch user ID, login, display name and welcome times');
     expect(html).toContain('deleted if the streamer connects a different Twitch account');
     expect(html).toContain('Disconnecting Twitch does not delete it.');
-    expect(html).toContain('The Recent Events feed, Loyalty Points balances, welcome messages and companion confirmation records above are the data we store');
+    expect(html).toContain('The Recent Events feed, Loyalty Points balances and exclusions, welcome messages, companion confirmation records, advanced command uses and raffle wins above are the data we store');
     expect(html).not.toContain('are the only data we store');
   });
 });
@@ -63,5 +63,21 @@ describe('privacy view — redemption text and confirmation records (#1615, #162
     const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
     expect(html).toContain('your Twitch login, the reward, when you redeemed it and whether it was completed or refunded.');
     expect(html).toContain('A companion confirmation record is deleted about 6 hours after the redemption is completed or refunded.');
+  });
+});
+
+describe('privacy view — viewer records and files that outlive an account (#1636)', () => {
+  it('lists advanced command uses, raffle wins and exclusions, how long they are kept, and undeleted files', async () => {
+    const html = (await ejs.renderFile(viewPath, { user: null, csrfToken: '' })).replace(/\s+/g, ' ');
+    expect(html).toContain('If you use a streamer\'s advanced command in their Twitch chat: your Twitch login');
+    expect(html).toContain('If you win Loyalty Points in a raffle in a streamer\'s chat: your Twitch login');
+    expect(html).toContain('If they couldn\'t be added, your login and the amount also appear in that streamer\'s Recent Events.');
+    expect(html).toContain('a video you added to the public video library or the shared overlay stays there, as do copies');
+    expect(html).toContain('other streamers imported from the library.');
+    expect(html).toContain('excludes your Twitch account from earning Loyalty Points on a channel: your Twitch login.');
+    expect(html).toContain('Records of advanced command uses and raffle wins are kept until the streamer\'s channel is removed');
+    expect(html).toContain('A Loyalty Points exclusion is also deleted when the streamer lifts it.');
+    expect(html).toContain('Server logs can include Twitch user IDs and names, including a viewer\'s. They are kept for 14 days');
+    expect(html).toContain('Your own overlay video files are removed afterwards by a scheduled cleanup, but uploaded alert images and sounds are not deleted automatically');
   });
 });

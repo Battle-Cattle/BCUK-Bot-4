@@ -25,6 +25,9 @@ const DEFAULT_WELCOME_COST = 1000;
 /** How long the page waits for Twitch to list the rewards: the stored messages below must stay removable. */
 const REWARD_LOOKUP_TIMEOUT_MS = 3000;
 
+/** How long the page waits for the welcome settings, for the same reason. */
+const SETTINGS_READ_TIMEOUT_MS = 3000;
+
 /** What the welcome section of the page shows. */
 export interface WelcomePanel {
   enabled: boolean;
@@ -55,9 +58,12 @@ function rewardWarning(enabled: boolean, reward: TwitchCustomReward | undefined)
  * Reads the welcome section's state, listing the streamer's rewards on Twitch when their connection allows it.
  * @param streamer - The signed-in user's streamer row, or nothing when they aren't a streamer.
  * @returns The state, or null for a non-streamer.
+ * @throws {TimeoutError} If the settings aren't read in time.
  */
 export async function loadWelcomePanel(streamer: DbStreamerEventSub | null | undefined): Promise<WelcomePanel | null> {
-  const settings = streamer ? await getViewerWelcomeSettings(streamer.id) : null;
+  const settings = streamer
+    ? await withTimeout(getViewerWelcomeSettings(streamer.id), SETTINGS_READ_TIMEOUT_MS, 'Welcome settings read')
+    : null;
   if (!streamer || !settings) return null;
   const { enabled, rewardId, ownsWelcomes } = settings;
   const connected = !!streamer.eventsub_access_token && !(streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name));

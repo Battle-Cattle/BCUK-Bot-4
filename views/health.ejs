@@ -25,7 +25,7 @@ function htmlAttrJson(value) {
       <div class="card card-alert-danger" role="alert">Couldn't change debug logging. Check the server logs.</div>
       <% } %>
 
-      <div class="table-scroll">
+      <div class="table-scroll card-spaced">
         <table class="table" id="health-table" aria-label="Component health">
           <thead>
             <tr>
@@ -57,7 +57,7 @@ function htmlAttrJson(value) {
           <% } else { %>
           <p class="muted">Off. Turn it on to write debug lines to their own file, <code>logs/debug-YYYY-MM-DD.log</code>. It switches itself off when the time runs out.</p>
           <% } %>
-          <form method="POST" action="/admin/health/debug-logging" class="d-flex gap-04 flex-wrap">
+          <form method="POST" action="/admin/health/debug-logging" class="inline-form-sm flex-wrap">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <input type="hidden" name="action" value="enable">
             <label for="debug-logging-hours">Keep on for</label>

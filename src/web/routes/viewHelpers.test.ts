@@ -115,7 +115,7 @@ describe('renderError', () => {
   function mockRes() {
     const render = vi.fn();
     const status = vi.fn();
-    return { res: { status, render } as unknown as Response, render, status };
+    return { res: { status, render, locals: {} } as unknown as Response, render, status };
   }
 
   it('calls res.status with the given status code', () => {
@@ -132,6 +132,13 @@ describe('renderError', () => {
       user: null,
       csrfToken: '',
     });
+  });
+
+  it("passes the request's CSRF token, so the nav's Logout form works on the error page", () => {
+    const { res, render } = mockRes();
+    Object.assign(res, { locals: { csrfToken: 'session-token' } });
+    renderError(res, 500, 'Server error', undefined);
+    expect(render).toHaveBeenCalledWith('error', { message: 'Server error', user: null, csrfToken: 'session-token' });
   });
 
   it('renders the error view with the provided sessionUser', () => {
