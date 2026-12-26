@@ -689,87 +689,79 @@ describe('Stream Deck key change ordering', () => {
   it.each([
     ['self', selfRevoke, revokeApiKey],
     ['admin', () => adminRevoke(), revokeApiKeyAsAdmin],
-  ])('a %s revoke is written at once, and again after that user\'s rotation in progress', async (_name, revoke, write) => {
+  ])('a %s revoke is written while that user\'s rotation is still running', async (_name, revoke, write) => {
     const finishRotation = holdNextCall(rotateApiKey, { plain: 'b'.repeat(64), version: 'version-of-bbbb' });
     const rotation = rotate();
     await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
 
-    const revocation = revoke();
-    // Stored before its turn in the queue, so a restart now would not drop it.
-    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    // Answered before the rotation ends, so a restart now would not drop it.
+    await revoke();
+    expect(write).toHaveBeenCalledTimes(1);
 
     finishRotation();
-    await Promise.all([rotation, revocation]);
-    expect(write).toHaveBeenCalledTimes(2);
+    await rotation;
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
-  it('a request queued before a revoke neither rotates the key nor grants access', async () => {
+  it.each([
+    ['self', selfRevoke],
+    ['admin', () => adminRevoke()],
+  ])('a request made before a %s revoke neither rotates the key nor grants access', async (_name, revoke) => {
     let release = (): void => {};
     const held = runUserMutation(SESSION_USER.discordId, () => new Promise<void>((resolve) => { release = resolve; }));
     const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
     await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
-    const revocation = selfRevoke();
-    await waitFor(() => expect(revokeApiKey).toHaveBeenCalledTimes(1));
+    await revoke();
     vi.mocked(getGuildStatusForKey).mockResolvedValue({ status: 'revoked' } as any);
 
     release();
-    await Promise.all([held, request, revocation]);
+    await Promise.all([held, request]);
 
     expect(rotateApiKey).not.toHaveBeenCalled();
     expect(requestGuildAccessForExistingKey).not.toHaveBeenCalled();
   });
 
-  it('a revoke whose immediate write fails still succeeds when its turn comes', async () => {
-    vi.mocked(revokeApiKey).mockRejectedValueOnce(new Error('DB down'));
+  it('a revoke landing while a re-request rotates the key leaves access revoked and shows the new key', async () => {
+    vi.mocked(getGuildStatusForKey).mockResolvedValue({ status: 'revoked' } as any);
+    const finishRotation = holdNextCall(rotateApiKey, { plain: 'b'.repeat(64), version: 'version-of-bbbb' });
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
+    await selfRevoke();
 
-    const res = await selfRevoke();
+    finishRotation();
+    const res = await request;
 
-    expect(res.headers.location).toBe('/streamdeck-key');
-    expect(revokeApiKey).toHaveBeenCalledTimes(2);
+    expect(requestGuildAccessForExistingKey).not.toHaveBeenCalled();
+    expect((res.body as any).locals.newKey).toBe('b'.repeat(64));
   });
 
-  it('a rotation waits for a revoke ahead of it and shows the status the revoke left', async () => {
-    let status = 'approved';
-    vi.mocked(getGuildStatusForKey).mockImplementation(async () => ({ status }) as any);
+  it('a stalled revoke leaves the user\'s other mutations and rotations running', async () => {
     const finishRevoke = holdNextCall(revokeApiKey);
     const revocation = selfRevoke();
     await waitFor(() => expect(revokeApiKey).toHaveBeenCalled());
-
-    const rotation = rotate();
-    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
-    expect(rotateApiKey).not.toHaveBeenCalled();
-
-    status = 'revoked';
-    finishRevoke();
-    const [, res] = await Promise.all([revocation, rotation]);
-    expect((res.body as any).locals.keyRow).toEqual({ status: 'revoked' });
-  });
-
-  it('a stalled revoke leaves the user\'s other mutations running', async () => {
-    const finishRevoke = holdNextCall(revokeApiKey);
-    const revocation = selfRevoke();
-    await waitFor(() => expect(revokeApiKey).toHaveBeenCalled());
-    const rotation = rotate();
-    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
 
     await expect(runUserMutation(SESSION_USER.discordId, async () => 'removed')).resolves.toBe('removed');
+    await expect(rotate()).resolves.toMatchObject({ status: 200 });
 
     finishRevoke();
-    await Promise.all([revocation, rotation]);
+    await revocation;
   });
 
-  it('an admin demoted while their revoke waits in the queue does not get it written again', async () => {
-    const finishRotation = holdNextCall(rotateApiKey, { plain: 'b'.repeat(64), version: 'version-of-bbbb' });
-    const rotation = rotate();
-    await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
-    const revocation = adminRevoke();
-    await waitFor(() => expect(revokeApiKeyAsAdmin).toHaveBeenCalledTimes(1));
-
+  it('a refused admin revoke is reported as failed and does not block a request made before it', async () => {
+    vi.mocked(getGuildStatusForKey).mockResolvedValue(null);
+    let release = (): void => {};
+    const held = runUserMutation(SESSION_USER.discordId, () => new Promise<void>((resolve) => { release = resolve; }));
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
+    vi.mocked(getGuildStatusForKey).mockResolvedValueOnce({ status: 'approved' } as any);
     vi.mocked(revokeApiKeyAsAdmin).mockResolvedValue(false);
-    finishRotation();
-    const [, res] = await Promise.all([rotation, revocation]);
+
+    const res = await adminRevoke();
+    release();
+    await Promise.all([held, request]);
 
     expect(res.headers.location).toBe('/admin/streamdeck-keys?error=revoke_failed');
+    expect(requestGuildAccessForExistingKey).toHaveBeenCalled();
   });
 
   it.each([

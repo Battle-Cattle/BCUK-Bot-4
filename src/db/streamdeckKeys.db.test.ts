@@ -36,17 +36,59 @@ describe('requestGuildAccessForExistingKey (real MySQL)', () => {
 });
 
 describe('revokeApiKeyAsAdmin (real MySQL)', () => {
-  it('revokes only while the actor is still an Admin of the guild', async () => {
+  /** An approved key, and an Admin of its guild who may revoke it. */
+  async function approvedKeyAndAdmin() {
     const { discordId, guildId } = await keyAndGuild();
     await requestGuildAccessForExistingKey(discordId, AccessLevel.MANAGER, guildId);
     const actorId = String((await insertRow('user', { is_owner: 0 })).discord_id);
-    await insertRow('guild_member', { guild_id: guildId, discord_id: actorId, access_level: AccessLevel.MANAGER });
+    await insertRow('guild_member', { guild_id: guildId, discord_id: actorId, access_level: AccessLevel.ADMIN });
+    return { discordId, guildId, actorId };
+  }
 
-    expect(await revokeApiKeyAsAdmin(actorId, discordId, guildId)).toBe(false);
+  const DEMOTE = 'UPDATE guild_member SET access_level = ? WHERE guild_id = ? AND discord_id = ?';
+  /** Long enough for a statement that isn't blocked to have finished. */
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+
+  it('waits for a demotion in progress, then writes nothing', async () => {
+    const { discordId, guildId, actorId } = await approvedKeyAndAdmin();
+    const conn = await getPool().getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.execute(DEMOTE, [AccessLevel.MANAGER, guildId, actorId]);
+      let settled = false;
+      const revoke = revokeApiKeyAsAdmin(actorId, discordId, guildId).finally(() => { settled = true; });
+      await pause();
+      expect(settled).toBe(false);
+
+      await conn.commit();
+      expect(await revoke).toBe(false);
+    } finally {
+      conn.release();
+    }
     expect(await getGuildStatusForKey(discordId, guildId)).toMatchObject({ status: 'approved' });
+  });
 
-    await getPool().execute('UPDATE guild_member SET access_level = ? WHERE discord_id = ?', [AccessLevel.ADMIN, actorId]);
-    expect(await revokeApiKeyAsAdmin(actorId, discordId, guildId)).toBe(true);
+  it('holds off a demotion until the revoke it authorised has committed', async () => {
+    const { discordId, guildId, actorId } = await approvedKeyAndAdmin();
+    const conn = await getPool().getConnection();
+    let revoke: Promise<boolean>;
+    let demotion: Promise<unknown>;
+    let demoted = false;
+    try {
+      // Locking the key's row stalls the revoke between its authorisation reads and its write.
+      await conn.beginTransaction();
+      await conn.execute('SELECT 1 FROM streamdeck_key_guild_status WHERE discord_id = ? AND guild_id = ? FOR UPDATE', [discordId, guildId]);
+      revoke = revokeApiKeyAsAdmin(actorId, discordId, guildId);
+      await pause();
+      demotion = getPool().execute(DEMOTE, [AccessLevel.MANAGER, guildId, actorId]).then(() => { demoted = true; });
+      await pause();
+      expect(demoted).toBe(false);
+      await conn.commit();
+    } finally {
+      conn.release();
+    }
+    expect(await revoke).toBe(true);
+    await demotion;
     expect(await getGuildStatusForKey(discordId, guildId)).toMatchObject({ status: 'revoked' });
   });
 });

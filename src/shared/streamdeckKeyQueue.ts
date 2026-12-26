@@ -1,38 +1,27 @@
 /**
- * Per-user ordering for Stream Deck key changes. Revokes need to serialize with requests and
- * rotations without holding the user's {@link userMutationQueue} slot, which admin user removal
- * and role changes also wait on: a stalled revoke would make those fail (tried in PR #1539).
+ * Ordering for Stream Deck key changes.
  *
- * So there is a second queue, for key changes only. A request or rotation takes the key slot
- * *first* and the user slot inside it; a revoke takes only the key slot. Nothing that holds a user
- * slot may wait for a key slot, or the two queues could deadlock.
+ * Requests and rotations serialize per user. Such a change takes the key slot *first* and the
+ * user's {@link userMutationQueue} slot inside it. Nothing that holds a user slot may wait for a
+ * key slot, or the two queues could deadlock.
  *
- * The queue is in memory, so a revoke is also written at once, ahead of it: a restart can't drop
- * what was already written.
+ * A revoke takes neither: admin user removal and role changes wait on the user slot, so a stalled
+ * revoke would make those fail (tried in PR #1539), and a revoke waiting behind other changes
+ * would exist only in memory, lost on restart. It is written at once. Changes asked for before it
+ * can't undo it, because their grants go through {@link runStreamdeckKeyGrant}, which shares a
+ * short per-(user, guild) write slot with revokes and refuses once a revoke has landed.
  */
 import { createMutationQueue } from './mutationQueue';
 import { userMutationQueue } from './userMutationQueue';
 import { withTimeout } from './withTimeout';
-import { createLogger } from './logger';
 
-const log = createLogger('StreamdeckKeys');
 const keyQueue = createMutationQueue();
+const writeQueue = createMutationQueue();
 
 const KEY_CHANGE_TIMEOUT_MS = 15_000;
 
-/** How many revokes are still waiting for their turn, by key owner and guild. */
-const pendingRevokes = new Map<string, number>();
-
-/**
- * Whether a revoke for this user and guild has yet to finish its turn. A key change asking from
- * inside its slot was queued before that revoke, so it should not grant access.
- * @param discordId - Discord snowflake of the key's owner.
- * @param guildId - Discord snowflake of the guild being revoked.
- * @returns True while such a revoke is queued or running.
- */
-export function isStreamdeckKeyRevokePending(discordId: string, guildId: string): boolean {
-  return pendingRevokes.has(`${discordId}:${guildId}`);
-}
+/** How many revokes have been written since startup, by key owner and guild. */
+const revokeCounts = new Map<string, number>();
 
 /**
  * Bounds what the caller waits for. The queued work carries on after a timeout and keeps its
@@ -57,31 +46,50 @@ export function runStreamdeckKeyChange<T>(discordId: string, operation: () => Pr
 }
 
 /**
- * Runs a key revoke twice: at once, so it is stored even if the bot restarts while other key
- * changes are ahead of it, and again in the user's key slot, to undo one of those changes that
- * granted access in between.
+ * A mark to take when a key change is asked for, and to hand to {@link runStreamdeckKeyGrant}
+ * when it comes to write.
+ * @param discordId - Discord snowflake of the key's owner.
+ * @param guildId - Discord snowflake of the guild.
+ * @returns The number of revokes written for them so far.
+ */
+export function streamdeckKeyRevokeCount(discordId: string, guildId: string): number {
+  return revokeCounts.get(`${discordId}:${guildId}`) ?? 0;
+}
+
+/**
+ * Runs a write that grants or re-requests access, unless a revoke has been written since the
+ * change was asked for.
+ * @param discordId - Discord snowflake of the key's owner.
+ * @param guildId - Discord snowflake of the guild access is granted in.
+ * @param since - {@link streamdeckKeyRevokeCount} from when the change was asked for.
+ * @param grant - The write.
+ * @returns `grant`'s result, or null when a later revoke means nothing was written.
+ */
+export function runStreamdeckKeyGrant<T>(
+  discordId: string,
+  guildId: string,
+  since: number,
+  grant: () => Promise<T>,
+): Promise<T | null> {
+  return writeQueue.run(`${discordId}:${guildId}`, async () =>
+    streamdeckKeyRevokeCount(discordId, guildId) === since ? grant() : null,
+  );
+}
+
+/**
+ * Writes a revoke at once. It waits only for a grant write already under way for the same user
+ * and guild.
  * @param discordId - Discord snowflake of the key's owner.
  * @param guildId - Discord snowflake of the guild being revoked.
- * @param revoke - The revoke, safe to repeat. The second call's result is the one returned.
- * @returns `revoke`'s result; rejects with a `TimeoutError` if the second call is still queued or
- *   running after 15s, in which case it will still run unless the bot restarts first.
+ * @param revoke - The revoke. Resolving to false means it was refused and nothing was written.
+ * @returns `revoke`'s result; rejects with a `TimeoutError` if it is still running after 15s, in
+ *   which case it may still complete.
  */
 export function runStreamdeckKeyRevoke<T>(discordId: string, guildId: string, revoke: () => Promise<T>): Promise<T> {
-  // Handled here, not in the queued step, which may not start for a while.
-  const first = revoke().then(
-    () => {},
-    (err: unknown) => log.warn('Immediate Stream Deck key revoke failed; it is retried in turn:', err),
-  );
-  const pendingKey = `${discordId}:${guildId}`;
-  pendingRevokes.set(pendingKey, (pendingRevokes.get(pendingKey) ?? 0) + 1);
-  return bounded(keyQueue.run(discordId, async () => {
-    try {
-      await first;
-      return await revoke();
-    } finally {
-      const left = (pendingRevokes.get(pendingKey) ?? 1) - 1;
-      if (left > 0) pendingRevokes.set(pendingKey, left);
-      else pendingRevokes.delete(pendingKey);
-    }
+  const key = `${discordId}:${guildId}`;
+  return bounded(writeQueue.run(key, async () => {
+    const result = await revoke();
+    if (result !== false) revokeCounts.set(key, streamdeckKeyRevokeCount(discordId, guildId) + 1);
+    return result;
   }));
 }
