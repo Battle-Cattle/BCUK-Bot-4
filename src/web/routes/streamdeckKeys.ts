@@ -22,7 +22,7 @@ import { normalizeDiscordId, filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { logAndRedirectError } from './errorHandling';
 import { runStreamdeckKeyChange, runStreamdeckKeyRevoke } from '../../shared/streamdeckKeyQueue';
-import { TimeoutError } from '../../shared/withTimeout';
+import { TimeoutError, withTimeout } from '../../shared/withTimeout';
 import { readCurrentAccessLevel } from '../guildAccess';
 import { checkRemoveAuth } from './adminUserAuth';
 
@@ -257,6 +257,29 @@ async function rotateForForm(discordId: string, submittedVersion: string | null)
   return rotateAndRemember(discordId);
 }
 
+const STATUS_REFRESH_TIMEOUT_MS = 5_000;
+
+/**
+ * Re-reads the guild status after a rotation, which may have waited behind a revoke. The new key
+ * can only be shown once, so a failed or stalled read falls back rather than losing it.
+ * @param discordId - Discord snowflake of the key's owner.
+ * @param guildId - Discord snowflake of the guild whose status is shown.
+ * @param before - The status read before the rotation.
+ * @returns The current status row, or `before` when it can't be read in time.
+ */
+async function refreshKeyStatus(
+  discordId: string,
+  guildId: string,
+  before: StreamdeckKeyGuildStatusRow | null,
+): Promise<StreamdeckKeyGuildStatusRow | null> {
+  try {
+    return await withTimeout(getGuildStatusForKey(discordId, guildId), STATUS_REFRESH_TIMEOUT_MS, 'Key status read');
+  } catch (err) {
+    log.warn('Streamdeck key status refresh failed:', err);
+    return before;
+  }
+}
+
 /**
  * Rotates the current user's existing Streamdeck API key secret — the
  * explicit "lost my key" action. Every guild's approval state is left
@@ -265,11 +288,10 @@ async function rotateForForm(discordId: string, submittedVersion: string | null)
  * `POST /streamdeck-key/request`, which never rotates a key that's already
  * pending or approved.
  *
- * The guild's approval status is read in the queue, so it reflects any revoke ahead of this
- * rotation, and *before* the key is rotated, so a
+ * The guild's approval status is read *before* the key is rotated, so a
  * transient failure of that read never strands an already-rotated (and now
  * unrecoverable — only the hash is ever stored) plaintext key behind a
- * "failed" response. Rotation itself is serialized per `discordId` through
+ * "failed" response. It is read again afterwards, to show a revoke that was queued ahead. Rotation itself is serialized per `discordId` through
  * `runStreamdeckKeyChange`. A rotation within `ROTATE_DEDUPE_WINDOW_MS` of the last
  * one for this user reuses that plaintext; after that, the form's `key_version`
  * marker stops a resubmitted form (refresh, Back then Forward) from rotating
@@ -288,14 +310,9 @@ router.post('/streamdeck-key/rotate', csrfProtection, async (req, res) => {
   const rawVersion = (req.body as { key_version?: unknown } | undefined)?.key_version;
   const submittedVersion = typeof rawVersion === 'string' && rawVersion ? rawVersion : null;
   try {
-    let keyRow: StreamdeckKeyGuildStatusRow | null = null;
-    const key = await runStreamdeckKeyChange(
-      discordId,
-      () => rotateForForm(discordId, submittedVersion),
-      async () => {
-        keyRow = await getGuildStatusForKey(discordId, guildId);
-      },
-    );
+    const before = await getGuildStatusForKey(discordId, guildId);
+    const key = await runStreamdeckKeyChange(discordId, () => rotateForForm(discordId, submittedVersion));
+    const keyRow = await refreshKeyStatus(discordId, guildId, before);
     renderKeyStatus(req, res, { keyRow, newKey: key.plain, keyVersion: key.version });
   } catch (err) {
     const errorCode = err instanceof KeyAlreadyRotatedError ? 'already_rotated' : keyChangeErrorCode(err, 'rotate_failed');
@@ -380,6 +397,9 @@ router.post('/admin/streamdeck-keys/revoke', requireAdmin, csrfProtection, requi
   try {
     const guildId = getCurrentGuildId(req);
     const actor = getSessionUser(req);
+    // Nothing to revoke without a row here, and queuing anyway would let this server's Admin hold
+    // up the key changes of a user they have no say over.
+    if (!(await getGuildStatusForKey(validId, guildId))) return res.redirect('/admin/streamdeck-keys');
     await runStreamdeckKeyRevoke(validId, async () => {
       // requireAdmin ran before the wait in the queue; the admin may have been demoted since.
       if (await checkRemoveAuth(actor, guildId)) throw new Error('Streamdeck key revoke rejected: no longer an Admin of this server');

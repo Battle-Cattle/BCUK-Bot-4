@@ -30,20 +30,11 @@ function bounded<T>(queued: Promise<T>): Promise<T> {
  * other mutations of the user (so it sees their current access level).
  * @param discordId - Discord snowflake of the key's owner.
  * @param operation - The check-then-write to run once both slots are held.
- * @param beforeUserSlot - Read to run once the key slot is held but before the user slot is taken,
- *   so that a stalled read can't hold up admin changes to the user.
  * @returns `operation`'s result; rejects with a `TimeoutError` if it is still queued or
  *   running after 15s, in which case it will still run.
  */
-export function runStreamdeckKeyChange<T>(
-  discordId: string,
-  operation: () => Promise<T>,
-  beforeUserSlot?: () => Promise<void>,
-): Promise<T> {
-  return bounded(keyQueue.run(discordId, async () => {
-    await beforeUserSlot?.();
-    return userMutationQueue.run(discordId, operation);
-  }));
+export function runStreamdeckKeyChange<T>(discordId: string, operation: () => Promise<T>): Promise<T> {
+  return bounded(keyQueue.run(discordId, () => userMutationQueue.run(discordId, operation)));
 }
 
 /**
