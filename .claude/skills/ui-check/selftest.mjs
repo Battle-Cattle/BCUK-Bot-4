@@ -710,6 +710,21 @@ describe('in the browser', () => {
     }
   });
 
+  it('reports an unbreakable line that runs past its card at mobile width, but not one its own box clips', async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+    try {
+      const long = 'x'.repeat(150);
+      await page.setContent(`<!doctype html><html style="overflow-x:clip"><body style="overflow-x:clip;margin:0">
+        <div style="width:300px;border:1px solid"><p id="spills">${long}</p><p id="clips" style="overflow:hidden;text-overflow:ellipsis">${long}</p></div>
+      </body></html>`);
+      const clipped = await findClippedContent(page);
+      assert.equal(clipped.length, 1);
+      assert.match(clipped[0], /^p#spills /);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('reports content clipped at the viewport edge, but not content inside its own scroller', async () => {
     const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
     try {

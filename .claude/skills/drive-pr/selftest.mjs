@@ -129,6 +129,19 @@ describe('CodeRabbit review-body findings', () => {
     assert.match(text, /Merge Risk: Minimal up to a1b2c\n/);
   });
 
+  it('reads a re-review made while automatic reviews are paused as clean at head', () => {
+    // Trimmed from #1654: the paused banner, coverage moved to the head, and no "No actionable comments" line.
+    const banner = '<!-- This is an auto-generated comment: review paused by coderabbit.ai -->\n> ## Reviews paused\n';
+    const moved = WALKTHROUGH.replace('No actionable comments were generated in the recent review.', 'Architecture findings still apply to this revision.');
+    assert.deepEqual(parseReviewCoverage(banner + moved), { sha: HEAD, clean: true });
+    assert.deepEqual(parseReviewCoverage(moved), { sha: HEAD, clean: false });
+    const text = render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(banner + moved)], reviews: [review(OUTSIDE, OLD)] }));
+    assert.match(text, /CodeRabbit review: clean at head/);
+    // A review with findings posts a review object for the head, which is what gets reported.
+    const found = render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(banner + moved)], reviews: [review(OUTSIDE, HEAD)] }));
+    assert.doesNotMatch(found, /clean at head/);
+  });
+
   it('keeps reporting the limit until a review or a walkthrough for the head arrives, and survives a review with no commit', () => {
     const limit = cr('Review limit reached', '2026-12-10T16:00:00Z');
     assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [limit], reviews: [] })), /review limit reached/);

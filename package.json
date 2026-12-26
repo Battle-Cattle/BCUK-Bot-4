@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:skills": "node .claude/skills/precommit/selftests.mjs",
     "test:scripts": "vitest run --config vitest.scripts.config.mts",
     "test:scripts:coverage": "vitest run --config vitest.scripts.config.mts --coverage",
     "test:toolchain": "vitest run --config vitest.toolchain.config.mts",

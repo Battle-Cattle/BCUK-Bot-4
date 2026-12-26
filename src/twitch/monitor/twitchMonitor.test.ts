@@ -22,7 +22,7 @@ vi.mock('./twitchMonitorOffline', () => ({
     }
   }),
 }));
-vi.mock('./twitchMonitorStartup', () => ({ performStartupLiveCheck: vi.fn().mockResolvedValue(undefined), forgetWatched: vi.fn() }));
+vi.mock('./twitchMonitorStartup', () => ({ performStartupLiveCheck: vi.fn().mockResolvedValue(undefined) }));
 
 import { waitFor } from '../../test-utils/waitFor';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
@@ -33,7 +33,7 @@ import {
 } from './twitchMonitor';
 import { getAllStreamersWithGroups, clearStreamerLive } from '../../db';
 import { getUsers, getStreams } from '../twitchApi';
-import { performStartupLiveCheck, forgetWatched } from './twitchMonitorStartup';
+import { performStartupLiveCheck } from './twitchMonitorStartup';
 import { cancelOfflineTimersForLogin, handleStreamOffline } from './twitchMonitorOffline';
 import { getDiscordClient } from '../../discord/discordClientStore';
 import * as staleMessages from './twitchMonitorStaleMessages';
@@ -270,26 +270,6 @@ describe('out-of-order Helix answers', () => {
     expect(getStreams).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps waiting when a second restart begins during the wait', async () => {
-    const finish: (() => void)[] = [];
-    const slowStartup = () => new Promise<void>((resolve) => { finish.push(resolve); });
-    vi.mocked(performStartupLiveCheck).mockImplementationOnce(slowStartup).mockImplementationOnce(slowStartup);
-    const first = restartTwitchMonitor();
-    await vi.advanceTimersByTimeAsync(0);
-    vi.mocked(getStreams).mockResolvedValue([]);
-    const immediate = triggerImmediateLiveCheck('teststreamer');
-    const second = restartTwitchMonitor();
-    await vi.advanceTimersByTimeAsync(0);
-
-    finish[0]!();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(getStreams).not.toHaveBeenCalled();
-
-    finish[1]!();
-    await Promise.all([first, second, immediate]);
-    expect(getStreams).toHaveBeenCalledTimes(1);
-  });
-
   it('drops the answer of a check that asked before a restart', async () => {
     const answer = holdNextAnswer();
     const immediate = triggerImmediateLiveCheck('teststreamer');
@@ -359,6 +339,95 @@ describe('out-of-order Helix answers', () => {
     expect(getLiveStates('guild-1')).toHaveLength(1);
     expect(getStreamStats('teststreamer')).toMatchObject({ live: true });
     expect(updates).toEqual([['teststreamer']]);
+  });
+});
+
+describe('overlapping starts, restarts and stops (#1652)', () => {
+  /** Releases the startup live-checks being held open, in the order they began. */
+  let finish: (() => void)[] = [];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    finish = [];
+    vi.mocked(getAllStreamersWithGroups).mockResolvedValue([makeStreamer()] as any);
+    vi.mocked(getUsers).mockResolvedValue([{ login: 'teststreamer', id: 'uid-5' }]);
+    vi.mocked(getStreams).mockResolvedValue([]);
+    vi.mocked(getDiscordClient).mockReturnValue(null);
+  });
+
+  afterEach(async () => {
+    await stopTwitchMonitor();
+    vi.mocked(performStartupLiveCheck).mockReset().mockResolvedValue(undefined);
+    vi.useRealTimers();
+  });
+
+  /** Holds every startup live-check open until the test releases it. */
+  function holdStartupChecks(): void {
+    vi.mocked(performStartupLiveCheck).mockImplementation(() => new Promise<void>((resolve) => { finish.push(resolve); }));
+  }
+
+  it.each([
+    ['another start', () => startTwitchMonitor()],
+    ['a restart', () => restartTwitchMonitor()],
+  ])('runs %s after the boot start, leaving one poll timer and none once stopped', async (_case, again) => {
+    holdStartupChecks();
+    const boot = startTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+    const second = again();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(finish).toHaveLength(1); // the second waits for the boot start
+
+    finish[0]!();
+    await vi.advanceTimersByTimeAsync(0);
+    finish[1]!();
+    await Promise.all([boot, second]);
+
+    expect(vi.getTimerCount()).toBe(1);
+    await stopTwitchMonitor();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('gives up a start and a queued restart that a stop overtook', async () => {
+    holdStartupChecks();
+    const boot = startTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+    const restart = restartTwitchMonitor();
+
+    await stopTwitchMonitor();
+    finish[0]!();
+    await Promise.all([boot, restart]);
+
+    expect(finish).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ['the streamer list', () => vi.mocked(getAllStreamersWithGroups)],
+    ['the user lookup', () => vi.mocked(getUsers)],
+  ])('loads nothing further when stopped while reading %s', async (_case, read) => {
+    let answer!: (rows: never[]) => void;
+    read().mockImplementationOnce((() => new Promise((resolve) => { answer = resolve; })) as never);
+    const boot = startTwitchMonitor();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await stopTwitchMonitor();
+    answer([]);
+    await boot;
+
+    expect(performStartupLiveCheck).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('still restarts when the boot start failed', async () => {
+    vi.mocked(getUsers).mockRejectedValueOnce(new Error('Helix down'));
+    const boot = startTwitchMonitor();
+    const restart = restartTwitchMonitor();
+
+    await expect(boot).rejects.toThrow('Helix down');
+    await restart;
+
+    expect(vi.getTimerCount()).toBe(1);
   });
 });
 
@@ -639,7 +708,6 @@ describe('shutdown, restart, multitwitch lookup, and live-state ordering', () =>
     await restartTwitchMonitor();
 
     // So that a check the restart overtook can't act on what was watched before it.
-    expect(forgetWatched).toHaveBeenCalled();
     expect(logMock.info).toHaveBeenCalledWith('Restarting...');
     expect(getAllStreamersWithGroups).toHaveBeenCalledTimes(2);
     expect(channel._message.delete).not.toHaveBeenCalled();

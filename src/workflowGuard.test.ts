@@ -130,6 +130,8 @@ beforeAll(() => {
   write('notes.md', 'one\n');
   write('src/index.ts', 'export {};\n');
   write('src/feature.ts', 'export const a = 1;\n');
+  // The commit and push rules apply only to a repository that holds this script.
+  write('.claude/skills/precommit/precommit.mjs', '');
   commitAll('initial');
   git('push', '-q', 'origin', 'main');
   git('checkout', '-q', '-b', 'feature');
@@ -216,10 +218,80 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
   });
 
   it('checks the repository an earlier cd moves to', () => {
+    // A target that is no repository is checked as the session's folder, so it can't be used to skip the check.
     const outside = hook('pre', { tool_name: 'Bash', tool_input: { command: `cd ${os.tmpdir()} && git commit -m x` } });
-    expect(outside.status).toBe(0); // not a repository: the check is skipped
+    expect(outside.status).toBe(2);
     const inside = hook('pre', { tool_name: 'Bash', tool_input: { command: `cd ${repo} && git commit -m x` }, cwd: os.tmpdir() });
     expect(inside.status).toBe(2);
+  });
+
+  it.each([
+    (dir: string) => `cd "${dir}" && git commit -m x`,
+    (dir: string) => `cd '${dir}' && git push`,
+    (dir: string) => `git -C "${dir}" commit -m x`,
+    (dir: string) => `cd -- "${dir}" && git commit -m x`,
+  ])('follows a quoted folder into the repository (#1581): %s', (command) => {
+    const result = hook('pre', { tool_name: 'Bash', tool_input: { command: command(repo) }, cwd: os.tmpdir() });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('precommit');
+  });
+
+  it('checks the session folder when the cd target is only known at run time (#1581)', () => {
+    expect(bash('cd "$REPO" && git commit -m x').status).toBe(2);
+    expect(bash('cd "$REPO" && git push').status).toBe(2);
+  });
+
+  it('leaves commits and pushes in a repository without the precommit script alone (#1610)', () => {
+    const sibling = path.join(path.dirname(repo), 'sibling repo');
+    execFileSync('git', ['init', '-q', '-b', 'main', sibling]);
+    for (const command of [
+      `cd "${sibling}" && git commit -m x`,
+      `git -C "${sibling}" push`,
+      `cd "${sibling}" && npm test && git commit -am x`,
+    ]) {
+      expect(bash(command), command).toMatchObject({ status: 0, stderr: '' });
+    }
+    expect(hook('pre', { tool_name: 'Bash', tool_input: { command: 'git commit -m x' }, cwd: sibling }).status).toBe(0);
+  });
+
+  it.each([
+    (sib: string, own: string) => `cd "${sib}" && git commit -m a && cd "${own}" && git commit -m b`,
+    (sib: string) => `git -C "${sib}" push && git push`,
+    (sib: string) => `git -C "${sib}" commit -m a && git commit -m b`,
+    (sib: string) => `(cd "${sib}" && git log) && git commit -m x`,
+    (sib: string) => `cd "${sib}" && git status && cd - && git commit -m x`,
+    (sib: string) => `cd "${sib}" || git commit -m x`,
+    (sib: string) => `if false; then cd "${sib}"; fi; git commit -m x`,
+    (sib: string) => `echo cd "${sib}" && git commit -m x`,
+  ])('is not led past a commit or push here by a sibling on the same line (#1610): %s', (command) => {
+    const sibling = path.join(path.dirname(repo), 'sibling');
+    execFileSync('git', ['init', '-q', '-b', 'main', sibling]);
+    expect(bash(command(sibling, repo)).status).toBe(2);
+  });
+
+  it.each([
+    (sib: string) => `git -C "${sib}" push 2>&1 | tail -3`,
+    (sib: string) => `git -C "${sib}" push || sleep 4`,
+    (sib: string) => `cd "${sib}" && npm test | tail && git commit -m x`,
+    (sib: string) => `cd "${sib}" && git push -u origin x 2>&1 | tail -3`,
+  ])('leaves sibling-only work with a pipe or || alone (#1610): %s', (command) => {
+    const sibling = path.join(path.dirname(repo), 'sibling');
+    execFileSync('git', ['init', '-q', '-b', 'main', sibling]);
+    expect(bash(command(sibling))).toMatchObject({ status: 0, stderr: '' });
+  });
+
+  it('still checks a checkout of this project that is missing the precommit script (#1610)', () => {
+    fs.rmSync(path.join(repo, '.claude/skills/precommit/precommit.mjs'));
+    expect(bash('git commit -m x').status).toBe(2);
+    expect(bash('git push').status).toBe(2);
+  });
+
+  it('still checks a worktree of this repository (#1610)', () => {
+    const tree = path.join(path.dirname(repo), 'worktree');
+    git('worktree', 'add', '-q', '-b', 'wt', tree);
+    const result = bash(`cd "${tree}" && git commit -m x`);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('no precommit run is recorded');
   });
 
   it.each([
@@ -532,7 +604,7 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     const closing = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Thanks.\\n\\u003c!-- \\u003creview_comment_addressed\\u003e --\\u003e');
     const confirmed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Bug.\\n\\n✅ Confirmed as addressed by someone');
     const covered = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will increase total coverage. \\u003ctd\\u003eTotal\\u003c/td\\u003e\\u003ctd\\u003e100.0%');
-    expect(asSession(`${addressed}\n${closing}\n${confirmed}\n${covered}`).stdout).toBe('');
+    expect(asSession(`${addressed}\n${closing}\n${confirmed}\n${covered}`)).toMatchObject({ status: 0, stdout: '', stderr: '' });
     const disputed = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'This is not addressed yet.');
     const short = withBody('issue_comment.created', 'qltysh[bot]', 'Total\\u003c/td\\u003e\\u003ctd\\u003e91.0%');
     const quoted = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Bug: `includes(\'✅ Addressed in commit \')` matches');
@@ -728,6 +800,7 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
     copy('.claude/skills/precommit/diffCoverage.mjs');
     copy('.claude/skills/precommit/qlty.mjs');
     copy('.claude/skills/precommit/reports.mjs');
+    copy('.claude/skills/precommit/selftests.mjs');
     copy('.claude/hooks/workflow-state.mjs');
     const isolated = { NODE_PATH: '', HOME: tooling, USERPROFILE: tooling };
     const result = runPrecommitWithFakeNpxIn(isolated, path.join(tooling, '.claude/skills/precommit/precommit.mjs'), 0);

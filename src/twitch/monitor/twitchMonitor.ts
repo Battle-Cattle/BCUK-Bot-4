@@ -14,12 +14,13 @@ import {
   getMultitwitchPreview,
 } from './twitchMonitorMultitwitch';
 import { deleteAnnouncement } from './twitchMonitorAnnouncements';
-import { performStartupLiveCheck, forgetWatched } from './twitchMonitorStartup';
+import { performStartupLiveCheck } from './twitchMonitorStartup';
 import { applyPollAnswer, dispatchStreamerPolls } from './twitchMonitorPoll';
 import { retryWithNothingWatched } from './twitchMonitorStaleMessages';
 import { nextSnapshot, applyAnswers, holdImmediateChecks, startupSettled, applyWhileOpen, closeChecks } from './twitchMonitorSnapshots';
 import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
+import { createMutationQueue } from '../../shared/mutationQueue';
 import { dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
 
 const log = createLogger('TwitchMonitor');
@@ -36,6 +37,11 @@ const POLL_INTERVAL_MS = 60_000;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pollRunning = false;
 let currentPollPromise: Promise<void> = Promise.resolve();
+
+/** Runs starts and restarts one at a time, so a restart during the boot start can't load over it or add a second timer. */
+const lifecycle = createMutationQueue();
+/** Counts stops, so that a start asked for before one gives up instead of bringing the monitor back. */
+let stops = 0;
 
 // ─── Polling ───────────────────────────────────────────────────────────────
 
@@ -140,13 +146,25 @@ async function teardown(): Promise<void> {
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /**
- * Starts the Twitch live/offline poller: loads streamer/group config, resolves Twitch user
- * IDs, reconciles live state against anything that changed while the bot was down, then
- * begins the recurring poll loop.
+ * Starts the Twitch live/offline poller, after any start or restart already running (see {@link loadAndPoll}).
  * @returns Resolves once the initial state sync has completed and polling has started.
  */
-export async function startTwitchMonitor(): Promise<void> {
-  streamersData = await getAllStreamersWithGroups();
+export function startTwitchMonitor(): Promise<void> {
+  const asked = stops;
+  return lifecycle.run('monitor', () => loadAndPoll(() => stops !== asked));
+}
+
+/**
+ * Loads streamer/group config, resolves Twitch user IDs, reconciles live state against anything
+ * that changed while the bot was down, then begins the recurring poll loop.
+ * @param stopped - True once the monitor has been stopped since this start was asked for.
+ * @returns Resolves once polling has started, or once the start has given up because of a stop.
+ */
+async function loadAndPoll(stopped: () => boolean): Promise<void> {
+  if (stopped()) return;
+  const loaded = await getAllStreamersWithGroups();
+  if (stopped()) return;
+  streamersData = loaded;
   // Straight after the authoritative list loads, so a later failure (e.g. getUsers) can't skip it.
   clearLiveFlagForUnmonitored();
   // Likewise the stream stats of a removed login, before getUsers can fail and leave the start half-done.
@@ -157,13 +175,16 @@ export async function startTwitchMonitor(): Promise<void> {
 
   const logins = streamersData.map((s) => s.twitch_name).filter((n): n is string => n !== null);
   const users = await getUsers(logins);
+  if (stopped()) return;
   loginToUserId = new Map(users.map((u) => [u.login.toLowerCase(), u.id]));
   // A login no longer watched must not keep serving its last stats.
   dropUnmonitoredStreamStats(loginToUserId.keys());
 
   // Startup live-check: sync with any streams that went live/offline while bot was down
   await holdImmediateChecks(performStartupLiveCheck(liveStates, loginToUserId, streamersData));
+  if (stopped()) return;
 
+  if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
     retryWithNothingWatched(liveStates, loginToUserId.size);
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));
@@ -176,6 +197,7 @@ export async function startTwitchMonitor(): Promise<void> {
  * The startup live-check on next boot will re-sync any stale announcements.
  */
 export async function stopTwitchMonitor(): Promise<void> {
+  stops++;
   await teardown();
   liveStates.clear();
   loginToUserId.clear();
@@ -188,6 +210,7 @@ export async function stopTwitchMonitor(): Promise<void> {
  * Only call this if you intentionally want to clear all announcements (e.g. disabling the feature permanently).
  */
 export async function shutdownTwitchMonitor(): Promise<void> {
+  stops++;
   await teardown();
 
   // Delete all live announcements and clear DB state
@@ -219,10 +242,20 @@ export async function shutdownTwitchMonitor(): Promise<void> {
  * streamer list loads (see {@link clearLiveFlagForUnmonitored}).
  * @returns Resolves once the monitor has restarted.
  */
-export async function restartTwitchMonitor(): Promise<void> {
+export function restartTwitchMonitor(): Promise<void> {
+  const asked = stops;
+  return lifecycle.run('monitor', () => reload(() => stops !== asked));
+}
+
+/**
+ * Tears the running monitor down and starts it again.
+ * @param stopped - True once the monitor has been stopped since the restart was asked for.
+ * @returns Resolves once the monitor has restarted, or once the restart has given up because of a stop.
+ */
+async function reload(stopped: () => boolean): Promise<void> {
+  if (stopped()) return;
   log.info('Restarting...');
   await teardown();
-  forgetWatched();
   for (const login of monitoredLogins()) loginsToRecheck.add(login);
 
   // Don't delete messages — startup live-check handles re-syncing
@@ -230,7 +263,7 @@ export async function restartTwitchMonitor(): Promise<void> {
   loginToUserId.clear();
   streamersData = [];
 
-  await startTwitchMonitor();
+  await loadAndPoll(stopped);
 }
 
 /**

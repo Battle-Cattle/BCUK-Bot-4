@@ -55,6 +55,7 @@ A failure or gap found while working on something else (a `ui-check` run, the `a
 | Inside the current PR's own scope, or the owner asked for the fix | Fix it in the PR |
 | Trivial: a few lines in code the PR already changes, with no new behaviour, migration or design choice | Fix it in the PR, and say so in the description |
 | `severity:medium` or higher, or a security weakness (the `security` type) | Its own issue |
+| A low-severity finding that blocks, or is blocked by, other work | Its own issue (a checklist line can't carry a blocked-by link) |
 | Any other low-severity finding that someone should do | A line on the area's leftovers checklist |
 | Something nobody would ever schedule (a theoretical edge case with no user-visible effect) | A line in the PR description saying why it isn't filed |
 
@@ -65,7 +66,7 @@ A rating from CodeRabbit is evidence, not the severity: judge that yourself.
 ### An issue of its own
 
 1. A title naming the problem, a body with Problem, Expected change, Acceptance criteria and Scope, ``checked against `main` @ `<sha>` `` and which PR or check found it, a type label, a `severity:*` label and an `area:*` label.
-2. **Add blocked-by links** (above) if the finding must be done before an existing issue, or after one. A finding that blocks or is blocked gets its own issue, never a checklist line.
+2. **Add blocked-by links** (above) if the finding must be done before an existing issue, or after one.
 3. **Set Priority and Effort** yourself on every issue this creates, as soon as it exists (see Delegating). An issue without both isn't finished.
 
 ### Leftovers checklists

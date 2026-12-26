@@ -30,6 +30,11 @@ export interface LiveState {
    * longer say what viewers see, so the next poll edits the post even if the stream matches them.
    */
   embedAhead?: boolean;
+  /**
+   * Set when the stored post was taken over at startup without its text being rewritten (the edit failed, or Discord
+   * wasn't ready), so the next poll edits it even though the stream matches currentGame and title.
+   */
+  textStale?: boolean;
 }
 
 /**
