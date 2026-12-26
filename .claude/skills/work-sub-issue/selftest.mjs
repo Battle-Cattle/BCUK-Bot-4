@@ -102,6 +102,30 @@ describe('the command', () => {
     });
   });
 
+  it('looks up dependencies outside the parent, so closed ones read as ready (#1608)', async () => {
+    await withTempDir(async (dir) => {
+      const file = path.join(dir, 'issues.json');
+      await writeFile(file, JSON.stringify([
+        { number: 10, state: 'open', title: 'Thing 1/2: a', body: '## Depends on\n\n#500, #501' },
+        { number: 11, state: 'open', title: 'Thing 2/2: b', body: 'Depends on #502 and #503.' },
+      ]));
+      // #500 and #501 are closed, #502 is open and #503 can't be read.
+      const stub = `#!/usr/bin/env node
+const n = Number(/issues\\/(\\d+)$/.exec(process.argv[3])[1]);
+if (n === 503) process.exit(1);
+console.log(n === 502 ? 'open' : 'closed');
+`;
+      await writeFile(path.join(dir, 'gh'), stub);
+      await chmod(path.join(dir, 'gh'), 0o755);
+      const env = { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` };
+      const out = execFileSync('node', [SCRIPT, '9', '--from-file', file], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim().split('\n');
+      assert.deepEqual(out.slice(0, 2), [
+        '#10 open   Thing 1/2: a | deps: #500 closed, #501 closed | ready',
+        '#11 open   Thing 2/2: b | deps: #502 open, #503 ? | waiting on a dependency',
+      ]);
+    });
+  });
+
   it('finds sub-issues and their closing PRs through gh search, keeping only the parent\'s children', async () => {
     await withTempDir(async (dir) => {
       const parent = 'https://api.github.com/repos/o/r/issues/9';

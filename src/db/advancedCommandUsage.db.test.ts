@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { getPool } from './pool';
 import { adjustBalance, getBalance } from './loyaltyPoints';
-import { listRecentAdvancedCommandUsage, spendAndRecordAdvancedCommandUsage, type NewAdvancedCommandUsage } from './advancedCommandUsage';
+import { listRecentAdvancedCommandUsage, resolveAdvancedCommandUsage, spendAndRecordAdvancedCommandUsage, type NewAdvancedCommandUsage } from './advancedCommandUsage';
 import { insertRow } from '../test-utils/realDbRows';
 
-// The paid-use charge against a real MySQL (npm run test:db): the points spend and the usage row
-// commit together or not at all, which only a real server's transaction shows.
+// The paid-use charge and its refund against a real MySQL (npm run test:db): the points and the
+// usage row change together or not at all, which only a real server's transaction shows.
 
 /**
  * Creates a streamer with a command and a viewer holding `balance` points.
@@ -76,5 +76,64 @@ describe('listRecentAdvancedCommandUsage (real MySQL)', () => {
     const recent = await listRecentAdvancedCommandUsage(streamerId, 1);
 
     expect(recent.map((r) => r.eventId)).toEqual([`${usage.eventId}-b`]);
+  });
+});
+
+/**
+ * Reads the status of the usage row recorded for an event.
+ * @param eventId - The event's id.
+ * @returns The row's status.
+ */
+async function usageStatus(eventId: string): Promise<string> {
+  const [rows] = await getPool().execute<import('mysql2/promise').RowDataPacket[]>(
+    'SELECT status FROM advanced_command_usage WHERE event_id = ?', [eventId],
+  );
+  return String(rows[0]!.status); // every caller has just recorded the row
+}
+
+describe('resolveAdvancedCommandUsage (real MySQL)', () => {
+  const refund = { status: 'refunded', refundReason: 'no_ack' } as const;
+
+  it('gives the points back once, however often the use is resolved', async () => {
+    const { streamerId, usage } = await setup(500);
+    await spendAndRecordAdvancedCommandUsage(usage);
+
+    expect(await resolveAdvancedCommandUsage(usage.eventId, refund)).toEqual({
+      streamerId, commandName: 'Hydrate', twitchUsername: 'viewer', pointsSpent: 100,
+    });
+    expect(await resolveAdvancedCommandUsage(usage.eventId, refund)).toBeNull();
+
+    expect(await getBalance(streamerId, 'viewer')).toBe(500);
+    expect(await usageStatus(usage.eventId)).toBe('refunded');
+  });
+
+  it('credits once when two resolves run at the same time', async () => {
+    const { streamerId, usage } = await setup(500);
+    await spendAndRecordAdvancedCommandUsage(usage);
+
+    const results = await Promise.all([
+      resolveAdvancedCommandUsage(usage.eventId, refund),
+      resolveAdvancedCommandUsage(usage.eventId, refund),
+    ]);
+
+    expect(results.filter((r) => r !== null)).toHaveLength(1);
+    expect(await getBalance(streamerId, 'viewer')).toBe(500);
+  });
+
+  it('leaves the use pending when the credit fails', async () => {
+    const { streamerId, usage } = await setup(500);
+    await spendAndRecordAdvancedCommandUsage(usage);
+    // A trigger is the only way to make the credit itself fail on a real server.
+    await getPool().query(
+      "CREATE TRIGGER fail_credit BEFORE UPDATE ON loyalty_points FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'credit refused'",
+    );
+    try {
+      await expect(resolveAdvancedCommandUsage(usage.eventId, refund)).rejects.toThrow('credit refused');
+    } finally {
+      await getPool().query('DROP TRIGGER fail_credit');
+    }
+
+    expect(await usageStatus(usage.eventId)).toBe('pending');
+    expect(await getBalance(streamerId, 'viewer')).toBe(400);
   });
 });

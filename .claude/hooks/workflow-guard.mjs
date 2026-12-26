@@ -26,20 +26,24 @@
 // no-change phrase counts only in the comment body and only when the body holds no review section, rate limit or coverage
 // loss; a check_suite.completed whose payload carries a failing conclusion still gets the reminder.
 // A commit or push is recognised through `git` options (`--no-pager`, `-c x=y`, `-C dir`, `--git-dir=x`) and an absolute
-// path to git; one written inside bash -c, sh -c or eval is not (quoted text is stripped so a quoted "git commit" isn't read as one).
+// path to git, after a quoted or unquoted `cd` or `-C`; a folder that is no repository (one held in a variable) is
+// checked as the session's folder. The commit and push rules apply only to a repository holding the precommit
+// script, so clones of sibling repositories keep their own rules. One written inside bash -c, sh -c or eval is not (quoted text is stripped so a quoted "git commit" isn't read as one).
 //
 // A git or filesystem error lets the call through: the guard must never wedge a session over a
 // broken check. The person running the session can turn it off with CLAUDE_WORKFLOW_GUARD=off in
 // Claude Code's own environment (a Bash command can't set it for the hook).
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { advisorScope, git, markerCovers, readMarker, worktreeTree } from './workflow-state.mjs';
+import { gitFolder } from './workflow-guard-folder.mjs';
 import { ghPullActions } from './workflow-guard-gh.mjs';
 import { triageReminder } from './workflow-guard-notify.mjs';
 
-const PRECOMMIT = 'node .claude/skills/precommit/precommit.mjs';
+const PRECOMMIT_SCRIPT = '.claude/skills/precommit/precommit.mjs';
+const PRECOMMIT = `node ${PRECOMMIT_SCRIPT}`;
 const RECORD = 'node .claude/hooks/workflow-state.mjs record';
 
 /**
@@ -97,7 +101,7 @@ const GIT_WORD = String.raw`(?:\S*/)?git`;
  * Commands that may come before a commit or push on the same command line: they change neither
  * the files nor the commits the hook checks (`git add` only stages what is already there).
  */
-const SAFE_BEFORE = new RegExp(String.raw`^\s*(?:cd\s+\S+|${GIT_WORD}${GIT_OPTIONS}\s+(?:add|status|diff|log|fetch|show|rev-parse)\b[^\n]*)?\s*$`);
+const SAFE_BEFORE = new RegExp(String.raw`^\s*(?:cd(?:\s+-[\w-]*)?\s+\S+|${GIT_WORD}${GIT_OPTIONS}\s+(?:add|status|diff|log|fetch|show|rev-parse)\b[^\n]*)?\s*$`);
 
 /**
  * Finds a git subcommand in a Bash command line, with the folder it runs in.
@@ -110,16 +114,39 @@ const SAFE_BEFORE = new RegExp(String.raw`^\s*(?:cd\s+\S+|${GIT_WORD}${GIT_OPTIO
  */
 function findGitCommand(command, subcommand, cwd) {
   const bare = stripQuotes(command);
-  const re = new RegExp(String.raw`(^|[\s;&|(])${GIT_WORD}(${GIT_OPTIONS})\s+${subcommand}(?![\w-])`);
+  const re = new RegExp(String.raw`(^|[\s;&|(])${GIT_WORD}${GIT_OPTIONS}\s+${subcommand}(?![\w-])`);
   const match = re.exec(bare);
   if (!match) return null;
   const before = bare.slice(0, match.index + (match[1] ?? '').length);
-  // A `cd` earlier in the same command line moves where git runs.
-  const cds = [...before.matchAll(/(?:^|[\s;&|(])cd\s+([^\s;&|)]+)/g)];
-  const start = cds.reduce((dir, cd) => path.resolve(dir, cd[1] ?? '.'), cwd);
-  const dir = /-C\s+(\S+)/.exec(match[2] ?? '');
   const unsafeBefore = before.split(/&&|\|\||[;|\n(]/).some((part) => !SAFE_BEFORE.test(part));
-  return { dir: dir?.[1] ? path.resolve(start, dir[1]) : start, unsafeBefore };
+  return { dir: gitFolder(stripHeredocBodies(command), subcommand, cwd), unsafeBefore };
+}
+
+/**
+ * Finds the top folder of the repository a folder is in.
+ * @param dir the folder
+ * @returns the top folder, or null when the folder is missing or in no repository
+ */
+function repoRoot(dir) {
+  try {
+    return git(['rev-parse', '--show-toplevel'], { cwd: dir });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Picks the repository a commit or push is checked against. A target that is no repository (a
+ * folder held in a variable, say) falls back to the session's folder rather than going unchecked.
+ * The rules are this repository's, so a clone without the precommit skill is left alone.
+ * @param target the folder the command names
+ * @param cwd the session's working folder
+ * @returns the folder to check, or null when the rules don't apply to it
+ */
+function guardedFolder(target, cwd) {
+  const dir = repoRoot(target) ? target : cwd;
+  const root = repoRoot(dir);
+  return root && !existsSync(path.join(root, PRECOMMIT_SCRIPT)) ? null : dir;
 }
 
 /**
@@ -233,9 +260,10 @@ function checkBash(command, cwd) {
   for (const { action, draft } of ghPullActions(stripHeredocBodies(command))) checkPullAction(action, draft, cwd);
   for (const [subcommand, requires] of [['commit', [requirePrecommit]], ['push', [requireVerified, requireAdvisor]]]) {
     const found = findGitCommand(command, subcommand, cwd);
-    if (!found) continue;
+    const dir = found && guardedFolder(found.dir, cwd);
+    if (!dir) continue;
     requireOwnCommand(found, subcommand);
-    for (const require of requires) require(found.dir);
+    for (const require of requires) require(dir);
   }
 }
 

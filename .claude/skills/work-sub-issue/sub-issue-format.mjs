@@ -24,6 +24,17 @@ export function buildContext(issues, prs = { closedBy: new Map(), mentionedBy: n
 }
 
 /**
+ * The dependencies no listed sub-issue accounts for, whose state has to be looked up.
+ * @param issues - Every sub-issue listed.
+ * @returns Their issue numbers, ascending without duplicates.
+ */
+export function outsideDependencies(issues) {
+  const listed = new Set(issues.map((i) => i.number));
+  const referenced = issues.filter((i) => i.state !== 'closed').flatMap((i) => parseDependsOn(i.body).issues);
+  return [...new Set(referenced.filter((n) => !listed.has(n)))].sort((a, b) => a - b);
+}
+
+/**
  * The status after the dependencies for a closed sub-issue.
  * @param issue - The closed sub-issue (`number`, `state_reason`?).
  * @param ctx - From buildContext.

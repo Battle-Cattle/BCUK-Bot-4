@@ -23,12 +23,16 @@ export function parseMergeRisk(body) {
 
 /**
  * Reads which commit a CodeRabbit walkthrough's latest review covered, and whether it found nothing to act on.
+ * While automatic reviews are paused, a clean re-review says nothing about comments: it only moves the
+ * coverage to the new commit. A review with findings still posts a review object for that commit.
  * @param body the walkthrough comment text
- * @returns the covered commit sha and whether the review had no actionable comments, or null when the comment has no coverage marker
+ * @returns the covered commit sha and whether the walkthrough shows no new comments, or null when the comment has no coverage marker
  */
 export function parseReviewCoverage(body) {
-  const m = /final_review_risk_coverage:\s*(?:&#123;|\{)"sourceCommitId":"[0-9a-f]+","coveredCommitId":"([0-9a-f]{40})"/.exec(body);
-  return m ? { sha: m[1], clean: /No actionable comments were generated/i.test(body) } : null;
+  const m = /final_review_risk_coverage:\s*(?:&#123;|\{)"sourceCommitId":"[0-9a-f]+","coveredCommitId":"([0-9a-f]{40})"(?:,"kind":"(\w+)")?/.exec(body);
+  if (!m) return null;
+  const reviewedWhilePaused = m[2] === 'reviewed' && /<!-- This is an auto-generated comment: review paused by coderabbit\.ai -->/.test(body);
+  return { sha: m[1], clean: reviewedWhilePaused || /No actionable comments were generated/i.test(body) };
 }
 
 /**

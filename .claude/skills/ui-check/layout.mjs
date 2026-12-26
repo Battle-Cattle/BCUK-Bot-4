@@ -5,7 +5,8 @@
 /**
  * Lists visible text and controls that sit partly outside the viewport horizontally, skipping any
  * inside an element that clips or scrolls on its own (a table scroller, a feed): only content cut
- * off by the viewport itself counts. Runs in the page.
+ * off by the viewport itself counts. Text that spills out of its own box (an unbreakable line) is
+ * measured where the text is drawn, not by the box. Runs in the page.
  * @returns One `"<element> \"<text>\" left Lpx right Rpx"` string per clipped element.
  */
 function readClippedContent() {
@@ -18,11 +19,25 @@ function readClippedContent() {
     return false;
   };
   const hasDirectText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== '');
+  const textBox = (node) => {
+    const range = globalThis.document.createRange();
+    range.selectNodeContents(node);
+    return range.getBoundingClientRect();
+  };
+  // The element's box, widened by its own text when the element doesn't clip that text itself.
+  const extent = (el) => {
+    const spills = globalThis.getComputedStyle(el).overflowX === 'visible';
+    const text = spills ? [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim() !== '') : [];
+    const rects = [el.getBoundingClientRect(), ...text.map(textBox)];
+    const left = Math.min(...rects.map((r) => r.left));
+    const right = Math.max(...rects.map((r) => r.right));
+    return { left, right, width: right - left };
+  };
   const candidate = (el) => (el.matches('a[href], button, input, select, textarea, [tabindex]') || hasDirectText(el))
     && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   return [...globalThis.document.body.querySelectorAll('*')]
     .filter((el) => candidate(el) && !ownScroller(el))
-    .map((el) => ({ el, rect: el.getBoundingClientRect() }))
+    .map((el) => ({ el, rect: extent(el) }))
     .filter(({ rect }) => rect.width > 1 && (rect.right > width + 1 || rect.left < -1))
     .map(({ el, rect }) => {
       const name = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}${[...el.classList].map((c) => `.${c}`).join('')}`;

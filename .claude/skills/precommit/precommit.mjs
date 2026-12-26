@@ -21,13 +21,13 @@
 // reach (`npm run test:db`) show as uncovered here.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, worktreeTree, writeMarker } from '../../hooks/workflow-state.mjs';
 import { reportDiffCoverage, reportQltySmells } from './reports.mjs';
+import { runnableSelftests } from './selftests.mjs';
 
 /**
  * Changes that need the full suite (CLAUDE.md "ALWAYS: Before Committing"). The hooks and this script
@@ -85,38 +85,13 @@ function lintTargets(cwd, base) {
 }
 
 /**
- * Says whether the pre-installed Playwright can be loaded from here (it isn't a project dependency).
- * @returns true when `require('playwright')` would resolve
- */
-function playwrightAvailable() {
-  try {
-    createRequire(import.meta.url).resolve('playwright');
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Lists the skill self-tests to run: `.claude/skills/<name>/selftest.mjs` for each skill folder the
- * branch changes. They sit outside Vitest's `src/**` include, so nothing else runs them. One that
- * loads Playwright (names `'playwright'` in an import or require) is skipped, with a note, where
- * Playwright isn't installed.
+ * Lists the skill self-tests to run: those of the skill folders the branch changes.
  * @param cwd the repository folder
  * @param paths the paths the branch changes
  * @returns the self-test paths, relative to the repository
  */
 function skillSelftests(cwd, paths) {
-  const skills = new Set(paths.map((p) => /^\.claude\/skills\/([^/]+)\//.exec(p)?.[1]).filter(Boolean));
-  const tests = [...skills].sort().map((name) => `.claude/skills/${name}/selftest.mjs`).filter((t) => existsSync(path.join(cwd, t)));
-  return tests.filter((t) => {
-    const needsBrowser = /['"]playwright['"]/.test(readFileSync(path.join(cwd, t), 'utf8'));
-    if (needsBrowser && !playwrightAvailable()) {
-      process.stdout.write(`Skipping ${t}: it needs the pre-installed Playwright, which isn't available here.\n`);
-      return false;
-    }
-    return true;
-  });
+  return runnableSelftests(cwd, new Set(paths.map((p) => /^\.claude\/skills\/([^/]+)\//.exec(p)?.[1]).filter(Boolean)));
 }
 
 /**

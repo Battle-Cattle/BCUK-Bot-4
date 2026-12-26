@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildContext, formatLine, partOf } from './sub-issue-format.mjs';
+import { buildContext, formatLine, outsideDependencies, partOf } from './sub-issue-format.mjs';
 import { parseClosingRefs } from './sub-issue-parsers.mjs';
 
 const DEFAULT_REPO = 'Battle-Cattle/BCUK-Bot-4';
@@ -89,6 +89,26 @@ function findClosingPrs(repo, numbers) {
 }
 
 /**
+ * Looks up the state of issues that aren't among the sub-issues. One that can't be read is left
+ * out, so it prints as `?` and still counts as waiting.
+ * @param repo - `owner/name` of the repository.
+ * @param numbers - The issue (or pull request) numbers.
+ * @returns Issue number to `open` or `closed`.
+ */
+function findStates(repo, numbers) {
+  const states = new Map();
+  for (const n of numbers) {
+    try {
+      const out = execFileSync('gh', ['api', `repos/${repo}/issues/${n}`, '--jq', '.state'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      states.set(n, out.trim());
+    } catch (err) {
+      console.error(`state of #${n} not looked up (gh failed: ${err.message.split('\n')[0]})`);
+    }
+  }
+  return states;
+}
+
+/**
  * Reads the command line.
  * @param argv - The arguments after the script path.
  * @returns `{ parent, repo, fromFile }`.
@@ -121,6 +141,7 @@ async function main() {
     console.error(`closing PRs not looked up (gh search failed: ${err.message.split('\n')[0]})`);
   }
   const ctx = buildContext(issues, prs);
+  for (const [n, state] of findStates(repo, outsideDependencies(issues))) ctx.states.set(n, state);
   const order = (i) => partOf(i) ?? i.number;
   for (const issue of [...issues].sort((a, b) => order(a) - order(b))) console.log(formatLine(issue, ctx));
   console.log(`${issues.length} sub-issue(s) of #${parent}, ${closed.length} closed${fromFile ? '' : ' (found by search: compare with the parent\'s sub_issues_summary.total)'}`);
