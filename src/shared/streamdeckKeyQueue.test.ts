@@ -50,7 +50,9 @@ describe('Stream Deck key queue', () => {
 
     await expect(runStreamdeckKeyChange('d', async () => 'done')).resolves.toBe('done');
 
-    revoke.release();
+    revoke.release(); // the immediate write
+    await settle();
+    revoke.release(); // the write in the slot
     await first;
   });
 
@@ -67,8 +69,33 @@ describe('Stream Deck key queue', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(change).not.toHaveBeenCalled();
 
-    revoke.release();
+    revoke.release(); // the immediate write
+    await vi.advanceTimersByTimeAsync(0);
+    expect(change).not.toHaveBeenCalled();
+
+    revoke.release(); // the write in the slot
     await second;
     expect(change).toHaveBeenCalled();
+  });
+
+  it('writes a revoke at once, then again after the changes ahead of it', async () => {
+    const change = held();
+    const first = runStreamdeckKeyChange('f', change.operation);
+    await settle();
+    const revoke = vi.fn(async () => {});
+
+    const second = runStreamdeckKeyRevoke('f', revoke);
+    await settle();
+    expect(revoke).toHaveBeenCalledTimes(1);
+
+    change.release();
+    await Promise.all([first, second]);
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects with the second write\'s error', async () => {
+    const revoke = vi.fn<() => Promise<void>>().mockResolvedValueOnce().mockRejectedValueOnce(new Error('DB down'));
+
+    await expect(runStreamdeckKeyRevoke('g', revoke)).rejects.toThrow('DB down');
   });
 });

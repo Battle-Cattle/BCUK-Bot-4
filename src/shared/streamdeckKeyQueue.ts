@@ -6,11 +6,16 @@
  * So there is a second queue, for key changes only. A request or rotation takes the key slot
  * *first* and the user slot inside it; a revoke takes only the key slot. Nothing that holds a user
  * slot may wait for a key slot, or the two queues could deadlock.
+ *
+ * The queue is in memory, so a revoke is also written at once, ahead of it: a restart can't drop
+ * what was already written.
  */
 import { createMutationQueue } from './mutationQueue';
 import { userMutationQueue } from './userMutationQueue';
 import { withTimeout } from './withTimeout';
+import { createLogger } from './logger';
 
+const log = createLogger('StreamdeckKeys');
 const keyQueue = createMutationQueue();
 
 const KEY_CHANGE_TIMEOUT_MS = 15_000;
@@ -38,12 +43,22 @@ export function runStreamdeckKeyChange<T>(discordId: string, operation: () => Pr
 }
 
 /**
- * Runs a key revoke, serialized against the user's key changes only.
+ * Runs a key revoke twice: at once, so it is stored even if the bot restarts while other key
+ * changes are ahead of it, and again in the user's key slot, to undo one of those changes that
+ * granted access in between.
  * @param discordId - Discord snowflake of the key's owner.
- * @param operation - The revoke to run once the key slot is held.
- * @returns `operation`'s result; rejects with a `TimeoutError` if it is still queued or
- *   running after 15s, in which case it will still run.
+ * @param revoke - The revoke, safe to repeat. The second call's result is the one returned.
+ * @returns `revoke`'s result; rejects with a `TimeoutError` if the second call is still queued or
+ *   running after 15s, in which case it will still run unless the bot restarts first.
  */
-export function runStreamdeckKeyRevoke<T>(discordId: string, operation: () => Promise<T>): Promise<T> {
-  return bounded(keyQueue.run(discordId, operation));
+export function runStreamdeckKeyRevoke<T>(discordId: string, revoke: () => Promise<T>): Promise<T> {
+  // Handled here, not in the queued step, which may not start for a while.
+  const first = revoke().then(
+    () => {},
+    (err: unknown) => log.warn('Immediate Stream Deck key revoke failed; it is retried in turn:', err),
+  );
+  return bounded(keyQueue.run(discordId, async () => {
+    await first;
+    return revoke();
+  }));
 }

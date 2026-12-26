@@ -276,6 +276,7 @@ export {
   approveApiKey,
   denyApiKey,
   revokeApiKey,
+  revokeApiKeyAsAdmin,
   getPendingRequests,
   getAllApiKeys,
 } from './db/streamdeckKeys';

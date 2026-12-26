@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import { getPool, withTransaction } from './pool';
 import { AccessLevel } from './users';
-import { hashesMatch } from './utils';
+import { fromBit, hashesMatch } from './utils';
 import { generateSecretAndHash } from '../shared/crypto';
 
 /** Per-guild approval state for a Streamdeck API key. */
@@ -303,9 +303,11 @@ export async function denyApiKey(discordId: string, guildId: string): Promise<vo
   );
 }
 
+const REVOKE_SQL = `UPDATE streamdeck_key_guild_status SET status = 'revoked' WHERE discord_id = ? AND guild_id = ? AND status != 'denied'`;
+
 /**
- * Revokes a Discord user's Streamdeck access for one guild. Used for both
- * self-service and admin-initiated revokes — revoking always affects only the
+ * Revokes a Discord user's Streamdeck access for one guild. Used for
+ * self-service revokes (admins go through {@link revokeApiKeyAsAdmin}) — revoking always affects only the
  * named guild, leaving the same key's approval state in every other guild
  * untouched. A `denied` row is left as-is: denial is meant to permanently
  * block re-requesting, and revoking it would let a denied user recreate
@@ -316,10 +318,35 @@ export async function denyApiKey(discordId: string, guildId: string): Promise<vo
  * @returns Resolves once the update completes.
  */
 export async function revokeApiKey(discordId: string, guildId: string): Promise<void> {
-  await getPool().execute(
-    `UPDATE streamdeck_key_guild_status SET status = 'revoked' WHERE discord_id = ? AND guild_id = ? AND status != 'denied'`,
-    [discordId, guildId],
-  );
+  await getPool().execute(REVOKE_SQL, [discordId, guildId]);
+}
+
+/**
+ * {@link revokeApiKey} on an Admin's authority, which is checked in the same transaction as the
+ * write. The locking reads see the latest committed rows and hold them until the commit, so a
+ * demotion can't land between the check and the revoke.
+ *
+ * @param actorDiscordId Discord snowflake of the person revoking.
+ * @param discordId Key owner's Discord snowflake.
+ * @param guildId Guild to revoke access for.
+ * @returns False, with nothing written, when the actor is neither an Admin of the guild nor a bot owner.
+ */
+export async function revokeApiKeyAsAdmin(actorDiscordId: string, discordId: string, guildId: string): Promise<boolean> {
+  return withTransaction(async (conn) => {
+    const [users] = await conn.execute<mysql.RowDataPacket[]>(
+      'SELECT is_owner FROM `user` WHERE discord_id = ? FOR SHARE',
+      [actorDiscordId],
+    );
+    const [members] = await conn.execute<mysql.RowDataPacket[]>(
+      'SELECT access_level FROM guild_member WHERE guild_id = ? AND discord_id = ? FOR SHARE',
+      [guildId, actorDiscordId],
+    );
+    const actor = users[0];
+    if (!actor) return false;
+    if (!fromBit(actor.is_owner) && Number(members[0]?.access_level ?? AccessLevel.USER) < AccessLevel.ADMIN) return false;
+    await conn.execute(REVOKE_SQL, [discordId, guildId]);
+    return true;
+  });
 }
 
 /**
