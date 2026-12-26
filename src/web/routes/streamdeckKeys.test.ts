@@ -18,6 +18,7 @@ vi.mock('../../db', () => ({
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 vi.mock('../guildAccess', () => ({ readCurrentAccessLevel: vi.fn() }));
+vi.mock('./adminUserAuth', () => ({ checkRemoveAuth: vi.fn() }));
 vi.mock('../csrf', () => ({
   csrfProtection: (req: any, _res: any, next: any) => {
     req.csrfToken = () => 'test-token';
@@ -31,7 +32,11 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 // The real queue, spied on so a test can tell when a request has reached it.
 vi.mock('../../shared/streamdeckKeyQueue', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../shared/streamdeckKeyQueue')>();
-  return { ...actual, runStreamdeckKeyChange: vi.fn(actual.runStreamdeckKeyChange) };
+  return {
+    ...actual,
+    runStreamdeckKeyChange: vi.fn(actual.runStreamdeckKeyChange),
+    runStreamdeckKeyRevoke: vi.fn(actual.runStreamdeckKeyRevoke),
+  };
 });
 import express from 'express';
 import supertest from 'supertest';
@@ -43,8 +48,9 @@ import {
 } from '../../db';
 import { AccessLevel } from '../../db';
 import { readCurrentAccessLevel } from '../guildAccess';
+import { checkRemoveAuth } from './adminUserAuth';
 import { buildTestApp } from '../../test-utils/expressTestApp';
-import { runStreamdeckKeyChange } from '../../shared/streamdeckKeyQueue';
+import { runStreamdeckKeyChange, runStreamdeckKeyRevoke } from '../../shared/streamdeckKeyQueue';
 import { runUserMutation, userMutationQueue } from '../../shared/userMutationQueue';
 
 const GUILD_ID = '900000000000000001';
@@ -66,6 +72,7 @@ function buildApp(sessionUser = SESSION_USER) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(readCurrentAccessLevel).mockResolvedValue(AccessLevel.ADMIN);
+  vi.mocked(checkRemoveAuth).mockResolvedValue(null);
   vi.mocked(hasApiKey).mockResolvedValue(false);
   vi.mocked(createApiKeyAndRequestGuildAccess).mockResolvedValue({ plain: 'a'.repeat(64), version: 'version-of-aaaa', status: 'pending' } as any);
   vi.mocked(requestGuildAccessForExistingKey).mockResolvedValue({ status: 'pending' } as any);
@@ -658,8 +665,6 @@ describe('Stream Deck key change ordering', () => {
   const adminRevoke = (discordId = SESSION_USER.discordId) =>
     supertest(buildApp()).post('/admin/streamdeck-keys/revoke').send(`discord_id=${discordId}&guild_id=${GUILD_ID}`).then((r) => r);
   const rotate = () => supertest(buildApp()).post('/streamdeck-key/rotate').then((r) => r);
-  /** Long enough for a request that is not queued to have reached the database. */
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
   beforeEach(() => {
     vi.mocked(hasApiKey).mockResolvedValue(true);
@@ -674,7 +679,7 @@ describe('Stream Deck key change ordering', () => {
     await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
 
     const revocation = revoke();
-    await settle();
+    await waitFor(() => expect(runStreamdeckKeyRevoke).toHaveBeenCalled());
     expect(revokeApiKey).not.toHaveBeenCalled();
 
     finishRotation();
@@ -690,7 +695,7 @@ describe('Stream Deck key change ordering', () => {
     await waitFor(() => expect(revokeApiKey).toHaveBeenCalled());
 
     const rotation = rotate();
-    await settle();
+    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
     expect(rotateApiKey).not.toHaveBeenCalled();
 
     status = 'revoked';
@@ -704,12 +709,39 @@ describe('Stream Deck key change ordering', () => {
     const revocation = selfRevoke();
     await waitFor(() => expect(revokeApiKey).toHaveBeenCalled());
     const rotation = rotate();
-    await settle();
+    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
 
     await expect(runUserMutation(SESSION_USER.discordId, async () => 'removed')).resolves.toBe('removed');
 
     finishRevoke();
     await Promise.all([revocation, rotation]);
+  });
+
+  it('an admin demoted while their revoke waits in the queue revokes nothing', async () => {
+    const finishRotation = holdNextCall(rotateApiKey, { plain: 'b'.repeat(64), version: 'version-of-bbbb' });
+    const rotation = rotate();
+    await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
+    const revocation = adminRevoke();
+    await waitFor(() => expect(runStreamdeckKeyRevoke).toHaveBeenCalled());
+
+    vi.mocked(checkRemoveAuth).mockResolvedValue('target_above_level');
+    finishRotation();
+    const [, res] = await Promise.all([rotation, revocation]);
+
+    expect(checkRemoveAuth).toHaveBeenCalledWith(expect.objectContaining({ discordId: SESSION_USER.discordId }), GUILD_ID);
+    expect(res.headers.location).toBe('/admin/streamdeck-keys?error=revoke_failed');
+    expect(revokeApiKey).not.toHaveBeenCalled();
+  });
+
+  it('a stalled status read before a rotation leaves the user\'s other mutations running', async () => {
+    const finishRead = holdNextCall(getGuildStatusForKey, null);
+    const rotation = rotate();
+    await waitFor(() => expect(getGuildStatusForKey).toHaveBeenCalled());
+
+    await expect(runUserMutation(SESSION_USER.discordId, async () => 'removed')).resolves.toBe('removed');
+
+    finishRead();
+    await rotation;
   });
 
   it('a rotate after an admin revoke issues a new key once the dedupe window has passed', async () => {

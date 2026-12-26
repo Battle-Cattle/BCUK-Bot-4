@@ -24,6 +24,7 @@ import { logAndRedirectError } from './errorHandling';
 import { runStreamdeckKeyChange, runStreamdeckKeyRevoke } from '../../shared/streamdeckKeyQueue';
 import { TimeoutError } from '../../shared/withTimeout';
 import { readCurrentAccessLevel } from '../guildAccess';
+import { checkRemoveAuth } from './adminUserAuth';
 
 const log = createLogger('Web');
 const router = Router();
@@ -287,11 +288,14 @@ router.post('/streamdeck-key/rotate', csrfProtection, async (req, res) => {
   const rawVersion = (req.body as { key_version?: unknown } | undefined)?.key_version;
   const submittedVersion = typeof rawVersion === 'string' && rawVersion ? rawVersion : null;
   try {
-    const { keyRow, key } = await runStreamdeckKeyChange(discordId, async () => ({
-      // Property order matters: the status is read before anything is rotated.
-      keyRow: await getGuildStatusForKey(discordId, guildId),
-      key: await rotateForForm(discordId, submittedVersion),
-    }));
+    let keyRow: StreamdeckKeyGuildStatusRow | null = null;
+    const key = await runStreamdeckKeyChange(
+      discordId,
+      () => rotateForForm(discordId, submittedVersion),
+      async () => {
+        keyRow = await getGuildStatusForKey(discordId, guildId);
+      },
+    );
     renderKeyStatus(req, res, { keyRow, newKey: key.plain, keyVersion: key.version });
   } catch (err) {
     const errorCode = err instanceof KeyAlreadyRotatedError ? 'already_rotated' : keyChangeErrorCode(err, 'rotate_failed');
@@ -369,13 +373,18 @@ router.post('/admin/streamdeck-keys/deny', requireAdmin, csrfProtection, require
   }
 });
 
-/** Revokes the Streamdeck API key for the Discord ID in the request body, scoped to the admin's current guild (which the form's `guild_id` must match). Queued behind that user's key changes. */
+/** Revokes the Streamdeck API key for the Discord ID in the request body, scoped to the admin's current guild (which the form's `guild_id` must match). Queued behind that user's key changes, so the admin's access is checked again when it runs. */
 router.post('/admin/streamdeck-keys/revoke', requireAdmin, csrfProtection, requireKeysPageGuild, async (req, res) => {
   const validId = normalizeDiscordId((req.body as { discord_id?: string }).discord_id);
   if (!validId) return res.redirect('/admin/streamdeck-keys?error=invalid_discord_id');
   try {
     const guildId = getCurrentGuildId(req);
-    await runStreamdeckKeyRevoke(validId, () => revokeApiKey(validId, guildId));
+    const actor = getSessionUser(req);
+    await runStreamdeckKeyRevoke(validId, async () => {
+      // requireAdmin ran before the wait in the queue; the admin may have been demoted since.
+      if (await checkRemoveAuth(actor, guildId)) throw new Error('Streamdeck key revoke rejected: no longer an Admin of this server');
+      await revokeApiKey(validId, guildId);
+    });
     res.redirect('/admin/streamdeck-keys');
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Streamdeck key admin revoke error:', err, basePath: '/admin/streamdeck-keys', errorCode: keyChangeErrorCode(err, 'revoke_failed') });
