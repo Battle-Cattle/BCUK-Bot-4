@@ -143,12 +143,14 @@ describe('POST /rewards/:twitchRewardId/delete', () => {
 
     // supertest sends only once the response is asked for.
     const res = supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/delete`).then((r) => r);
-    await waitFor(() => expect(getStreamerByDiscordId).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(deleteRewardAndPricing).not.toHaveBeenCalled();
-
-    setup.resolve();
-    await held;
+    try {
+      await waitFor(() => expect(getStreamerByDiscordId).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(deleteRewardAndPricing).not.toHaveBeenCalled();
+    } finally {
+      setup.resolve();
+      await Promise.allSettled([held, res]);
+    }
     expect((await res).headers.location).toBe('/channel-points?success=reward_deleted');
     expect(deleteRewardAndPricing).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID);
   });

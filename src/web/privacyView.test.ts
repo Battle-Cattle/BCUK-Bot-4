@@ -77,6 +77,6 @@ describe('privacy view — viewer records and files that outlive an account (#16
     expect(html).toContain('Records of advanced command uses and raffle wins are kept until the streamer\'s channel is removed');
     expect(html).toContain('A Loyalty Points exclusion is also deleted when the streamer lifts it.');
     expect(html).toContain('Server logs can include Twitch user IDs and names, including a viewer\'s. They are kept for 14 days');
-    expect(html).toContain('Files you uploaded (overlay videos, and alert images and sounds) are not deleted automatically either');
+    expect(html).toContain('Your own overlay video files are removed afterwards by a scheduled cleanup, but uploaded alert images and sounds are not deleted automatically');
   });
 });
