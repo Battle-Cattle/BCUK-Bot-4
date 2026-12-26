@@ -2,7 +2,7 @@ import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
-import { setCompanionConfirmationRequired } from '../../db';
+import { setCompanionConfirmationRequired, type DbStreamerEventSub } from '../../db';
 import { runRewardExclusive } from './channelPointsAdminRewardQueue';
 import { createCustomReward, updateCustomReward, TwitchRewardUnsupportedError } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
@@ -47,6 +47,21 @@ router.post('/rewards', requireAuth, csrfProtection, async (req, res) => {
 });
 
 /**
+ * Deletes a reward and its pricing config, unless the welcome switch manages it. Shares the reward's slot with edits and
+ * pricing saves, so a setup under way can't store a pricing config for the reward after this has deleted it.
+ * @param streamer - The requesting streamer.
+ * @param twitchRewardId - Twitch UUID of the reward.
+ * @returns The error code when the delete is refused, otherwise undefined.
+ */
+function deleteUnlessWelcomeReward(streamer: DbStreamerEventSub, twitchRewardId: string): Promise<string | undefined> {
+  return runWelcomeExclusive(streamer.id, () => runRewardExclusive(streamer.id, twitchRewardId, async () => {
+    if (await isWelcomeReward(streamer.id, twitchRewardId)) return 'welcome_reward_managed';
+    await deleteRewardAndPricing(streamer.id, twitchRewardId);
+    return undefined;
+  }));
+}
+
+/**
  * POST /channel-points/rewards/:twitchRewardId/delete — deletes a custom reward from Twitch
  * entirely (see `deleteRewardAndPricing`), along with any dynamic pricing config for it. Only
  * succeeds for rewards created by this app — Twitch returns 403 otherwise. Use
@@ -59,12 +74,7 @@ router.post('/rewards', requireAuth, csrfProtection, async (req, res) => {
  */
 router.post('/rewards/:twitchRewardId/delete', requireAuth, csrfProtection, (req, res) =>
   handleRewardDeleteAction(
-    req, res,
-    (streamer, twitchRewardId) => runWelcomeExclusive(streamer.id, async () => {
-      if (await isWelcomeReward(streamer.id, twitchRewardId)) return 'welcome_reward_managed';
-      await deleteRewardAndPricing(streamer.id, twitchRewardId);
-      return undefined;
-    }),
+    req, res, deleteUnlessWelcomeReward,
     { log, successCode: 'reward_deleted', errorLogLabel: 'Reward delete error:', errorCode: 'delete_failed' },
   ));
 

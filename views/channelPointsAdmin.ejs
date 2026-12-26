@@ -259,8 +259,7 @@
             </div>
             <form method="POST" action="/channel-points/rewards/<%= r.rewardId %>/pricing" class="mt-05">
               <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-              <%# config_exists is read only by the release before config_id: after a rollback it stops an open page recreating disabled pricing. %>
-              <% if (r.config) { %><input type="hidden" name="config_id" value="<%= r.config.id %>"><input type="hidden" name="config_exists" value="1"><% } else { %><input type="hidden" name="config_create" value="1"><% } %>
+              <% if (r.config) { %><input type="hidden" name="config_id" value="<%= r.config.id %>"><% } else { %><input type="hidden" name="config_create" value="1"><% } %>
               <div class="form-row-wrap items-end">
                 <label class="checkbox-input-label">
                   <input type="checkbox" name="enabled" <%= r.config && r.config.enabled ? 'checked' : '' %>>

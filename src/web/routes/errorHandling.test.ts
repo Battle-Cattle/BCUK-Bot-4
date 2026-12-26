@@ -18,7 +18,7 @@ describe('renderOrError', () => {
   function mockRes() {
     const render = vi.fn();
     const status = vi.fn().mockReturnThis();
-    return { res: { render, status } as unknown as Response, render, status };
+    return { res: { render, status, locals: {} } as unknown as Response, render, status };
   }
 
   function mockLog() {

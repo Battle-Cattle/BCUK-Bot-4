@@ -102,7 +102,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
     });
   } catch (err) {
     log.error('Welcome messages page error:', err);
-    renderError(res, 500, 'Failed to load welcome messages.', req.session.user, req.csrfToken());
+    renderError(res, 500, 'Failed to load welcome messages.', req.session.user);
   }
 });
 

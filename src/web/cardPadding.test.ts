@@ -52,6 +52,15 @@ describe('card content has padding', () => {
     expect(css).toMatch(/^\.event-feed-sample \{[^}]*overflow-wrap: anywhere;/m);
   });
 
+  it('keeps page-level and upload-note hints in line, and spaces the Health page', () => {
+    const css = readFileSync(path.join(__dirname, '../../public/style.css'), 'utf8');
+    expect(css).toMatch(/^\.section > \.hint \{ padding-inline: 0; \}/m);
+    const health = readFileSync(path.join(VIEWS, 'health.ejs'), 'utf8');
+    expect(health).toContain('<div class="table-scroll card-spaced">');
+    expect(health).toContain('class="inline-form-sm flex-wrap"');
+    expect(readFileSync(path.join(VIEWS, 'sharedOverlayAdmin.ejs'), 'utf8')).toContain('<p class="hint p-0 mt-04">Every upload');
+  });
+
   it('catches bare text and unpadded elements', () => {
     expect(unpaddedContent('<div class="card">\n<p class="muted">x</p>\n</div>')).toEqual(['line 2: <p class="muted">']);
     expect(unpaddedContent('<div class="card card-spaced">loose</div>')).toEqual(['line 1: text "loose"']);

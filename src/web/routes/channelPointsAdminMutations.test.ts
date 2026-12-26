@@ -136,6 +136,25 @@ describe('POST /rewards/:twitchRewardId/delete', () => {
     expect(deleteRewardAndPricing).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID);
   });
 
+  it('waits for a pricing change of the same reward that is under way, so it cannot outlive the delete', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    const setup = deferred();
+    const held = runRewardExclusive(MOCK_STREAMER.id, VALID_REWARD_ID, () => setup.promise);
+
+    // supertest sends only once the response is asked for.
+    const res = supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/delete`).then((r) => r);
+    try {
+      await waitFor(() => expect(getStreamerByDiscordId).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(deleteRewardAndPricing).not.toHaveBeenCalled();
+    } finally {
+      setup.resolve();
+      await Promise.allSettled([held, res]);
+    }
+    expect((await res).headers.location).toBe('/channel-points?success=reward_deleted');
+    expect(deleteRewardAndPricing).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID);
+  });
+
   it('redirects with delete_failed when deleteRewardAndPricing throws', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     vi.mocked(deleteRewardAndPricing).mockRejectedValueOnce(new Error('403'));

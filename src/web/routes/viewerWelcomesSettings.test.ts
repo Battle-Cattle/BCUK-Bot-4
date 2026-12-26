@@ -91,6 +91,15 @@ describe('loadWelcomePanel', () => {
     expect(fetchStreamerRewards).not.toHaveBeenCalled();
   });
 
+  it('gives up on a settings read that takes too long', async () => {
+    vi.useFakeTimers();
+    vi.mocked(getViewerWelcomeSettings).mockReturnValue(new Promise<never>(() => {}));
+    const panel = expect(loadWelcomePanel(STREAMER as never)).rejects.toThrow('Welcome settings read timed out');
+    await vi.advanceTimersByTimeAsync(3000);
+    await panel;
+    vi.useRealTimers();
+  });
+
   it('gives up on a reward lookup that takes too long, so the page still shows', async () => {
     vi.useFakeTimers();
     try {

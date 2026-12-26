@@ -554,6 +554,8 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
 .twitch-bot-controls { display: inline-flex; gap: .5rem; align-items: center; flex-wrap: nowrap; }
 .actions        { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
 .hint           { font-size: .78rem; color: var(--muted); padding: 0 1rem .75rem; }
+/* The side padding is for a hint straight inside a card; one straight on the page lines up with its heading. */
+.section > .hint { padding-inline: 0; }
 .search-input   { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; color: var(--text); padding: .4rem .75rem; font-size: .85rem; width: 220px; }
 .search-input:focus { outline: none; border-color: var(--primary); }
 .search-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

@@ -247,9 +247,9 @@ mountRoutes(app, { streamdeckLimiter });
 /**
  * Renders the `error` view with the given status and message, including a real CSRF
  * token when a session user is present (needed for the logout form in `partials/nav`).
- * Shared by the 404, CSRF-failure, and catch-all error handlers below — unlike
- * `routes/shared.ts`'s `renderError`, which always passes an empty `csrfToken` and is
- * meant for already-authenticated route handlers rather than this app-wide fallback tier.
+ * Shared by the 404, CSRF-failure, and catch-all error handlers below. Unlike
+ * `routes/viewHelpers.ts`'s `renderError`, which route handlers call, it can't rely on
+ * `res.locals.csrfToken`: an error from middleware ahead of the session reaches these first.
  * @param req - Express request; reads `req.session.user` if present. `req.session` itself is
  *   absent when the error came from middleware ahead of the session (e.g. the body parsers).
  * @param res - Express response; renders the `error` view with `status`.
