@@ -52,18 +52,22 @@ describe('revokeApiKeyAsAdmin (real MySQL)', () => {
   it('waits for a demotion in progress, then writes nothing', async () => {
     const { discordId, guildId, actorId } = await approvedKeyAndAdmin();
     const conn = await getPool().getConnection();
+    let revoke: Promise<boolean> | undefined;
     try {
       await conn.beginTransaction();
       await conn.execute(DEMOTE, [AccessLevel.MANAGER, guildId, actorId]);
       let settled = false;
-      const revoke = revokeApiKeyAsAdmin(actorId, discordId, guildId).finally(() => { settled = true; });
+      revoke = revokeApiKeyAsAdmin(actorId, discordId, guildId).finally(() => { settled = true; });
       await pause();
       expect(settled).toBe(false);
 
       await conn.commit();
       expect(await revoke).toBe(false);
     } finally {
+      // Does nothing after the commit; after a failed assertion it drops the locks first.
+      await conn.rollback();
       conn.release();
+      await Promise.allSettled([revoke]);
     }
     expect(await getGuildStatusForKey(discordId, guildId)).toMatchObject({ status: 'approved' });
   });
@@ -71,8 +75,8 @@ describe('revokeApiKeyAsAdmin (real MySQL)', () => {
   it('holds off a demotion until the revoke it authorised has committed', async () => {
     const { discordId, guildId, actorId } = await approvedKeyAndAdmin();
     const conn = await getPool().getConnection();
-    let revoke: Promise<boolean>;
-    let demotion: Promise<unknown>;
+    let revoke: Promise<boolean> | undefined;
+    let demotion: Promise<unknown> | undefined;
     let demoted = false;
     try {
       // Locking the key's row stalls the revoke between its authorisation reads and its write.
@@ -85,7 +89,9 @@ describe('revokeApiKeyAsAdmin (real MySQL)', () => {
       expect(demoted).toBe(false);
       await conn.commit();
     } finally {
+      await conn.rollback();
       conn.release();
+      await Promise.allSettled([revoke, demotion]);
     }
     expect(await revoke).toBe(true);
     await demotion;
