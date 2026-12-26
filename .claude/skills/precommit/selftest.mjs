@@ -1,13 +1,18 @@
-// Tests for diffCoverage.mjs. Not part of `npm test`; precommit.mjs runs them when this folder
+// Tests for diffCoverage.mjs, qlty.mjs and precommit.mjs's path rules. Not part of `npm test`; precommit.mjs runs them when this folder
 // changes, or run them directly:
 //
 //   node --test .claude/skills/precommit/selftest.mjs
 
 import { CSS_LINT_PATHS } from './precommit.mjs';
+import { reportQltySmells } from './reports.mjs';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
-import { analyzeComplexity, complexityReport, FILE_COMPLEXITY_THRESHOLD, isComplexityTarget } from './complexity.mjs';
 import { addedLines, formatRanges, formatReport, isCoverable, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
+import { BUILDS, findSmells, formatSmells, parseSarif, qltyPath, verifyChecksum } from './qlty.mjs';
 
 const DIFF = [
   'diff --git a/src/a.ts b/src/a.ts',
@@ -97,63 +102,98 @@ describe('mergeCoverage', () => {
   });
 });
 
-describe('complexity targets (#1418)', () => {
-  it('covers the source, browser scripts, scripts and .claude scripts Qlty analyses', () => {
-    for (const file of ['src/db.ts', 'src/a/b.mts', 'public/shared-overlay-sync.js', 'public/chunkedUpload.js', 'scripts/checkCircularDeps.js', '.claude/hooks/agent-guard.mjs', '.claude/skills/drive-pr/status.mjs']) {
-      assert.equal(isComplexityTarget(file), true, file);
+/**
+ * Makes a repository with one clean file, one too complex and one with a function with many returns.
+ * @returns the folder, for the caller to remove
+ */
+function smellyRepo() {
+  const dir = mkdtempSync(path.join(tmpdir(), 'precommit-selftest-'));
+  const returns = Array.from({ length: 5 }, (_, i) => `if (x > ${i}) return ${i};`).join(' ');
+  const branches = Array.from({ length: 30 }, (_, i) => `if (x > ${i}) { if (x) { x += 1; } }`).join('\n');
+  mkdirSync(path.join(dir, '.qlty'));
+  mkdirSync(path.join(dir, 'src'));
+  writeFileSync(path.join(dir, '.qlty', 'qlty.toml'), 'config_version = "0"\n[smells]\nmode = "comment"\n');
+  writeFileSync(path.join(dir, 'src', 'clean.ts'), 'export const a = 1;\n');
+  writeFileSync(path.join(dir, 'src', 'big.ts'), `export function big(x: number) {\n${branches}\nreturn x; }\n`);
+  writeFileSync(path.join(dir, 'src', 'returns.ts'), `export function many(x: number) { ${returns} return -1; }\n`);
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  return dir;
+}
+
+describe('qlty smells (#1488)', () => {
+  const sarif = JSON.stringify({ runs: [{ results: [
+    { ruleId: 'qlty:return-statements', message: { text: 'Function with many returns (count = 6): g' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/b.ts' }, region: { startLine: 7 } } }] },
+    { ruleId: 'qlty:file-complexity', message: { text: 'High total complexity (count = 54)' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/a.ts' }, region: { startLine: 1 } } }] },
+  ] }] });
+
+  it('names the file of each finding, with a line for the ones inside it', () => {
+    assert.deepEqual(formatSmells(parseSarif(sarif)), [
+      '  src/a.ts: High total complexity (count = 54)',
+      '  src/b.ts:7: Function with many returns (count = 6): g',
+    ]);
+  });
+
+  it('rejects a download whose checksum differs from the pinned one', () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), 'precommit-selftest-')), 'archive');
+    writeFileSync(file, 'abc');
+    try {
+      verifyChecksum(file, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+      assert.throws(() => verifyChecksum(file, '0'.repeat(64)), /expected 0{64}/);
+    } finally {
+      rmSync(path.dirname(file), { recursive: true, force: true });
     }
   });
 
-  it('skips tests, test helpers, minified and vendored files, styles and everything else', () => {
-    for (const file of ['src/a.test.ts', 'src/__tests__/a.ts', 'src/test-utils/x.ts', 'public/a.test.js', 'public/vendor/lib.js', 'public/x.min.js', 'public/style.css', 'views/a.ejs', 'eslint.config.js', 'src/types.d.ts.map']) {
-      assert.equal(isComplexityTarget(file), false, file);
-    }
+  it('pins a full SHA-256 for every build', () => {
+    for (const build of Object.values(BUILDS)) assert.match(build.sha256, /^[0-9a-f]{64}$/);
   });
 
-  it('reports a public browser script over the threshold, with the same figures as for src', () => {
-    const big = `function f(x) { ${'if (x) { x += 1; }\n'.repeat(FILE_COMPLEXITY_THRESHOLD)} }`;
-    assert.deepEqual(complexityReport([{ name: 'public/big.js', source: big }]), [`  public/big.js: total complexity ${FILE_COMPLEXITY_THRESHOLD + 1} (threshold ${FILE_COMPLEXITY_THRESHOLD})`]);
-    const sixReturns = 'function planSync(x) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; if (x > 4) return 5; return 6; }';
-    assert.match(complexityReport([{ name: 'public/shared-overlay-sync.js', source: sixReturns }])[0] ?? '', /public\/shared-overlay-sync\.js:1 planSync: 6 returns/);
+  // Needs the CLI already downloaded, so that the self-test never reaches the network.
+  it('flags a complex file and a function with many returns, and no clean file', { skip: !existsSync(qltyPath()) && 'Qlty CLI not downloaded yet' }, () => {
+    const dir = smellyRepo();
+    try {
+      const smells = findSmells(dir, qltyPath());
+      assert.deepEqual([...new Set(smells.map((s) => s.file))].sort(), ['src/big.ts', 'src/returns.ts']);
+      assert.equal(existsSync(path.join(dir, '.qlty', 'logs')), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
-describe('complexity', () => {
-  const small = 'function a(x: number) { if (x > 1 && x < 5) { return 1; } return x ? 2 : 3; }\nconst b = () => { for (const i of []) { void i; } };\n';
+describe('reportQltySmells (#1488)', () => {
+  /**
+   * Runs the report on a folder with a Qlty config, capturing what it prints.
+   * @param t the test context, which restores stdout and removes the folder
+   * @param paths the changed paths
+   * @param find the stand-in for the smell checks
+   * @returns the printed text
+   */
+  function report(t, paths, find) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'precommit-selftest-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    mkdirSync(path.join(dir, '.qlty'));
+    writeFileSync(path.join(dir, '.qlty', 'qlty.toml'), '');
+    const write = t.mock.method(process.stdout, 'write', () => true);
+    reportQltySmells(dir, paths, find);
+    const printed = write.mock.calls.map((call) => call.arguments[0]).join('');
+    write.mock.restore();
+    return printed;
+  }
+  const smells = () => ['src/a.ts', 'src/b.ts'].map((file) => ({ file, line: 1, message: 'High total complexity (count = 54)', wholeFile: true }));
 
-  it('sums cyclomatic complexity per function and counts returns', () => {
-    const { total, functions } = analyzeComplexity('a.ts', small);
-    assert.deepEqual(functions.map((f) => [f.name, f.complexity, f.returns]), [['a', 3, 2], ['b', 2, 0]]);
-    assert.equal(total, 5);
+  it('lists only the smells in changed files', (t) => {
+    const printed = report(t, ['src/a.ts'], smells);
+    assert.match(printed, /src\/a\.ts: High total complexity/);
+    assert.doesNotMatch(printed, /src\/b\.ts/);
   });
 
-  it('does not count && || ?? as branches (#1437: Qlty reads about a quarter lower with them uncounted)', () => {
-    const { total } = analyzeComplexity('a.ts', 'function f(a, b) { return (a && b) || (a ?? b) || (b && a); }');
-    assert.equal(total, 1);
+  it('says so when the changed files have none', (t) => {
+    assert.match(report(t, ['src/c.ts'], smells), /Qlty smells: none/);
   });
 
-  it('lands within a few points of Qlty on a file shaped like agent-guard.mjs (Qlty 57 and 59)', () => {
-    // 55 branches plus the file's operator mix (8 &&, 4 ||, 13 ??): 56 here against Qlty's 57.
-    const branches = 'if (x) { x += 1; }\n'.repeat(55);
-    const operators = `const o = ${Array(8).fill('x && y').join(' || ')} ${Array(13).fill('|| (x ?? y)').join(' ')} || x || x || x || x;`;
-    const { total } = analyzeComplexity('hook.mjs', `function g(x, y) { ${branches} ${operators} }`);
-    assert.equal(total, 56);
-    assert.ok(Math.abs(total - 57) <= 3 && Math.abs(total - 59) <= 3);
-  });
-
-  it('does not charge a nested function to its parent', () => {
-    const { functions } = analyzeComplexity('a.ts', 'function outer() { return () => { if (1) return 1; return 2; }; }');
-    assert.deepEqual(functions.map((f) => [f.name, f.complexity]), [['outer', 1], ['(anonymous)', 2]]);
-  });
-
-  it('lists a file over the threshold and a function with many returns, and nothing otherwise', () => {
-    assert.deepEqual(complexityReport([{ name: 'src/a.ts', source: small }]), []);
-    const big = `function f(x: number) { ${'if (x) { x += 1; }\n'.repeat(FILE_COMPLEXITY_THRESHOLD)} }`;
-    assert.deepEqual(complexityReport([{ name: 'src/big.ts', source: big }]), [`  src/big.ts: total complexity ${FILE_COMPLEXITY_THRESHOLD + 1} (threshold ${FILE_COMPLEXITY_THRESHOLD})`]);
-    const fiveReturns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; return 5; }';
-    assert.deepEqual(complexityReport([{ name: 'src/r.ts', source: fiveReturns }]), []);
-    const sixReturns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; if (x > 4) return 5; return 6; }';
-    assert.match(complexityReport([{ name: 'src/r.ts', source: sixReturns }])[0] ?? '', /src\/r\.ts:1 g: 6 returns \(threshold 5\)/);
+  it('reports a CLI that fails, without throwing', (t) => {
+    assert.match(report(t, ['src/a.ts'], () => { throw new Error('no download'); }), /Couldn't run the Qlty smell check.*no download/);
   });
 });
 

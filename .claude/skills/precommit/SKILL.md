@@ -27,7 +27,7 @@ This is the procedure behind `CLAUDE.md`'s "ALWAYS: Before Committing". CI remai
 
    - **Diff coverage:** the test run measures coverage and prints the lines the branch adds under `src/` (not tests) that no test ran. That is the gap Qlty reports on the PR: add tests for them now. When the shell-script tests run too (`npm run test:scripts:coverage`), their report is merged with the main one, so a line only they reach isn't listed; when they didn't run in this pass, the report says so, because such lines show up as uncovered then. It is advice, not a failure: lines only `npm run test:db` reaches show as uncovered here.
 
-   - **Complexity:** on a full run, lists each added or changed file Qlty analyses (`src/`, the `public/` browser scripts, `scripts/` and the `.claude/` hook and skill scripts; not tests) whose summed per-function cyclomatic complexity (branches, loops, `case`, `catch` and `?:`; `&&`/`||`/`??` are not counted, which matches Qlty within a few points: calibration in `complexity.mjs`) passes Qlty's "High total complexity" threshold (set in `complexity.mjs`), and functions with 6 or more returns (Qlty doesn't flag 5). Advice, not a failure: split the file before pushing.
+   - **Qlty smells:** on a full run, lists what the Qlty CLI finds in the files the branch changes: file and function complexity, functions with many returns, duplication (`.qlty/qlty.toml`). It is Qlty's own analysis, so there is no estimate or threshold here to keep in step. `qlty.mjs` downloads a pinned, checksum-verified CLI into `~/.cache/bcuk-bot/` the first time. Advice, not a failure: fix what the branch adds before pushing. If it says it couldn't run the check, say so in the report.
 
    Don't run these commands by hand instead: only the script records a pass. Not `npx tsc` (`CLAUDE.md` "TypeScript 6 + 7").
 
@@ -39,6 +39,6 @@ This is the procedure behind `CLAUDE.md`'s "ALWAYS: Before Committing". CI remai
 
 6. **Race and ordering tests:** prove a new test of ordering, queueing or races fails with the fix removed (mutate it and run it once). A one-microtask wait passed without the queue until it became a macrotask wait (#1486).
 
-7. **Qlty complexity beyond the warning:** the script's warning threshold (55) is above Qlty's real limit (#1488), so a file near 50 can still be flagged. To check by hand, use the Qlty CLI: make a scratch dir with `git init` and `.qlty/qlty.toml`, copy in the non-test files, `git add -A`, then run `qlty smells --all --no-upgrade-check --quiet` (no output means no smells). When a Qlty comment names no file, run it rather than asking the owner.
+7. **A Qlty comment that names no file** ("High total complexity"): with the PR's head checked out, run `node .claude/skills/precommit/qlty.mjs`, which lists every smell by file (add file paths to narrow it). What to do with the result, and when to ask the owner instead, is in `drive-pr` "File complexity".
 
 Report the scope the script chose and each check's result in one or two lines.

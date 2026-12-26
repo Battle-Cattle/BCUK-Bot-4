@@ -726,7 +726,7 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
     };
     copy('.claude/skills/precommit/precommit.mjs');
     copy('.claude/skills/precommit/diffCoverage.mjs');
-    copy('.claude/skills/precommit/complexity.mjs');
+    copy('.claude/skills/precommit/qlty.mjs');
     copy('.claude/skills/precommit/reports.mjs');
     copy('.claude/hooks/workflow-state.mjs');
     const isolated = { NODE_PATH: '', HOME: tooling, USERPROFILE: tooling };
