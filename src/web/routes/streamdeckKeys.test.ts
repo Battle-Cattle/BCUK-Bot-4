@@ -703,6 +703,22 @@ describe('Stream Deck key change ordering', () => {
     expect(write).toHaveBeenCalledTimes(2);
   });
 
+  it('a request queued before a revoke neither rotates the key nor grants access', async () => {
+    let release = (): void => {};
+    const held = runUserMutation(SESSION_USER.discordId, () => new Promise<void>((resolve) => { release = resolve; }));
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
+    const revocation = selfRevoke();
+    await waitFor(() => expect(revokeApiKey).toHaveBeenCalledTimes(1));
+    vi.mocked(getGuildStatusForKey).mockResolvedValue({ status: 'revoked' } as any);
+
+    release();
+    await Promise.all([held, request, revocation]);
+
+    expect(rotateApiKey).not.toHaveBeenCalled();
+    expect(requestGuildAccessForExistingKey).not.toHaveBeenCalled();
+  });
+
   it('a revoke whose immediate write fails still succeeds when its turn comes', async () => {
     vi.mocked(revokeApiKey).mockRejectedValueOnce(new Error('DB down'));
 

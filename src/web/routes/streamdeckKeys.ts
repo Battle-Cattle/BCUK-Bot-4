@@ -22,7 +22,7 @@ import { getSessionUser, getCurrentGuildId } from '../session';
 import { normalizeDiscordId, filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { logAndRedirectError } from './errorHandling';
-import { runStreamdeckKeyChange, runStreamdeckKeyRevoke } from '../../shared/streamdeckKeyQueue';
+import { isStreamdeckKeyRevokePending, runStreamdeckKeyChange, runStreamdeckKeyRevoke } from '../../shared/streamdeckKeyQueue';
 import { TimeoutError, withTimeout } from '../../shared/withTimeout';
 import { readCurrentAccessLevel } from '../guildAccess';
 
@@ -176,6 +176,7 @@ async function rotateAndRemember(discordId: string): Promise<IssuedKey> {
  * - Pending/approved here: an idempotent no-op, so a duplicate submission never invalidates a
  *   key the user was just shown (it re-shows a rotation from the dedupe window, if any).
  * - Denied here: throws {@link RequestDeniedError}; only an Admin can reverse a denial.
+ * - A later revoke for this guild still waiting: changes nothing.
  * @param discordId - Requesting user's Discord snowflake.
  * @param guildId - The guild to request access for.
  * @returns The key to show (a new or rotated key, or one re-shown from the dedupe window), or null when there is none to show.
@@ -188,6 +189,9 @@ async function applyKeyRequest(discordId: string, guildId: string): Promise<Issu
   if (existing?.status === 'denied') {
     throw new RequestDeniedError('API key request rejected: previous request was denied');
   }
+  // A revoke made after this request is waiting its turn: granting now would undo it, and
+  // rotating would replace the key every other server uses.
+  if (isStreamdeckKeyRevokePending(discordId, guildId)) return recentRotationKey(discordId);
   if (existing?.status === 'revoked') {
     // Rotate first: if re-requesting then fails, this guild stays revoked and the old key is
     // already dead, rather than the old (possibly leaked) key being re-enabled unrotated.
@@ -334,7 +338,7 @@ router.post('/streamdeck-key/revoke', csrfProtection, async (req, res) => {
   try {
     const { discordId } = getSessionUser(req);
     const guildId = getCurrentGuildId(req);
-    await runStreamdeckKeyRevoke(discordId, () => revokeApiKey(discordId, guildId));
+    await runStreamdeckKeyRevoke(discordId, guildId, () => revokeApiKey(discordId, guildId));
     res.redirect('/streamdeck-key');
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Streamdeck key revoke error:', err, basePath: '/streamdeck-key', errorCode: keyChangeErrorCode(err, 'revoke_failed') });
@@ -400,7 +404,7 @@ router.post('/admin/streamdeck-keys/revoke', requireAdmin, csrfProtection, requi
     // Nothing to revoke without a row here, and queuing anyway would let this server's Admin hold
     // up the key changes of a user they have no say over.
     if (!(await getGuildStatusForKey(validId, guildId))) return res.redirect('/admin/streamdeck-keys');
-    await runStreamdeckKeyRevoke(validId, async () => {
+    await runStreamdeckKeyRevoke(validId, guildId, async () => {
       // requireAdmin is not enough: the admin may have been demoted since, or while this was queued.
       if (!(await revokeApiKeyAsAdmin(actor.discordId, validId, guildId))) {
         throw new Error('Streamdeck key revoke rejected: no longer an Admin of this server');

@@ -20,6 +20,20 @@ const keyQueue = createMutationQueue();
 
 const KEY_CHANGE_TIMEOUT_MS = 15_000;
 
+/** How many revokes are still waiting for their turn, by key owner and guild. */
+const pendingRevokes = new Map<string, number>();
+
+/**
+ * Whether a revoke for this user and guild has yet to finish its turn. A key change asking from
+ * inside its slot was queued before that revoke, so it should not grant access.
+ * @param discordId - Discord snowflake of the key's owner.
+ * @param guildId - Discord snowflake of the guild being revoked.
+ * @returns True while such a revoke is queued or running.
+ */
+export function isStreamdeckKeyRevokePending(discordId: string, guildId: string): boolean {
+  return pendingRevokes.has(`${discordId}:${guildId}`);
+}
+
 /**
  * Bounds what the caller waits for. The queued work carries on after a timeout and keeps its
  * slots until it settles, so a later change still can't overtake it.
@@ -47,18 +61,27 @@ export function runStreamdeckKeyChange<T>(discordId: string, operation: () => Pr
  * changes are ahead of it, and again in the user's key slot, to undo one of those changes that
  * granted access in between.
  * @param discordId - Discord snowflake of the key's owner.
+ * @param guildId - Discord snowflake of the guild being revoked.
  * @param revoke - The revoke, safe to repeat. The second call's result is the one returned.
  * @returns `revoke`'s result; rejects with a `TimeoutError` if the second call is still queued or
  *   running after 15s, in which case it will still run unless the bot restarts first.
  */
-export function runStreamdeckKeyRevoke<T>(discordId: string, revoke: () => Promise<T>): Promise<T> {
+export function runStreamdeckKeyRevoke<T>(discordId: string, guildId: string, revoke: () => Promise<T>): Promise<T> {
   // Handled here, not in the queued step, which may not start for a while.
   const first = revoke().then(
     () => {},
     (err: unknown) => log.warn('Immediate Stream Deck key revoke failed; it is retried in turn:', err),
   );
+  const pendingKey = `${discordId}:${guildId}`;
+  pendingRevokes.set(pendingKey, (pendingRevokes.get(pendingKey) ?? 0) + 1);
   return bounded(keyQueue.run(discordId, async () => {
-    await first;
-    return revoke();
+    try {
+      await first;
+      return await revoke();
+    } finally {
+      const left = (pendingRevokes.get(pendingKey) ?? 1) - 1;
+      if (left > 0) pendingRevokes.set(pendingKey, left);
+      else pendingRevokes.delete(pendingKey);
+    }
   }));
 }

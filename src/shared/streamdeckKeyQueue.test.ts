@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { runStreamdeckKeyChange, runStreamdeckKeyRevoke } from './streamdeckKeyQueue';
+import { isStreamdeckKeyRevokePending, runStreamdeckKeyChange, runStreamdeckKeyRevoke } from './streamdeckKeyQueue';
 import { runUserMutation } from './userMutationQueue';
 import { TimeoutError } from './withTimeout';
 
@@ -38,7 +38,7 @@ describe('Stream Deck key queue', () => {
     const mutation = held();
     const first = runUserMutation('b', mutation.operation);
 
-    await expect(runStreamdeckKeyRevoke('b', async () => 'done')).resolves.toBe('done');
+    await expect(runStreamdeckKeyRevoke('b', 'g', async () => 'done')).resolves.toBe('done');
 
     mutation.release();
     await first;
@@ -46,7 +46,7 @@ describe('Stream Deck key queue', () => {
 
   it('does not make one user wait for another', async () => {
     const revoke = held();
-    const first = runStreamdeckKeyRevoke('c', revoke.operation);
+    const first = runStreamdeckKeyRevoke('c', 'g', revoke.operation);
 
     await expect(runStreamdeckKeyChange('d', async () => 'done')).resolves.toBe('done');
 
@@ -59,7 +59,7 @@ describe('Stream Deck key queue', () => {
   it('keeps the slot after a timeout, so a later change cannot overtake a running revoke', async () => {
     vi.useFakeTimers();
     const revoke = held();
-    const first = runStreamdeckKeyRevoke('e', revoke.operation);
+    const first = runStreamdeckKeyRevoke('e', 'g', revoke.operation);
     const rejected = expect(first).rejects.toBeInstanceOf(TimeoutError);
     await vi.advanceTimersByTimeAsync(15_000);
     await rejected;
@@ -84,7 +84,7 @@ describe('Stream Deck key queue', () => {
     await settle();
     const revoke = vi.fn(async () => {});
 
-    const second = runStreamdeckKeyRevoke('f', revoke);
+    const second = runStreamdeckKeyRevoke('f', 'g', revoke);
     await settle();
     expect(revoke).toHaveBeenCalledTimes(1);
 
@@ -96,6 +96,20 @@ describe('Stream Deck key queue', () => {
   it('rejects with the second write\'s error', async () => {
     const revoke = vi.fn<() => Promise<void>>().mockResolvedValueOnce().mockRejectedValueOnce(new Error('DB down'));
 
-    await expect(runStreamdeckKeyRevoke('g', revoke)).rejects.toThrow('DB down');
+    await expect(runStreamdeckKeyRevoke('g', 'g', revoke)).rejects.toThrow('DB down');
+  });
+
+  it('reports a revoke as pending for its guild until every queued one has finished', async () => {
+    const first = held();
+    const revocations = [runStreamdeckKeyRevoke('h', 'g', first.operation), runStreamdeckKeyRevoke('h', 'g', async () => {})];
+    await settle();
+    expect(isStreamdeckKeyRevokePending('h', 'g')).toBe(true);
+    expect(isStreamdeckKeyRevokePending('h', 'other')).toBe(false);
+
+    first.release(); // the immediate write
+    await settle();
+    first.release(); // the write in the slot
+    await Promise.all(revocations);
+    expect(isStreamdeckKeyRevokePending('h', 'g')).toBe(false);
   });
 });
