@@ -73,5 +73,6 @@ describe('views/streamdeck-keys.ejs + public/streamdeck-keys.js', () => {
   it('shows a specific banner for a denied re-request and for a stale rotate form', async () => {
     expect(await render({ error: 'request_denied' })).toContain('was denied');
     expect(await render({ error: 'already_rotated' })).toContain('had already been replaced');
+    expect(await render({ error: 'outcome_unknown' })).toContain('may still happen');
   });
 });

@@ -9,7 +9,7 @@
 
       <% if (error) { %>
       <div class="card card-alert-danger" role="alert" aria-live="polite">
-        <span class="text-danger">&#9888; <%= error === 'guild_changed' ? 'Nothing was changed: you switched server in another tab after this page loaded. Check the server and try again.' : 'Operation failed. Please try again.' %></span>
+        <span class="text-danger">&#9888; <%= error === 'guild_changed' ? 'Nothing was changed: you switched server in another tab after this page loaded. Check the server and try again.' : error === 'outcome_unknown' ? 'This is taking longer than expected and may still happen. Wait a moment and reload the page before trying again.' : 'Operation failed. Please try again.' %></span>
       </div>
       <% } %>
 

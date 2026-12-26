@@ -1,3 +1,6 @@
+/** What {@link withTimeout} rejects with when the deadline passes: the work may still complete. */
+export class TimeoutError extends Error {}
+
 /**
  * Races `promise` against a `ms`-millisecond timeout, rejecting with a timeout error if it
  * doesn't settle in time. `promise` itself is left running — its eventual settlement is still
@@ -11,7 +14,7 @@
 export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    timer = setTimeout(() => reject(new TimeoutError(`${label} timed out after ${ms}ms`)), ms);
     // Always cleared once `promise` settles, but unref so a long-lived `ms` can't keep the
     // event loop alive on its own if the process would otherwise be idle.
     timer.unref();

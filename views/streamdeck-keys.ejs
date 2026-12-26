@@ -14,6 +14,7 @@
         rotate_failed:  'Failed to generate a new key. Please try again.',
         already_rotated: 'That key had already been replaced, so no new key was generated. If you did not copy the newest key, use Lost your key? again.',
         revoke_failed:  'Failed to revoke API key. Please try again.',
+        outcome_unknown: 'This is taking longer than expected and may still happen. Wait a moment and reload the page before trying again.',
       }; %>
       <div class="card card-alert-danger" role="alert" aria-live="assertive" aria-atomic="true">
         <span class="text-danger">&#9888; <%= errorMessages[error] || 'Operation failed: ' + error.replace(/_/g, ' ') %></span>
