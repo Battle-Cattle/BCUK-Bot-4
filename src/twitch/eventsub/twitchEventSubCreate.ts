@@ -74,9 +74,10 @@ export function conditionsEqual(a: Record<string, string>, b: Record<string, str
  * genuine anomaly), or at DEBUG when it's bound to a different session (routine post-reconnect
  * cleanup, counted in the pass's summary line).
  * @returns The create outcome (see {@link subscribe}; an existing live subscription counts as
- *   `live`, `kept`, with its id), and whether a stale `existing` subscription was actually deleted here — `false` on a failed delete
+ *   `live`, `kept`, with its id), whether a stale `existing` subscription is now gone (`deleted`) — `false` on a failed delete
  *   attempt, so the caller knows not to treat that id as already gone (it must remain eligible for
- *   {@link deleteStaleSubscriptions} to retry in the same round).
+ *   {@link deleteStaleSubscriptions} to retry in the same round) — and whether this call is what
+ *   removed it (`replaced`, false if it was already gone).
  * @param sessionId - ID of the live EventSub WebSocket session the subscription must be bound to.
  * @param spec - The subscription type, version and condition wanted.
  * @param token - Streamer's user access token used for the delete and create calls.
@@ -86,11 +87,12 @@ export function conditionsEqual(a: Record<string, string>, b: Record<string, str
 export async function ensureSubscription(
   sessionId: string, spec: SubSpec, token: string, name: string,
   existing: { id: string; sessionId?: string; status?: string } | undefined,
-): Promise<{ result: SubscribeAttempt; deleted: boolean }> {
+): Promise<{ result: SubscribeAttempt; deleted: boolean; replaced: boolean }> {
   if (existing?.sessionId === sessionId && existing.status === 'enabled') {
-    return { result: { kind: 'live', id: existing.id, how: 'kept' }, deleted: false };
+    return { result: { kind: 'live', id: existing.id, how: 'kept' }, deleted: false, replaced: false };
   }
   let deleted = false;
+  let replaced = false;
   if (existing) {
     if (existing.sessionId === sessionId) {
       // WARN: still bound to the *live* session yet not enabled (e.g. `authorization_revoked`,
@@ -104,14 +106,14 @@ export async function ensureSubscription(
       log.debug(`Deleting stale ${spec.type} subscription (${existing.id}) for ${name} — bound to a different session (status=${existing.status})`);
     }
     try {
-      await deleteEventSubSubscription(existing.id, token);
+      replaced = await deleteEventSubSubscription(existing.id, token);
       deleted = true;
     } catch (err) {
       log.error(`Failed to delete stale ${spec.type} subscription for ${name}:`, err);
     }
   }
   const result = await subscribe(sessionId, spec, token, name);
-  return { result, deleted };
+  return { result, deleted, replaced };
 }
 
 /** Result of one subscription create attempt: `live` (created — with its id — or already

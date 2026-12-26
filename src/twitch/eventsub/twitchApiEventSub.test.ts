@@ -157,12 +157,12 @@ describe('deleteEventSubSubscription', () => {
 
   it('resolves without throwing on a 204 response', async () => {
     vi.mocked(twitchFetch).mockResolvedValue(mockFetch(204, null));
-    await expect(deleteEventSubSubscription('sub-id', 'token')).resolves.toBeUndefined();
+    await expect(deleteEventSubSubscription('sub-id', 'token')).resolves.toBe(true);
   });
 
   it('resolves without throwing on 404 (already deleted)', async () => {
     vi.mocked(twitchFetch).mockResolvedValue(mockFetch(404, {}));
-    await expect(deleteEventSubSubscription('sub-id', 'token')).resolves.toBeUndefined();
+    await expect(deleteEventSubSubscription('sub-id', 'token')).resolves.toBe(false);
   });
 
   it('throws on other non-ok responses', async () => {

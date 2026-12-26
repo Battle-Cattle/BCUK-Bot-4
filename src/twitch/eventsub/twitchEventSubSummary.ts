@@ -54,7 +54,8 @@ export function recordAttempt(tally: SubscribeTally, type: string, attempt: Subs
 
 /**
  * How loudly a pass is logged: ERROR for a transient failure, WARN for an auth failure, DEBUG when
- * every spec was already live and nothing was deleted, otherwise INFO.
+ * nothing was created or deleted (every spec kept, or reported by Twitch as already existing),
+ * otherwise INFO.
  * @param tally - The pass's counts.
  * @param pruned - Unwanted or duplicate subscriptions deleted after the creates.
  * @returns The log level for the summary line.
@@ -62,7 +63,7 @@ export function recordAttempt(tally: SubscribeTally, type: string, attempt: Subs
 function summaryLevel(tally: SubscribeTally, pruned: number): SubscribeSummary['level'] {
   if (tally.failed.some((f) => f.kind === 'transient')) return 'error';
   if (tally.failed.length > 0) return 'warn';
-  return tally.created + tally.existed + tally.replaced + pruned > 0 ? 'info' : 'debug';
+  return tally.created + tally.replaced + pruned > 0 ? 'info' : 'debug';
 }
 
 /**

@@ -20,23 +20,31 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearAuthFailedSubs('ann');
   vi.mocked(createEventSubSubscription).mockResolvedValue('new-id');
-  vi.mocked(deleteEventSubSubscription).mockResolvedValue(undefined);
+  vi.mocked(deleteEventSubSubscription).mockResolvedValue(true);
 });
 
 describe('ensureSubscription', () => {
   it('reports an enabled subscription on the live session as kept, logging nothing', async () => {
     const out = await ensureSubscription('s', spec, 't', 'ann', { id: 'old', sessionId: 's', status: 'enabled' });
 
-    expect(out).toEqual({ result: { kind: 'live', id: 'old', how: 'kept' }, deleted: false });
+    expect(out).toEqual({ result: { kind: 'live', id: 'old', how: 'kept' }, deleted: false, replaced: false });
     expect(logMock.info).not.toHaveBeenCalled();
   });
 
   it('reports a replacement of a previous session’s subscription as created, with no INFO lines', async () => {
     const out = await ensureSubscription('s', spec, 't', 'ann', { id: 'old', sessionId: 'gone', status: 'enabled' });
 
-    expect(out).toEqual({ result: { kind: 'live', id: 'new-id', how: 'created' }, deleted: true });
+    expect(out).toEqual({ result: { kind: 'live', id: 'new-id', how: 'created' }, deleted: true, replaced: true });
     expect(logMock.info).not.toHaveBeenCalled();
     expect(logMock.warn).not.toHaveBeenCalled();
+  });
+
+  it('treats an already-gone stale subscription as deleted but not replaced', async () => {
+    vi.mocked(deleteEventSubSubscription).mockResolvedValue(false);
+
+    const out = await ensureSubscription('s', spec, 't', 'ann', { id: 'old', sessionId: 'gone', status: 'enabled' });
+
+    expect(out).toMatchObject({ deleted: true, replaced: false });
   });
 
   it('reports a 409 as existed, with no INFO line', async () => {
@@ -59,7 +67,7 @@ describe('ensureSubscription', () => {
 
     const out = await ensureSubscription('s', spec, 't', 'ann', { id: 'old', sessionId: 'gone', status: 'enabled' });
 
-    expect(out).toEqual({ result: { kind: 'live', id: 'new-id', how: 'created' }, deleted: false });
+    expect(out).toEqual({ result: { kind: 'live', id: 'new-id', how: 'created' }, deleted: false, replaced: false });
     expect(logMock.error).toHaveBeenCalledWith(
       'Failed to delete stale channel.follow subscription for ann:', expect.any(Error),
     );

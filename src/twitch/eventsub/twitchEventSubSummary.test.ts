@@ -44,6 +44,10 @@ describe('formatSubscribeSummary', () => {
     });
   });
 
+  it('logs a pass of only 409s at DEBUG', () => {
+    expect(summarise({ existed: 3 }, 3).level).toBe('debug');
+  });
+
   it('counts a 409 and reports pruned subscriptions', () => {
     const { level, message } = summarise({ created: 11, kept: 2, existed: 1, replaced: 11 }, 14, 2);
 

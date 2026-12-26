@@ -56,7 +56,7 @@ function isOwnSubscription(condition: Record<string, string>, uid: string): bool
  *   {@link isOwnSubscription}) by {@link createSubscriptionsForStreamer} via
  *   {@link listOwnSubscriptions} — reused here instead of re-fetching the same paginated Helix
  *   listing a second time for this same subscribe pass.
- * @returns How many subscriptions were deleted (failed deletes are logged and not counted).
+ * @returns How many subscriptions this call deleted (failed and already-gone ones aren't counted).
  */
 async function deleteStaleSubscriptions(
   uid: string, desired: Set<string>, created: ReadonlyMap<string, string>, userToken: string | null,
@@ -74,7 +74,7 @@ async function deleteStaleSubscriptions(
   });
   const results = await Promise.all(
     staleSubs.map((sub) =>
-      deleteEventSubSubscription(sub.id, userToken).then(() => true, (err: unknown) => {
+      deleteEventSubSubscription(sub.id, userToken).then((removed) => removed, (err: unknown) => {
         log.error(`Failed to delete subscription ${sub.id} (${sub.type}) for uid ${uid}:`, err);
         return false;
       })),
@@ -138,7 +138,8 @@ function emptySubscriptionResult(): SubscriptionResult {
  * @param token - Streamer's user access token.
  * @param name - Streamer's Twitch login, for logging.
  * @param ownSubscriptions - The streamer's subscriptions as listed at the start of the round.
- * @returns The attempt's outcome, and the id of the existing subscription it deleted (or null).
+ * @returns The attempt's outcome, the id of the existing subscription now gone (or null), and
+ *   whether this call is what removed it.
  */
 async function reconcileSpec(
   sessionId: string,
@@ -146,12 +147,12 @@ async function reconcileSpec(
   token: string,
   name: string,
   ownSubscriptions: Awaited<ReturnType<typeof listOwnSubscriptions>>,
-): Promise<{ result: SubscribeAttempt; deletedId: string | null }> {
+): Promise<{ result: SubscribeAttempt; deletedId: string | null; replaced: boolean }> {
   const match = ownSubscriptions.find(
     (sub) => sub.type === spec.type && conditionsEqual(sub.condition, spec.condition),
   );
-  const { result, deleted } = await ensureSubscription(sessionId, spec, token, name, match);
-  return { result, deletedId: deleted && match ? match.id : null };
+  const { result, deleted, replaced } = await ensureSubscription(sessionId, spec, token, name, match);
+  return { result, deletedId: deleted && match ? match.id : null, replaced };
 }
 
 /**
@@ -200,10 +201,10 @@ async function createSubscriptionsForStreamer(
     if (!isGroupEnabled(group, config, enabledAlerts)) continue;
     for (const spec of group.specs(uid)) {
       desired.add(spec.type);
-      const { result, deletedId } = await reconcileSpec(sessionId, spec, token, name, ownSubscriptions);
+      const { result, deletedId, replaced } = await reconcileSpec(sessionId, spec, token, name, ownSubscriptions);
       if (deletedId !== null) deletedThisRound.add(deletedId);
       if (result.kind === 'live' && result.id !== null) created.set(spec.type, result.id);
-      recordAttempt(tally, spec.type, result, deletedId !== null);
+      recordAttempt(tally, spec.type, result, replaced);
     }
   }
 
