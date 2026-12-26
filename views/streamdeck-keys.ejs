@@ -38,75 +38,76 @@
           <span class="card-icon">&#128273;</span>
           <span class="card-label">Key Status</span>
         </div>
+        <div class="card-body">
+          <% if (!keyRow) { %>
+          <p>You do not have an API key yet.</p>
+          <% if (user.accessLevel >= 2) { %>
+          <p class="muted">As a Manager or above, your key will be approved immediately.</p>
+          <% } else { %>
+          <p class="muted">Your request will be reviewed by an Admin before the key becomes active.</p>
+          <% } %>
+          <form method="POST" action="/streamdeck-key/request" class="mt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <button type="submit" class="btn">Request API Key</button>
+          </form>
 
-        <% if (!keyRow) { %>
-        <p>You do not have an API key yet.</p>
-        <% if (user.accessLevel >= 2) { %>
-        <p class="muted">As a Manager or above, your key will be approved immediately.</p>
-        <% } else { %>
-        <p class="muted">Your request will be reviewed by an Admin before the key becomes active.</p>
-        <% } %>
-        <form method="POST" action="/streamdeck-key/request" class="mt-1">
-          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-          <button type="submit" class="btn">Request API Key</button>
-        </form>
-
-        <% } else if (keyRow.status === 'pending') { %>
-        <div class="d-flex items-center gap-075 flex-wrap mb-1">
-          <span class="badge badge-hidden">Pending Approval</span>
-          <span class="text-muted-sm">Requested <%= keyRow.requested_at.toLocaleDateString() %></span>
-        </div>
-        <p>Your key is awaiting Admin approval. No further action is needed — the key you already copied will become active automatically once an Admin approves your request. Refresh this page to check the current status.</p>
-        <p class="muted mt-05">Lost the key you copied? Generating a new one won't affect your approval status, but the old key will immediately stop working<%= user.guilds && user.guilds.length > 1 ? ' — in every server it was approved for, not just this one' : '' %>.</p>
-        <form method="POST" action="/streamdeck-key/rotate" class="js-confirm-rotate-key mt-1">
-          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-          <input type="hidden" name="key_version" value="<%= keyVersion || '' %>">
-          <button type="submit" class="btn btn-sm btn-ghost">Lost your key?</button>
-        </form>
-
-        <% } else if (keyRow.status === 'approved') { %>
-        <div class="d-flex items-center gap-075 flex-wrap mb-1">
-          <span class="badge badge-active">Active</span>
-          <span class="text-muted-sm">Approved <%= keyRow.approved_at ? keyRow.approved_at.toLocaleDateString() : '' %></span>
-        </div>
-        <p>Your API key is active. See the <strong>How to Use</strong> section below for setup instructions.</p>
-        <p class="muted">If you have lost your key, you can generate a new one. The old key will immediately stop working<%= user.guilds && user.guilds.length > 1 ? ' — in every server it was approved for, not just this one' : '' %>.</p>
-        <div class="d-flex gap-05 flex-wrap mt-1">
-          <form method="POST" action="/streamdeck-key/rotate" class="js-confirm-rotate-key">
+          <% } else if (keyRow.status === 'pending') { %>
+          <div class="d-flex items-center gap-075 flex-wrap mb-1">
+            <span class="badge badge-hidden">Pending Approval</span>
+            <span class="text-muted-sm">Requested <%= keyRow.requested_at.toLocaleDateString() %></span>
+          </div>
+          <p>Your key is awaiting Admin approval. No further action is needed — the key you already copied will become active automatically once an Admin approves your request. Refresh this page to check the current status.</p>
+          <p class="muted mt-05">Lost the key you copied? Generating a new one won't affect your approval status, but the old key will immediately stop working<%= user.guilds && user.guilds.length > 1 ? ' — in every server it was approved for, not just this one' : '' %>.</p>
+          <form method="POST" action="/streamdeck-key/rotate" class="js-confirm-rotate-key mt-1">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
             <input type="hidden" name="key_version" value="<%= keyVersion || '' %>">
             <button type="submit" class="btn btn-sm btn-ghost">Lost your key?</button>
           </form>
-          <form method="POST" action="/streamdeck-key/revoke" class="js-confirm-revoke-key">
+
+          <% } else if (keyRow.status === 'approved') { %>
+          <div class="d-flex items-center gap-075 flex-wrap mb-1">
+            <span class="badge badge-active">Active</span>
+            <span class="text-muted-sm">Approved <%= keyRow.approved_at ? keyRow.approved_at.toLocaleDateString() : '' %></span>
+          </div>
+          <p>Your API key is active. See the <strong>How to Use</strong> section below for setup instructions.</p>
+          <p class="muted">If you have lost your key, you can generate a new one. The old key will immediately stop working<%= user.guilds && user.guilds.length > 1 ? ' — in every server it was approved for, not just this one' : '' %>.</p>
+          <div class="d-flex gap-05 flex-wrap mt-1">
+            <form method="POST" action="/streamdeck-key/rotate" class="js-confirm-rotate-key">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <input type="hidden" name="key_version" value="<%= keyVersion || '' %>">
+              <button type="submit" class="btn btn-sm btn-ghost">Lost your key?</button>
+            </form>
+            <form method="POST" action="/streamdeck-key/revoke" class="js-confirm-revoke-key">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+              <button type="submit" class="btn btn-sm btn-ghost">Revoke Key</button>
+            </form>
+          </div>
+          <% if (user.guilds && user.guilds.length > 1) { %>
+          <p class="muted mt-05">Revoking only removes access for this server — the key stays active in any other server it's approved for. Use <strong>Lost your key?</strong> to invalidate it everywhere.</p>
+          <% } %>
+
+          <% } else if (keyRow.status === 'revoked') { %>
+          <div class="d-flex items-center gap-075 flex-wrap mb-1">
+            <span class="badge badge-offline">Revoked</span>
+          </div>
+          <p>Your API key has been revoked for this server<%= user.guilds && user.guilds.length > 1 ? ' (it still works in any other server it is approved for)' : '' %>. Requesting access again generates a new key and the old one stops working everywhere, so a key that was revoked because it leaked can't come back.</p>
+          <% if (user.accessLevel >= 2) { %>
+          <p class="muted">As a Manager or above, your new key will be approved immediately.</p>
+          <% } else { %>
+          <p class="muted">A new request will need Admin approval.</p>
+          <% } %>
+          <form method="POST" action="/streamdeck-key/request" class="mt-1">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-            <button type="submit" class="btn btn-sm btn-ghost">Revoke Key</button>
+            <button type="submit" class="btn">Request New API Key</button>
           </form>
-        </div>
-        <% if (user.guilds && user.guilds.length > 1) { %>
-        <p class="muted mt-05">Revoking only removes access for this server — the key stays active in any other server it's approved for. Use <strong>Lost your key?</strong> to invalidate it everywhere.</p>
-        <% } %>
 
-        <% } else if (keyRow.status === 'revoked') { %>
-        <div class="d-flex items-center gap-075 flex-wrap mb-1">
-          <span class="badge badge-offline">Revoked</span>
+          <% } else if (keyRow.status === 'denied') { %>
+          <div class="d-flex items-center gap-075 flex-wrap mb-1">
+            <span class="badge badge-offline">Denied</span>
+          </div>
+          <p>Your request for a Streamdeck API key on this server was denied. Ask a server Admin if you think that is a mistake.</p>
+          <% } %>
         </div>
-        <p>Your API key has been revoked for this server<%= user.guilds && user.guilds.length > 1 ? ' (it still works in any other server it is approved for)' : '' %>. Requesting access again generates a new key and the old one stops working everywhere, so a key that was revoked because it leaked can't come back.</p>
-        <% if (user.accessLevel >= 2) { %>
-        <p class="muted">As a Manager or above, your new key will be approved immediately.</p>
-        <% } else { %>
-        <p class="muted">A new request will need Admin approval.</p>
-        <% } %>
-        <form method="POST" action="/streamdeck-key/request" class="mt-1">
-          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-          <button type="submit" class="btn">Request New API Key</button>
-        </form>
-
-        <% } else if (keyRow.status === 'denied') { %>
-        <div class="d-flex items-center gap-075 flex-wrap mb-1">
-          <span class="badge badge-offline">Denied</span>
-        </div>
-        <p>Your request for a Streamdeck API key on this server was denied. Ask a server Admin if you think that is a mistake.</p>
-        <% } %>
       </div>
 
       <div class="card card-spaced">
@@ -114,35 +115,36 @@
           <span class="card-icon">&#128221;</span>
           <span class="card-label">How to Use</span>
         </div>
+        <div class="card-body">
+          <p><strong>1. Download &amp; install the plugin</strong></p>
+          <p>Download the plugin file and double-click it to install it in the Streamdeck software. Already installed? Download and install it again to update — your buttons and settings are kept.</p>
+          <p class="mt-075 d-flex gap-05 items-center flex-wrap">
+            <a href="/downloads/com.expiredminotaur.bcuk.streamDeckPlugin" class="btn" download>&#11015;&nbsp;Download Plugin</a>
+            <a href="https://github.com/Battle-Cattle/BCUK-StreamDeck-Plugin/releases" class="text-muted-sm" target="_blank" rel="noopener noreferrer">What's new</a>
+          </p>
 
-        <p><strong>1. Download &amp; install the plugin</strong></p>
-        <p>Download the plugin file and double-click it to install it in the Streamdeck software. Already installed? Download and install it again to update — your buttons and settings are kept.</p>
-        <p class="mt-075 d-flex gap-05 items-center flex-wrap">
-          <a href="/downloads/com.expiredminotaur.bcuk.streamDeckPlugin" class="btn" download>&#11015;&nbsp;Download Plugin</a>
-          <a href="https://github.com/Battle-Cattle/BCUK-StreamDeck-Plugin/releases" class="text-muted-sm" target="_blank" rel="noopener noreferrer">What's new</a>
-        </p>
+          <p class="mt-125"><strong>2. Add a Play SFX action</strong></p>
+          <p>Drag the <strong>Play SFX</strong> action from the BCUK Bot category onto a key, then open its Property Inspector and enter:</p>
+          <table class="kv-table">
+            <tr>
+              <td class="kv-label kv-label-w">Server URL</td>
+              <td class="kv-value mono" id="sd-server-url-cell">–</td>
+            </tr>
+            <tr>
+              <td class="kv-label">API Key</td>
+              <td class="kv-value">Paste your key from the Key Status section above</td>
+            </tr>
+          </table>
+          <p class="muted">These settings are shared across all your BCUK Bot Streamdeck buttons — you only need to enter them once.</p>
 
-        <p class="mt-125"><strong>2. Add a Play SFX action</strong></p>
-        <p>Drag the <strong>Play SFX</strong> action from the BCUK Bot category onto a key, then open its Property Inspector and enter:</p>
-        <table class="kv-table">
-          <tr>
-            <td class="kv-label kv-label-w">Server URL</td>
-            <td class="kv-value mono" id="sd-server-url-cell">–</td>
-          </tr>
-          <tr>
-            <td class="kv-label">API Key</td>
-            <td class="kv-value">Paste your key from the Key Status section above</td>
-          </tr>
-        </table>
-        <p class="muted">These settings are shared across all your BCUK Bot Streamdeck buttons — you only need to enter them once.</p>
+          <p class="mt-125"><strong>3. Load your commands</strong></p>
+          <p>Press <strong>Refresh Commands</strong> in the Property Inspector. This connects to the bot and populates the command dropdown with all available sound effects. Then select the command you want this key to trigger.</p>
 
-        <p class="mt-125"><strong>3. Load your commands</strong></p>
-        <p>Press <strong>Refresh Commands</strong> in the Property Inspector. This connects to the bot and populates the command dropdown with all available sound effects. Then select the command you want this key to trigger.</p>
+          <p class="mt-125"><strong>4. Press the key</strong></p>
+          <p>If your API key is active the bot will play the sound effect in the Discord voice channel immediately.</p>
 
-        <p class="mt-125"><strong>4. Press the key</strong></p>
-        <p>If your API key is active the bot will play the sound effect in the Discord voice channel immediately.</p>
-
-        <p class="muted mt-125">Streamdeck triggers bypass the chat cooldown and will interrupt any currently playing sound.</p>
+          <p class="muted mt-125">Streamdeck triggers bypass the chat cooldown and will interrupt any currently playing sound.</p>
+        </div>
       </div>
     </section>
   </main>

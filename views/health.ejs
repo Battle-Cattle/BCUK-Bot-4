@@ -46,27 +46,29 @@ function htmlAttrJson(value) {
           <span class="card-icon">&#128269;</span>
           <span class="card-label">Debug Logging</span>
         </div>
-        <% if (debugLoggingUntil) { %>
-        <p>On until <strong><%= debugLoggingUntil.toISOString().replace('T', ' ').slice(0, 16) %> UTC</strong>, writing to <code>logs/debug-YYYY-MM-DD.log</code>.</p>
-        <form method="POST" action="/admin/health/debug-logging" class="inline-form-sm">
-          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-          <input type="hidden" name="action" value="disable">
-          <button type="submit" class="btn btn-sm btn-ghost">Turn off now</button>
-        </form>
-        <% } else { %>
-        <p class="muted">Off. Turn it on to write debug lines to their own file, <code>logs/debug-YYYY-MM-DD.log</code>. It switches itself off when the time runs out.</p>
-        <% } %>
-        <form method="POST" action="/admin/health/debug-logging" class="d-flex gap-04 flex-wrap">
-          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
-          <input type="hidden" name="action" value="enable">
-          <label for="debug-logging-hours">Keep on for</label>
-          <select class="input" id="debug-logging-hours" name="hours">
-            <% debugLoggingHourOptions.forEach(function (h) { %>
-            <option value="<%= h %>"<%= h === defaultDebugLoggingHours ? ' selected' : '' %>><%= h %> hour<%= h === 1 ? '' : 's' %></option>
-            <% }) %>
-          </select>
-          <button type="submit" class="btn btn-sm"><%= debugLoggingUntil ? 'Restart timer' : 'Turn on' %></button>
-        </form>
+        <div class="card-body">
+          <% if (debugLoggingUntil) { %>
+          <p>On until <strong><%= debugLoggingUntil.toISOString().replace('T', ' ').slice(0, 16) %> UTC</strong>, writing to <code>logs/debug-YYYY-MM-DD.log</code>.</p>
+          <form method="POST" action="/admin/health/debug-logging" class="inline-form-sm">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="action" value="disable">
+            <button type="submit" class="btn btn-sm btn-ghost">Turn off now</button>
+          </form>
+          <% } else { %>
+          <p class="muted">Off. Turn it on to write debug lines to their own file, <code>logs/debug-YYYY-MM-DD.log</code>. It switches itself off when the time runs out.</p>
+          <% } %>
+          <form method="POST" action="/admin/health/debug-logging" class="d-flex gap-04 flex-wrap">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="action" value="enable">
+            <label for="debug-logging-hours">Keep on for</label>
+            <select class="input" id="debug-logging-hours" name="hours">
+              <% debugLoggingHourOptions.forEach(function (h) { %>
+              <option value="<%= h %>"<%= h === defaultDebugLoggingHours ? ' selected' : '' %>><%= h %> hour<%= h === 1 ? '' : 's' %></option>
+              <% }) %>
+            </select>
+            <button type="submit" class="btn btn-sm"><%= debugLoggingUntil ? 'Restart timer' : 'Turn on' %></button>
+          </form>
+        </div>
       </div>
 
       <%# Owner push opt-in (#1257). /pwa-push.js picks the state from the browser and the server, then shows the matching
@@ -126,9 +128,11 @@ function htmlAttrJson(value) {
           <span class="card-icon">&#9888;</span>
           <span class="card-label">Recent Errors</span>
         </div>
-        <div id="health-errors">
-          <p class="muted" id="health-errors-empty">No recent errors.</p>
-          <ul class="list-unstyled" id="health-errors-list"></ul>
+        <div class="card-body">
+          <div id="health-errors">
+            <p class="muted" id="health-errors-empty">No recent errors.</p>
+            <ul class="list-unstyled" id="health-errors-list"></ul>
+          </div>
         </div>
       </div>
     </section>

@@ -3,12 +3,13 @@
 //
 //   node .claude/skills/precommit/precommit.mjs           pick the test scope from what changed
 //   node .claude/skills/precommit/precommit.mjs --full    always run the full suite
-//   node .claude/skills/precommit/precommit.mjs --quick   typecheck and ESLint only, for work-in-progress commits
+//   node .claude/skills/precommit/precommit.mjs --quick   typecheck and lint only, for work-in-progress commits
 //
 // Runs typecheck, the tests (the full suite when shared infrastructure changed, otherwise the
 // tests that import a changed file), the shell-script tests (`npm run test:scripts`, which
 // `npm test` leaves out) on a full run or when a change touches what they exercise, the self-test
-// of each skill whose folder changed, and ESLint on every file the branch adds or changes, and
+// of each skill whose folder changed, ESLint on every file the branch adds or changes, and the CSS
+// lint when a stylesheet or its config changed, and
 // reports every failure rather than stopping at the first. Only when all pass, and nothing changed
 // while they ran, does it record the working tree it checked; the commit hook allows a commit of
 // exactly that content.
@@ -26,15 +27,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, worktreeTree, writeMarker } from '../../hooks/workflow-state.mjs';
-import { complexityReport, FILE_COMPLEXITY_THRESHOLD, isComplexityTarget } from './complexity.mjs';
-import { addedLines, formatReport, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
+import { reportComplexity, reportDiffCoverage } from './reports.mjs';
 
 /**
  * Changes that need the full suite (CLAUDE.md "ALWAYS: Before Committing"). The hooks and this script
  * are tested by src/workflowGuard.test.ts, which runs them as child processes rather than importing
  * them, so `vitest --changed` can't see that it depends on them.
  */
-export const FULL_SUITE_PATHS = /^(src\/db\.ts|migrations\/|DATABASE-SCHEMA\.md|src\/shared\/|src\/test-utils\/|package(-lock)?\.json|tsconfig[^/]*|vitest[^/]*|eslint[^/]*|\.claude\/hooks\/|\.claude\/skills\/precommit\/)/;
+export const FULL_SUITE_PATHS = /^(src\/db\.ts|migrations\/|DATABASE-SCHEMA\.md|src\/shared\/|src\/test-utils\/|package(-lock)?\.json|tsconfig[^/]*|vitest[^/]*|eslint[^/]*|stylelint[^/]*|\.claude\/hooks\/|\.claude\/skills\/precommit\/)/;
 
 /**
  * Changes, beyond FULL_SUITE_PATHS, that the shell-script tests exercise (`npm run test:scripts`, the
@@ -45,6 +45,9 @@ export const FULL_SUITE_PATHS = /^(src\/db\.ts|migrations\/|DATABASE-SCHEMA\.md|
 export const SCRIPT_TEST_PATHS = /^(deploy\.sh|deploy\/|scripts\/|\.claude\/settings\.json|src\/(workflowGuard|deploy\.[^/]+|restoreDb|backupDb|systemdInstaller|updateNode|shellEnvSettings)\.test\.ts)/;
 
 const LINTED = /\.(ts|js|mjs|mts)$/;
+
+/** Changes `npm run lint:css` checks or is configured by. It is quick, so it runs on `--quick` too. */
+export const CSS_LINT_PATHS = /^(public\/.*\.css|stylelint[^/]*)$/;
 
 /**
  * Splits git output into a list of paths.
@@ -174,57 +177,6 @@ function npmTestTakesFlags(cwd) {
 }
 
 /**
- * Prints the lines the branch adds that the coverage reports show no test ran. A line any report
- * shows run counts as covered, so lines only the shell-script tests reach aren't listed when those
- * ran too.
- * @param cwd the repository folder
- * @param base the merge-base with origin/main
- * @param reportsDirs folders the lcov reports were written to (the main suite's, then the shell-script tests')
- * @param scriptsRan whether the shell-script tests ran, so their report is among them
- */
-function reportDiffCoverage(cwd, base, reportsDirs, scriptsRan) {
-  const lcovPaths = reportsDirs.map((dir) => path.join(dir, 'lcov.info')).filter((file) => existsSync(file));
-  if (!lcovPaths.length) return;
-  const diff = git(['diff', '-U0', '--diff-filter=d', base, '--', 'src'], { cwd });
-  const untracked = git(['ls-files', '--others', '--exclude-standard', '--', 'src'], { cwd }).split('\n').filter(Boolean);
-  const added = addedLines(diff);
-  for (const file of untracked) {
-    const total = readFileSync(path.join(cwd, file), 'utf8').split('\n').length;
-    const lines = addedLines(`+++ b/${file}\n@@ -0,0 +1,${total} @@`).get(file);
-    if (lines) added.set(file, lines);
-  }
-  const covered = mergeCoverage(...lcovPaths.map((file) => parseLcov(readFileSync(file, 'utf8'), cwd)));
-  const report = formatReport(uncoveredAdded(added, covered));
-  if (report.length) {
-    const note = scriptsRan ? '' : ' (the shell-script tests did not run in this pass, so lines only they reach show here too)';
-    process.stdout.write(`\n⚠ Added lines no test ran here (Qlty will flag these unless the MySQL tests cover them)${note}:\n${report.join('\n')}\n`);
-  }
-}
-
-/**
- * Prints the added or changed files Qlty analyses (`src/`, `public/`, `scripts/`, `.claude/`) whose
- * total complexity, or a function's return count, passes Qlty's thresholds, so "High total
- * complexity" is caught before the push. Advice only.
- * @param cwd the repository folder
- * @param files the files the branch adds or changes (the ESLint targets)
- */
-function reportComplexity(cwd, files) {
-  const sources = files
-    .filter(isComplexityTarget)
-    .map((name) => ({ name, source: readFileSync(path.join(cwd, name), 'utf8') }));
-  let report;
-  try {
-    report = complexityReport(sources);
-  } catch (error) {
-    process.stdout.write(`\nSkipping the Qlty complexity report: ${error instanceof Error ? error.message : String(error)}\n`);
-    return;
-  }
-  if (report.length) {
-    process.stdout.write(`\n⚠ Qlty complexity (total above ${FILE_COMPLEXITY_THRESHOLD} is "High total complexity"; split the file along its seams before pushing):\n${report.join('\n')}\n`);
-  }
-}
-
-/**
  * Fetches origin/main and finds where the branch forked from it.
  * @param cwd the repository folder
  * @returns the merge-base of origin/main and HEAD
@@ -241,12 +193,12 @@ function fetchBase(cwd) {
 /**
  * Runs every check, then lists the added lines no test ran, and reports which checks failed.
  * @param plan what to run: the repository folder `cwd`, the merge-base `base`, whether it is a
- *   `quick` or `full` run, whether to run the shell-script tests (`scripts`), the ESLint `files` and
- *   the skill `selftests`
+ *   `quick` or `full` run, whether to run the shell-script tests (`scripts`) and the CSS lint
+ *   (`css`), the ESLint `files` and the skill `selftests`
  * @returns the labels of the checks that failed
  */
 function runChecks(plan) {
-  const { cwd, base, quick, full, scripts, files, selftests } = plan;
+  const { cwd, base, quick, full, scripts, css, files, selftests } = plan;
   const reportsDir = mkdtempSync(path.join(tmpdir(), 'precommit-coverage-'));
   const scriptsReportsDir = mkdtempSync(path.join(tmpdir(), 'precommit-coverage-scripts-'));
   try {
@@ -260,6 +212,7 @@ function runChecks(plan) {
       !quick && scripts ? runCheck(cwd, 'tests (scripts)', 'npm', ['run', 'test:scripts:coverage', '--', ...coverageArgs(scriptsReportsDir, false)]) : null,
       !quick && selftests.length ? runCheck(cwd, 'skill self-tests', 'node', ['--test', ...selftests]) : null,
       files.length ? runCheck(cwd, 'eslint', 'npx', ['eslint', ...files]) : null,
+      css ? runCheck(cwd, 'stylelint', 'npm', ['run', 'lint:css']) : null,
     ].filter(Boolean);
     if (!quick) reportComplexity(cwd, files);
     if (!quick && !failed.includes(tests[0])) reportDiffCoverage(cwd, base, [reportsDir, scriptsReportsDir], scripts);
@@ -308,9 +261,10 @@ function main(argv, cwd) {
   const files = lintTargets(cwd, base);
   const selftests = skillSelftests(cwd, paths);
   const scripts = needsScriptTests(paths, full);
-  const failed = runChecks({ cwd, base, quick, full, scripts, files, selftests });
+  const css = paths.some((p) => CSS_LINT_PATHS.test(p));
+  const failed = runChecks({ cwd, base, quick, full, scripts, css, files, selftests });
 
-  const scope = quick ? 'quick: typecheck and eslint only' : (full ? 'full suite' : 'changed tests');
+  const scope = quick ? 'quick: typecheck and lint only' : (full ? 'full suite' : 'changed tests');
   if (failed.length) {
     process.stdout.write(`\n✖ precommit failed (${scope}): ${failed.join(', ')}. Nothing recorded.\n`);
     return 1;

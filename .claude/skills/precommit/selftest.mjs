@@ -3,6 +3,7 @@
 //
 //   node --test .claude/skills/precommit/selftest.mjs
 
+import { CSS_LINT_PATHS } from './precommit.mjs';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { analyzeComplexity, complexityReport, FILE_COMPLEXITY_THRESHOLD, isComplexityTarget } from './complexity.mjs';
@@ -153,5 +154,12 @@ describe('complexity', () => {
     assert.deepEqual(complexityReport([{ name: 'src/r.ts', source: fiveReturns }]), []);
     const sixReturns = 'function g(x: number) { if (x) return 1; if (x > 1) return 2; if (x > 2) return 3; if (x > 3) return 4; if (x > 4) return 5; return 6; }';
     assert.match(complexityReport([{ name: 'src/r.ts', source: sixReturns }])[0] ?? '', /src\/r\.ts:1 g: 6 returns \(threshold 5\)/);
+  });
+});
+
+describe('CSS lint paths (#1357)', () => {
+  it('matches the public stylesheets and the Stylelint config, and nothing else', () => {
+    for (const file of ['public/style.css', 'public/nested/a.css', 'stylelint.config.mjs']) assert.equal(CSS_LINT_PATHS.test(file), true, file);
+    for (const file of ['public/app.js', 'views/a.ejs', 'src/a.ts', 'docs/a.css']) assert.equal(CSS_LINT_PATHS.test(file), false, file);
   });
 });

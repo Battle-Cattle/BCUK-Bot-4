@@ -14,11 +14,11 @@ In cloud sessions `node_modules` is already installed; switch Node but skip the 
 
 ## ALWAYS: Before Committing
 
-Run the `precommit` skill, which runs `node .claude/skills/precommit/precommit.mjs`: `npm run typecheck`, the tests that import a changed file, the `selftest.mjs` of any skill whose folder changed, and ESLint on every file the branch adds or changes (new untracked files included). A hook blocks `git commit` unless that script passed on exactly the working tree being committed, so running the commands by hand doesn't count. `--quick` (typecheck and ESLint only) is enough for work-in-progress commits, but `git push` needs a full pass on exactly the tree being pushed. The test run also lists added `src/` lines no test ran (Qlty's diff-coverage gap): cover them before pushing.
+Run the `precommit` skill, which runs `node .claude/skills/precommit/precommit.mjs`: `npm run typecheck`, the tests that import a changed file, the `selftest.mjs` of any skill whose folder changed, ESLint on every file the branch adds or changes (new untracked files included) and `npm run lint:css` when a stylesheet or its config changed. A hook blocks `git commit` unless that script passed on exactly the working tree being committed, so running the commands by hand doesn't count. `--quick` (typecheck and lint only) is enough for work-in-progress commits, but `git push` needs a full pass on exactly the tree being pushed. The test run also lists added `src/` lines no test ran (Qlty's diff-coverage gap): cover them before pushing.
 
 **The script also runs `npm run test:scripts`** (the shell-script, `git` and hook-process tests that `npm test` leaves out: `deploy.sh`, backup/restore, the systemd installer, `workflowGuard`) on every full run and whenever the change touches `deploy.sh`, `deploy/`, `scripts/`, `.claude/settings.json` or one of those test files.
 
-**The script runs the full `npm test` instead** when the change touches shared infrastructure: `src/db.ts`, `migrations/` or `DATABASE-SCHEMA.md`, `src/shared/`, `src/test-utils/`, `package.json`/`package-lock.json`, a `tsconfig*`/`vitest*`/`eslint` config, or `.claude/hooks/` or `.claude/skills/precommit/`. Leave coverage, `build`, `check:circular`, `check:unused` and `test:toolchain` to CI unless you're changing what they check.
+**The script runs the full `npm test` instead** when the change touches shared infrastructure: `src/db.ts`, `migrations/` or `DATABASE-SCHEMA.md`, `src/shared/`, `src/test-utils/`, `package.json`/`package-lock.json`, a `tsconfig*`/`vitest*`/`eslint`/`stylelint` config, or `.claude/hooks/` or `.claude/skills/precommit/`. Leave coverage, `build`, `check:circular`, `check:unused` and `test:toolchain` to CI unless you're changing what they check.
 
 **CI is the gate, not the local run.** A PR isn't done until CI is green. If it fails, reproduce the failing check locally, fix it, and show it passing before pushing again.
 
@@ -34,7 +34,7 @@ npm test                # Vitest (everything except the ts-node toolchain smoke 
 npm run test:scripts    # the tests that spawn deploy.sh, backup/restore, the systemd installer and the .claude hooks (~25s of CPU); CI and precommit run it; add `-- <file>` to run one (`npx vitest run <file>` finds none of them)
 npm run test:toolchain  # ts-node smoke test only — slow; CI runs it
 npm run test:db         # *.db.test.ts against a real MySQL (see src/db/CLAUDE.md); CI runs it
-npm run lint / check:circular (madge) / check:unused (knip)
+npm run lint / lint:css (Stylelint) / check:circular (madge) / check:unused (knip)
 ```
 
 Tests run in Vitest's `vmThreads` pool: objects from Node built-ins come from a different realm, so assert on `.name`/`.code`, not `instanceof` against a Node built-in class. Prefer `waitFor` from `src/test-utils/waitFor.ts` over `vi.waitFor`. If a run looks stale, `rm -rf .vitest-cache`. For knip, an export used only in its own file is fine; an alias of another export needs an `@alias` JSDoc tag.
