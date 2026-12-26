@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git, worktreeTree, writeMarker } from '../../hooks/workflow-state.mjs';
-import { reportComplexity, reportDiffCoverage } from './reports.mjs';
+import { reportDiffCoverage, reportQltySmells } from './reports.mjs';
 
 /**
  * Changes that need the full suite (CLAUDE.md "ALWAYS: Before Committing"). The hooks and this script
@@ -194,11 +194,11 @@ function fetchBase(cwd) {
  * Runs every check, then lists the added lines no test ran, and reports which checks failed.
  * @param plan what to run: the repository folder `cwd`, the merge-base `base`, whether it is a
  *   `quick` or `full` run, whether to run the shell-script tests (`scripts`) and the CSS lint
- *   (`css`), the ESLint `files` and the skill `selftests`
+ *   (`css`), the changed `paths`, the ESLint `files` and the skill `selftests`
  * @returns the labels of the checks that failed
  */
 function runChecks(plan) {
-  const { cwd, base, quick, full, scripts, css, files, selftests } = plan;
+  const { cwd, base, quick, full, scripts, css, paths, files, selftests } = plan;
   const reportsDir = mkdtempSync(path.join(tmpdir(), 'precommit-coverage-'));
   const scriptsReportsDir = mkdtempSync(path.join(tmpdir(), 'precommit-coverage-scripts-'));
   try {
@@ -214,7 +214,7 @@ function runChecks(plan) {
       files.length ? runCheck(cwd, 'eslint', 'npx', ['eslint', ...files]) : null,
       css ? runCheck(cwd, 'stylelint', 'npm', ['run', 'lint:css']) : null,
     ].filter(Boolean);
-    if (!quick) reportComplexity(cwd, files);
+    if (!quick) reportQltySmells(cwd, paths);
     if (!quick && !failed.includes(tests[0])) reportDiffCoverage(cwd, base, [reportsDir, scriptsReportsDir], scripts);
     return failed;
   } finally {
@@ -262,7 +262,7 @@ function main(argv, cwd) {
   const selftests = skillSelftests(cwd, paths);
   const scripts = needsScriptTests(paths, full);
   const css = paths.some((p) => CSS_LINT_PATHS.test(p));
-  const failed = runChecks({ cwd, base, quick, full, scripts, css, files, selftests });
+  const failed = runChecks({ cwd, base, quick, full, scripts, css, paths, files, selftests });
 
   const scope = quick ? 'quick: typecheck and lint only' : (full ? 'full suite' : 'changed tests');
   if (failed.length) {

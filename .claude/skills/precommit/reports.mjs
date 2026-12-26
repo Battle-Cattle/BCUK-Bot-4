@@ -1,11 +1,11 @@
-// The advice precommit.mjs prints after its checks: added lines no test ran, and files over Qlty's
-// complexity thresholds. Neither can fail the run.
+// The advice precommit.mjs prints after its checks: added lines no test ran, and Qlty smells in the
+// changed files. Neither can fail the run.
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { git } from '../../hooks/workflow-state.mjs';
-import { complexityReport, FILE_COMPLEXITY_THRESHOLD, isComplexityTarget } from './complexity.mjs';
 import { addedLines, formatReport, mergeCoverage, parseLcov, uncoveredAdded } from './diffCoverage.mjs';
+import { findSmells, formatSmells } from './qlty.mjs';
 
 /**
  * Prints the lines the branch adds that the coverage reports show no test ran. A line any report
@@ -36,24 +36,23 @@ export function reportDiffCoverage(cwd, base, reportsDirs, scriptsRan) {
 }
 
 /**
- * Prints the added or changed files Qlty analyses (`src/`, `public/`, `scripts/`, `.claude/`) whose
- * total complexity, or a function's return count, passes Qlty's thresholds, so "High total
- * complexity" is caught before the push. Advice only.
+ * Prints the Qlty smells (complexity, returns, duplication) in the files the branch changes, from the
+ * Qlty CLI, so they are found before the push. Says so when there are none. Skipped in a repository
+ * with no `.qlty/qlty.toml`. Advice only: a CLI that can't be fetched or run is reported, not failed.
  * @param cwd the repository folder
- * @param files the files the branch adds or changes (the ESLint targets)
+ * @param paths the paths the branch changes
  */
-export function reportComplexity(cwd, files) {
-  const sources = files
-    .filter(isComplexityTarget)
-    .map((name) => ({ name, source: readFileSync(path.join(cwd, name), 'utf8') }));
-  let report;
+export function reportQltySmells(cwd, paths) {
+  if (!existsSync(path.join(cwd, '.qlty', 'qlty.toml'))) return;
+  let smells;
   try {
-    report = complexityReport(sources);
+    const changed = new Set(paths);
+    smells = findSmells(cwd).filter((smell) => changed.has(smell.file));
   } catch (error) {
-    process.stdout.write(`\nSkipping the Qlty complexity report: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.stdout.write(`\n⚠ Couldn't run the Qlty smell check, so it is left to the PR: ${error instanceof Error ? error.message : String(error)}\n`);
     return;
   }
-  if (report.length) {
-    process.stdout.write(`\n⚠ Qlty complexity (total above ${FILE_COMPLEXITY_THRESHOLD} is "High total complexity"; split the file along its seams before pushing):\n${report.join('\n')}\n`);
-  }
+  process.stdout.write(smells.length
+    ? `\n⚠ Qlty smells in files this branch changes (Qlty lists the ones the PR adds; fix those before pushing):\n${formatSmells(smells).join('\n')}\n`
+    : '\nQlty smells: none in the files this branch changes.\n');
 }
