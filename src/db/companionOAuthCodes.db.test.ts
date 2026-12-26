@@ -41,6 +41,14 @@ describe('exchangeCodeForToken (real MySQL)', () => {
     expect(await exchangeCodeForToken(code, VERIFIER)).toBeNull();
   });
 
+  it('gives one token when two exchanges of a code run at the same time', async () => {
+    const { code } = await setup(VERIFIER);
+
+    const results = await Promise.all([exchangeCodeForToken(code, VERIFIER), exchangeCodeForToken(code, VERIFIER)]);
+
+    expect(results.filter((result) => result !== null)).toHaveLength(1);
+  });
+
   it('exchanges a code issued without a challenge when no verifier is sent', async () => {
     const { code, discordId } = await setup(null);
 

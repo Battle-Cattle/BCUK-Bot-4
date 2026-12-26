@@ -139,6 +139,21 @@ function repoRoot(dir) {
 }
 
 /**
+ * Says whether a repository is this project: it holds the precommit script, or some commit on any of its refs did, so
+ * that a checkout or branch without the file is still checked.
+ * @param root the repository's top folder
+ * @returns true when the commit and push rules apply to it
+ */
+function isThisProject(root) {
+  if (existsSync(path.join(root, PRECOMMIT_SCRIPT))) return true;
+  try {
+    return git(['log', '--all', '-1', '--format=%h', '--', PRECOMMIT_SCRIPT], { cwd: root }) !== '';
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Picks the repository a commit or push is checked against. A target that is no repository (a
  * folder held in a variable, say) falls back to the session's folder rather than going unchecked.
  * The rules are this repository's, so a clone without the precommit skill is left alone.
@@ -149,7 +164,7 @@ function repoRoot(dir) {
 function guardedFolder(target, cwd) {
   const dir = repoRoot(target) ? target : cwd;
   const root = repoRoot(dir);
-  return root && !existsSync(path.join(root, PRECOMMIT_SCRIPT)) ? null : dir;
+  return root && !isThisProject(root) ? null : dir;
 }
 
 /**

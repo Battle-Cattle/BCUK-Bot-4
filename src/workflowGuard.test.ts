@@ -280,6 +280,12 @@ describe.skipIf(isWindows)('workflow-guard pre: commits', () => {
     expect(bash(command(sibling))).toMatchObject({ status: 0, stderr: '' });
   });
 
+  it('still checks a checkout of this project that is missing the precommit script (#1610)', () => {
+    fs.rmSync(path.join(repo, '.claude/skills/precommit/precommit.mjs'));
+    expect(bash('git commit -m x').status).toBe(2);
+    expect(bash('git push').status).toBe(2);
+  });
+
   it('still checks a worktree of this repository (#1610)', () => {
     const tree = path.join(path.dirname(repo), 'worktree');
     git('worktree', 'add', '-q', '-b', 'wt', tree);

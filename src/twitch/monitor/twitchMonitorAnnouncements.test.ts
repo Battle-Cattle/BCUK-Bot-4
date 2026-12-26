@@ -401,6 +401,22 @@ describe('replacing a post on a game change (#1655)', () => {
     expect(vi.mocked(tryDeleteDiscordMessage).mock.calls.filter(([, id]) => id === 'msg1')).toHaveLength(2);
   });
 
+  it('deletes the old message later when Discord drops while the new one is being stored', async () => {
+    const { state } = setup();
+    const client = vi.mocked(getDiscordClient)();
+    vi.mocked(setStreamerLive).mockImplementationOnce(async () => {
+      vi.mocked(getDiscordClient).mockReturnValue(null);
+      return true;
+    });
+
+    await editAnnouncement(new Map(), state, makeStream(), 'new_game_message');
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+    vi.mocked(getDiscordClient).mockReturnValue(client);
+    await retryUndeleted(new Map([['10', state]]));
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+  });
+
   it('stores a repost that waited behind an earlier write after the lock was lost', async () => {
     const { state } = setup();
     const gate = deferred<boolean>();

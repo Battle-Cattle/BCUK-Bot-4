@@ -204,6 +204,11 @@ interface PublishContext {
  * @returns Resolves once the delete has been attempted.
  */
 async function deleteReplaced(channelId: string, messageId: string, login: string): Promise<void> {
+  // Without a client the delete does nothing and reports success.
+  if (!getDiscordClient()) {
+    rememberUndeleted(channelId, messageId);
+    return;
+  }
   try {
     await tryDeleteDiscordMessage(channelId, messageId);
   } catch (err) {
