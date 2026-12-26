@@ -40,6 +40,11 @@
   --radius:    10px;
   --font:      system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono:      'Consolas', 'Menlo', monospace;
+  /* The sticky .navbar's height, for the dashboard layout: this is the fallback, and dashboard-layout.js keeps it in step
+     with the rendered navbar (which wraps taller on some widths). */
+  --dashboard-nav-offset: 3.75rem;
+  /* The height of the "status unknown" note, which the dashboard's events column gives up while it shows. */
+  --dashboard-stale-note-offset: 3.05rem;
 }
 
 /* ── Reset ─────────────────────────────────────────────── */
@@ -174,6 +179,11 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 .card-icon   { font-size: 1rem; }
 .card-label  { font-size: .9rem; flex: 1; }
 .card-body   { padding: 1rem; }
+/* The reset above zeroes all list, paragraph and code-block spacing, which leaves bullets hanging against the card border and
+   runs paragraphs together (#1583). :where() adds no specificity, so any class rule or .mb-* utility still wins. */
+:where(.card-body ul, .card-body ol) { padding-left: 1.25rem; }
+:where(.card-body ul, .card-body ol, .card-body p, .card-body pre):not(:last-child) { margin-bottom: .5rem; }
+.list-unstyled { list-style: none; padding-left: 0; }
 
 /* ── Welcome hero (dashboard) ─────────────────────────── */
 /* Slim: a one-line greeting with a subtitle and the Quick Links as compact chips, in the left column only. The text sits
@@ -208,10 +218,7 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 /* Source order is the welcome hero (with the Quick Links), Status, events sidebar, Usage, so screen readers and keyboard users
    reach the live feed right after Bot Status. On desktop the grid areas put the feed in a sticky
    right-hand column spanning every row, sized to the viewport and scrolling internally. The last row
-   is 1fr so the sidebar's height goes there instead of opening gaps between the main-column sections.
-   --dashboard-nav-offset is the sticky .navbar's height: this is the fallback, and
-   dashboard-layout.js keeps it in step with the rendered navbar (which wraps taller on some widths). */
-:root { --dashboard-nav-offset: 3.75rem; }
+   is 1fr so the sidebar's height goes there instead of opening gaps between the main-column sections. */
 .container--wide { max-width: 1600px; }
 .dashboard-layout {
   display: grid; grid-template-columns: minmax(0, 1fr) 360px; grid-template-rows: auto 1fr;
@@ -224,7 +231,6 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
    needs min-height: 0, so the list scrolls inside it rather than growing the page (#1130). It is also the container
    the panel's width queries read, because the main column's width does not follow the viewport's. */
 .dashboard-status  { grid-area: status; align-self: stretch; display: flex; flex-direction: column; container-type: inline-size; }
-.dashboard-side    { grid-area: events; position: sticky; top: calc(var(--dashboard-nav-offset) + 1rem); display: flex; flex-direction: column; gap: 1rem; min-height: 0; }
 .dashboard-sidebar .section { margin-bottom: 0; }
 /* The System Status heading row: the title and, beside it, the overall health indicator (a compact pill, so the row is
    barely taller than the title alone). It wraps on a narrow screen so the indicator stays visible under the title. */
@@ -290,7 +296,10 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
    column's top stays below the navbar at the end of the scroll. Every flex link down to the feed needs min-height: 0,
    or the feed's content would size the column and grow the page. The feed's 6rem floor keeps a few rows visible on very
    short windows, where the cap would otherwise reach zero. */
-.dashboard-side { max-height: calc(100vh - var(--dashboard-nav-offset) - 9.375rem); }
+.dashboard-side {
+  grid-area: events; position: sticky; top: calc(var(--dashboard-nav-offset) + 1rem); display: flex; flex-direction: column; gap: 1rem; min-height: 0;
+  max-height: calc(100vh - var(--dashboard-nav-offset) - 9.375rem);
+}
 .dashboard-side > .dashboard-sidebar { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .dashboard-sidebar > .dashboard-events { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .dashboard-events > .card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
@@ -299,7 +308,6 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
    down by its own height: its two paddings (.5rem each), one line of text (.85rem at line-height 1.5 = 1.275rem) and
    its .75rem bottom margin, 3.025rem. The column's cap gives that up for as long as the note shows (#1134), so the
    page doesn't gain a scrollbar just when it is already degraded. dashboardView.test.ts ties this to the note's CSS. */
-:root { --dashboard-stale-note-offset: 3.05rem; }
 .dashboard-layout:has(> .dashboard-status.is-stale) > .dashboard-side { max-height: calc(100vh - var(--dashboard-nav-offset) - 9.375rem - var(--dashboard-stale-note-offset)); }
 /* The reserve above assumes a one-line title, so keep it on one line even with very large text. */
 /* `flex: none`: the title is a flex item whose overflow: hidden gives it no minimum height, so without it a squeezed

@@ -727,6 +727,7 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
     copy('.claude/skills/precommit/precommit.mjs');
     copy('.claude/skills/precommit/diffCoverage.mjs');
     copy('.claude/skills/precommit/complexity.mjs');
+    copy('.claude/skills/precommit/reports.mjs');
     copy('.claude/hooks/workflow-state.mjs');
     const isolated = { NODE_PATH: '', HOME: tooling, USERPROFILE: tooling };
     const result = runPrecommitWithFakeNpxIn(isolated, path.join(tooling, '.claude/skills/precommit/precommit.mjs'), 0);
@@ -751,7 +752,7 @@ describe.skipIf(isWindows)('precommit.mjs', () => {
     write('src/feature.ts', 'export const a = 2;\n');
     const result = runPrecommitWithFakeNpx(0, '--quick');
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain('precommit passed (quick: typecheck and eslint only');
+    expect(result.stdout).toContain('precommit passed (quick: typecheck and lint only');
     expect(result.calls).toEqual(['eslint src/feature.ts']);
     expect(runScript(STATE, 'status').stdout).toContain('precommit:  current\nverified:   none');
     expect(result.stdout).not.toContain('Added lines no test ran');

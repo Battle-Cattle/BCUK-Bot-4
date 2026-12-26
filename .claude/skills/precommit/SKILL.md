@@ -13,16 +13,17 @@ This is the procedure behind `CLAUDE.md`'s "ALWAYS: Before Committing". CI remai
 
    ```bash
    node .claude/skills/precommit/precommit.mjs          # add --full to force the full suite
-   node .claude/skills/precommit/precommit.mjs --quick  # typecheck + ESLint only, for work-in-progress commits
+   node .claude/skills/precommit/precommit.mjs --quick  # typecheck + lint only, for work-in-progress commits
    ```
 
    **`--quick` vs full.** A quick pass records the tree for `git commit` only, so intermediate commits cost seconds. The push hook needs a full (non-`--quick`) pass on exactly the tree being pushed, so run the full check once before the push (or before each push of a fix round), not on every commit.
 
    It fetches `origin/main` and runs `npm run typecheck`, then the tests, then any skill self-tests, then ESLint, reporting every failure rather than stopping at the first:
-   - **Tests:** the full `npm test` when anything the branch changes (committed, staged, unstaged or untracked) is shared infrastructure: `src/db.ts`, `migrations/`, `DATABASE-SCHEMA.md`, `src/shared/`, `src/test-utils/`, `package(-lock).json`, a `tsconfig*`/`vitest*`/`eslint*` file, or `.claude/hooks/` or this skill's folder (`src/workflowGuard.test.ts` runs those as child processes, so `--changed` can't link them). That includes test-only changes under those paths. Otherwise `npx vitest run --changed origin/main`.
+   - **Tests:** the full `npm test` when anything the branch changes (committed, staged, unstaged or untracked) is shared infrastructure: `src/db.ts`, `migrations/`, `DATABASE-SCHEMA.md`, `src/shared/`, `src/test-utils/`, `package(-lock).json`, a `tsconfig*`/`vitest*`/`eslint*`/`stylelint*` file, or `.claude/hooks/` or this skill's folder (`src/workflowGuard.test.ts` runs those as child processes, so `--changed` can't link them). That includes test-only changes under those paths. Otherwise `npx vitest run --changed origin/main`.
    - **Shell-script tests:** `npm run test:scripts` (the `SCRIPT_TESTS` list in `vitest.config.mts`: `deploy.sh`, backup/restore, the systemd installer, `src/workflowGuard.test.ts`; `npm test` leaves them out because they spawn real processes and take most of its time). It runs on every full run, and when the branch changes `deploy.sh`, `deploy/`, `scripts/`, `.claude/settings.json` or one of those test files, since `--changed` can't link them to what they spawn. Not run with `--quick`.
    - **Skill self-tests:** `node --test .claude/skills/<name>/selftest.mjs` for each skill folder the branch changes that has one (they're outside Vitest's `src/**` include). One that loads Playwright is skipped, with a note, where the pre-installed Playwright isn't available.
    - **ESLint:** every `.ts`/`.js`/`.mjs`/`.mts` file the branch adds or changes, measured from the merge base so files that only changed on `main` aren't linted.
+   - **CSS lint:** `npm run lint:css`, when the branch changes a `public/` stylesheet or the Stylelint config. It runs with `--quick` too.
 
    - **Diff coverage:** the test run measures coverage and prints the lines the branch adds under `src/` (not tests) that no test ran. That is the gap Qlty reports on the PR: add tests for them now. When the shell-script tests run too (`npm run test:scripts:coverage`), their report is merged with the main one, so a line only they reach isn't listed; when they didn't run in this pass, the report says so, because such lines show up as uncovered then. It is advice, not a failure: lines only `npm run test:db` reaches show as uncovered here.
 

@@ -21,7 +21,7 @@
         </div>
 
         <% if (pending.length === 0) { %>
-        <p class="muted">No pending requests.</p>
+        <div class="card-body"><p class="muted">No pending requests.</p></div>
         <% } else { %>
         <div class="table-scroll">
           <table class="table" aria-label="Pending API key requests">
@@ -59,7 +59,7 @@
         </div>
 
         <% if (all.length === 0) { %>
-        <p class="muted">No keys have been requested yet.</p>
+        <div class="card-body"><p class="muted">No keys have been requested yet.</p></div>
         <% } else { %>
         <div class="table-scroll">
           <table class="table" aria-label="All Streamdeck API keys">
