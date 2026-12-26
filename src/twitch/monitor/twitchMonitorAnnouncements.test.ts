@@ -310,6 +310,25 @@ describe('a post whose embed a group refresh moved ahead', () => {
   });
 });
 
+describe('a post taken over at startup without being rewritten (#1653)', () => {
+  it.each([
+    ['text and embed', {}],
+    ['text and embed even when a group refresh moved the embed ahead', { embedAhead: true }],
+  ])('is rewritten by a later check of the unchanged stream, %s', async (_case, extra) => {
+    const channel = makeTextChannel();
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    const stream = makeStream();
+    const state = makeLiveState({ currentGame: stream.game_name, title: stream.title, textStale: true, ...extra });
+
+    await refreshAnnouncement(new Map(), state, stream, () => true);
+    expect(channel._message.edit).toHaveBeenCalledWith(expect.objectContaining({ content: 'Live message' }));
+    expect(state.textStale).toBe(false);
+
+    await refreshAnnouncement(new Map(), state, stream, () => true);
+    expect(channel._message.edit).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('editAnnouncement reposting', () => {
   it('records the new game before a slow delete of the old message, so a later check does not repost again', async () => {
     const channel = makeTextChannel();
@@ -342,6 +361,99 @@ describe('editAnnouncement reposting', () => {
 
     expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg2');
     expect(liveStates.size).toBe(0);
+  });
+});
+
+describe('replacing a post on a game change (#1655)', () => {
+  /**
+   * Sets up a delete-and-repost whose new message is `msg2`.
+   * @returns The channel and the live state about to be edited.
+   */
+  function setup() {
+    const channel = makeTextChannel();
+    channel.send.mockResolvedValue({ id: 'msg2', channelId: 'ch1' });
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    const state = makeLiveState({ group: makeGroup({ delete_old_posts: true }), currentGame: 'Old game' });
+    return { channel, state };
+  }
+
+  it('stores the new message before deleting the old one, even when the lock is lost during the delete', async () => {
+    const { state } = setup();
+    let current = true;
+    vi.mocked(tryDeleteDiscordMessage).mockImplementationOnce(async () => {
+      expect(setStreamerLive).toHaveBeenCalledWith(10, 'msg2', 'ch1', 'Chess');
+      current = false;
+    });
+
+    await editAnnouncement(new Map(), state, makeStream(), 'new_game_message', () => current);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+    expect(updateMultitwitch).not.toHaveBeenCalled();
+  });
+
+  it('retries a failed delete of the old message on a later poll', async () => {
+    const { state } = setup();
+    vi.mocked(tryDeleteDiscordMessage).mockRejectedValueOnce(new Error('network'));
+
+    await editAnnouncement(new Map(), state, makeStream(), 'new_game_message');
+    await retryUndeleted(new Map([['10', state]]));
+
+    expect(vi.mocked(tryDeleteDiscordMessage).mock.calls.filter(([, id]) => id === 'msg1')).toHaveLength(2);
+  });
+
+  it('stores a repost that waited behind an earlier write after the lock was lost', async () => {
+    const { state } = setup();
+    const gate = deferred<boolean>();
+    vi.mocked(setStreamerLive).mockReturnValueOnce(gate.promise);
+    const earlier = postAnnouncement(new Map(), makeStreamer(), makeStream());
+    await flushMicrotasks();
+    let current = true;
+
+    const edit = editAnnouncement(new Map(), state, makeStream(), 'new_game_message', () => current);
+    await flushMicrotasks();
+    current = false;
+    gate.resolve(true);
+    await Promise.all([earlier, edit]);
+
+    expect(setStreamerLive).toHaveBeenLastCalledWith(10, 'msg2', 'ch1', 'Chess');
+  });
+
+  it('takes the repost down when a write that timed out finds the streamer removed', async () => {
+    const { state } = setup();
+    const gate = deferred<boolean>();
+    vi.mocked(setStreamerLive).mockReturnValueOnce(gate.promise);
+    const liveStates = new Map([['10', state]]);
+
+    const edit = editAnnouncement(liveStates, state, makeStream(), 'new_game_message');
+    await vi.advanceTimersByTimeAsync(10_000); // PERSIST_TIMEOUT_MS
+    await edit;
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalledWith('ch1', 'msg2');
+    gate.resolve(false);
+    await flushMicrotasks();
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg2');
+    expect(liveStates.size).toBe(0);
+  });
+});
+
+describe('a repost whose timed-out write then fails (#1655)', () => {
+  it('leaves the repost up', async () => {
+    const channel = makeTextChannel();
+    channel.send.mockResolvedValue({ id: 'msg2', channelId: 'ch1' });
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    const gate = deferred<boolean>();
+    vi.mocked(setStreamerLive).mockReturnValueOnce(gate.promise);
+    const state = makeLiveState();
+    state.group = makeGroup({ delete_old_posts: true });
+
+    const edit = editAnnouncement(new Map(), state, makeStream(), 'new_game_message');
+    await vi.advanceTimersByTimeAsync(10_000); // PERSIST_TIMEOUT_MS
+    await edit;
+    gate.reject(new Error('lock wait timeout'));
+    await flushMicrotasks();
+
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalledWith('ch1', 'msg2');
   });
 });
 

@@ -23,8 +23,8 @@ export async function refreshAnnouncement(
   if (state.currentGame !== stream.game_name) {
     await editAnnouncement(liveStates, state, stream, 'new_game_message', isCurrent);
     if (isCurrent()) log.info(`${state.login} game changed to ${stream.game_name}`);
-  } else if (state.title !== stream.title || state.embedAhead) {
-    // Title change, or an embed to repair: refresh the existing post without re-announcing a game change
+  } else if (state.title !== stream.title || state.embedAhead || state.textStale) {
+    // Title change, or a post to repair: refresh the existing post without re-announcing a game change
     await editAnnouncement(liveStates, state, stream, 'live_message', isCurrent);
     if (isCurrent()) log.info(`${state.login} title or embed refreshed`);
   } else if (isCurrent()) {

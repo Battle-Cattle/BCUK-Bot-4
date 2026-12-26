@@ -112,9 +112,11 @@ async function reuseStoredMessage(
   groupsWithChanges: Set<number>,
   isCurrent: () => boolean,
 ): Promise<boolean> {
-  const track = () => liveStates.set(
-    String(streamer.id), makeLiveState(streamer, liveStream, streamer.discord_message_id, streamer.discord_channel_id),
-  );
+  // The post still shows what it did before the restart, so it is marked for a later poll to edit.
+  const track = () => liveStates.set(String(streamer.id), {
+    ...makeLiveState(streamer, liveStream, streamer.discord_message_id, streamer.discord_channel_id),
+    textStale: true,
+  });
   if (!getDiscordClient()) {
     track();
     return true;
@@ -204,35 +206,6 @@ export async function handleOfflineStreamerOnStartup(
   groupsWithChanges.add(streamer.group.id);
 }
 
-/** The number of the last startup live-check to have started. */
-let latestRun = 0;
-/** The number of the newest startup live-check to have had an answer. */
-let answeredRun = 0;
-/** What the last startup live-check to have started is watching: an older one must act on nothing else. */
-let watched: { logins: ReadonlyMap<string, string>; streamers: DbStreamerFull[] } = { logins: new Map(), streamers: [] };
-
-/**
- * Forgets what the last startup live-check was watching, for a restart to call before it reloads: until its own check
- * starts, and for good if it fails first, an older check's answer acts on nothing.
- */
-export function forgetWatched(): void {
-  watched = { logins: new Map(), streamers: [] };
-}
-
-/**
- * Narrows a check's answer to what the newest check watches. An answer a restart overtook is reconciled against the
- * newest records, so it can't post for a removed streamer or into a channel a group has left, or record a removed
- * login's stats.
- * @param loginToUserId - The logins this check asked about, by lowercased Twitch login.
- * @returns The logins still watched under the same user ID, and the newest check's streamer records.
- */
-function stillWatched(loginToUserId: ReadonlyMap<string, string>): { logins: Map<string, string>; streamers: DbStreamerFull[] } {
-  return {
-    logins: new Map([...loginToUserId].filter(([login, userId]) => watched.logins.get(login) === userId)),
-    streamers: watched.streamers,
-  };
-}
-
 /**
  * Runs the one-time live-status reconciliation performed when the bot starts:
  * fetches current live streams for all tracked streamers, reconciles each
@@ -251,13 +224,10 @@ export async function performStartupLiveCheck(
   streamersData: DbStreamerFull[],
 ): Promise<void> {
   const userIds = Array.from(loginToUserId.values());
-  watched = { logins: loginToUserId, streamers: streamersData };
   if (userIds.length === 0) return;
 
   let liveStreams: TwitchStream[];
-  // Numbered so a check that asked before a restart, and answers after this one, is dropped.
   const snapshot = nextSnapshot();
-  const run = ++latestRun;
   try {
     liveStreams = await getStreams(userIds);
   } catch (err) {
@@ -265,18 +235,12 @@ export async function performStartupLiveCheck(
     return;
   }
 
-  // Teardown doesn't wait for a boot-time check, so a restart's check can start while it is still reading. An answer older
-  // than one already applied is dropped. A newer check that has not answered may yet fail, so it doesn't count.
-  if (run < answeredRun) return;
-  answeredRun = run;
-
   const liveByUserId = new Map(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),
   );
 
-  const { logins, streamers } = stillWatched(loginToUserId);
   // Logins a later read has already answered are left to it.
-  const current = applyAnswers(logins, liveByUserId, snapshot);
+  const current = applyAnswers(loginToUserId, liveByUserId, snapshot);
   const groupsWithChanges = new Set<number>();
 
   // Each streamer's reconciliation (a different Discord message/channel) is independent, and
@@ -287,7 +251,7 @@ export async function performStartupLiveCheck(
   // while this startup pass is still posting/editing that streamer's announcement, and without
   // the lock both could see no liveStates entry and each post a "now live" message.
   await Promise.allSettled(
-    streamers.map(async (streamer) => {
+    streamersData.map(async (streamer) => {
       const loginKey = streamer.twitch_name?.toLowerCase();
       const userId = loginKey ? current.get(loginKey) : undefined;
       if (!loginKey || !userId) return;
