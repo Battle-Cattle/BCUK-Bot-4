@@ -8,6 +8,9 @@ import { listEventSubSubscriptions, deleteEventSubSubscription } from './twitchA
 import { getValidToken } from '../twitchUserTokens';
 import { SUBSCRIPTION_GROUPS, isGroupEnabled } from './twitchEventSubSubscriptionGroups';
 import { conditionsEqual, ensureSubscription, type SubscribeAttempt } from './twitchEventSubCreate';
+import {
+  formatSubscribeSummary, newSubscribeTally, recordAttempt, type SubscribeTally,
+} from './twitchEventSubSummary';
 import type { SubscribeOutcome } from './subscribeOutcome';
 import { setStreamerInfo } from './twitchEventSubDispatch';
 
@@ -53,12 +56,13 @@ function isOwnSubscription(condition: Record<string, string>, uid: string): bool
  *   {@link isOwnSubscription}) by {@link createSubscriptionsForStreamer} via
  *   {@link listOwnSubscriptions} — reused here instead of re-fetching the same paginated Helix
  *   listing a second time for this same subscribe pass.
+ * @returns How many subscriptions this call deleted (failed and already-gone ones aren't counted).
  */
 async function deleteStaleSubscriptions(
   uid: string, desired: Set<string>, created: ReadonlyMap<string, string>, userToken: string | null,
   existing: ReadonlyArray<{ id: string; type: string; condition: Record<string, string> }>,
-): Promise<void> {
-  if (!userToken) return;
+): Promise<number> {
+  if (!userToken) return 0;
   // Each deletion is isolated (and run concurrently, since they target different
   // subscriptions) so one failure (e.g. a transient Twitch API error) doesn't abort the rest
   // of the cleanup — leaving a still-undeleted stale duplicate would keep delivering
@@ -68,12 +72,14 @@ async function deleteStaleSubscriptions(
     const isStaleDuplicate = keptId !== undefined && sub.id !== keptId;
     return !desired.has(sub.type) || isStaleDuplicate;
   });
-  await Promise.allSettled(
+  const results = await Promise.all(
     staleSubs.map((sub) =>
-      deleteEventSubSubscription(sub.id, userToken).catch((err: unknown) => {
+      deleteEventSubSubscription(sub.id, userToken).then((removed) => removed, (err: unknown) => {
         log.error(`Failed to delete subscription ${sub.id} (${sub.type}) for uid ${uid}:`, err);
+        return false;
       })),
   );
+  return results.filter(Boolean).length;
 }
 
 /** Resolves the broadcaster's Twitch user ID. Uses the stored OAuth ID if available;
@@ -108,25 +114,21 @@ export interface StreamerEventSubData {
 }
 
 /** Desired subscription types alongside the ones freshly created this round, keyed by type,
- *  the count of specs that ended up live (created, kept, or reported by Twitch as already existing
- *  via a 409), the count that failed for a transient (non-auth) reason, and this streamer's own
+ *  the tally of what happened to each spec, and this streamer's own
  *  existing subscriptions as already fetched (see {@link createSubscriptionsForStreamer}). */
 interface SubscriptionResult {
   desired: Set<string>;
   created: Map<string, string>;
-  live: number;
-  transientFailures: number;
+  tally: SubscribeTally;
   ownSubscriptions: Array<{ id: string; type: string; condition: Record<string, string> }>;
 }
-
-
 
 /**
  * The result for a streamer nothing is subscribed for (bot not in their channel, or no token).
  * @returns A fresh, empty {@link SubscriptionResult}.
  */
 function emptySubscriptionResult(): SubscriptionResult {
-  return { desired: new Set(), created: new Map(), live: 0, transientFailures: 0, ownSubscriptions: [] };
+  return { desired: new Set(), created: new Map(), tally: newSubscribeTally(), ownSubscriptions: [] };
 }
 
 /**
@@ -136,7 +138,8 @@ function emptySubscriptionResult(): SubscriptionResult {
  * @param token - Streamer's user access token.
  * @param name - Streamer's Twitch login, for logging.
  * @param ownSubscriptions - The streamer's subscriptions as listed at the start of the round.
- * @returns The attempt's outcome, and the id of the existing subscription it deleted (or null).
+ * @returns The attempt's outcome, the id of the existing subscription now gone (or null), and
+ *   whether this call is what removed it.
  */
 async function reconcileSpec(
   sessionId: string,
@@ -144,12 +147,12 @@ async function reconcileSpec(
   token: string,
   name: string,
   ownSubscriptions: Awaited<ReturnType<typeof listOwnSubscriptions>>,
-): Promise<{ result: SubscribeAttempt; deletedId: string | null }> {
+): Promise<{ result: SubscribeAttempt; deletedId: string | null; replaced: boolean }> {
   const match = ownSubscriptions.find(
     (sub) => sub.type === spec.type && conditionsEqual(sub.condition, spec.condition),
   );
-  const { result, deleted } = await ensureSubscription(sessionId, spec, token, name, match);
-  return { result, deletedId: deleted && match ? match.id : null };
+  const { result, deleted, replaced } = await ensureSubscription(sessionId, spec, token, name, match);
+  return { result, deletedId: deleted && match ? match.id : null, replaced };
 }
 
 /**
@@ -166,8 +169,7 @@ async function reconcileSpec(
  * @returns The desired-types set, a type → id map of subscriptions actually created (or
  *   confirmed already-live on this session) this round (a type is absent from `created` on a
  *   genuine race — see {@link deleteStaleSubscriptions} — or when the create 409'd, since Twitch
- *   doesn't return the existing id), the live/transient-failure counts (see
- *   {@link SubscribeOutcome}), and this streamer's own existing
+ *   doesn't return the existing id), the per-spec tally, and this streamer's own existing
  *   subscriptions as fetched at the start of this call (with any id already deleted above removed)
  *   — reused by {@link deleteStaleSubscriptions} instead of it re-fetching the same listing.
  */
@@ -187,8 +189,7 @@ async function createSubscriptionsForStreamer(
   if (!token) return emptySubscriptionResult();
   const desired = new Set<string>();
   const created = new Map<string, string>();
-  // Per-outcome count of this round's specs (see SubscribeAttempt).
-  const tally: Record<SubscribeAttempt['kind'], number> = { live: 0, auth: 0, transient: 0 };
+  const tally = newSubscribeTally();
 
   const ownSubscriptions = await listOwnSubscriptions(token, uid, name);
   // Tracks ids ensureSubscription already deleted this round (a stale-session duplicate deleted
@@ -200,15 +201,15 @@ async function createSubscriptionsForStreamer(
     if (!isGroupEnabled(group, config, enabledAlerts)) continue;
     for (const spec of group.specs(uid)) {
       desired.add(spec.type);
-      const { result, deletedId } = await reconcileSpec(sessionId, spec, token, name, ownSubscriptions);
+      const { result, deletedId, replaced } = await reconcileSpec(sessionId, spec, token, name, ownSubscriptions);
       if (deletedId !== null) deletedThisRound.add(deletedId);
       if (result.kind === 'live' && result.id !== null) created.set(spec.type, result.id);
-      tally[result.kind]++;
+      recordAttempt(tally, spec.type, result, replaced);
     }
   }
 
   return {
-    desired, created, live: tally.live, transientFailures: tally.transient,
+    desired, created, tally,
     ownSubscriptions: ownSubscriptions.filter((sub) => !deletedThisRound.has(sub.id)),
   };
 }
@@ -274,7 +275,8 @@ export async function fetchValidEventSubToken(streamerId: number): Promise<strin
 }
 
 /** Creates all subscriptions for one streamer on their dedicated session, updates the
- *  dispatch-side streamer map, and cleans up stale subscriptions. Returns how many specs were
+ *  dispatch-side streamer map, cleans up stale subscriptions and logs one summary line for the
+ *  pass (see {@link formatSubscribeSummary}). Returns how many specs were
  *  desired, how many are actually live, and how many failed transiently (see
  *  {@link SubscribeOutcome}) — `StreamerConnection` needs all three to tell "nothing wanted" or
  *  "every create failed on auth/scope" (stop: retrying can't help until the user reconnects
@@ -288,9 +290,15 @@ export async function subscribeForStreamer(
 ): Promise<SubscribeOutcome> {
   const { uid, token, name, config, streamerId } = data;
   setStreamerInfo(uid, { login: name, streamerId, config });
-  const { desired, created, live, transientFailures, ownSubscriptions } = await createSubscriptionsForStreamer(sessionId, data);
-  await deleteStaleSubscriptions(uid, desired, created, token, ownSubscriptions);
-  return { desired: desired.size, live, transientFailures };
+  const { desired, created, tally, ownSubscriptions } = await createSubscriptionsForStreamer(sessionId, data);
+  const pruned = await deleteStaleSubscriptions(uid, desired, created, token, ownSubscriptions);
+  const summary = formatSubscribeSummary({ name, sessionId, desired: desired.size, tally, pruned });
+  log[summary.level](summary.message);
+  return {
+    desired: desired.size,
+    live: tally.created + tally.kept + tally.existed,
+    transientFailures: tally.failed.filter((f) => f.kind === 'transient').length,
+  };
 }
 
 /**

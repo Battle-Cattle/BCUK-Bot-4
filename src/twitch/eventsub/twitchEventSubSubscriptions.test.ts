@@ -34,7 +34,7 @@ vi.mock('../twitchChannelName', () => ({ normalizeTwitchChannelName: vi.fn((n: s
 vi.mock('./twitchApiEventSub', () => ({
   createEventSubSubscription: vi.fn().mockResolvedValue('sub-id-1'),
   listEventSubSubscriptions: vi.fn().mockResolvedValue([]),
-  deleteEventSubSubscription: vi.fn().mockResolvedValue(undefined),
+  deleteEventSubSubscription: vi.fn().mockResolvedValue(true),
 }));
 vi.mock('../twitchUserTokens', () => ({
   getValidToken: vi.fn().mockResolvedValue('token-abc'),
@@ -712,7 +712,8 @@ describe('subscribeForStreamer', () => {
     // pass attempt to delete the same id a second time (it was already removed above).
     expect(deleteEventSubSubscription).toHaveBeenCalledTimes(1);
     // Bound to a different (prior) session — routine post-reconnect cleanup, not an anomaly.
-    expect(logMock.info).toHaveBeenCalledWith(expect.stringContaining('sub-dead-follow'));
+    expect(logMock.debug).toHaveBeenCalledWith(expect.stringContaining('sub-dead-follow'));
+    expect(logMock.info).not.toHaveBeenCalledWith(expect.stringContaining('sub-dead-follow'));
     expect(logMock.warn).not.toHaveBeenCalledWith(expect.stringContaining('sub-dead-follow'));
   });
 
@@ -1049,7 +1050,7 @@ describe('error handling in subscription setup', () => {
     ] as any);
     vi.mocked(deleteEventSubSubscription)
       .mockRejectedValueOnce(new Error('delete failed'))
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce(true);
 
     await subscribeForStreamer('sess-delete-err', {
       uid: 'uid-delete-err',
@@ -1083,6 +1084,7 @@ describe('error handling in subscription setup', () => {
       } else {
         secondStarted = true;
       }
+      return true;
     });
 
     const call = subscribeForStreamer('sess-concurrent-delete', {
@@ -1135,12 +1137,88 @@ describe('error handling in subscription setup', () => {
   });
 });
 
+describe('subscribeForStreamer summary line', () => {
+  const data = {
+    uid: 'uid-sum', token: 'tok-sum', name: 'sumStreamer', streamerId: 1,
+    config: { follow_enabled: true, sub_enabled: true, raid_enabled: true } as any,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearAuthFailedSubs('sumStreamer');
+    vi.mocked(getActiveChannels).mockReturnValue(new Set(['sumstreamer']));
+    vi.mocked(listEventSubSubscriptions).mockResolvedValue([]);
+    vi.mocked(createEventSubSubscription).mockReset().mockResolvedValue('sub-id');
+    vi.mocked(deleteEventSubSubscription).mockReset().mockResolvedValue(true);
+  });
+
+  it('logs exactly one INFO line for the pass, however many types it creates', async () => {
+    const { desired } = await subscribeForStreamer('session-summary-1', data);
+
+    expect(desired).toBeGreaterThan(1);
+    expect(logMock.info).toHaveBeenCalledExactlyOnceWith(
+      `sumStreamer: subscribed ${desired}/${desired} on session session-summ (${desired} created, 0 kept, 0 already existed)`,
+    );
+    expect(logMock.warn).not.toHaveBeenCalled();
+  });
+
+  it('logs the line at DEBUG when every type is already live on this session', async () => {
+    await subscribeForStreamer('session-quiet', data);
+    const listed = vi.mocked(createEventSubSubscription).mock.calls.map(([type, , condition], i) => ({
+      id: `kept-${i}`, type, condition, sessionId: 'session-quiet', status: 'enabled',
+    }));
+    vi.mocked(listEventSubSubscriptions).mockResolvedValue(listed);
+    vi.clearAllMocks();
+
+    await subscribeForStreamer('session-quiet', data);
+
+    expect(logMock.info).not.toHaveBeenCalled();
+    expect(logMock.debug).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`0 created, ${listed.length} kept`));
+  });
+
+  it('counts successful prunes only', async () => {
+    vi.mocked(listEventSubSubscriptions).mockResolvedValue([
+      { id: 'gone', type: 'unwanted.a', condition: { broadcaster_user_id: 'uid-sum' } },
+      { id: 'stuck', type: 'unwanted.b', condition: { broadcaster_user_id: 'uid-sum' } },
+    ] as any);
+    vi.mocked(deleteEventSubSubscription).mockImplementation(async (id: string) => {
+      if (id === 'stuck') throw new Error('delete failed');
+      return true;
+    });
+
+    await subscribeForStreamer('session-prune', data);
+
+    expect(logMock.info).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/— pruned 1 unwanted\/duplicate$/));
+  });
+
+  it('does not report a subscription that was already gone as pruned', async () => {
+    vi.mocked(listEventSubSubscriptions).mockResolvedValue([
+      { id: 'absent', type: 'unwanted.a', condition: { broadcaster_user_id: 'uid-sum' } },
+    ] as any);
+    vi.mocked(deleteEventSubSubscription).mockResolvedValue(false);
+
+    await subscribeForStreamer('session-absent', data);
+
+    expect(logMock.info).toHaveBeenCalledExactlyOnceWith(expect.not.stringContaining('pruned'));
+  });
+
+  it('logs one ERROR line naming the transient failure, besides the per-type error', async () => {
+    vi.mocked(createEventSubSubscription).mockRejectedValueOnce(new Error('503'));
+
+    await subscribeForStreamer('session-fail', data);
+
+    expect(logMock.info).not.toHaveBeenCalled();
+    expect(logMock.error).toHaveBeenCalledTimes(2);
+    expect(logMock.error).toHaveBeenLastCalledWith(expect.stringMatching(/— failed: \S+ \(transient\)$/));
+  });
+});
+
 describe('removeSessionSubscriptions', () => {
   const data = { uid: 'uid-1', token: 'tok-1', name: 'stoppedStreamer', config: null, streamerId: 1 };
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(deleteEventSubSubscription).mockResolvedValue(undefined);
+    vi.mocked(deleteEventSubSubscription).mockResolvedValue(true);
   });
 
   it("deletes only this streamer's subscriptions bound to the stopped session", async () => {

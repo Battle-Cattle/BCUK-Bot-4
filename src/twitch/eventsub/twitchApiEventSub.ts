@@ -90,14 +90,15 @@ export async function listEventSubSubscriptions(
  * Deletes an EventSub subscription. A 404 (already gone) counts as success.
  * @param id - Subscription ID.
  * @param token - Access token authorised to manage the subscription.
- * @returns Resolves once the subscription is deleted or confirmed absent.
+ * @returns True if this call deleted it, false if it was already gone.
  * @throws On any other non-OK response.
  */
-export async function deleteEventSubSubscription(id: string, token: string): Promise<void> {
+export async function deleteEventSubSubscription(id: string, token: string): Promise<boolean> {
   const res = await twitchFetch(
     `https://api.twitch.tv/helix/eventsub/subscriptions?id=${encodeURIComponent(id)}`,
     { method: 'DELETE', headers: authHeaders(token) },
   );
-  if (res.status === 404) return;
+  if (res.status === 404) return false;
   assertHelixOk(res, 'deleteEventSubSubscription');
+  return true;
 }
