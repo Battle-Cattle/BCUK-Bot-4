@@ -114,16 +114,16 @@ export function renderView(res: Response, view: string, data?: unknown): void {
  * @param status - HTTP status code to set.
  * @param message - Human-readable error message shown to the user.
  * @param sessionUser - Current session user, or `undefined` if unauthenticated.
- * @param csrfToken - The request's CSRF token, so the nav's Logout form works on the error page.
  */
 export function renderError(
   res: Response,
   status: number,
   message: string,
   sessionUser: SessionUser | undefined,
-  csrfToken = '',
 ): void {
   res.status(status);
+  // The app puts the session's token on every signed-in request; the nav's Logout form posts it.
+  const csrfToken = (res.locals.csrfToken as string | undefined) ?? '';
   renderView(res, 'error', { message, user: sessionUser ?? null, csrfToken });
 }
 

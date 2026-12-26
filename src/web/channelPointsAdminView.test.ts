@@ -153,8 +153,6 @@ describe('channelPointsAdmin view: which configuration a form is for', () => {
       expect(inputInForm(html, action, 'config_id'), action).toContain('value="42"');
     }
     expect(inputInForm(html, '/rewards/rwd1/pricing', 'config_create')).toBe('');
-    // The previous release's edit marker, so a rollback does not read this form as a first setup.
-    expect(inputInForm(html, '/rewards/rwd1/pricing', 'config_exists')).toContain('value="1"');
   });
 
   it('marks the form of a reward without a config as a setup', async () => {

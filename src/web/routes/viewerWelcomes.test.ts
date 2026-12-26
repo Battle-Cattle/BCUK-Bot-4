@@ -21,6 +21,7 @@ vi.mock('../csrf', () => ({
   csrfProtection: (req: any, res: any, next: any) => {
     if (req.headers['x-bad-csrf']) return res.status(403).end();
     req.csrfToken = () => 'test-csrf-token';
+    res.locals.csrfToken = 'test-csrf-token';
     next();
   },
 }));

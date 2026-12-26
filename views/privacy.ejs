@@ -5,7 +5,7 @@
   <main class="container">
     <section class="section">
       <h2 class="section-title">Privacy &amp; Cookies</h2>
-      <p class="muted mb-075">Last updated: 24 December 2026</p>
+      <p class="muted mb-075">Last updated: 26 December 2026</p>
 
       <p class="mb-1">In short: we only store what's needed to run the bot and dashboard. We don't use analytics,
         advertising, or tracking cookies, and we don't record or store your Discord or Twitch chat
@@ -79,9 +79,17 @@
               The bot posts your message in that channel's chat on your first message of a stream. The streamer can see it on their Welcome Messages page, and edit or remove it there.</li>
             <li>If a streamer's reward waits for their companion app to confirm it ran: your Twitch login, the
               reward, when you redeemed it and whether it was completed or refunded.</li>
+            <li>If you use a streamer's advanced command in their Twitch chat: your Twitch login, the command,
+              when you used it, the Loyalty Points it cost, and whether it succeeded or was refunded, with the
+              reason for a refund.</li>
+            <li>If you win Loyalty Points in a raffle in a streamer's chat: your Twitch login, the amount, when
+              you won and whether the points were added.</li>
+            <li>If a streamer excludes your Twitch account from earning Loyalty Points on a
+              channel: your Twitch login.</li>
           </ul>
-          <p>The Recent Events feed, Loyalty Points balances, welcome messages and companion confirmation records
-            above are the data we store about Twitch viewers who aren't signed-in users of this site.</p>
+          <p>The Recent Events feed, Loyalty Points balances and exclusions, welcome messages, companion confirmation
+            records, advanced command uses and raffle wins above are the data we store about Twitch viewers who
+            aren't signed-in users of this site.</p>
           <p>We do not record or transcribe voice channel audio, and we do not store the content of Discord
             messages or Twitch chat (text typed with a channel point redemption, described above, is the
             exception). The bot reads messages to spot its own commands and, on a channel
@@ -126,9 +134,11 @@
             <li>If your account is removed from the system, the data held against that account is deleted with it,
               including any encrypted Twitch tokens, passkeys, push subscriptions, your companion app token and, if
               you're a streamer, your own channel's records. A Streamdeck key hash is not deleted automatically, so
-              ask for that to be removed too. Data about you as a viewer of other streamers' channels, including Recent
-              Events entries, Loyalty Points balances, welcome messages and companion confirmation records, is stored
-              against your Twitch identity and is not deleted with your account. You can ask a server administrator to
+              ask for that to be removed too. Files you uploaded (overlay videos, and alert images and sounds) are not
+              deleted automatically either, and a video you added to the public video library stays there. Data about
+              you as a viewer of other streamers' channels, including Recent Events entries, Loyalty Points balances
+              and exclusions, welcome messages, companion confirmation records, advanced command uses and raffle
+              wins, is stored against your Twitch identity and is not deleted with your account. You can ask a server administrator to
               delete it.</li>
             <li>You can disconnect Twitch stream notifications at any time from User Settings, which
               deletes your stored Twitch tokens.</li>
@@ -145,6 +155,9 @@
               welcome message does not change that copy. The welcome message record is deleted if the streamer connects a different Twitch
               account, the channel is removed from stream monitoring or its owner's account is removed.
               Disconnecting Twitch does not delete it.</li>
+            <li>Records of advanced command uses and raffle wins are kept until the streamer's channel is removed from
+              stream monitoring or its owner's account is removed. A Loyalty Points
+              exclusion is also deleted when the streamer lifts it.</li>
             <li>A companion confirmation record is deleted about 6 hours after the redemption is completed or
               refunded.</li>
           </ul>
