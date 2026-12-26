@@ -728,6 +728,25 @@ describe('Stream Deck key change ordering', () => {
   });
 
   it.each([
+    ['self', selfRevoke],
+    ['admin', () => adminRevoke()],
+  ])('a %s revoke keeps the rotation dedupe window, so a duplicate rotate gets the same key', async (_name, revoke) => {
+    await rotate();
+    await revoke();
+
+    const res = await rotate();
+
+    expect((res.body as any).locals.newKey).toBe('b'.repeat(64));
+    expect(rotateApiKey).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['/streamdeck-key', '/admin/streamdeck-keys'])('GET %s passes ?error=outcome_unknown to the page', async (page) => {
+    const res = await supertest(buildApp()).get(`${page}?error=outcome_unknown`);
+
+    expect((res.body as any).locals.error).toBe('outcome_unknown');
+  });
+
+  it.each([
     ['/streamdeck-key/request', createApiKeyAndRequestGuildAccess, '', '/streamdeck-key'],
     ['/streamdeck-key/rotate', rotateApiKey, '', '/streamdeck-key'],
     ['/streamdeck-key/revoke', revokeApiKey, '', '/streamdeck-key'],
