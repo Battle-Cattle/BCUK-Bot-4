@@ -144,6 +144,7 @@ describe('public/api-keys.js', () => {
     });
 
     expect(address.textContent).toBe('https://bot.example.com');
+    expect(addEventListener).toHaveBeenCalledOnce();
     addEventListener.mock.calls[0]![1]({});
     const confirmed = confirmSubmit.mock.calls.map((call) => [call[1], (call[2] as () => string)()]);
     expect(confirmed.map(([name]) => name)).toEqual([

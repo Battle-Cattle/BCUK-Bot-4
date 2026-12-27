@@ -61,7 +61,8 @@ describe('API keys (real MySQL)', () => {
   });
 
   it('removes a deleted user\'s keys, permissions and approvals', async () => {
-    const { discordId } = await memberWithKeys();
+    const { discordId, guildId } = await memberWithKeys();
+    await insertRow('api_guild_approval', { discord_id: discordId, guild_id: guildId, status: 'approved' });
 
     await getPool().execute('DELETE FROM `user` WHERE discord_id = ?', [discordId]);
 
