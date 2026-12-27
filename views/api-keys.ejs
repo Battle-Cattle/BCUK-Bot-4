@@ -18,7 +18,7 @@
         'companion.events': 'Receive companion events and report back on them',
       }; %>
       <% const defaultPermissions = permissions.filter(function (p) { return p !== 'companion.events'; }); %>
-      <% const day = function (date) { return date ? date.toLocaleDateString() : 'never'; }; %>
+      <% const day = function (date) { return new Date(date).toLocaleDateString('en-GB'); }; %>
       <% const severalServers = !!(user.guilds && user.guilds.length > 1); %>
 
       <% if (error) { %>
@@ -108,7 +108,7 @@
             <p class="text-muted-sm">
               <%= key.hint ? 'Ends in ' + key.hint : 'Ending not recorded' %> ·
               <%= key.origin === 'app_login' ? 'Made by an app login' : 'Made on this page' %> ·
-              Created <%= day(key.createdAt) %> · Last used <%= day(key.lastUsedAt) %> ·
+              Created <%= day(key.createdAt) %> · Last use not tracked yet ·
               Expires after <%= key.inactivityDays %> days without use
             </p>
             <ul class="text-muted-sm">
@@ -210,7 +210,7 @@
             <li>Enter <span class="mono" id="sd-server-url">this site's address</span> as the Server URL, and paste a key made above.</li>
             <li>Press <strong>Refresh Commands</strong>, choose what the button does, and press it.</li>
           </ol>
-          <p class="muted">Once the plugin supports logging in through your browser, you won't need to create a key by hand.</p>
+          <p class="muted">Once the plugin and apps support logging in through your browser, you won't need to create a key by hand.</p>
 
           <details class="mt-1">
             <summary>For companion app developers</summary>

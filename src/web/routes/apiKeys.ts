@@ -206,7 +206,7 @@ router.post('/api-keys/create', csrfProtection, async (req, res) => {
   const { discordId } = getSessionUser(req);
   try {
     const made = await runUserMutation(discordId, () =>
-      secretOnce(discordId, `create:${marker}`, () => createApiKey(discordId, settings, marker)));
+      secretOnce(discordId, `create:${marker}:${JSON.stringify(settings)}`, () => createApiKey(discordId, settings, marker)));
     await showSecret(req, res, made);
   } catch (err) {
     redirectFailure(res, err, { stale: 'already_created', failed: 'create_failed' });
@@ -216,7 +216,7 @@ router.post('/api-keys/create', csrfProtection, async (req, res) => {
 router.post('/api-keys/revoke-all', csrfProtection, async (req, res) => {
   const { discordId } = getSessionUser(req);
   try {
-    // Written at once, not queued: a stalled change must not hold up a revoke.
+    // Not queued: a stalled change elsewhere in the user's queue must not hold up a revoke.
     disconnectCompanionKeys(discordId, await revokeAllApiKeys(discordId));
     res.redirect('/api-keys');
   } catch (err) {

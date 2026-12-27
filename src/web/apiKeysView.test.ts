@@ -74,6 +74,22 @@ describe('views/api-keys.ejs', () => {
     expect(html).not.toContain('action="/api-keys/revoke-all"');
   });
 
+  it('shows when a key was made and its limit, and no invented last use', async () => {
+    const html = await render({ keys: [key({ createdAt: new Date(2026, 2, 4), lastUsedAt: new Date() })] });
+
+    expect(html).toContain('Created 04/03/2026');
+    expect(html).toContain('Last use not tracked yet');
+    expect(html).toContain('Expires after 30 days without use');
+  });
+
+  it('gives the plugin\'s release notes, install and key-pasting steps', async () => {
+    const html = await render();
+
+    expect(html).toContain('href="https://github.com/Battle-Cattle/BCUK-StreamDeck-Plugin/releases"');
+    expect(html).toContain('To update, download and install it again');
+    expect(html).toContain('paste a key made above');
+  });
+
   it('says when a key has no recorded ending or needs regenerating, and offers to revoke all', async () => {
     const html = await render({ keys: [key({ hint: null }), key({ id: 8, regenerateRequired: true, origin: 'app_login' })] });
 

@@ -108,6 +108,22 @@ describe('POST /api-keys/create', () => {
     expect(createApiKey).toHaveBeenCalledOnce();
   });
 
+  it('gives two submits that arrive together the same secret', async () => {
+    const [first, second] = await Promise.all([post('/api-keys/create', createForm), post('/api-keys/create', createForm)]);
+
+    expect([first.body.locals.newSecret, second.body.locals.newSecret]).toEqual(['bcuk_secret', 'bcuk_secret']);
+    expect(createApiKey).toHaveBeenCalledOnce();
+  });
+
+  it('does not hand one tab\'s secret to a form asking for different settings', async () => {
+    await post('/api-keys/create', createForm);
+    vi.mocked(createApiKey).mockRejectedValue(new StaleKeyFormError());
+
+    const res = await post('/api-keys/create', { ...createForm, name: 'Other' });
+
+    expect(res.headers.location).toBe('/api-keys?error=already_created');
+  });
+
   it('does not show a key again once it has been revoked', async () => {
     await post('/api-keys/create', createForm);
     vi.mocked(isApiKeyVersionCurrent).mockResolvedValue(false);
