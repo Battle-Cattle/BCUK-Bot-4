@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
 import {
-  createApiKeyAndRequestGuildAccess, denyApiKey, getGuildStatusForKey, requestGuildAccessForExistingKey, revokeApiKey,
-  revokeApiKeyAsAdmin,
+  approveApiKey, createApiKeyAndRequestGuildAccess, denyApiKey, getAllApiKeys, getGuildStatusForKey, getPendingRequests,
+  requestGuildAccessForExistingKey, revokeApiKey, revokeApiKeyAsAdmin,
 } from './streamdeckKeys';
 import { AccessLevel } from './users';
 import { insertRow } from '../test-utils/realDbRows';
@@ -59,6 +59,20 @@ describe('last_revoked_at (real MySQL)', () => {
     await revokeApiKey(discordId, guildId);
     await requestGuildAccessForExistingKey(discordId, AccessLevel.USER, guildId);
     expect(await lastRevokedAt(discordId, guildId)).toEqual(revoked);
+  });
+});
+
+describe('approval pages (real MySQL)', () => {
+  it('lists a pending request, then shows it approved by the admin', async () => {
+    const { discordId, guildId } = await keyAndGuild();
+    const adminId = String((await insertRow('user')).discord_id);
+    await requestGuildAccessForExistingKey(discordId, AccessLevel.USER, guildId);
+    expect((await getPendingRequests(guildId)).map((r) => r.discord_id)).toEqual([discordId]);
+
+    await approveApiKey(discordId, adminId, guildId);
+
+    expect(await getPendingRequests(guildId)).toEqual([]);
+    expect(await getAllApiKeys(guildId)).toMatchObject([{ discord_id: discordId, status: 'approved', approved_by: adminId }]);
   });
 });
 
@@ -138,5 +152,6 @@ describe('revokeApiKeyAsAdmin (real MySQL)', () => {
     expect(await revoke).toBe(true);
     await demotion;
     expect(await getGuildStatusForKey(discordId, guildId)).toMatchObject({ status: 'revoked' });
+    expect(await lastRevokedAt(discordId, guildId)).toBeInstanceOf(Date);
   });
 });

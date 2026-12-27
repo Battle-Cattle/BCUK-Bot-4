@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
 import { createHash } from 'node:crypto';
 import { findDiscordIdByTokenHash } from './companionTokens';
-import { findKeyByHash } from './streamdeckKeys';
+import { findKeyByHash, getApprovedGuildIdsForKey, isKeyApprovedForGuild } from './streamdeckKeys';
 import { getPool } from './pool';
 import { runMigrations } from './migrations';
 import { createdTables, loadMigrationFiles, MIGRATIONS_DIR } from '../shared/migrationFiles';
@@ -110,6 +110,7 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
   const APPROVER = '223456789012345678';
   const GUILDS = ['901', '902', '903', '904'];
   const STATUSES = ['pending', 'approved', 'revoked', 'denied'];
+  const CREATED = '2025-03-04 05:06:07';
   const hashOf = (secret: string) => createHash('sha256').update(secret).digest('hex');
 
   /** Recreates the old Stream Deck tables as older installs have them, with string ids. */
@@ -128,7 +129,8 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
     for (const discordId of [MEMBER, NEIGHBOUR, APPROVER]) await insertRow('user', { discord_id: discordId, is_owner: 0 });
     for (const guildId of GUILDS) await insertRow('guild', { guild_id: guildId });
     for (const discordId of [MEMBER, NEIGHBOUR]) await insertRow('guild_member', { guild_id: GUILDS[0], discord_id: discordId });
-    const addKey = 'INSERT INTO streamdeck_api_keys (discord_id, key_hash, created_at) VALUES (?, ?, NOW())';
+    await insertRow('guild_member', { guild_id: GUILDS[1], discord_id: MEMBER }); // where their approval is
+    const addKey = `INSERT INTO streamdeck_api_keys (discord_id, key_hash, created_at) VALUES (?, ?, '${CREATED}')`;
     await getPool().execute(addKey, [MEMBER, hashOf('deck-member')]);
     await getPool().execute(addKey, [NEIGHBOUR, hashOf('deck-neighbour')]);
     for (const [i, status] of STATUSES.entries()) {
@@ -138,7 +140,7 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
         [MEMBER, GUILDS[i]!, status, status === 'approved' ? APPROVER : null],
       );
     }
-    const addToken = 'INSERT INTO companion_app_tokens (discord_id, key_hash, created_at, revoked_at) VALUES (?, ?, NOW(), ?)';
+    const addToken = `INSERT INTO companion_app_tokens (discord_id, key_hash, created_at, revoked_at) VALUES (?, ?, '${CREATED}', ?)`;
     await getPool().execute(addToken, [MEMBER, hashOf('app-member'), null]);
     await getPool().execute(addToken, [NEIGHBOUR, hashOf('app-neighbour'), new Date()]);
   }
@@ -171,6 +173,21 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
       expect(await findDiscordIdByTokenHash(hashOf('app-neighbour'))).toBeNull();
       expect(await findKeyByHash(hashOf('app-member'))).toBeNull();
       expect(await findDiscordIdByTokenHash(hashOf('deck-member'))).toBeNull();
+      expect(await isKeyApprovedForGuild(MEMBER, GUILDS[1]!)).toBe(true);
+      expect(await getApprovedGuildIdsForKey(MEMBER)).toEqual([GUILDS[1]]);
+
+      const [keys] = await getPool().query<mysql.RowDataPacket[]>(
+        `SELECT k.name, k.origin, k.created_at = ? AND k.secret_created_at = ? AS keptAge,
+                k.last_used_at > NOW() - INTERVAL 1 MINUTE AS usedNow,
+                GROUP_CONCAT(p.permission ORDER BY p.permission) AS permissions
+         FROM api_key k JOIN api_key_permission p ON p.api_key_id = k.id
+         WHERE k.discord_id = ? GROUP BY k.id ORDER BY k.name`,
+        [CREATED, CREATED, MEMBER],
+      );
+      expect(keys.map((k) => [k.name, k.origin, Number(k.keptAge), Number(k.usedNow), k.permissions])).toEqual([
+        ['Companion app', 'app_login', 1, 1, 'companion.events'],
+        ['Stream Deck', 'manual', 1, 1, 'commands.manage,commands.trigger,raffle.start,sfx.play,videos.play,voice.control'],
+      ]);
 
       const [approvals] = await getPool().query<mysql.RowDataPacket[]>(
         `SELECT status, approved_by, last_revoked_at IS NOT NULL AS stamped FROM api_guild_approval
