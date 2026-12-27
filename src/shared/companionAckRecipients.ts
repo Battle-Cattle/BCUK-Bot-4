@@ -14,6 +14,8 @@ interface Recipients {
   error: string | null;
   /** A companion ran it, so no failure may refund it, even if recording the success failed. */
   succeeded: boolean;
+  /** A disconnect has started the refund, so later disconnects don't start another. */
+  refunding: boolean;
   onAllFailed: (error: string | null) => void;
 }
 
@@ -43,7 +45,7 @@ export function expectCompanionAcks(
   eventId: string, discordId: string, keyIds: readonly number[] | undefined, onAllFailed: (error: string | null) => void,
 ): void {
   if (!keyIds?.length) return;
-  events.set(eventId, { discordId, keyIds, failed: new Set(), error: null, succeeded: false, onAllFailed });
+  events.set(eventId, { discordId, keyIds, failed: new Set(), error: null, succeeded: false, refunding: false, onAllFailed });
 }
 
 /**
@@ -67,7 +69,8 @@ function nobodyLeft(event: Recipients): boolean {
 export function isFinalCompanionFailure(eventId: string, keyId: number, error: string | null): boolean {
   const event = events.get(eventId);
   if (!event) return true;
-  if (event.succeeded) return false;
+  // A key that was never sent the event says nothing about whether a recipient can still run it.
+  if (event.succeeded || !event.keyIds.includes(keyId)) return false;
   event.failed.add(keyId);
   event.error = error;
   return nobodyLeft(event);
@@ -88,9 +91,12 @@ export function recordCompanionSuccess(eventId: string): void {
  * @param discordId - Discord snowflake of the keys' owner.
  */
 export function recheckCompanionAcks(discordId: string): void {
-  for (const [eventId, event] of events) {
-    if (event.discordId !== discordId || event.succeeded || event.failed.size === 0 || !nobodyLeft(event)) continue;
-    events.delete(eventId);
+  for (const event of events.values()) {
+    if (event.discordId !== discordId || event.succeeded || event.refunding) continue;
+    if (event.failed.size === 0 || !nobodyLeft(event)) continue;
+    // Kept until the ledger resolves or times out the event: if this refund can't be saved, a
+    // success arriving meanwhile must still be remembered.
+    event.refunding = true;
     event.onAllFailed(event.error);
   }
 }

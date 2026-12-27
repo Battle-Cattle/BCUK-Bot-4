@@ -73,6 +73,11 @@ describe('POST /commands/ack', () => {
     expect(ack.error).toHaveLength(255);
   });
 
+  it('lower-cases the event id, so the in-memory ledgers see one spelling', async () => {
+    await supertest(app()).post('/commands/ack').send({ eventId: EVENT_ID.toUpperCase(), ok: true }).expect(200);
+    expect(acknowledgeAdvancedCommandUse).toHaveBeenCalledWith(EVENT_ID, { ok: true, error: null, keyId: 7 });
+  });
+
   it('passes a success acknowledgement on and reports an already-resolved use', async () => {
     vi.mocked(acknowledgeAdvancedCommandUse).mockResolvedValue(false);
     const res = await supertest(app()).post('/commands/ack').send({ eventId: EVENT_ID, ok: true }).expect(200);

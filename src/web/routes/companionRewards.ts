@@ -79,8 +79,9 @@ router.get('/rewards', ...requireApiPermission('companion.events'), async (req, 
  * Twitch; failure cancels it (refunding the viewer) and takes its increment back off the reward's
  * dynamic price. The redemption must belong to the authenticated streamer.
  * @param req - Express request; JSON body `{ eventId, ok, error? }`, where `eventId` is the event's `id`.
- * @param res - `{ ok: true, resolved }` (`resolved` false when the redemption was already resolved,
- *   e.g. after the acknowledgement timeout), 400 for a malformed body, 404 for an unknown or
+ * @param res - `{ ok: true, resolved }` (`resolved` false when this call didn't resolve the
+ *   redemption: it was already resolved, e.g. after the acknowledgement timeout, or it's a failure
+ *   and another companion may still run it), 400 for a malformed body, 404 for an unknown or
  *   another streamer's redemption, or 500 on an error.
  */
 router.post('/rewards/ack', ...requireApiPermission('companion.events'), (req, res) => handleCompanionAck(req, res, {

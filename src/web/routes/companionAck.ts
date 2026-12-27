@@ -18,11 +18,12 @@ interface CompanionAck {
 /**
  * Reads a well-formed `eventId` from a request body.
  * @param body - The parsed JSON body.
- * @returns The event id, or null if missing or malformed.
+ * @returns The event id in lower case, or null if missing or malformed. The database matches ids
+ *   whatever their case, but the in-memory ledgers don't, so they only ever see one spelling.
  */
 function parseEventId(body: unknown): string | null {
   const { eventId } = (body ?? {}) as { eventId?: unknown };
-  return typeof eventId === 'string' && EVENT_ID_PATTERN.test(eventId) ? eventId : null;
+  return typeof eventId === 'string' && EVENT_ID_PATTERN.test(eventId) ? eventId.toLowerCase() : null;
 }
 
 /**
@@ -74,8 +75,9 @@ export interface CompanionAckHandler {
  * the authenticated streamer, then applies it.
  * @param req - Express request; `req.apiKey` is set by `requireApiPermission`, JSON body
  *   `{ eventId, ok, error? }`.
- * @param res - `{ ok: true, resolved }` (`resolved` false when the event was already resolved, e.g.
- *   after the acknowledgement timeout, or for a failure while another companion may still run it), 400 for a malformed body, 404 for an unknown or another
+ * @param res - `{ ok: true, resolved }` (`resolved` false when this call didn't resolve the event:
+ *   it was already resolved, e.g. after the acknowledgement timeout, or it's a failure and another
+ *   companion may still run it), 400 for a malformed body, 404 for an unknown or another
  *   streamer's event, or 500 on an error.
  * @param handler - The route's lookups and acknowledgement.
  * @returns Resolves once the response is sent.

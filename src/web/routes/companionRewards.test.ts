@@ -158,6 +158,11 @@ describe('POST /rewards/ack', () => {
     expect(acknowledgeRedemption).toHaveBeenCalledWith(REDEMPTION_ID, { ok: false, error: 'bulb offline', keyId: 7 });
   });
 
+  it('lower-cases the event id, so the in-memory ledger sees one spelling', async () => {
+    await supertest(buildApp()).post('/rewards/ack').send({ eventId: REDEMPTION_ID.toUpperCase(), ok: true }).expect(200);
+    expect(acknowledgeRedemption).toHaveBeenCalledWith(REDEMPTION_ID, { ok: true, error: null, keyId: 7 });
+  });
+
   it('refuses another streamer\'s redemption', async () => {
     vi.mocked(getRedemptionAckStreamerId).mockResolvedValueOnce(99);
 

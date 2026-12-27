@@ -64,6 +64,24 @@ describe('companion ack recipients', () => {
     expect(isFinalCompanionFailure('e1', 2, null)).toBe(false);
   });
 
+  it('remembers a success that follows a disconnect-started refund', () => {
+    isFinalCompanionFailure('e1', 1, 'a');
+    connected.delete(2);
+    recheckCompanionAcks('u1');
+
+    recordCompanionSuccess('e1');
+
+    expect(isFinalCompanionFailure('e1', 1, 'a')).toBe(false);
+  });
+
+  it('ignores a failure from a key that was never sent the event', () => {
+    expect(isFinalCompanionFailure('e1', 9, 'a')).toBe(false);
+    connected.clear();
+    recheckCompanionAcks('u1');
+
+    expect(onAllFailed).not.toHaveBeenCalled();
+  });
+
   it.each([[undefined], [[]]])('tracks nothing for recipients %j, so a failure counts at once', (keyIds) => {
     forgetCompanionAcks('e1');
     expectCompanionAcks('e1', 'u1', keyIds, onAllFailed);
