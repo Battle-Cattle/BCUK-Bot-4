@@ -111,6 +111,14 @@ describe('a key older than a server\'s revoke (real MySQL)', () => {
     expect(await isKeyApprovedForGuild(keyId, guildId)).toBe(false);
   });
 
+  it('lists no server the owner has been removed from', async () => {
+    const { discordId, guildId, otherGuildId, keyId } = await memberWithKey();
+
+    await getPool().execute('DELETE FROM guild_member WHERE guild_id = ? AND discord_id = ?', [guildId, discordId]);
+
+    expect((await getApiKeyServers(keyId)).map((s) => s.guildId)).toEqual([otherGuildId]);
+  });
+
   it('names the key and its owner', async () => {
     const { keyId } = await memberWithKey();
 

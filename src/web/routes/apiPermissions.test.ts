@@ -14,6 +14,8 @@ vi.hoisted(() => {
 vi.mock('../../db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../db')>()),
   findActiveKeyByHash: vi.fn(async () => ({ id: 1, discordId: '42', permissions: [] })),
+  getApiKeyDetails: vi.fn(async () => ({ name: 'Stream Deck', ownerName: null })),
+  getApiKeyServers: vi.fn(async () => []),
 }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => mockLogger() }));
 vi.mock('../../shared/rateLimitLog', () => ({ recordRateLimitedPath: vi.fn() }));
@@ -112,5 +114,17 @@ describe('API key routes', () => {
 
     expect(res.status).toBe(403);
     expect(res.body).toEqual({ ok: false, error: 'missing_permission', permission: EXPECTED[route]![0] });
+  });
+});
+
+describe('GET /api/key among the other routes', () => {
+  it('takes a Bearer key with no session, ahead of the panel\'s /api routes', async () => {
+    const app = express();
+    mountRoutes(app, { streamdeckLimiter: (_req, _res, next) => next() });
+
+    const res = await request(app).get('/api/key').set('Authorization', 'Bearer tok');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ok: true, name: 'Stream Deck' });
   });
 });

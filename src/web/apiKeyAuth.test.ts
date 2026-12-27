@@ -96,6 +96,18 @@ describe('permission checks', () => {
   });
 });
 
+describe('a key holding both kinds of permission', () => {
+  it('reaches Stream Deck and companion routes', async () => {
+    vi.mocked(findActiveKeyByHash).mockResolvedValue(keyWith('both-user', ['sfx.play', 'companion.events']));
+    const a = app();
+    a.get('/companion', ...requireApiPermission('companion.events'), (_req, res) => { res.json({ ok: true }); });
+
+    for (const path of ['/sfx', '/companion']) {
+      expect((await request(a).get(path).set('Authorization', 'Bearer tok')).status, path).toBe(200);
+    }
+  });
+});
+
 describe('per-user Stream Deck rate limit', () => {
   it('is shared by two keys of one user across routes, and not by another user', async () => {
     vi.mocked(findActiveKeyByHash).mockImplementation(async (hash) => ({
