@@ -221,12 +221,14 @@ export function streamdeckLimiterKey(req: Request): string {
 /**
  * Whether a request is for an API key route that has its own token-keyed limiter (the Stream Deck
  * API and `GET /api/key`), so the IP and session limiters leave it alone. `/api/key` is matched
- * exactly: a prefix would also exempt any `/api/keys…` panel route.
+ * exactly: a prefix would also exempt any `/api/keys…` panel route, and only for the methods its
+ * route handles, as any other method never reaches its limiter.
  * @param req - Express request object
  * @returns true for a Stream Deck or key-info request
  */
 function hasApiKeyLimiter(req: Request): boolean {
-  return req.path.startsWith('/api/streamdeck') || req.path === '/api/key';
+  if (req.path === '/api/key') return req.method === 'GET' || req.method === 'HEAD';
+  return req.path.startsWith('/api/streamdeck');
 }
 
 /**

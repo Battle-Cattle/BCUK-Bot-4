@@ -82,6 +82,10 @@ describe('the IP and session limiters', () => {
     expect(sessionLimiterSkip(at('/api/key'))).toBe(true);
   });
 
+  it('still count other methods on /api/key, which never reach its limiter', () => {
+    expect(generalLimiterSkip({ ...anonymous('/api/key'), method: 'POST' })).toBe(false);
+  });
+
   it('still count the panel routes under /api', () => {
     expect(generalLimiterSkip(anonymous('/api/keys'))).toBe(false);
     expect(preSessionLimiterSkip(anonymous('/api/keys'))).toBe(false);
