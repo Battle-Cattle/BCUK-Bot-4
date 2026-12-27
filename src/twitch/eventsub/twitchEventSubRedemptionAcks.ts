@@ -15,7 +15,7 @@ import {
   type RedemptionRefundReason,
 } from '../../db';
 import { ackTimerDelayMs, canExtendAckHold } from '../../shared/ackHold';
-import { expectCompanionAcks, forgetCompanionAcks, isFinalCompanionFailure, recordCompanionSuccess } from '../../shared/companionAckRecipients';
+import { expectCompanionAcks, forgetCompanionAcks, hasCompanionSuccess, isFinalCompanionFailure, recordCompanionSuccess } from '../../shared/companionAckRecipients';
 import { createLogger } from '../../shared/logger';
 import { sweepPendingAcks } from '../../shared/pendingAckSweep';
 import { companionRuntimeRegistry, type CompanionRedemptionEvent } from './twitchEventSubRuntime';
@@ -44,8 +44,16 @@ interface PendingAck {
   armedAt?: number;
 }
 
-/** Pending acknowledgements and refund retries, by redemption id. */
+/** Pending acknowledgements and refund retries, by redemption id in lower case (see {@link keyOf}). */
 const pendingAcks = new Map<string, PendingAck>();
+
+/**
+ * The timer key for a redemption. The companion routes lower-case the ids they are sent, so this
+ * ignores case too; settlement still uses the id the database holds.
+ * @param redemptionId - Twitch's redemption id.
+ * @returns The id in lower case.
+ */
+const keyOf = (redemptionId: string): string => redemptionId.toLowerCase();
 
 /** The redemption fields needed to start waiting for its confirmation. */
 export interface ConfirmableRedemption {
@@ -93,6 +101,25 @@ export async function prepareRedemptionConfirmation(
 }
 
 /**
+ * Settles a redemption whose timer ran out: fulfils it if a companion has said it ran it (its
+ * success arrived while a refund that then failed held the row), otherwise refunds it.
+ * @param redemptionId - Twitch's redemption id.
+ * @param reason - The refund reason to record.
+ * @param channel - The streamer's channel for the refund notice, if known.
+ * @param recovering - Whether the refund may also claim a row left `refunding`.
+ * @returns Resolves once settled, after forgetting the recipients; rejects with the state kept.
+ */
+async function settleOnTimeout(
+  redemptionId: string, reason: RedemptionRefundReason, channel: string | undefined, recovering: boolean,
+): Promise<void> {
+  // A row still `refunding` can't be fulfilled, so that falls through to the refund.
+  if (!(hasCompanionSuccess(redemptionId) && (await fulfilRedemption(redemptionId)))) {
+    await refundRedemption(redemptionId, reason, { channel, recovering });
+  }
+  forgetCompanionAcks(redemptionId);
+}
+
+/**
  * Schedules a refund of a pending redemption after REDEMPTION_ACK_TIMEOUT_MS. If that refund fails
  * (the redemption stays pending), it schedules itself again, so a transient error never strands
  * the points.
@@ -109,13 +136,12 @@ export async function prepareRedemptionConfirmation(
 function scheduleRefund(
   redemptionId: string, reason: RedemptionRefundReason, channel: string | undefined, armedAt?: number, recovering = false,
 ): void {
-  const existing = pendingAcks.get(redemptionId);
+  const existing = pendingAcks.get(keyOf(redemptionId));
   if (existing) clearTimeout(existing.timer);
   const delay = armedAt === undefined ? REDEMPTION_ACK_TIMEOUT_MS : ackTimerDelayMs(REDEMPTION_ACK_TIMEOUT_MS, armedAt);
   const timer = setTimeout(() => {
-    pendingAcks.delete(redemptionId);
-    forgetCompanionAcks(redemptionId);
-    refundRedemption(redemptionId, reason, { channel, recovering }).catch((err: unknown) => {
+    pendingAcks.delete(keyOf(redemptionId));
+    settleOnTimeout(redemptionId, reason, channel, recovering).catch((err: unknown) => {
       log.error(`Failed to refund redemption ${redemptionId} (${reason}); retrying:`, err);
       // Always a recovering retry: this process made the claim that just failed, and it may have
       // left the row `refunding` (a failed release or final write), which only a recovering claim matches.
@@ -123,7 +149,7 @@ function scheduleRefund(
     });
   }, delay);
   timer.unref();
-  pendingAcks.set(redemptionId, { timer, reason, channel, armedAt });
+  pendingAcks.set(keyOf(redemptionId), { timer, reason, channel, armedAt });
 }
 
 /**
@@ -139,9 +165,9 @@ async function resolveTracked(
   retryReason: RedemptionRefundReason,
   resolve: (channel: string | undefined) => Promise<boolean>,
 ): Promise<boolean> {
-  const pending = pendingAcks.get(redemptionId);
+  const pending = pendingAcks.get(keyOf(redemptionId));
   if (pending) clearTimeout(pending.timer);
-  pendingAcks.delete(redemptionId);
+  pendingAcks.delete(keyOf(redemptionId));
   try {
     return await resolve(pending?.channel);
   } catch (err) {
@@ -171,7 +197,7 @@ export function trackRedemptionAck(redemptionId: string, channel: string): void 
  *   process) or has already been held for ACK_MAX_HOLD_MS.
  */
 export function extendRedemptionAck(redemptionId: string): boolean {
-  const pending = pendingAcks.get(redemptionId);
+  const pending = pendingAcks.get(keyOf(redemptionId));
   if (pending?.armedAt === undefined || !canExtendAckHold(pending.armedAt)) return false;
   scheduleRefund(redemptionId, pending.reason, pending.channel, pending.armedAt);
   return true;
@@ -190,7 +216,7 @@ export async function pushRedemptionForConfirmation(discordId: string, event: Co
   if (companion && companion.hasCompanionConnection?.(discordId) !== false) {
     const keyIds = companion.pushCompanionEvent(discordId, event);
     // Already resolved (a re-pushed redemption) means there is nothing left to wait for.
-    if (!pendingAcks.has(event.id)) return;
+    if (!pendingAcks.has(keyOf(event.id))) return;
     expectCompanionAcks(event.id, discordId, keyIds, (error) => {
       acknowledgeRedemption(event.id, { ok: false, error })
         .catch((err: unknown) => log.error(`Failed to refund redemption ${event.id} after every companion failed:`, err));
@@ -234,7 +260,7 @@ export async function acknowledgeRedemption(
 export async function sweepPendingRedemptionAcks(): Promise<number> {
   const resolved = await sweepPendingAcks({
     pendingIds: await listPendingRedemptionAcks(),
-    isTracked: (id) => pendingAcks.has(id),
+    isTracked: (id) => pendingAcks.has(keyOf(id)),
     refund: (id) => refundRedemption(id, 'restart', { recovering: true }),
     onFailure: (id, err) => {
       log.error(`Failed to refund pending redemption ${id} at startup; retrying:`, err);

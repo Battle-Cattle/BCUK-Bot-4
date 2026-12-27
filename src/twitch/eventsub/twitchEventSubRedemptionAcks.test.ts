@@ -239,6 +239,39 @@ describe('two companions sent the same redemption', () => {
     expect(claimRedemptionAck).toHaveBeenCalledTimes(1);
   });
 
+  it('fulfils, not refunds, a success that arrived during a refund Twitch then failed', async () => {
+    vi.useFakeTimers();
+    trackRedemptionAck('red1', 'streamer');
+    await pushRedemptionForConfirmation('d1', EVENT);
+    let failCancel!: (err: Error) => void;
+    vi.mocked(updateRedemptionStatus).mockImplementationOnce(() => new Promise((_resolve, reject) => { failCancel = reject; }));
+    await acknowledgeRedemption('red1', { ok: false, keyId: 1 });
+    leaveConnected(1);
+    await flushMicrotasks();
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce(null);
+    expect(await acknowledgeRedemption('red1', { ok: true, keyId: 2 })).toBe(false);
+
+    failCancel(new Error('503'));
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+
+    expect(updateRedemptionStatus).toHaveBeenLastCalledWith('bc1', 'rwd1', 'red1', 'FULFILLED', 'user-token');
+    expect(finishRedemptionRefund).not.toHaveBeenCalled();
+  });
+
+  it('still refunds after a recorded success if the row can no longer be fulfilled', async () => {
+    vi.useFakeTimers();
+    trackRedemptionAck('red1', 'streamer');
+    await pushRedemptionForConfirmation('d1', EVENT);
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce(null);
+    await acknowledgeRedemption('red1', { ok: true, keyId: 2 });
+    trackRedemptionAck('red1', 'streamer');
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce(null);
+
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
+
+    expect(claimRedemptionAck).toHaveBeenLastCalledWith('red1', expect.objectContaining({ status: 'refunding' }));
+  });
+
   it('refunds once, as unanswered, when one fails and the other stays silent', async () => {
     vi.useFakeTimers();
     trackRedemptionAck('red1', 'streamer');
@@ -458,6 +491,14 @@ describe('extendRedemptionAck', () => {
   });
 });
 
+describe('a redemption id in upper case', () => {
+  it('still finds its timer from the lower-cased id the companion routes pass on', () => {
+    trackRedemptionAck('RED1', 'streamer');
+
+    expect(extendRedemptionAck('red1')).toBe(true);
+  });
+});
+
 describe('extendRedemptionAck at the edges', () => {
   afterEach(() => {
     clearRedemptionAcks();
@@ -488,8 +529,7 @@ describe('extendRedemptionAck at the edges', () => {
     vi.useFakeTimers();
     vi.mocked(updateRedemptionStatus).mockRejectedValueOnce(new Error('Twitch 503'));
     trackRedemptionAck('red1', 'streamer');
-    vi.advanceTimersByTime(REDEMPTION_ACK_TIMEOUT_MS);
-    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS);
     expect(releaseRedemptionAck).toHaveBeenCalledWith('red1');
 
     expect(extendRedemptionAck('red1')).toBe(false);

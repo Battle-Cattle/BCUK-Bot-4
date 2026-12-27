@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   expectCompanionAcks, isFinalCompanionFailure, recheckCompanionAcks, recordCompanionSuccess, forgetCompanionAcks,
+  hasCompanionSuccess,
   registerConnectedCompanionKeys,
 } from './companionAckRecipients';
 
@@ -59,6 +60,7 @@ describe('companion ack recipients', () => {
   it('lets no failure refund after a success', () => {
     recordCompanionSuccess('e1');
     recordCompanionSuccess('unknown');
+    expect([hasCompanionSuccess('e1'), hasCompanionSuccess('unknown')]).toEqual([true, false]);
 
     expect(isFinalCompanionFailure('e1', 1, null)).toBe(false);
     expect(isFinalCompanionFailure('e1', 2, null)).toBe(false);

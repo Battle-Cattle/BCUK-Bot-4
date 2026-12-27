@@ -94,6 +94,15 @@ export function recordCompanionSuccess(eventId: string): void {
 }
 
 /**
+ * Whether a companion has said it ran an event that is not yet recorded as settled.
+ * @param eventId - The event id.
+ * @returns True if a success was recorded and the event not forgotten since.
+ */
+export function hasCompanionSuccess(eventId: string): boolean {
+  return events.get(keyOf(eventId))?.succeeded === true;
+}
+
+/**
  * Refunds a user's events that have failed and now have no one left to run them. Call when one of
  * their streams closes.
  * @param discordId - Discord snowflake of the keys' owner.

@@ -178,7 +178,7 @@ export async function refundRedemption(
   // If this write fails the row stays `refunding` and the error propagates; the retry is a
   // recovering one, reclaims the row and writes the same outcome without asking Twitch again.
   await finishRedemptionRefund(redemptionId, refusal ? 'refund_failed' : 'refunded', refusal);
-  refundAttempts.delete(redemptionId);
+  refundAttempts.delete(ack.redemptionId);
   await revertPricing(ack);
 
   if (refusal) {
@@ -230,7 +230,7 @@ async function markFulfilledOnTwitch(ack: PendingRedemptionAck, attempt = 1): Pr
 export async function fulfilRedemption(redemptionId: string): Promise<boolean> {
   const ack = await claimRedemptionAck(redemptionId, { status: 'fulfilled' });
   if (!ack) return false;
-  refundAttempts.delete(redemptionId); // a refund attempt that lost the race to this resolution is over
+  refundAttempts.delete(ack.redemptionId); // a refund attempt that lost the race to this resolution is over
   await markFulfilledOnTwitch(ack);
   return true;
 }
