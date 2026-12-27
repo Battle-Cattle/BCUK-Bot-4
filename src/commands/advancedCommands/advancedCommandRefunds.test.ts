@@ -13,7 +13,7 @@ import {
   refundAdvancedCommandUse, sweepPendingAdvancedCommandUsage, trackAdvancedCommandAck,
 } from './advancedCommandRefunds';
 import { ACK_MAX_HOLD_MS } from '../../shared/ackHold';
-import { dropDisconnectedRecipients } from '../../shared/companionAckRecipients';
+import { recheckCompanionAcks, registerConnectedCompanionKeys } from '../../shared/companionAckRecipients';
 import { registerAdvancedCommandRuntime } from './advancedCommandRuntime';
 import { flushMicrotasks } from '../../test-utils/flushMicrotasks';
 
@@ -135,6 +135,39 @@ describe('acknowledgements', () => {
 
 describe('two companions sent the same command', () => {
   const two = { discordId: '99', keyIds: [1, 2] };
+  let connected: Set<number>;
+
+  beforeEach(() => {
+    connected = new Set([1, 2]);
+    registerConnectedCompanionKeys(() => connected);
+  });
+
+  /** Closes every stream but the given keys'. */
+  const leaveConnected = (...keyIds: number[]) => {
+    connected = new Set(keyIds);
+    recheckCompanionAcks('99');
+  };
+
+  it('never refunds after a success that could not be saved', async () => {
+    vi.mocked(resolveAdvancedCommandUsage).mockRejectedValueOnce(new Error('DB down'));
+    trackAdvancedCommandAck('e1', 'streamer', two);
+    await expect(acknowledgeAdvancedCommandUse('e1', { ok: true, keyId: 2 })).rejects.toThrow('DB down');
+
+    expect(await acknowledgeAdvancedCommandUse('e1', { ok: false, keyId: 1 })).toBe(false);
+    expect(resolveAdvancedCommandUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('refunds once, as unanswered, when one fails and the other stays silent', async () => {
+    vi.useFakeTimers();
+    trackAdvancedCommandAck('e1', 'streamer', two);
+    await acknowledgeAdvancedCommandUse('e1', { ok: false, keyId: 1 });
+    await vi.advanceTimersByTimeAsync(ACK_TIMEOUT_MS - 1);
+    expect(resolveAdvancedCommandUsage).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(resolveAdvancedCommandUsage).toHaveBeenCalledExactlyOnceWith('e1', expect.objectContaining({ refundReason: 'no_ack' }));
+  });
 
   it('succeeds when one fails and another succeeds, in either order', async () => {
     trackAdvancedCommandAck('e1', 'streamer', two);
@@ -161,12 +194,13 @@ describe('two companions sent the same command', () => {
 
   it('refunds when the other disconnects after a failure, not on a disconnect alone', async () => {
     trackAdvancedCommandAck('e1', 'streamer', two);
-    dropDisconnectedRecipients('99', new Set([1]));
+    leaveConnected(1);
     expect(resolveAdvancedCommandUsage).not.toHaveBeenCalled();
 
+    connected = new Set([1, 2]);
     trackAdvancedCommandAck('e2', 'streamer', two);
     await acknowledgeAdvancedCommandUse('e2', { ok: false, keyId: 1, error: 'no lamp' });
-    dropDisconnectedRecipients('99', new Set([1]));
+    leaveConnected(1);
     await flushMicrotasks();
 
     expect(resolveAdvancedCommandUsage).toHaveBeenCalledExactlyOnceWith('e2', expect.objectContaining({ errorMessage: 'no lamp' }));
@@ -177,7 +211,7 @@ describe('two companions sent the same command', () => {
     vi.mocked(resolveAdvancedCommandUsage).mockRejectedValueOnce(new Error('DB down'));
     trackAdvancedCommandAck('e1', 'streamer', two);
     await acknowledgeAdvancedCommandUse('e1', { ok: false, keyId: 1 });
-    dropDisconnectedRecipients('99', new Set());
+    leaveConnected();
     await flushMicrotasks();
 
     await vi.advanceTimersByTimeAsync(ACK_TIMEOUT_MS);

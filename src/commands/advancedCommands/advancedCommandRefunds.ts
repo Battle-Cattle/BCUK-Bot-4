@@ -14,7 +14,7 @@ import {
   type AdvancedCommandRefundReason,
 } from '../../db';
 import { ackTimerDelayMs, canExtendAckHold } from '../../shared/ackHold';
-import { expectCompanionAcks, forgetCompanionAcks, isFinalCompanionFailure } from '../../shared/companionAckRecipients';
+import { expectCompanionAcks, forgetCompanionAcks, isFinalCompanionFailure, recordCompanionSuccess } from '../../shared/companionAckRecipients';
 import { createLogger } from '../../shared/logger';
 import { sweepPendingAcks } from '../../shared/pendingAckSweep';
 import { advancedCommandRuntimeRegistry } from './advancedCommandRuntime';
@@ -154,14 +154,18 @@ export async function acknowledgeAdvancedCommandUse(
   eventId: string,
   ack: { ok: boolean; error?: string | null; keyId?: number },
 ): Promise<boolean> {
-  if (!ack.ok && ack.keyId !== undefined && !isFinalCompanionFailure(eventId, ack.keyId, ack.error ?? null)) return false;
-  forgetCompanionAcks(eventId);
+  if (ack.ok) recordCompanionSuccess(eventId);
+  else if (ack.keyId !== undefined && !isFinalCompanionFailure(eventId, ack.keyId, ack.error ?? null)) return false;
   const pending = pendingAcks.get(eventId);
   if (pending) clearTimeout(pending.timer);
   pendingAcks.delete(eventId);
   try {
-    if (ack.ok) return (await resolveAdvancedCommandUsage(eventId, { status: 'succeeded' })) !== null;
-    return await refundAdvancedCommandUse(eventId, 'companion_error', { channel: pending?.channel, errorMessage: ack.error });
+    const resolved = ack.ok
+      ? (await resolveAdvancedCommandUsage(eventId, { status: 'succeeded' })) !== null
+      : await refundAdvancedCommandUse(eventId, 'companion_error', { channel: pending?.channel, errorMessage: ack.error });
+    // Only once saved: until then a recorded success keeps another companion's failure from refunding.
+    forgetCompanionAcks(eventId);
+    return resolved;
   } catch (err) {
     if (pending) scheduleRefund(eventId, 'no_ack', pending.channel);
     throw err;

@@ -34,7 +34,7 @@ import {
   extendRedemptionAck,
 } from './twitchEventSubRedemptionAcks';
 import { ACK_MAX_HOLD_MS } from '../../shared/ackHold';
-import { dropDisconnectedRecipients } from '../../shared/companionAckRecipients';
+import { recheckCompanionAcks, registerConnectedCompanionKeys } from '../../shared/companionAckRecipients';
 import { flushMicrotasks } from '../../test-utils/flushMicrotasks';
 
 const send = vi.fn();
@@ -345,7 +345,17 @@ describe('pushRedemptionForConfirmation', () => {
 });
 
 describe('two companions sent the same redemption', () => {
+  let connected: Set<number>;
+
+  /** Closes every stream but the given keys'. */
+  const leaveConnected = (...keyIds: number[]) => {
+    connected = new Set(keyIds);
+    recheckCompanionAcks('d1');
+  };
+
   beforeEach(() => {
+    connected = new Set([1, 2]);
+    registerConnectedCompanionKeys(() => connected);
     pushCompanionEvent.mockReturnValue([1, 2]);
     trackRedemptionAck('red1', 'streamer');
   });
@@ -357,6 +367,37 @@ describe('two companions sent the same redemption', () => {
     expect(claimRedemptionAck).not.toHaveBeenCalled();
     expect(await acknowledgeRedemption('red1', { ok: true, keyId: 2 })).toBe(true);
     expect(claimRedemptionAck).toHaveBeenCalledExactlyOnceWith('red1', { status: 'fulfilled' });
+  });
+
+  it('ignores a failure that follows the other\'s success', async () => {
+    await pushRedemptionForConfirmation('d1', EVENT);
+    await acknowledgeRedemption('red1', { ok: true, keyId: 2 });
+    vi.mocked(claimRedemptionAck).mockResolvedValue(null);
+
+    expect(await acknowledgeRedemption('red1', { ok: false, keyId: 1 })).toBe(false);
+    expect(updateRedemptionStatus).not.toHaveBeenCalledWith('bc1', 'rwd1', 'red1', 'CANCELED', 'user-token');
+  });
+
+  it('never refunds after a success that could not be saved', async () => {
+    await pushRedemptionForConfirmation('d1', EVENT);
+    vi.mocked(claimRedemptionAck).mockRejectedValueOnce(new Error('DB down'));
+    await expect(acknowledgeRedemption('red1', { ok: true, keyId: 2 })).rejects.toThrow('DB down');
+
+    expect(await acknowledgeRedemption('red1', { ok: false, keyId: 1 })).toBe(false);
+    expect(claimRedemptionAck).toHaveBeenCalledTimes(1);
+  });
+
+  it('refunds once, as unanswered, when one fails and the other stays silent', async () => {
+    vi.useFakeTimers();
+    trackRedemptionAck('red1', 'streamer');
+    await pushRedemptionForConfirmation('d1', EVENT);
+    await acknowledgeRedemption('red1', { ok: false, keyId: 1 });
+    await vi.advanceTimersByTimeAsync(REDEMPTION_ACK_TIMEOUT_MS - 1);
+    expect(claimRedemptionAck).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(claimRedemptionAck).toHaveBeenCalledExactlyOnceWith('red1', expect.objectContaining({ refundReason: 'no_ack' }));
   });
 
   it('refunds once when both fail', async () => {
@@ -372,7 +413,7 @@ describe('two companions sent the same redemption', () => {
     await pushRedemptionForConfirmation('d1', EVENT);
     await acknowledgeRedemption('red1', { ok: false, keyId: 1, error: 'no lamp' });
 
-    dropDisconnectedRecipients('d1', new Set([1]));
+    leaveConnected(1);
     await flushMicrotasks();
 
     expect(claimRedemptionAck).toHaveBeenCalledExactlyOnceWith('red1', expect.objectContaining({ errorMessage: 'no lamp' }));
@@ -383,7 +424,7 @@ describe('two companions sent the same redemption', () => {
     await pushRedemptionForConfirmation('d1', EVENT);
     await acknowledgeRedemption('red1', { ok: false, keyId: 1 });
 
-    dropDisconnectedRecipients('d1', new Set());
+    leaveConnected();
 
     await expect(flushMicrotasks()).resolves.not.toThrow();
     expect(claimRedemptionAck).toHaveBeenCalledTimes(1);

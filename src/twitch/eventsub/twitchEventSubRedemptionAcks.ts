@@ -22,7 +22,7 @@ import {
   type PendingRedemptionAck, type RedemptionRefundReason,
 } from '../../db';
 import { ackTimerDelayMs, canExtendAckHold } from '../../shared/ackHold';
-import { expectCompanionAcks, forgetCompanionAcks, isFinalCompanionFailure } from '../../shared/companionAckRecipients';
+import { expectCompanionAcks, forgetCompanionAcks, isFinalCompanionFailure, recordCompanionSuccess } from '../../shared/companionAckRecipients';
 import { createLogger } from '../../shared/logger';
 import { sweepPendingAcks } from '../../shared/pendingAckSweep';
 import { getValidToken } from '../twitchUserTokens';
@@ -437,11 +437,14 @@ export async function pushRedemptionForConfirmation(discordId: string, event: Co
 export async function acknowledgeRedemption(
   redemptionId: string, ack: { ok: boolean; error?: string | null; keyId?: number },
 ): Promise<boolean> {
-  if (!ack.ok && ack.keyId !== undefined && !isFinalCompanionFailure(redemptionId, ack.keyId, ack.error ?? null)) return false;
-  forgetCompanionAcks(redemptionId);
-  return resolveTracked(redemptionId, 'no_ack', (channel) => (ack.ok
+  if (ack.ok) recordCompanionSuccess(redemptionId);
+  else if (ack.keyId !== undefined && !isFinalCompanionFailure(redemptionId, ack.keyId, ack.error ?? null)) return false;
+  const resolved = await resolveTracked(redemptionId, 'no_ack', (channel) => (ack.ok
     ? fulfilRedemption(redemptionId)
     : refundRedemption(redemptionId, 'companion_error', { channel, errorMessage: ack.error })));
+  // Only once saved: until then a recorded success keeps another companion's failure from refunding.
+  forgetCompanionAcks(redemptionId);
+  return resolved;
 }
 
 /**

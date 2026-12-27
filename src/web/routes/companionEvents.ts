@@ -2,7 +2,7 @@ import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import { requireApiPermission } from '../apiKeyAuth';
 import { COMPANION_MAX_SSE_PER_TOKEN, COMPANION_MAX_SSE_PER_USER } from '../../shared/config';
-import { dropDisconnectedRecipients } from '../../shared/companionAckRecipients';
+import { recheckCompanionAcks, registerConnectedCompanionKeys } from '../../shared/companionAckRecipients';
 import { getStreamerByDiscordId, getRecentStreamerEvents, findDiscordIdByTokenHash } from '../../db';
 import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
 import { attachSseConnection, broadcastToChannel, onConnectionCountChange } from './sseChannel';
@@ -31,7 +31,8 @@ function openKeyIds(discordId: string): number[] {
   return Array.from(connections.get(discordId) ?? [], (res) => connectionKeys.get(res)).filter((id) => id !== undefined);
 }
 
-onConnectionCountChange(connections, (discordId) => dropDisconnectedRecipients(discordId, new Set(openKeyIds(discordId))));
+registerConnectedCompanionKeys((discordId) => new Set(openKeyIds(discordId)));
+onConnectionCountChange(connections, recheckCompanionAcks);
 
 /**
  * Push a companion event to all of a Discord user's connected companion app instances.

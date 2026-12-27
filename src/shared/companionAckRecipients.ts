@@ -1,35 +1,59 @@
 // Which companion keys were sent each event that awaits an acknowledgement, so one companion that
 // can't run it doesn't refund the viewer while another still might. The first success resolves the
-// event; a failure only counts once every recipient has failed or disconnected. A disconnect on its
-// own never refunds: the app can still acknowledge over REST until the timeout. In memory, like the
-// ledgers' timers (single bot instance, see CLAUDE.md).
+// event; a failure only counts once every recipient has failed or is disconnected. A disconnect on
+// its own never refunds: the app can still acknowledge over REST until the timeout. In memory, like
+// the ledgers' timers (single bot instance, see CLAUDE.md).
 
-/** An event still waiting on some of its recipients. */
+/** An event still waiting on its recipients. */
 interface Recipients {
   discordId: string;
-  /** Keys sent the event that have neither failed nor disconnected. */
-  waiting: Set<number>;
-  /** Error text of the latest failure, or undefined while none has failed. */
-  failure?: { error: string | null };
+  keyIds: readonly number[];
+  /** Keys that reported they couldn't run it. */
+  failed: Set<number>;
+  /** Error text of the latest failure. */
+  error: string | null;
+  /** A companion ran it, so no failure may refund it, even if recording the success failed. */
+  succeeded: boolean;
   onAllFailed: (error: string | null) => void;
 }
 
-/** Events with recipients still to answer, by event id. */
+/** Events with recipients, by event id. */
 const events = new Map<string, Recipients>();
+
+/** Which of a user's keys have a stream open. Until the event stream registers, every key counts as connected. */
+let connectedKeys: ((discordId: string) => ReadonlySet<number>) | null = null;
+
+/**
+ * Registers how to tell which of a user's keys are connected.
+ * @param lookup - Returns the ids of a Discord user's keys that have a stream open.
+ */
+export function registerConnectedCompanionKeys(lookup: (discordId: string) => ReadonlySet<number>): void {
+  connectedKeys = lookup;
+}
 
 /**
  * Records which keys an event was sent to. With none, the event is left to the ledger's own rules.
  * @param eventId - The event id.
  * @param discordId - Discord snowflake of the keys' owner.
  * @param keyIds - Ids of the keys whose open streams were sent the event.
- * @param onAllFailed - Refunds the event, when the last recipient still waiting disconnects after
- *   another has failed; gets that failure's error text.
+ * @param onAllFailed - Refunds the event, when the last recipient still waited for disconnects after
+ *   another has failed; gets the latest failure's error text.
  */
 export function expectCompanionAcks(
   eventId: string, discordId: string, keyIds: readonly number[] | undefined, onAllFailed: (error: string | null) => void,
 ): void {
   if (!keyIds?.length) return;
-  events.set(eventId, { discordId, waiting: new Set(keyIds), onAllFailed });
+  events.set(eventId, { discordId, keyIds, failed: new Set(), error: null, succeeded: false, onAllFailed });
+}
+
+/**
+ * Whether no recipient can still run an event.
+ * @param event - The event.
+ * @returns True if every recipient has failed or is disconnected now.
+ */
+function nobodyLeft(event: Recipients): boolean {
+  const connected = connectedKeys?.(event.discordId);
+  return event.keyIds.every((keyId) => event.failed.has(keyId) || connected?.has(keyId) === false);
 }
 
 /**
@@ -37,31 +61,37 @@ export function expectCompanionAcks(
  * @param eventId - The event id.
  * @param keyId - Id of the key that reported the failure.
  * @param error - The app's error text.
- * @returns True if the failure should refund now; false while another recipient may still succeed.
+ * @returns True if the failure should refund now; false while another recipient may still succeed,
+ *   or after one already has.
  */
 export function isFinalCompanionFailure(eventId: string, keyId: number, error: string | null): boolean {
   const event = events.get(eventId);
   if (!event) return true;
-  event.waiting.delete(keyId);
-  event.failure = { error };
-  return event.waiting.size === 0;
+  if (event.succeeded) return false;
+  event.failed.add(keyId);
+  event.error = error;
+  return nobodyLeft(event);
 }
 
 /**
- * Stops waiting for a user's keys that are no longer connected.
- * @param discordId - Discord snowflake of the keys' owner.
- * @param connectedKeyIds - Ids of the user's keys that still have a stream open.
+ * Records that a companion ran an event. Call {@link forgetCompanionAcks} once that is saved.
+ * @param eventId - The event id.
  */
-export function dropDisconnectedRecipients(discordId: string, connectedKeyIds: ReadonlySet<number>): void {
+export function recordCompanionSuccess(eventId: string): void {
+  const event = events.get(eventId);
+  if (event) event.succeeded = true;
+}
+
+/**
+ * Refunds a user's events that have failed and now have no one left to run them. Call when one of
+ * their streams closes.
+ * @param discordId - Discord snowflake of the keys' owner.
+ */
+export function recheckCompanionAcks(discordId: string): void {
   for (const [eventId, event] of events) {
-    if (event.discordId !== discordId) continue;
-    for (const keyId of event.waiting) {
-      if (!connectedKeyIds.has(keyId)) event.waiting.delete(keyId);
-    }
-    if (event.waiting.size === 0 && event.failure) {
-      events.delete(eventId);
-      event.onAllFailed(event.failure.error);
-    }
+    if (event.discordId !== discordId || event.succeeded || event.failed.size === 0 || !nobodyLeft(event)) continue;
+    events.delete(eventId);
+    event.onAllFailed(event.error);
   }
 }
 
