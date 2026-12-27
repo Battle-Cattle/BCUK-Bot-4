@@ -109,7 +109,9 @@ describe('exchangeCodeForToken', () => {
       .fn()
       .mockResolvedValueOnce([{ affectedRows: 1 }])
       .mockResolvedValueOnce([[{ discord_id: '42' }]])
-      .mockResolvedValueOnce([{}]);
+      .mockResolvedValueOnce([[{ discord_id: '42' }]]) // owner lock
+      .mockResolvedValueOnce([[]]) // no companion key to revoke
+      .mockResolvedValue([{ insertId: 7 }]);
     const conn = buildConn({ execute });
     vi.mocked(getPool).mockReturnValue({ getConnection: vi.fn().mockResolvedValue(conn) } as any);
 
@@ -120,9 +122,11 @@ describe('exchangeCodeForToken', () => {
     expect(conn.commit).toHaveBeenCalledTimes(1);
     expect(conn.rollback).not.toHaveBeenCalled();
     expect(conn.release).toHaveBeenCalledTimes(1);
-    const [tokenSql, tokenParams] = execute.mock.calls[2] as [string, unknown[]];
-    expect(tokenSql).toContain('INSERT INTO companion_app_tokens');
+    const [tokenSql, tokenParams] = execute.mock.calls[4] as [string, unknown[]];
+    expect(execute.mock.calls[1]![0]).toContain('FOR UPDATE');
+    expect(tokenSql).toContain('INSERT INTO api_key (');
     expect(tokenParams[0]).toBe('42');
+    expect(tokenParams[4]).toBe('app_login');
   });
 
   it('rolls back and rethrows if issuing the token fails, leaving the code unconsumed for retry', async () => {

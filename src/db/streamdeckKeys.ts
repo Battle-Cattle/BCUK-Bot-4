@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import { getPool, withTransaction } from './pool';
 import { AccessLevel } from './users';
-import { fromBit, hashesMatch } from './utils';
-import { generateSecretAndHash } from '../shared/crypto';
+import { fromBit } from './utils';
+import { findActiveKeyByHash, findNewestKeyWith, insertApiKey, lockKeyOwner, replaceKeySecret } from './apiKeys';
+import { STREAMDECK_PERMISSIONS } from '../shared/apiPermissions';
 
 /** Per-guild approval state for a Streamdeck API key. */
 export interface StreamdeckKeyGuildStatusRow {
@@ -17,10 +18,16 @@ export interface StreamdeckKeyGuildStatusRow {
   approver_name: string | null;
 }
 
+// A "Stream Deck key" is an `api_key` row holding the Stream Deck permissions, and its server
+// approval is the owner's `api_guild_approval` row.
+
+/** The permission that picks out a user's Stream Deck key among their keys. */
+const STREAMDECK_KEY_MARKER = 'sfx.play';
+
 /**
- * Maps a raw `streamdeck_key_guild_status` row (joined with user/approver names)
+ * Maps a raw `api_guild_approval` row (joined with user/approver names)
  * to a {@link StreamdeckKeyGuildStatusRow}.
- * @param r Raw row from a `streamdeck_key_guild_status` query.
+ * @param r Raw row from an `api_guild_approval` query.
  * @returns The mapped guild-status row.
  */
 function mapStatusRow(r: mysql.RowDataPacket): StreamdeckKeyGuildStatusRow {
@@ -46,25 +53,47 @@ function initialStatus(accessLevel: number): 'pending' | 'approved' {
 }
 
 /**
- * Returns true if the Discord user already has a Streamdeck API key identity
- * (a `streamdeck_api_keys` row), regardless of its per-guild approval state.
+ * Returns true if the Discord user already has a Streamdeck API key, regardless of its
+ * per-guild approval state.
  *
  * @param discordId User's Discord snowflake.
- * @returns True if a key row exists for the user.
+ * @returns True if the user has an unrevoked Streamdeck key.
  */
 export async function hasApiKey(discordId: string): Promise<boolean> {
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT 1 FROM streamdeck_api_keys WHERE discord_id = ? LIMIT 1',
-    [discordId],
+  return (await findNewestKeyWith(getPool(), discordId, STREAMDECK_KEY_MARKER)) !== null;
+}
+
+/**
+ * Creates a user's guild-approval row, or updates it on a repeat request. A `denied` row keeps every
+ * column, and `last_revoked_at` is never touched.
+ * @param executor Pool, or a transaction's connection.
+ * @param discordId Requesting user's Discord snowflake.
+ * @param guildId Guild being requested.
+ * @param status The status a request from this user starts with.
+ * @returns Resolves once the upsert completes.
+ */
+async function upsertGuildRequest(
+  executor: mysql.Pool | mysql.PoolConnection, discordId: string, guildId: string, status: 'pending' | 'approved',
+): Promise<void> {
+  const now = new Date();
+  const approved = status === 'approved';
+  await executor.execute(
+    `INSERT INTO api_guild_approval
+       (discord_id, guild_id, status, requested_at, approved_at, approved_by)
+     VALUES (?, ?, ?, ?, ?, ?) AS new_row
+     ON DUPLICATE KEY UPDATE
+       status       = IF(api_guild_approval.status = 'denied', api_guild_approval.status,       new_row.status),
+       requested_at = IF(api_guild_approval.status = 'denied', api_guild_approval.requested_at, new_row.requested_at),
+       approved_at  = IF(api_guild_approval.status = 'denied', api_guild_approval.approved_at,  new_row.approved_at),
+       approved_by  = IF(api_guild_approval.status = 'denied', api_guild_approval.approved_by,  new_row.approved_by)`,
+    [discordId, guildId, status, now, approved ? now : null, approved ? discordId : null],
   );
-  return rows.length > 0;
 }
 
 /**
  * Creates a brand-new Streamdeck API key for a user who doesn't have one yet,
- * together with their first guild's approval-status row. Only ever called for
- * a `discordId` with no existing key — use {@link requestGuildAccessForExistingKey}
- * to extend an existing key to another guild.
+ * together with their first guild's approval-status row. Refuses a user who already has
+ * one — use {@link requestGuildAccessForExistingKey} to extend an existing key to another guild.
  *
  * @param discordId Requesting user's Discord snowflake.
  * @param accessLevel The user's effective access level in `guildId`, used to decide auto-approval.
@@ -77,27 +106,22 @@ export async function createApiKeyAndRequestGuildAccess(
   accessLevel: number,
   guildId: string,
 ): Promise<{ plain: string; version: string; status: 'pending' | 'approved' }> {
-  const { secret: plain, hash } = generateSecretAndHash();
   const status = initialStatus(accessLevel);
-  const now = new Date();
 
-  // Both inserts must commit together — a partial failure would strand a key
-  // identity with no guild-status row, and the plaintext (only ever returned
-  // here) would be unrecoverable.
-  await withTransaction(async (conn) => {
-    await conn.execute(
-      'INSERT INTO streamdeck_api_keys (discord_id, key_hash, created_at) VALUES (?, ?, ?)',
-      [discordId, hash, now],
-    );
-    await conn.execute(
-      `INSERT INTO streamdeck_key_guild_status
-         (discord_id, guild_id, status, requested_at, approved_at, approved_by)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [discordId, guildId, status, now, status === 'approved' ? now : null, status === 'approved' ? discordId : null],
-    );
+  // Key and guild request commit together — a partial failure would strand a key
+  // with no guild-status row, and the plaintext (only ever returned here) would be
+  // unrecoverable. The owner lock stops two requests each creating a key.
+  const { secret, hash } = await withTransaction(async (conn) => {
+    await lockKeyOwner(conn, discordId);
+    if (await findNewestKeyWith(conn, discordId, STREAMDECK_KEY_MARKER)) {
+      throw new Error('Cannot create a Streamdeck API key: the user already has one');
+    }
+    const created = await insertApiKey(conn, { discordId, name: 'Stream Deck', origin: 'manual', permissions: STREAMDECK_PERMISSIONS });
+    await upsertGuildRequest(conn, discordId, guildId, status);
+    return created;
   });
 
-  return { plain, version: keyVersionFromHash(hash), status };
+  return { plain: secret, version: keyVersionFromHash(hash), status };
 }
 
 /**
@@ -118,21 +142,7 @@ export async function requestGuildAccessForExistingKey(
   guildId: string,
 ): Promise<{ status: 'pending' | 'approved' }> {
   const status = initialStatus(accessLevel);
-  const now = new Date();
-  const approvedAt = status === 'approved' ? now : null;
-  const approvedBy = status === 'approved' ? discordId : null;
-
-  await getPool().execute(
-    `INSERT INTO streamdeck_key_guild_status
-       (discord_id, guild_id, status, requested_at, approved_at, approved_by)
-     VALUES (?, ?, ?, ?, ?, ?) AS new_row
-     ON DUPLICATE KEY UPDATE
-       status       = IF(streamdeck_key_guild_status.status = 'denied', streamdeck_key_guild_status.status,       new_row.status),
-       requested_at = IF(streamdeck_key_guild_status.status = 'denied', streamdeck_key_guild_status.requested_at, new_row.requested_at),
-       approved_at  = IF(streamdeck_key_guild_status.status = 'denied', streamdeck_key_guild_status.approved_at,  new_row.approved_at),
-       approved_by  = IF(streamdeck_key_guild_status.status = 'denied', streamdeck_key_guild_status.approved_by,  new_row.approved_by)`,
-    [discordId, guildId, status, now, approvedAt, approvedBy],
-  );
+  await upsertGuildRequest(getPool(), discordId, guildId, status);
 
   const after = await getGuildStatusForKey(discordId, guildId);
   if (after?.status === 'denied') {
@@ -150,12 +160,10 @@ export async function requestGuildAccessForExistingKey(
  * @returns The new plaintext key and its {@link keyVersionFromHash} marker.
  */
 export async function rotateApiKey(discordId: string): Promise<{ plain: string; version: string }> {
-  const { secret: plain, hash } = generateSecretAndHash();
-  await getPool().execute(
-    'UPDATE streamdeck_api_keys SET key_hash = ?, created_at = ? WHERE discord_id = ?',
-    [hash, new Date(), discordId],
-  );
-  return { plain, version: keyVersionFromHash(hash) };
+  const key = await findNewestKeyWith(getPool(), discordId, STREAMDECK_KEY_MARKER);
+  if (!key) throw new Error('Cannot rotate: no existing Streamdeck API key');
+  const { secret, hash } = await replaceKeySecret(key.id);
+  return { plain: secret, version: keyVersionFromHash(hash) };
 }
 
 /**
@@ -163,7 +171,7 @@ export async function rotateApiKey(discordId: string): Promise<{ plain: string; 
  * embeds it in its "generate a new key" form, so a resubmitted form (browser refresh, Back then
  * Forward) can tell the key it was rendered for has already been replaced and must not rotate
  * again. Hashed again with a fixed prefix so the stored hash itself never reaches the page.
- * @param keyHash Hex SHA-256 hash of the key, as stored in `streamdeck_api_keys.key_hash`.
+ * @param keyHash Hex SHA-256 hash of the key, as stored in `api_key.key_hash`.
  * @returns A 32-character hex marker.
  */
 export function keyVersionFromHash(keyHash: string): string {
@@ -176,36 +184,28 @@ export function keyVersionFromHash(keyHash: string): string {
  * @returns The marker, or null when the user has no key.
  */
 export async function getApiKeyVersion(discordId: string): Promise<string | null> {
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT key_hash FROM streamdeck_api_keys WHERE discord_id = ? LIMIT 1',
-    [discordId],
-  );
-  const row = rows[0];
-  return row ? keyVersionFromHash(String(row.key_hash)) : null;
+  const key = await findNewestKeyWith(getPool(), discordId, STREAMDECK_KEY_MARKER);
+  return key ? keyVersionFromHash(key.keyHash) : null;
 }
 
 /**
- * Finds the Discord ID owning a Streamdeck API key by its SHA-256 hash. This
- * is purely an identity lookup — it does not authorize any guild by itself;
- * every caller must separately check {@link isKeyApprovedForGuild} for the
- * specific guild a request targets, so there is exactly one source of truth
- * for per-guild approval instead of two checks that could drift apart.
+ * Finds the Discord ID owning a Streamdeck API key by its SHA-256 hash. The key must hold every
+ * Stream Deck permission, as the routes don't check them one by one yet (#1593), so a companion
+ * key is refused here. This is purely an identity lookup — it does not authorize any guild by
+ * itself; every caller must separately check {@link isKeyApprovedForGuild} for the specific guild
+ * a request targets, so there is exactly one source of truth for per-guild approval.
  *
  * @param hash SHA-256 hash of the submitted plaintext key.
- * @returns The owning Discord ID, or null when no key matches this hash.
+ * @returns The owning Discord ID, or null when no usable Streamdeck key matches this hash.
  */
 export async function findKeyByHash(hash: string): Promise<{ discordId: string } | null> {
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT discord_id, key_hash FROM streamdeck_api_keys WHERE key_hash = ? LIMIT 1',
-    [hash],
-  );
-  const row = rows[0];
-  if (!row || !hashesMatch(String(row.key_hash), hash)) return null;
-  return { discordId: String(row.discord_id) };
+  const key = await findActiveKeyByHash(hash);
+  if (!key || !STREAMDECK_PERMISSIONS.every((p) => key.permissions.includes(p))) return null;
+  return { discordId: key.discordId };
 }
 
 /**
- * SQL predicate (over `streamdeck_key_guild_status` aliased `s`) requiring the key owner to
+ * SQL predicate (over `api_guild_approval` aliased `s`) requiring the key owner to
  * still have access to the row's guild: a current `guild_member` row, or the global
  * `user.is_owner` flag — the same rule `requireGuildContext` applies to web sessions (an
  * owner sees every guild without a membership row). An approval row alone is not enough:
@@ -228,7 +228,7 @@ const KEY_OWNER_HAS_GUILD_ACCESS_SQL = `(
  */
 export async function getApprovedGuildIdsForKey(discordId: string): Promise<string[]> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT s.guild_id FROM streamdeck_key_guild_status s
+    `SELECT s.guild_id FROM api_guild_approval s
      WHERE s.discord_id = ? AND s.status = 'approved' AND ${KEY_OWNER_HAS_GUILD_ACCESS_SQL}`,
     [discordId],
   );
@@ -247,7 +247,7 @@ export async function getApprovedGuildIdsForKey(discordId: string): Promise<stri
  */
 export async function isKeyApprovedForGuild(discordId: string, guildId: string): Promise<boolean> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT 1 FROM streamdeck_key_guild_status s
+    `SELECT 1 FROM api_guild_approval s
      WHERE s.discord_id = ? AND s.guild_id = ? AND s.status = 'approved' AND ${KEY_OWNER_HAS_GUILD_ACCESS_SQL}`,
     [discordId, guildId],
   );
@@ -264,7 +264,7 @@ export async function isKeyApprovedForGuild(discordId: string, guildId: string):
 export async function getGuildStatusForKey(discordId: string, guildId: string): Promise<StreamdeckKeyGuildStatusRow | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT discord_id, guild_id, status, requested_at, approved_at, approved_by
-     FROM streamdeck_key_guild_status
+     FROM api_guild_approval
      WHERE discord_id = ? AND guild_id = ?`,
     [discordId, guildId],
   );
@@ -281,7 +281,7 @@ export async function getGuildStatusForKey(discordId: string, guildId: string): 
  */
 export async function approveApiKey(discordId: string, approvedBy: string, guildId: string): Promise<void> {
   await getPool().execute(
-    `UPDATE streamdeck_key_guild_status
+    `UPDATE api_guild_approval
      SET status = 'approved', approved_at = NOW(), approved_by = ?
      WHERE discord_id = ? AND status = 'pending' AND guild_id = ?`,
     [approvedBy, discordId, guildId],
@@ -298,12 +298,14 @@ export async function approveApiKey(discordId: string, approvedBy: string, guild
  */
 export async function denyApiKey(discordId: string, guildId: string): Promise<void> {
   await getPool().execute(
-    `UPDATE streamdeck_key_guild_status SET status = 'denied' WHERE discord_id = ? AND status = 'pending' AND guild_id = ?`,
+    `UPDATE api_guild_approval SET status = 'denied' WHERE discord_id = ? AND status = 'pending' AND guild_id = ?`,
     [discordId, guildId],
   );
 }
 
-const REVOKE_SQL = `UPDATE streamdeck_key_guild_status SET status = 'revoked' WHERE discord_id = ? AND guild_id = ? AND status != 'denied'`;
+// A repeat revoke matches nothing, so `last_revoked_at` keeps the time access was first taken away.
+const REVOKE_SQL = `UPDATE api_guild_approval SET status = 'revoked', last_revoked_at = UTC_TIMESTAMP(3)
+  WHERE discord_id = ? AND guild_id = ? AND status IN ('pending','approved')`;
 
 /**
  * Revokes a Discord user's Streamdeck access for one guild. Used for
@@ -359,7 +361,7 @@ export async function getPendingRequests(guildId: string): Promise<StreamdeckKey
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT s.discord_id, s.guild_id, s.status, s.requested_at, s.approved_at, s.approved_by,
             u.discord_name AS user_name, NULL AS approver_name
-     FROM streamdeck_key_guild_status s
+     FROM api_guild_approval s
      LEFT JOIN \`user\` u ON u.discord_id = s.discord_id
      WHERE s.status = 'pending' AND s.guild_id = ?
      ORDER BY s.requested_at ASC`,
@@ -378,7 +380,7 @@ export async function getAllApiKeys(guildId: string): Promise<StreamdeckKeyGuild
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT s.discord_id, s.guild_id, s.status, s.requested_at, s.approved_at, s.approved_by,
             u.discord_name AS user_name, a.discord_name AS approver_name
-     FROM streamdeck_key_guild_status s
+     FROM api_guild_approval s
      LEFT JOIN \`user\` u ON u.discord_id = s.discord_id
      LEFT JOIN \`user\` a ON a.discord_id = s.approved_by
      WHERE s.guild_id = ?

@@ -195,8 +195,8 @@ export async function upsertUserRecord(
 /**
  * Every `table.column` that references a user's `discord_id`. The tables with foreign keys to
  * `user` delete (or null out) their rows along with the user, so {@link deleteUnlinkedUserRecord}
- * refuses to delete a user while any of these still point at them. `streamdeck_api_keys` has no
- * foreign key but is still owned by a user. Keep in sync with DATABASE-SCHEMA.md; a test checks
+ * refuses to delete a user while any of these still point at them. `streamdeck_api_keys` (unused
+ * until #1597 drops it) has no foreign key but is still owned by a user. Keep in sync with DATABASE-SCHEMA.md; a test checks
  * every foreign key to `user` declared in migrations/ is listed here.
  */
 export const USER_REFERENCING_COLUMNS: ReadonlyArray<readonly [table: string, column: string]> = [
@@ -208,6 +208,9 @@ export const USER_REFERENCING_COLUMNS: ReadonlyArray<readonly [table: string, co
   ['companion_oauth_codes', 'discord_id'],
   ['streamdeck_api_keys', 'discord_id'],
   ['streamdeck_key_guild_status', 'approved_by'],
+  ['api_key', 'discord_id'],
+  ['api_guild_approval', 'discord_id'],
+  ['api_guild_approval', 'approved_by'],
   ['webauthn_credentials', 'discord_id'],
   ['passkey_enrollment_codes', 'discord_id'],
   ['shared_overlay_video', 'uploaded_by'],

@@ -49,6 +49,18 @@ describe('exchangeCodeForToken (real MySQL)', () => {
     expect(results.filter((result) => result !== null)).toHaveLength(1);
   });
 
+  it('leaves one active companion key when two codes of one user are exchanged at once', async () => {
+    const { code, discordId } = await setup(VERIFIER);
+    const second = await createCode(discordId, pkceS256Challenge(VERIFIER));
+
+    await Promise.all([exchangeCodeForToken(code, VERIFIER), exchangeCodeForToken(second, VERIFIER)]);
+
+    const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+      'SELECT origin FROM api_key WHERE discord_id = ? AND revoked_at IS NULL', [discordId],
+    );
+    expect(rows.map((r) => r.origin)).toEqual(['app_login']);
+  });
+
   it('exchanges a code issued without a challenge when no verifier is sent', async () => {
     const { code, discordId } = await setup(null);
 

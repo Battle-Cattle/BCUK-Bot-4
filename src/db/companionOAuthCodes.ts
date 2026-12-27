@@ -67,7 +67,8 @@ async function consumeCodeOnConnection(
   if (result.affectedRows === 0) return null;
 
   const [rows] = await executor.execute<mysql.RowDataPacket[]>(
-    `SELECT discord_id FROM companion_oauth_codes WHERE code_hash = ?`,
+    // A locking read, so no snapshot is taken before the token issue locks the owner (see lockKeyOwner).
+    `SELECT discord_id FROM companion_oauth_codes WHERE code_hash = ? FOR UPDATE`,
     [hash],
   );
   return rows[0] ? String(rows[0].discord_id) : null;
@@ -105,7 +106,7 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string | 
       // edge case where the row vanishes between the UPDATE and the follow-up SELECT —
       // doesn't permanently burn the code with no token to show for it.
       if (!discordId) throw new CodeNotFoundError();
-      const token = await issueTokenOnConnection(conn, discordId);
+      const token = await issueTokenOnConnection(conn, discordId, 'app_login');
       return { token, discordId };
     });
   } catch (err) {

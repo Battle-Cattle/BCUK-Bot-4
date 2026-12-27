@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { denyApiKey, getGuildStatusForKey, requestGuildAccessForExistingKey, revokeApiKeyAsAdmin } from './streamdeckKeys';
+import type mysql from 'mysql2/promise';
+import {
+  approveApiKey, createApiKeyAndRequestGuildAccess, denyApiKey, getAllApiKeys, getGuildStatusForKey, getPendingRequests,
+  requestGuildAccessForExistingKey, revokeApiKey, revokeApiKeyAsAdmin,
+} from './streamdeckKeys';
 import { AccessLevel } from './users';
 import { insertRow } from '../test-utils/realDbRows';
 import { getPool } from './pool';
@@ -9,7 +13,6 @@ import { getPool } from './pool';
 
 async function keyAndGuild(): Promise<{ discordId: string; guildId: string }> {
   const discordId = String((await insertRow('user')).discord_id);
-  await insertRow('streamdeck_api_keys', { discord_id: discordId });
   return { discordId, guildId: String((await insertRow('guild')).guild_id) };
 }
 
@@ -32,6 +35,59 @@ describe('requestGuildAccessForExistingKey (real MySQL)', () => {
 
     await expect(requestGuildAccessForExistingKey(discordId, AccessLevel.MANAGER, guildId)).rejects.toThrow('previous request was denied');
     expect(await getGuildStatusForKey(discordId, guildId)).toEqual(denied);
+  });
+});
+
+/** When access was last taken away for this user in this guild, or null. */
+async function lastRevokedAt(discordId: string, guildId: string): Promise<Date | null> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    'SELECT last_revoked_at FROM api_guild_approval WHERE discord_id = ? AND guild_id = ?', [discordId, guildId],
+  );
+  return (rows[0]?.last_revoked_at as Date | null) ?? null;
+}
+
+describe('last_revoked_at (real MySQL)', () => {
+  it('is stamped by a revoke, and kept by a repeat revoke and a new request', async () => {
+    const { discordId, guildId } = await keyAndGuild();
+    await requestGuildAccessForExistingKey(discordId, AccessLevel.MANAGER, guildId);
+    expect(await lastRevokedAt(discordId, guildId)).toBeNull();
+
+    await revokeApiKey(discordId, guildId);
+    const revoked = await lastRevokedAt(discordId, guildId);
+    expect(revoked).toBeInstanceOf(Date);
+
+    await revokeApiKey(discordId, guildId);
+    await requestGuildAccessForExistingKey(discordId, AccessLevel.USER, guildId);
+    expect(await lastRevokedAt(discordId, guildId)).toEqual(revoked);
+  });
+});
+
+describe('approval pages (real MySQL)', () => {
+  it('lists a pending request, then shows it approved by the admin', async () => {
+    const { discordId, guildId } = await keyAndGuild();
+    const adminId = String((await insertRow('user')).discord_id);
+    await requestGuildAccessForExistingKey(discordId, AccessLevel.USER, guildId);
+    expect((await getPendingRequests(guildId)).map((r) => r.discord_id)).toEqual([discordId]);
+
+    await approveApiKey(discordId, adminId, guildId);
+
+    expect(await getPendingRequests(guildId)).toEqual([]);
+    expect(await getAllApiKeys(guildId)).toMatchObject([{ discord_id: discordId, status: 'approved', approved_by: adminId }]);
+  });
+});
+
+describe('createApiKeyAndRequestGuildAccess (real MySQL)', () => {
+  it('makes one key when two requests arrive together', async () => {
+    const { discordId, guildId } = await keyAndGuild();
+
+    const results = await Promise.allSettled([
+      createApiKeyAndRequestGuildAccess(discordId, AccessLevel.USER, guildId),
+      createApiKeyAndRequestGuildAccess(discordId, AccessLevel.USER, guildId),
+    ]);
+
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const [rows] = await getPool().execute<mysql.RowDataPacket[]>('SELECT id FROM api_key WHERE discord_id = ?', [discordId]);
+    expect(rows).toHaveLength(1);
   });
 });
 
@@ -81,7 +137,7 @@ describe('revokeApiKeyAsAdmin (real MySQL)', () => {
     try {
       // Locking the key's row stalls the revoke between its authorisation reads and its write.
       await conn.beginTransaction();
-      await conn.execute('SELECT 1 FROM streamdeck_key_guild_status WHERE discord_id = ? AND guild_id = ? FOR UPDATE', [discordId, guildId]);
+      await conn.execute('SELECT 1 FROM api_guild_approval WHERE discord_id = ? AND guild_id = ? FOR UPDATE', [discordId, guildId]);
       revoke = revokeApiKeyAsAdmin(actorId, discordId, guildId);
       await pause();
       demotion = getPool().execute(DEMOTE, [AccessLevel.MANAGER, guildId, actorId]).then(() => { demoted = true; });
@@ -96,5 +152,6 @@ describe('revokeApiKeyAsAdmin (real MySQL)', () => {
     expect(await revoke).toBe(true);
     await demotion;
     expect(await getGuildStatusForKey(discordId, guildId)).toMatchObject({ status: 'revoked' });
+    expect(await lastRevokedAt(discordId, guildId)).toBeInstanceOf(Date);
   });
 });

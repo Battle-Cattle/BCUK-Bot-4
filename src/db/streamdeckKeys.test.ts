@@ -51,6 +51,7 @@ import {
   getAllApiKeys,
 } from './streamdeckKeys';
 import { createHash } from 'crypto';
+import { STREAMDECK_PERMISSIONS } from '../shared/apiPermissions';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 
 /** Builds a fake mysql pool whose `execute`/`query` resolve to the given rows. */
@@ -88,46 +89,68 @@ describe('hasApiKey', () => {
 
 // ─── createApiKeyAndRequestGuildAccess ─────────────────────────────────────────
 
+/** A transactional pool that answers the owner lock, the existing-key check and the key insert. */
+function makeCreatePool(existing: unknown[] = []) {
+  const pool = makeTransactionalPool();
+  pool._conn.execute.mockImplementation((sql: string) => {
+    if (sql.includes('FROM `user`')) return Promise.resolve([[{ discord_id: '1' }], []]);
+    if (sql.startsWith('SELECT k.id, k.key_hash FROM api_key')) return Promise.resolve([existing, []]);
+    return Promise.resolve([{ insertId: 7 }, []]);
+  });
+  vi.mocked(getPool).mockReturnValue(pool as any);
+  return pool;
+}
+
+/** The calls made on the transaction's connection whose SQL contains `text`. */
+function callsWith(pool: ReturnType<typeof makeTransactionalPool>, text: string) {
+  return (pool._conn.execute.mock.calls as [string, unknown[]][]).filter(([sql]) => sql.includes(text));
+}
+
 describe('createApiKeyAndRequestGuildAccess', () => {
-  it('inserts an identity row and a guild-status row within one transaction, returning a 64-char hex plain key', async () => {
-    const pool = makeTransactionalPool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
+  it('locks the owner, then inserts the key, its permissions and the guild request in one transaction', async () => {
+    const pool = makeCreatePool();
 
     const result = await createApiKeyAndRequestGuildAccess('1', AccessLevel.USER, 'g1');
 
     expect(result.plain).toMatch(/^[0-9a-f]{64}$/);
     expect(result.status).toBe('pending');
-    expect(pool._conn.beginTransaction).toHaveBeenCalledOnce();
-    expect(pool._conn.execute).toHaveBeenCalledTimes(2);
-    const [identitySql, identityParams] = pool._conn.execute.mock.calls[0] as [string, unknown[]];
-    expect(identitySql).toContain('INSERT INTO streamdeck_api_keys');
-    expect(identityParams[0]).toBe('1');
-    expect(result.version).toBe(keyVersionFromHash(identityParams[1] as string));
-    const [statusSql, statusParams] = pool._conn.execute.mock.calls[1] as [string, unknown[]];
-    expect(statusSql).toContain('INSERT INTO streamdeck_key_guild_status');
-    expect(statusParams).toEqual(['1', 'g1', 'pending', expect.any(Date), null, null]);
+    expect(pool._conn.execute.mock.calls[0]![0]).toContain('FOR UPDATE');
+    const [[, keyParams]] = callsWith(pool, 'INSERT INTO api_key (') as [[string, unknown[]]];
+    expect(keyParams).toEqual(['1', 'Stream Deck', sha256hex(result.plain), result.plain.slice(-4), 'manual']);
+    expect(result.version).toBe(keyVersionFromHash(sha256hex(result.plain)));
+    expect(callsWith(pool, 'INSERT INTO api_key_permission').map(([, params]) => params))
+      .toEqual(STREAMDECK_PERMISSIONS.map((p) => [7, p]));
+    expect(callsWith(pool, 'INSERT INTO api_guild_approval')[0]![1])
+      .toEqual(['1', 'g1', 'pending', expect.any(Date), null, null]);
     expect(pool._conn.commit).toHaveBeenCalledOnce();
-    expect(pool._conn.rollback).not.toHaveBeenCalled();
     expect(pool._conn.release).toHaveBeenCalledOnce();
   });
 
   it('auto-approves for MANAGER access level and above', async () => {
-    const pool = makeTransactionalPool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
+    const pool = makeCreatePool();
 
     const result = await createApiKeyAndRequestGuildAccess('1', AccessLevel.MANAGER, 'g1');
 
     expect(result.status).toBe('approved');
-    const [, statusParams] = pool._conn.execute.mock.calls[1] as [string, unknown[]];
-    expect(statusParams).toEqual(['1', 'g1', 'approved', expect.any(Date), expect.any(Date), '1']);
+    expect(callsWith(pool, 'INSERT INTO api_guild_approval')[0]![1])
+      .toEqual(['1', 'g1', 'approved', expect.any(Date), expect.any(Date), '1']);
   });
 
-  it('rolls back and releases the connection, without returning a result, when the second insert fails', async () => {
-    const pool = makeTransactionalPool();
-    pool._conn.execute
-      .mockResolvedValueOnce([[], []]) // identity insert succeeds
-      .mockRejectedValueOnce(new Error('duplicate guild-status row')); // guild-status insert fails
-    vi.mocked(getPool).mockReturnValue(pool as any);
+  it('refuses a second Stream Deck key and writes nothing', async () => {
+    const pool = makeCreatePool([{ id: 3, key_hash: 'x' }]);
+
+    await expect(createApiKeyAndRequestGuildAccess('1', AccessLevel.USER, 'g1')).rejects.toThrow('already has one');
+
+    expect(callsWith(pool, 'INSERT')).toEqual([]);
+    expect(pool._conn.rollback).toHaveBeenCalledOnce();
+  });
+
+  it('rolls back and releases the connection when a later insert fails', async () => {
+    const pool = makeCreatePool();
+    const answer = pool._conn.execute.getMockImplementation()!;
+    pool._conn.execute.mockImplementation((sql: string) => (
+      sql.includes('api_guild_approval') ? Promise.reject(new Error('duplicate guild-status row')) : answer(sql)
+    ));
 
     await expect(createApiKeyAndRequestGuildAccess('1', AccessLevel.USER, 'g1')).rejects.toThrow('duplicate guild-status row');
 
@@ -178,7 +201,7 @@ describe('requestGuildAccessForExistingKey', () => {
     const [sql] = pool.execute.mock.calls[0] as [string, unknown[]];
     const updateClause = sql.slice(sql.indexOf('ON DUPLICATE KEY UPDATE'));
     for (const match of updateClause.matchAll(/IF\(([^,]+),/g)) {
-      expect(match[1]).toContain('streamdeck_key_guild_status.');
+      expect(match[1]).toContain('api_guild_approval.');
     }
   });
 });
@@ -200,13 +223,13 @@ describe('keyVersionFromHash', () => {
 describe('getApiKeyVersion', () => {
   it('returns the marker for the user\'s stored key hash', async () => {
     const hash = createHash('sha256').update('k').digest('hex');
-    const pool = makePool([{ key_hash: hash }]);
+    const pool = makePool([{ id: 7, key_hash: hash }]);
     vi.mocked(getPool).mockReturnValue(pool as any);
 
     await expect(getApiKeyVersion('1')).resolves.toBe(keyVersionFromHash(hash));
     const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
-    expect(sql).toContain('FROM streamdeck_api_keys');
-    expect(params).toEqual(['1']);
+    expect(sql).toContain('FROM api_key k');
+    expect(params).toEqual(['sfx.play', '1']);
   });
 
   it('returns null when the user has no key', async () => {
@@ -218,22 +241,34 @@ describe('getApiKeyVersion', () => {
 // ─── rotateApiKey ───────────────────────────────────────────────────────────────
 
 describe('rotateApiKey', () => {
-  it('updates key_hash and created_at for the given discordId, returning a new plain key', async () => {
+  it('replaces the secret on the user\'s Stream Deck key, returning a new plain key', async () => {
     const pool = makePool();
+    pool.execute
+      .mockResolvedValueOnce([[{ id: 7, key_hash: 'old' }], []])
+      .mockResolvedValueOnce([{ affectedRows: 1 }, []]);
     vi.mocked(getPool).mockReturnValue(pool as any);
 
     const result = await rotateApiKey('1');
 
     expect(result.plain).toMatch(/^[0-9a-f]{64}$/);
-    const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
-    expect(sql).toContain('UPDATE streamdeck_api_keys');
-    expect(sql).toContain('key_hash = ?');
-    expect(params[2]).toBe('1');
-    expect(result.version).toBe(keyVersionFromHash(params[0] as string));
+    const [sql, params] = pool.execute.mock.calls[1] as [string, unknown[]];
+    expect(sql).toContain('UPDATE api_key SET key_hash = ?');
+    expect(params).toEqual([sha256hex(result.plain), result.plain.slice(-4), 7]);
+    expect(result.version).toBe(keyVersionFromHash(sha256hex(result.plain)));
+  });
+
+  it('rejects when the user has no key', async () => {
+    vi.mocked(getPool).mockReturnValue(makePool([]) as any);
+    await expect(rotateApiKey('1')).rejects.toThrow('no existing Streamdeck API key');
   });
 });
 
 // ─── findKeyByHash ────────────────────────────────────────────────────
+
+/** The rows a key lookup returns: one per permission the key holds. */
+function keyRows(discordId: string, hash: string, permissions: readonly string[] = STREAMDECK_PERMISSIONS) {
+  return permissions.map((permission) => ({ id: 7, discord_id: discordId, key_hash: hash, permission }));
+}
 
 describe('findKeyByHash', () => {
   it('returns null when no rows found', async () => {
@@ -245,16 +280,22 @@ describe('findKeyByHash', () => {
   it('returns null when stored hash does not match incoming hash', async () => {
     const incoming = 'aa'.repeat(32); // 64 hex chars
     const stored = 'bb'.repeat(32);   // different 64 hex chars
-    const row = { discord_id: '1', key_hash: stored };
-    vi.mocked(getPool).mockReturnValue(makePool([row]) as any);
+    vi.mocked(getPool).mockReturnValue(makePool(keyRows('1', stored)) as any);
     const result = await findKeyByHash(incoming);
     expect(result).toBeNull();
   });
 
+  it('refuses a key that lacks a Stream Deck permission, such as a companion key', async () => {
+    const hash = sha256hex('mysecretkey');
+    vi.mocked(getPool).mockReturnValue(makePool(keyRows('42', hash, ['companion.events'])) as any);
+    await expect(findKeyByHash(hash)).resolves.toBeNull();
+    vi.mocked(getPool).mockReturnValue(makePool(keyRows('42', hash, STREAMDECK_PERMISSIONS.slice(1))) as any);
+    await expect(findKeyByHash(hash)).resolves.toBeNull();
+  });
+
   it('returns the owning discordId when hash matches, as a pure identity lookup (no approval filter)', async () => {
     const hash = sha256hex('mysecretkey');
-    const row = { discord_id: '42', key_hash: hash };
-    const pool = makePool([row]);
+    const pool = makePool(keyRows('42', hash));
     vi.mocked(getPool).mockReturnValue(pool as any);
     const result = await findKeyByHash(hash);
     expect(result).toEqual({ discordId: '42' });
@@ -266,8 +307,7 @@ describe('findKeyByHash', () => {
   it('returns null when stored and incoming hash have different lengths', async () => {
     const incoming = 'ab'.repeat(32); // 64 chars
     const stored = 'ab'.repeat(16);   // 32 chars — different length
-    const row = { discord_id: '1', key_hash: stored };
-    vi.mocked(getPool).mockReturnValue(makePool([row]) as any);
+    vi.mocked(getPool).mockReturnValue(makePool(keyRows('1', stored)) as any);
     const result = await findKeyByHash(incoming);
     expect(result).toBeNull();
   });
@@ -409,12 +449,13 @@ describe('revokeApiKey', () => {
     expect(params).toEqual(['user1', 'g1']);
   });
 
-  it('excludes denied rows from the UPDATE, so a denial can never be self-revoked away', async () => {
+  it('only revokes pending or approved access, stamping the time, so a denial can never be revoked away', async () => {
     const pool = makePool();
     vi.mocked(getPool).mockReturnValue(pool as any);
     await revokeApiKey('user1', 'g1');
     const [sql] = pool.execute.mock.calls[0] as [string, unknown[]];
-    expect(sql).toContain("status != 'denied'");
+    expect(sql).toContain("status IN ('pending','approved')");
+    expect(sql).toContain('last_revoked_at = UTC_TIMESTAMP(3)');
   });
 });
 
