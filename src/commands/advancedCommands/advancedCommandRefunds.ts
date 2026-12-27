@@ -14,6 +14,7 @@ import {
   type AdvancedCommandRefundReason,
 } from '../../db';
 import { ackTimerDelayMs, canExtendAckHold } from '../../shared/ackHold';
+import { expectCompanionAcks, forgetCompanionAcks, isFinalCompanionFailure } from '../../shared/companionAckRecipients';
 import { createLogger } from '../../shared/logger';
 import { sweepPendingAcks } from '../../shared/pendingAckSweep';
 import { advancedCommandRuntimeRegistry } from './advancedCommandRuntime';
@@ -94,6 +95,7 @@ function scheduleRefund(eventId: string, reason: AdvancedCommandRefundReason, ch
   const delay = armedAt === undefined ? ACK_TIMEOUT_MS : ackTimerDelayMs(ACK_TIMEOUT_MS, armedAt);
   const timer = setTimeout(() => {
     pendingAcks.delete(eventId);
+    forgetCompanionAcks(eventId);
     refundAdvancedCommandUse(eventId, reason, { channel }).catch((err: unknown) => {
       log.error(`Failed to refund advanced command ${eventId} (${reason}); retrying:`, err);
       scheduleRefund(eventId, reason, channel);
@@ -108,9 +110,17 @@ function scheduleRefund(eventId: string, reason: AdvancedCommandRefundReason, ch
  * If that refund fails (the use stays pending), it's retried after another timeout.
  * @param eventId - The use's event id.
  * @param channel - The streamer's channel, for the refund notice.
+ * @param recipients - The streamer's Discord id and the keys the event was sent to, when pushed.
  */
-export function trackAdvancedCommandAck(eventId: string, channel: string): void {
+export function trackAdvancedCommandAck(
+  eventId: string, channel: string, recipients?: { discordId: string; keyIds: readonly number[] },
+): void {
   scheduleRefund(eventId, 'no_ack', channel, Date.now());
+  if (!recipients) return;
+  expectCompanionAcks(eventId, recipients.discordId, recipients.keyIds, (error) => {
+    acknowledgeAdvancedCommandUse(eventId, { ok: false, error })
+      .catch((err: unknown) => log.error(`Failed to refund advanced command ${eventId} after every companion failed:`, err));
+  });
 }
 
 /**
@@ -131,18 +141,21 @@ export function extendAdvancedCommandAck(eventId: string): boolean {
 }
 
 /**
- * Applies a companion app's acknowledgement: success marks the use succeeded, failure refunds it.
- * The caller has already checked the use belongs to the acknowledging streamer. If applying it
+ * Applies a companion app's acknowledgement: success marks the use succeeded, failure refunds it
+ * once no other companion sent the event can still run it. The caller has already checked the use belongs to the acknowledging streamer. If applying it
  * throws (the use stays pending), the timeout is re-armed so the use still gets resolved.
  * @param eventId - The use's event id.
- * @param ack - Whether the companion app's actions succeeded, and its error text if not.
+ * @param ack - Whether the companion app's actions succeeded, its error text if not, and the id of
+ *   the key that answered.
  * @returns True if the acknowledgement resolved the use; false if it was already resolved (a
- *   duplicate, or one that arrived after the timeout).
+ *   duplicate, or one that arrived after the timeout) or other companions are still waited on.
  */
 export async function acknowledgeAdvancedCommandUse(
   eventId: string,
-  ack: { ok: boolean; error?: string | null },
+  ack: { ok: boolean; error?: string | null; keyId?: number },
 ): Promise<boolean> {
+  if (!ack.ok && ack.keyId !== undefined && !isFinalCompanionFailure(eventId, ack.keyId, ack.error ?? null)) return false;
+  forgetCompanionAcks(eventId);
   const pending = pendingAcks.get(eventId);
   if (pending) clearTimeout(pending.timer);
   pendingAcks.delete(eventId);
@@ -177,6 +190,9 @@ export async function sweepPendingAdvancedCommandUsage(): Promise<number> {
 
 /** Cancels every pending acknowledgement timer (shutdown and tests); the uses stay pending in the DB. */
 export function clearAdvancedCommandAcks(): void {
-  for (const { timer } of pendingAcks.values()) clearTimeout(timer);
+  for (const [eventId, { timer }] of pendingAcks) {
+    clearTimeout(timer);
+    forgetCompanionAcks(eventId);
+  }
   pendingAcks.clear();
 }

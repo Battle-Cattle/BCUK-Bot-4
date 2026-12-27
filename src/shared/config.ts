@@ -124,6 +124,7 @@ export const DISK_FREE_ALERT_MB = parsePositiveIntEnv(process.env.DISK_FREE_ALER
  */
 export const OVERLAY_TRANSCODE_TIMEOUT_MINUTES = parsePositiveIntEnv(process.env.OVERLAY_TRANSCODE_TIMEOUT_MINUTES, 30);
 export const COMPANION_MAX_SSE_PER_TOKEN = parsePositiveIntEnv(process.env.COMPANION_MAX_SSE_PER_TOKEN, 3);
+export const COMPANION_MAX_SSE_PER_USER = parsePositiveIntEnv(process.env.COMPANION_MAX_SSE_PER_USER, 10);
 export const OVERLAY_MAX_SSE_PER_CHANNEL = parsePositiveIntEnv(process.env.OVERLAY_MAX_SSE_PER_CHANNEL, 10);
 /** Longest a shared overlay video may start late before it is skipped, in seconds (#917). */
 export const SHARED_OVERLAY_MAX_LATE_SECONDS = parsePositiveIntEnv(process.env.SHARED_OVERLAY_MAX_LATE_SECONDS, 3);

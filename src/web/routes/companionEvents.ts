@@ -1,10 +1,11 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import { requireApiPermission } from '../apiKeyAuth';
-import { COMPANION_MAX_SSE_PER_TOKEN } from '../../shared/config';
+import { COMPANION_MAX_SSE_PER_TOKEN, COMPANION_MAX_SSE_PER_USER } from '../../shared/config';
+import { dropDisconnectedRecipients } from '../../shared/companionAckRecipients';
 import { getStreamerByDiscordId, getRecentStreamerEvents, findDiscordIdByTokenHash } from '../../db';
 import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
-import { attachSseConnection, broadcastToChannel } from './sseChannel';
+import { attachSseConnection, broadcastToChannel, onConnectionCountChange } from './sseChannel';
 import type {
   CompanionActivityEvent, CompanionActivityEventType, CompanionEvent,
 } from '../../twitch/eventsub/twitchEventSubRuntime';
@@ -19,15 +20,29 @@ export const connections = new Map<string, Set<import('express').Response>>();
 const connectionKeys = new WeakMap<import('express').Response, number>();
 
 export const MAX_SSE_CONNECTIONS_PER_TOKEN = COMPANION_MAX_SSE_PER_TOKEN;
+export const MAX_SSE_CONNECTIONS_PER_USER = COMPANION_MAX_SSE_PER_USER;
+
+/**
+ * The key of each of a user's open connections.
+ * @param discordId - Discord snowflake of the keys' owner.
+ * @returns One key id per connection, so a key with two streams appears twice.
+ */
+function openKeyIds(discordId: string): number[] {
+  return Array.from(connections.get(discordId) ?? [], (res) => connectionKeys.get(res)).filter((id) => id !== undefined);
+}
+
+onConnectionCountChange(connections, (discordId) => dropDisconnectedRecipients(discordId, new Set(openKeyIds(discordId))));
 
 /**
  * Push a companion event to all of a Discord user's connected companion app instances.
  * @param discordId - Discord snowflake of the companion app's owner.
  * @param event - Companion event sent as the SSE `data:` frame.
+ * @returns Ids of the keys the event was sent to, each once.
  */
-export function pushCompanionEvent(discordId: string, event: CompanionEvent): void {
+export function pushCompanionEvent(discordId: string, event: CompanionEvent): number[] {
   const remaining = broadcastToChannel(connections, discordId, event);
   if (remaining !== null) log.info(`Pushed companion event to ${remaining} client(s) for discord ${discordId}`);
+  return [...new Set(openKeyIds(discordId))];
 }
 
 /**
@@ -85,7 +100,8 @@ export function disconnectCompanionKeys(discordId: string, keyIds: readonly numb
  * GET /api/companion/events — SSE endpoint, bearer-token authenticated via
  * `requireApiPermission`. Streams companion events for the authenticated Discord
  * user until the client disconnects, sending a keepalive ping every 25s and
- * capping concurrent connections per user at `MAX_SSE_CONNECTIONS_PER_TOKEN`.
+ * capping concurrent connections at `MAX_SSE_CONNECTIONS_PER_TOKEN` per key and
+ * `MAX_SSE_CONNECTIONS_PER_USER` per user.
  *
  * `requireApiPermission`'s token check and this handler's connection admission aren't atomic —
  * a revoke landing in that gap (e.g. a revoke on the API Keys page, which only closes connections
@@ -106,10 +122,15 @@ export function disconnectCompanionKeys(discordId: string, keyIds: readonly numb
 router.get('/events', ...requireApiPermission('companion.events'), async (req, res) => {
   const discordId = req.apiKey!.discordId;
   const tokenHash = req.apiKey!.hash;
-  const attached = attachSseConnection(req, res, { connections, key: discordId, maxPerChannel: MAX_SSE_CONNECTIONS_PER_TOKEN });
+  const keyId = req.apiKey!.id;
+  if (openKeyIds(discordId).filter((id) => id === keyId).length >= MAX_SSE_CONNECTIONS_PER_TOKEN) {
+    res.status(429).json({ ok: false, error: 'Too many connections' });
+    return;
+  }
+  const attached = attachSseConnection(req, res, { connections, key: discordId, maxPerChannel: MAX_SSE_CONNECTIONS_PER_USER });
   if (!attached) return;
   // In the same tick as the attach, so no key change can see the connection without its key.
-  connectionKeys.set(res, req.apiKey!.id);
+  connectionKeys.set(res, keyId);
 
   try {
     const stillActive = await findDiscordIdByTokenHash(tokenHash);

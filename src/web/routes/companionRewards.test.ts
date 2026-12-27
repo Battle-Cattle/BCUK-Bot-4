@@ -155,7 +155,7 @@ describe('POST /rewards/ack', () => {
 
     expect(res.body).toEqual({ ok: true, resolved: true });
     expect(getRedemptionAckStreamerId).toHaveBeenCalledWith(REDEMPTION_ID);
-    expect(acknowledgeRedemption).toHaveBeenCalledWith(REDEMPTION_ID, { ok: false, error: 'bulb offline' });
+    expect(acknowledgeRedemption).toHaveBeenCalledWith(REDEMPTION_ID, { ok: false, error: 'bulb offline', keyId: 7 });
   });
 
   it('refuses another streamer\'s redemption', async () => {

@@ -103,8 +103,9 @@ interface EventSubCompanionRuntime {
    * Push a companion event to the named Discord user's SSE stream.
    * @param discordId - Discord snowflake of the streamer who owns the redemption.
    * @param event - The companion event payload to deliver.
+   * @returns Ids of the keys the event was sent to.
    */
-  pushCompanionEvent: (discordId: string, event: CompanionEvent) => void;
+  pushCompanionEvent: (discordId: string, event: CompanionEvent) => readonly number[];
   /**
    * True if the Discord user has at least one companion app connected. A redemption that needs
    * confirmation is refunded straight away when nothing is connected. When omitted, a push is

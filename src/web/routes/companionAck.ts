@@ -59,8 +59,11 @@ async function isCallersEvent(
 export interface CompanionAckHandler {
   /** Looks up which streamer the event belongs to, or null if it's unknown. */
   getOwnerStreamerId: (eventId: string) => Promise<number | null>;
-  /** Applies the acknowledgement; resolves true if it resolved the event, false if already resolved. */
-  acknowledge: (eventId: string, ack: { ok: boolean; error: string | null }) => Promise<boolean>;
+  /**
+   * Applies the acknowledgement; resolves true if it resolved the event, false if already resolved
+   * or a failure that waits on other companions.
+   */
+  acknowledge: (eventId: string, ack: { ok: boolean; error: string | null; keyId: number }) => Promise<boolean>;
   log: Logger;
   /** Log label for an unexpected failure. */
   failureLabel: string;
@@ -72,7 +75,7 @@ export interface CompanionAckHandler {
  * @param req - Express request; `req.apiKey` is set by `requireApiPermission`, JSON body
  *   `{ eventId, ok, error? }`.
  * @param res - `{ ok: true, resolved }` (`resolved` false when the event was already resolved, e.g.
- *   after the acknowledgement timeout), 400 for a malformed body, 404 for an unknown or another
+ *   after the acknowledgement timeout, or for a failure while another companion may still run it), 400 for a malformed body, 404 for an unknown or another
  *   streamer's event, or 500 on an error.
  * @param handler - The route's lookups and acknowledgement.
  * @returns Resolves once the response is sent.
@@ -88,7 +91,7 @@ export async function handleCompanionAck(req: Request, res: Response, handler: C
       res.status(404).json({ ok: false, error: 'event_not_found' });
       return;
     }
-    const resolved = await handler.acknowledge(ack.eventId, { ok: ack.ok, error: ack.error });
+    const resolved = await handler.acknowledge(ack.eventId, { ok: ack.ok, error: ack.error, keyId: req.apiKey!.id });
     res.json({ ok: true, resolved });
   } catch (err) {
     handler.log.error(handler.failureLabel, err);

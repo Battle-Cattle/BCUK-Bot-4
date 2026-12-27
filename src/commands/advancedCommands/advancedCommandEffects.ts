@@ -103,14 +103,15 @@ function pushAlert(use: AdvancedCommandUse, vars: Record<string, string>): void 
 /**
  * Sends the use to the streamer's companion app when the command has the companion effect on.
  * @param use - The command use.
+ * @param onPushed - Called straight after the push, with the ids of the keys it went to.
  * @returns Whether the event was pushed, and if not, why.
  */
-function pushCompanion(use: AdvancedCommandUse): CompanionPushOutcome {
+function pushCompanion(use: AdvancedCommandUse, onPushed?: (keyIds: readonly number[]) => void): CompanionPushOutcome {
   if (!use.command.companionEnabled) return 'disabled';
   const runtime = advancedCommandRuntimeRegistry.get();
   const companion = companionRuntimeRegistry.get();
   if (!runtime?.hasCompanionConnection(use.discordId) || !companion) return 'no_companion';
-  companion.pushCompanionEvent(use.discordId, {
+  const keyIds = companion.pushCompanionEvent(use.discordId, {
     type: 'advanced_command',
     id: use.eventId,
     commandId: use.command.id,
@@ -124,6 +125,7 @@ function pushCompanion(use: AdvancedCommandUse): CompanionPushOutcome {
     ackRequired: true,
     triggeredAt: use.triggeredAt.toISOString(),
   });
+  onPushed?.(keyIds);
   return 'pushed';
 }
 
@@ -133,16 +135,16 @@ function pushCompanion(use: AdvancedCommandUse): CompanionPushOutcome {
  * acknowledgement timer before a fast companion app could possibly answer. The overlays and chat
  * reply follow.
  * @param use - The command use.
- * @param hooks - `onPushed`, called synchronously once the companion event has been pushed.
+ * @param hooks - `onPushed`, called synchronously once the companion event has been pushed, with
+ *   the ids of the keys it went to.
  * @returns The companion push outcome; `no_companion` means the caller should refund.
  */
 export async function runAdvancedCommandEffects(
   use: AdvancedCommandUse,
-  hooks: { onPushed?: () => void } = {},
+  hooks: { onPushed?: (keyIds: readonly number[]) => void } = {},
 ): Promise<CompanionPushOutcome> {
   const vars = buildTemplateVars(use);
-  const outcome = pushCompanion(use);
-  if (outcome === 'pushed') hooks.onPushed?.();
+  const outcome = pushCompanion(use, hooks.onPushed);
   try {
     pushVideo(use);
     pushAlert(use, vars);

@@ -77,7 +77,7 @@ describe('POST /commands/ack', () => {
     vi.mocked(acknowledgeAdvancedCommandUse).mockResolvedValue(false);
     const res = await supertest(app()).post('/commands/ack').send({ eventId: EVENT_ID, ok: true }).expect(200);
     expect(res.body).toEqual({ ok: true, resolved: false });
-    expect(acknowledgeAdvancedCommandUse).toHaveBeenCalledWith(EVENT_ID, { ok: true, error: null });
+    expect(acknowledgeAdvancedCommandUse).toHaveBeenCalledWith(EVENT_ID, { ok: true, error: null, keyId: 7 });
   });
 
   it.each([

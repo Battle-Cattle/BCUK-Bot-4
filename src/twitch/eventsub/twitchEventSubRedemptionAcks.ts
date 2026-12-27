@@ -22,6 +22,7 @@ import {
   type PendingRedemptionAck, type RedemptionRefundReason,
 } from '../../db';
 import { ackTimerDelayMs, canExtendAckHold } from '../../shared/ackHold';
+import { expectCompanionAcks, forgetCompanionAcks, isFinalCompanionFailure } from '../../shared/companionAckRecipients';
 import { createLogger } from '../../shared/logger';
 import { sweepPendingAcks } from '../../shared/pendingAckSweep';
 import { getValidToken } from '../twitchUserTokens';
@@ -337,6 +338,7 @@ function scheduleRefund(
   const delay = armedAt === undefined ? REDEMPTION_ACK_TIMEOUT_MS : ackTimerDelayMs(REDEMPTION_ACK_TIMEOUT_MS, armedAt);
   const timer = setTimeout(() => {
     pendingAcks.delete(redemptionId);
+    forgetCompanionAcks(redemptionId);
     refundRedemption(redemptionId, reason, { channel, recovering }).catch((err: unknown) => {
       log.error(`Failed to refund redemption ${redemptionId} (${reason}); retrying:`, err);
       // Always a recovering retry: this process made the claim that just failed, and it may have
@@ -410,22 +412,33 @@ export function extendRedemptionAck(redemptionId: string): boolean {
 export async function pushRedemptionForConfirmation(discordId: string, event: CompanionRedemptionEvent): Promise<void> {
   const companion = companionRuntimeRegistry.get();
   if (companion && companion.hasCompanionConnection?.(discordId) !== false) {
-    companion.pushCompanionEvent(discordId, event);
+    const keyIds = companion.pushCompanionEvent(discordId, event);
+    // Already resolved (a re-pushed redemption) means there is nothing left to wait for.
+    if (!pendingAcks.has(event.id)) return;
+    expectCompanionAcks(event.id, discordId, keyIds, (error) => {
+      acknowledgeRedemption(event.id, { ok: false, error })
+        .catch((err: unknown) => log.error(`Failed to refund redemption ${event.id} after every companion failed:`, err));
+    });
     return;
   }
   await resolveTracked(event.id, 'no_companion', (channel) => refundRedemption(event.id, 'no_companion', { channel }));
 }
 
 /**
- * Applies a companion app's acknowledgement: success fulfils the redemption, failure refunds it.
- * The caller has already checked the redemption belongs to the acknowledging streamer. If applying
+ * Applies a companion app's acknowledgement: success fulfils the redemption, failure refunds it
+ * once no other companion sent the event can still run it. The caller has already checked the redemption belongs to the acknowledging streamer. If applying
  * it throws (the redemption stays pending), the timeout is re-armed so it still gets resolved.
  * @param redemptionId - Twitch's redemption id.
- * @param ack - Whether the companion app's actions succeeded, and its error text if not.
+ * @param ack - Whether the companion app's actions succeeded, its error text if not, and the id of
+ *   the key that answered.
  * @returns True if the acknowledgement resolved the redemption; false if it was already resolved
- *   (a duplicate, or one that arrived after the timeout).
+ *   (a duplicate, or one that arrived after the timeout) or other companions are still waited on.
  */
-export async function acknowledgeRedemption(redemptionId: string, ack: { ok: boolean; error?: string | null }): Promise<boolean> {
+export async function acknowledgeRedemption(
+  redemptionId: string, ack: { ok: boolean; error?: string | null; keyId?: number },
+): Promise<boolean> {
+  if (!ack.ok && ack.keyId !== undefined && !isFinalCompanionFailure(redemptionId, ack.keyId, ack.error ?? null)) return false;
+  forgetCompanionAcks(redemptionId);
   return resolveTracked(redemptionId, 'no_ack', (channel) => (ack.ok
     ? fulfilRedemption(redemptionId)
     : refundRedemption(redemptionId, 'companion_error', { channel, errorMessage: ack.error })));
@@ -453,7 +466,10 @@ export async function sweepPendingRedemptionAcks(): Promise<number> {
 
 /** Cancels every pending acknowledgement timer and forgets in-process refund attempts (shutdown and tests); the redemptions stay pending in the DB. */
 export function clearRedemptionAcks(): void {
-  for (const { timer } of pendingAcks.values()) clearTimeout(timer);
+  for (const [redemptionId, { timer }] of pendingAcks) {
+    clearTimeout(timer);
+    forgetCompanionAcks(redemptionId);
+  }
   pendingAcks.clear();
   refundAttempts.clear();
 }

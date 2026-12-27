@@ -8,6 +8,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 // (that's covered in middleware.test.ts).
 vi.mock('../../shared/config', () => ({
   COMPANION_MAX_SSE_PER_TOKEN: 3,
+  COMPANION_MAX_SSE_PER_USER: 4,
   SSE_MAX_TOTAL_CONNECTIONS: 1000,
   // dashboardEvents.ts (imported here only for its RECENT_EVENTS_LIMIT constant) reads this
   // at module load time too.
@@ -21,7 +22,7 @@ vi.mock('../apiKeyAuth', () => ({
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    req.apiKey = { id: 7, discordId: id, permissions: [], hash: `hash-${id}` };
+    req.apiKey = { id: Number(req.headers['x-test-key-id'] ?? 7), discordId: id, permissions: [], hash: `hash-${id}` };
     next();
   }],
 }));
@@ -34,11 +35,13 @@ vi.mock('../../db', () => ({
 
 import supertest from 'supertest';
 import router, {
-  pushCompanionEvent, disconnectCompanionConnections, disconnectCompanionKeys, MAX_SSE_CONNECTIONS_PER_TOKEN, connections,
+  pushCompanionEvent, disconnectCompanionConnections, disconnectCompanionKeys, MAX_SSE_CONNECTIONS_PER_TOKEN, MAX_SSE_CONNECTIONS_PER_USER, connections,
   hasCompanionConnection,
 } from './companionEvents';
 import type { CompanionEvent } from '../../twitch/eventsub/twitchEventSubRuntime';
 import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
+import { expectCompanionAcks, isFinalCompanionFailure } from '../../shared/companionAckRecipients';
+import { waitFor } from '../../test-utils/waitFor';
 import { getStreamerByDiscordId, getRecentStreamerEvents, findDiscordIdByTokenHash } from '../../db';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 
@@ -73,8 +76,8 @@ describe('GET /events — auth', () => {
 });
 
 describe('GET /events — connection limit', () => {
-  it('returns 429 when the per-token slot is full', async () => {
-    const dummies = new Set(Array.from({ length: MAX_SSE_CONNECTIONS_PER_TOKEN }, () => ({}) as any));
+  it('returns 429 when the user\'s slots are full', async () => {
+    const dummies = new Set(Array.from({ length: MAX_SSE_CONNECTIONS_PER_USER }, () => ({}) as any));
     connections.set('user1', dummies);
 
     const res = await supertest(buildApp()).get('/events').set('x-test-discord-id', 'user1');
@@ -179,6 +182,44 @@ describe('GET /events — keepalive ping and connection close cleanup', () => {
 
     expect(() => (res!.req as any).emit('close')).not.toThrow();
     expect(connections.has('user1')).toBe(false);
+  });
+});
+
+describe('several keys on one user', () => {
+  /** Opens a stream for one key; resolves with its status and a function that closes it. */
+  function open(keyId: number) {
+    const req = supertest(buildApp()).get('/events').set('x-test-discord-id', 'multi').set('x-test-key-id', String(keyId));
+    return new Promise<{ status: number; close: () => void }>((resolve) => {
+      req.buffer(false).parse((res: any) => {
+        resolve({ status: res.statusCode ?? 0, close: () => (res as any).req.emit('close') });
+        (res as any).resume();
+      }).end();
+    });
+  }
+
+  it('limits each key on its own, and all of a user\'s keys together', async () => {
+    const streams = [];
+    for (let i = 0; i < MAX_SSE_CONNECTIONS_PER_TOKEN; i++) streams.push(await open(1));
+
+    const overKey = await supertest(buildApp()).get('/events').set('x-test-discord-id', 'multi').set('x-test-key-id', '1');
+    expect(overKey.status).toBe(429);
+    streams.push(await open(2));
+    const overUser = await supertest(buildApp()).get('/events').set('x-test-discord-id', 'multi').set('x-test-key-id', '3');
+    expect(overUser.status).toBe(429);
+    expect(pushCompanionEvent('multi', sampleEvent)).toEqual([1, 2]);
+    streams.forEach((s) => s.close());
+  });
+
+  it('refunds a failed event once the last other recipient disconnects', async () => {
+    await open(1);
+    await open(2);
+    const onAllFailed = vi.fn();
+    expectCompanionAcks('e1', 'multi', pushCompanionEvent('multi', sampleEvent), onAllFailed);
+    isFinalCompanionFailure('e1', 1, 'no lamp');
+
+    disconnectCompanionKeys('multi', [2]);
+    await waitFor(() => expect(onAllFailed).toHaveBeenCalledWith('no lamp'));
+    disconnectCompanionConnections('multi');
   });
 });
 
