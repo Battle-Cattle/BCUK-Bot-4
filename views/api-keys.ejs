@@ -60,7 +60,9 @@
         </div>
         <div class="card-body">
           <p class="muted">Your keys only act in servers that have approved you. One approval covers all your keys.</p>
-          <% if (!access) { %>
+          <% if (keys === null) { %>
+          <p>Server access could not be loaded. Reload the page to see it.</p>
+          <% } else if (!access) { %>
           <p>You have not asked to use keys in this server.</p>
           <% } else if (access.status === 'approved') { %>
           <p><span class="badge badge-active">Approved</span> Your keys can act in this server.</p>

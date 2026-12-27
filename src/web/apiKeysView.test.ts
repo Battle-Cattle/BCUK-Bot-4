@@ -112,6 +112,8 @@ describe('views/api-keys.ejs', () => {
 
     expect(html).toContain('bcuk_abc');
     expect(html).toContain('could not be loaded');
+    expect(html).toContain('Server access could not be loaded.');
+    expect(html).not.toContain('You have not asked');
     expect(html).not.toContain('action="/api-keys/create"');
     expect(html).not.toContain('action="/api-keys/access/request"');
   });
