@@ -147,10 +147,12 @@ export async function updateApiKey(discordId: string, keyId: number, settings: A
       'SELECT id FROM api_key WHERE id = ? AND discord_id = ? AND revoked_at IS NULL', [keyId, discordId],
     );
     if (owned.length === 0) throw new ApiKeyNotFoundError('No such API key');
-    await conn.execute(
+    const [result] = await conn.execute<mysql.ResultSetHeader>(
       'UPDATE api_key SET name = ?, inactivity_days = ? WHERE id = ? AND revoked_at IS NULL',
       [settings.name, settings.inactivityDays, keyId],
     );
+    // Revoked since the read above: a revoke takes no lock on the owner.
+    if (result.affectedRows === 0) throw new ApiKeyNotFoundError('No such API key');
     const [rows] = await conn.execute<mysql.RowDataPacket[]>('SELECT permission FROM api_key_permission WHERE api_key_id = ?', [keyId]);
     const held = rows.map((r) => String(r.permission)).filter(isApiPermission);
     const removed = held.filter((p) => !settings.permissions.includes(p));

@@ -3,8 +3,16 @@ import { getPool, withTransaction } from './pool';
 import { AccessLevel } from './users';
 import { fromBit } from './utils';
 
-/** Identifies one request of an approval row, for forms that act on what they showed. */
-const REQUESTED_AT_MARKER_SQL = `DATE_FORMAT(requested_at, '%Y-%m-%d %H:%i:%s')`;
+/**
+ * Identifies one grant of an approval row, for forms that act on what they showed: when it was
+ * requested, then when access was last revoked. `requested_at` only holds seconds, but a grant can
+ * only replace another after a revoke, which stamps `last_revoked_at` to the millisecond.
+ *
+ * @param table Table name or alias the columns belong to.
+ * @returns The SQL expression.
+ */
+const grantMarkerSql = (table: string): string => `CONCAT(DATE_FORMAT(${table}.requested_at, '%Y-%m-%d %H:%i:%s'), '/',
+  COALESCE(DATE_FORMAT(${table}.last_revoked_at, '%Y-%m-%d %H:%i:%s.%f'), ''))`;
 
 /** Per-guild approval state for a user's API keys. */
 export interface StreamdeckKeyGuildStatusRow {
@@ -252,12 +260,12 @@ export class GrantChangedError extends Error {}
  * @param actorDiscordId Discord snowflake of the person revoking.
  * @param discordId Key owner's Discord snowflake.
  * @param guildId Guild to revoke access for.
- * @param requestedAt The `requestedAtMarker` of the row the Admin saw.
+ * @param grantMarker The `requested_at_marker` of the row the Admin saw.
  * @returns False, with nothing written, when the actor is neither an Admin of the guild nor a bot owner.
- * @throws {GrantChangedError} when the row has been requested again since, or is not yet approved.
+ * @throws {GrantChangedError} when the grant has been replaced since, or the row is not approved.
  */
 export async function revokeApiKeyAsAdmin(
-  actorDiscordId: string, discordId: string, guildId: string, requestedAt: string,
+  actorDiscordId: string, discordId: string, guildId: string, grantMarker: string,
 ): Promise<boolean> {
   return withTransaction(async (conn) => {
     const [users] = await conn.execute<mysql.RowDataPacket[]>(
@@ -272,12 +280,14 @@ export async function revokeApiKeyAsAdmin(
     if (!actor) return false;
     if (!fromBit(actor.is_owner) && Number(members[0]?.access_level ?? AccessLevel.USER) < AccessLevel.ADMIN) return false;
     const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-      `SELECT status, ${REQUESTED_AT_MARKER_SQL} AS marker FROM api_guild_approval
+      `SELECT status, ${grantMarkerSql('api_guild_approval')} AS marker FROM api_guild_approval
        WHERE discord_id = ? AND guild_id = ? FOR UPDATE`,
       [discordId, guildId],
     );
     const row = rows[0];
-    if (row?.marker !== requestedAt || row.status === 'pending') {
+    // The same request, already revoked: the form was sent twice, and there is nothing left to do.
+    if (row?.status === 'revoked' && String(row.marker).split('/')[0] === grantMarker.split('/')[0]) return true;
+    if (row?.status !== 'approved' || row.marker !== grantMarker) {
       throw new GrantChangedError('API access has changed since the page was loaded');
     }
     await conn.execute(REVOKE_SQL, [discordId, guildId]);
@@ -314,7 +324,7 @@ export async function getAllApiKeys(guildId: string): Promise<StreamdeckKeyGuild
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT s.discord_id, s.guild_id, s.status, s.requested_at, s.approved_at, s.approved_by,
             u.discord_name AS user_name, a.discord_name AS approver_name,
-            DATE_FORMAT(s.requested_at, '%Y-%m-%d %H:%i:%s') AS marker
+            ${grantMarkerSql('s')} AS marker
      FROM api_guild_approval s
      LEFT JOIN \`user\` u ON u.discord_id = s.discord_id
      LEFT JOIN \`user\` a ON a.discord_id = s.approved_by

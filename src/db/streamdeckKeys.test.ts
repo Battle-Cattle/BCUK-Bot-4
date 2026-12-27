@@ -315,10 +315,19 @@ describe('revokeApiKeyAsAdmin', () => {
     expect(update).toBeUndefined();
   });
 
+  it('does nothing, successfully, when the same grant is already revoked', async () => {
+    const { done, update } = await revoke({ is_owner: 1 }, undefined, { status: 'revoked', marker: 'm/2026-01-01' });
+
+    expect(done).toBe(true);
+    expect(update).toBeUndefined();
+  });
+
   it.each([
     ['no row', undefined],
     ['a later request', { status: 'approved', marker: 'other' }],
     ['a pending request', { status: 'pending', marker: 'm' }],
+    ['a denied request', { status: 'denied', marker: 'm' }],
+    ['another request since revoked', { status: 'revoked', marker: 'other/2026' }],
   ])('refuses, writing nothing, when the form meets %s', async (_name, row) => {
     const pool = makeAdminPool(row, { is_owner: 1 }, undefined);
 

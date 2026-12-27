@@ -79,7 +79,8 @@ describe('views/api-keys.ejs', () => {
 
     expect(html).toContain('Created 04/03/2026');
     expect(html).toContain('Last use not tracked yet');
-    expect(html).toContain('Expires after 30 days without use');
+    expect(html).toContain('Expiry: 30 days without use (not enforced yet)');
+    expect(html).not.toContain('Expires after');
   });
 
   it('gives the plugin\'s release notes, install and key-pasting steps', async () => {

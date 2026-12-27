@@ -109,7 +109,7 @@
               <%= key.hint ? 'Ends in ' + key.hint : 'Ending not recorded' %> ·
               <%= key.origin === 'app_login' ? 'Made by an app login' : 'Made on this page' %> ·
               Created <%= day(key.createdAt) %> · Last use not tracked yet ·
-              Expires after <%= key.inactivityDays %> days without use
+              Expiry: <%= key.inactivityDays %> days without use (not enforced yet)
             </p>
             <ul class="text-muted-sm">
               <% key.permissions.forEach(function (p) { %><li><%= permissionLabels[p] %></li><% }); %>
@@ -129,7 +129,7 @@
                   <label class="checkbox-input-label"><input type="checkbox" name="permissions" value="<%= p %>"<%= key.permissions.includes(p) ? ' checked' : '' %>> <%= permissionLabels[p] %></label>
                   <% }); %>
                 </fieldset>
-                <label for="days-<%= key.id %>">Expires after days without use</label>
+                <label for="days-<%= key.id %>">Expiry after days without use (not enforced yet)</label>
                 <select class="input" id="days-<%= key.id %>" name="inactivity_days">
                   <% inactivityOptions.forEach(function (days) { %>
                   <option value="<%= days %>"<%= days === key.inactivityDays ? ' selected' : '' %>><%= days %></option>
@@ -180,7 +180,7 @@
               <label class="checkbox-input-label"><input type="checkbox" name="permissions" value="<%= p %>"<%= defaultPermissions.includes(p) ? ' checked' : '' %>> <%= permissionLabels[p] %></label>
               <% }); %>
             </fieldset>
-            <label for="new-days">Expires after days without use</label>
+            <label for="new-days">Expiry after days without use (not enforced yet)</label>
             <select class="input" id="new-days" name="inactivity_days">
               <% inactivityOptions.forEach(function (days) { %>
               <option value="<%= days %>"<%= days === 90 ? ' selected' : '' %>><%= days %></option>

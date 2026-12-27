@@ -108,6 +108,15 @@ describe('updateApiKey', () => {
     expect(writes(execute, 'INSERT INTO api_key_permission')).toEqual([[9, 'sfx.play']]);
   });
 
+  it('rejects, changing no permission, when a revoke wins the race', async () => {
+    const execute = answering([owner, ['SELECT id FROM api_key', [{ id: 9 }]], ['UPDATE', { affectedRows: 0 }]]);
+
+    await expect(updateApiKey('1', 9, settings)).rejects.toBeInstanceOf(ApiKeyNotFoundError);
+
+    expect(writes(execute, 'INSERT')).toEqual([]);
+    expect(writes(execute, 'DELETE')).toEqual([]);
+  });
+
   it('refuses a key that is not the user\'s', async () => {
     const execute = answering([owner, ['SELECT id FROM api_key', []]]);
 

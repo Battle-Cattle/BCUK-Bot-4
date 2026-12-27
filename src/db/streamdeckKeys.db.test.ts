@@ -23,7 +23,9 @@ async function keyAndGuild(): Promise<{ discordId: string; guildId: string }> {
 
 /** Identifies the request an Admin's revoke form was drawn for. */
 async function markerOf(discordId: string, guildId: string): Promise<string> {
-  return (await getAllApiKeys(guildId)).find((r) => r.discord_id === discordId)!.requested_at_marker!;
+  const marker = (await getAllApiKeys(guildId)).find((r) => r.discord_id === discordId)?.requested_at_marker;
+  if (!marker) throw new Error(`No approval row listed for ${discordId}`);
+  return marker;
 }
 
 describe('requestServerAccess (real MySQL)', () => {
@@ -247,14 +249,21 @@ describe('revokeApiKeyAsAdmin (real MySQL)', () => {
   it('refuses a form drawn for a request since replaced, or against a pending one', async () => {
     const { discordId, guildId, actorId, marker } = await approvedKeyAndAdmin();
     await revokeApiKey(discordId, guildId);
-    // The marker is to the second.
-    await new Promise((resolve) => setTimeout(resolve, 1_100));
     await requestServerAccess(discordId, AccessLevel.USER, guildId);
 
     await expect(revokeApiKeyAsAdmin(actorId, discordId, guildId, marker)).rejects.toBeInstanceOf(GrantChangedError);
     await expect(revokeApiKeyAsAdmin(actorId, discordId, guildId, await markerOf(discordId, guildId)))
       .rejects.toBeInstanceOf(GrantChangedError);
     expect(await getGuildStatusForKey(discordId, guildId)).toMatchObject({ status: 'pending' });
+  });
+
+  it('refuses an old form against a grant replaced within the same second', async () => {
+    const { discordId, guildId, actorId, marker } = await approvedKeyAndAdmin();
+    await revokeApiKey(discordId, guildId);
+    await requestServerAccess(discordId, AccessLevel.MANAGER, guildId);
+
+    await expect(revokeApiKeyAsAdmin(actorId, discordId, guildId, marker)).rejects.toBeInstanceOf(GrantChangedError);
+    expect(await getGuildStatusForKey(discordId, guildId)).toMatchObject({ status: 'approved' });
   });
 
   it('succeeds when the same form is sent twice', async () => {
