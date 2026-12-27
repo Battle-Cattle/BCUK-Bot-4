@@ -12,7 +12,7 @@ function getDenyKeyConfirmationMessage() {
  * @returns {string} The text shown in the admin revoke-key confirm() prompt.
  */
 function getRevokeKeyConfirmationMessage() {
-  return 'Revoke this key? It will stop working immediately.';
+  return 'Revoke this person\'s access? All of their keys will stop working in this server immediately.';
 }
 
 /** Confirms deny/revoke actions before allowing the admin Streamdeck key forms to submit. */

@@ -1,15 +1,16 @@
-<%- include('partials/head', { pageTitle: 'BCUK Bot — Streamdeck Keys' }) %>
+<%- include('partials/head', { pageTitle: 'BCUK Bot — API Access' }) %>
 </head>
 <body>
   <%- include('partials/nav') %>
 
   <main class="container">
     <section class="section">
-      <h2 class="section-title">Streamdeck API Keys</h2>
+      <h2 class="section-title">API Access</h2>
+      <p class="muted">Approving a person lets all of their API keys act in this server.</p>
 
       <% if (error) { %>
       <div class="card card-alert-danger" role="alert" aria-live="polite">
-        <span class="text-danger">&#9888; <%= error === 'guild_changed' ? 'Nothing was changed: you switched server in another tab after this page loaded. Check the server and try again.' : error === 'outcome_unknown' ? 'This is taking longer than expected and may still happen. Wait a moment and reload the page before trying again.' : 'Operation failed. Please try again.' %></span>
+        <span class="text-danger">&#9888; <%= error === 'guild_changed' ? 'Nothing was changed: you switched server in another tab after this page loaded. Check the server and try again.' : error === 'grant_changed' ? 'Nothing was changed: this person\'s access changed after the page loaded. Check it and try again.' : error === 'outcome_unknown' ? 'This is taking longer than expected and may still happen. Wait a moment and reload the page before trying again.' : 'Operation failed. Please try again.' %></span>
       </div>
       <% } %>
 
@@ -24,7 +25,7 @@
         <div class="card-body"><p class="muted">No pending requests.</p></div>
         <% } else { %>
         <div class="table-scroll">
-          <table class="table" aria-label="Pending API key requests">
+          <table class="table" aria-label="Pending API access requests">
             <thead>
               <tr>
                 <th scope="col">User</th>
@@ -55,14 +56,14 @@
       <div class="card card-spaced">
         <div class="card-header">
           <span class="card-icon">&#128273;</span>
-          <span class="card-label">All Keys (<%= all.length %>)</span>
+          <span class="card-label">All People (<%= all.length %>)</span>
         </div>
 
         <% if (all.length === 0) { %>
-        <div class="card-body"><p class="muted">No keys have been requested yet.</p></div>
+        <div class="card-body"><p class="muted">Nobody has requested access yet.</p></div>
         <% } else { %>
         <div class="table-scroll">
-          <table class="table" aria-label="All Streamdeck API keys">
+          <table class="table" aria-label="All API access">
             <thead>
               <tr>
                 <th scope="col">User</th>
@@ -107,6 +108,7 @@
                     <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                     <input type="hidden" name="discord_id" value="<%= row.discord_id %>">
                     <input type="hidden" name="guild_id" value="<%= user.currentGuildId %>">
+                    <input type="hidden" name="requested_at" value="<%= row.requested_at_marker %>">
                     <button type="submit" class="btn btn-sm btn-ghost">Revoke</button>
                   </form>
                   <% } else { %>

@@ -3,6 +3,7 @@ import { mockLogger } from '../../test-utils/loggerMock';
 
 /** Mocks `../../db` so `exchangeCodeForToken` is stubbed instead of hitting a real Twitch/DB call. */
 vi.mock('../../db', () => ({
+  ApiKeyLimitError: class extends Error {},
   exchangeCodeForToken: vi.fn(),
   revokeTokenByHash: vi.fn(),
 }));
@@ -24,13 +25,13 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('../rateLimits', () => ({
   authLimiter: (_req: unknown, _res: unknown, next: () => void) => next(),
 }));
-vi.mock('./companionEvents', () => ({ disconnectCompanionConnections: vi.fn() }));
+vi.mock('./companionEvents', () => ({ disconnectCompanionKeys: vi.fn() }));
 
 import express from 'express';
 import supertest from 'supertest';
 import router from './companionAuth';
-import { exchangeCodeForToken, revokeTokenByHash } from '../../db';
-import { disconnectCompanionConnections } from './companionEvents';
+import { ApiKeyLimitError, exchangeCodeForToken, revokeTokenByHash } from '../../db';
+import { disconnectCompanionKeys } from './companionEvents';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 
 /** Builds a supertest-ready app: the companion-auth router with a customizable raw session and a render mock that returns the view/locals as JSON. */
@@ -130,7 +131,7 @@ describe('POST /api/companion/oauth/token', () => {
   });
 
   it('returns a token when the code is valid', async () => {
-    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 'plain-token-value', discordId: 'user1' });
+    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 'plain-token-value', discordId: 'user1', replacedKeyIds: [4] });
     const res = await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'good', code_verifier: VERIFIER });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ token: 'plain-token-value' });
@@ -146,15 +147,22 @@ describe('POST /api/companion/oauth/token', () => {
   it('ends any open companion SSE connections for the user after issuing a new token', async () => {
     // A new token invalidates any prior one, so a connection still open under the old token
     // must be disconnected — otherwise it would keep streaming under a now-replaced credential.
-    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 'plain-token-value', discordId: 'user1' });
+    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 'plain-token-value', discordId: 'user1', replacedKeyIds: [4] });
     await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'good', code_verifier: VERIFIER });
-    expect(disconnectCompanionConnections).toHaveBeenCalledWith('user1');
+    expect(disconnectCompanionKeys).toHaveBeenCalledWith('user1', [4]);
   });
 
   it('does not disconnect connections when the code is invalid/expired/used', async () => {
     vi.mocked(exchangeCodeForToken).mockResolvedValue(null);
     await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'bad', code_verifier: VERIFIER });
-    expect(disconnectCompanionConnections).not.toHaveBeenCalled();
+    expect(disconnectCompanionKeys).not.toHaveBeenCalled();
+  });
+
+  it('returns 409 key_limit when the user can hold no more keys', async () => {
+    vi.mocked(exchangeCodeForToken).mockRejectedValue(new ApiKeyLimitError('limit'));
+    const res = await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'good', code_verifier: VERIFIER });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ ok: false, error: 'key_limit' });
   });
 
   it('returns 500 when exchangeCodeForToken throws', async () => {
@@ -194,7 +202,7 @@ describe('PKCE on the companion login', () => {
   });
 
   it('passes the code_verifier through to the exchange', async () => {
-    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 't', discordId: 'user1' });
+    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 't', discordId: 'user1', replacedKeyIds: [] });
     const res = await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'good', code_verifier: VERIFIER });
     expect(res.status).toBe(200);
     expect(exchangeCodeForToken).toHaveBeenCalledWith('good', VERIFIER);
@@ -219,7 +227,7 @@ describe('POST /api/companion/token/revoke', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true });
     expect(revokeTokenByHash).toHaveBeenCalledWith('user1', 'hash1');
-    expect(disconnectCompanionConnections).toHaveBeenCalledWith('user1');
+    expect(disconnectCompanionKeys).toHaveBeenCalledWith('user1', [7]);
   });
 
   it('leaves the connections alone when the token was replaced or revoked after authenticating', async () => {
@@ -227,7 +235,7 @@ describe('POST /api/companion/token/revoke', () => {
     const res = await supertest(buildApp()).post('/api/companion/token/revoke').set('Authorization', 'Bearer good-token');
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ ok: true });
-    expect(disconnectCompanionConnections).not.toHaveBeenCalled();
+    expect(disconnectCompanionKeys).not.toHaveBeenCalled();
   });
 
   it('refuses an unknown or already-revoked token', async () => {
@@ -240,6 +248,6 @@ describe('POST /api/companion/token/revoke', () => {
     vi.mocked(revokeTokenByHash).mockRejectedValueOnce(new Error('DB down'));
     const res = await supertest(buildApp()).post('/api/companion/token/revoke').set('Authorization', 'Bearer good-token');
     expect(res.status).toBe(500);
-    expect(disconnectCompanionConnections).not.toHaveBeenCalled();
+    expect(disconnectCompanionKeys).not.toHaveBeenCalled();
   });
 });

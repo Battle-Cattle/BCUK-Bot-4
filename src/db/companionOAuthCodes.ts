@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import mysql from 'mysql2/promise';
 import { getPool, withTransaction } from './pool';
-import { issueTokenOnConnection } from './companionTokens';
+import { issueTokenOnConnection, type IssuedCompanionToken } from './companionTokens';
 import { generateSecretAndHash } from '../shared/crypto';
 
 const CODE_TTL_SECONDS = 60;
@@ -74,9 +74,8 @@ async function consumeCodeOnConnection(
   return rows[0] ? String(rows[0].discord_id) : null;
 }
 
-/** A newly-issued companion app token, plaintext, plus who it belongs to. */
-export interface CompanionTokenExchange {
-  token: string;
+/** A newly-issued companion app token, plus who it belongs to. */
+export interface CompanionTokenExchange extends IssuedCompanionToken {
   discordId: string;
 }
 
@@ -90,9 +89,10 @@ export interface CompanionTokenExchange {
  * @param code - Plaintext code presented by the companion app.
  * @param codeVerifier - The app's PKCE code verifier, or null if it didn't send one. Required when
  *   the code was issued with a challenge.
- * @returns The plaintext companion app token and its owning Discord ID (the caller needs the
- *   latter to disconnect any SSE connection still open under a token this issue just replaced),
- *   or null if the code is invalid/expired/already used, or fails its PKCE check.
+ * @returns The plaintext companion app token, its owning Discord ID and the ids of the keys it
+ *   replaced (whose SSE connections the caller must close), or null if the code is
+ *   invalid/expired/already used, or fails its PKCE check.
+ * @throws {ApiKeyLimitError} when the user holds as many keys as they can; the code stays unused.
  */
 export async function exchangeCodeForToken(code: string, codeVerifier: string | null = null): Promise<CompanionTokenExchange | null> {
   const hash = createHash('sha256').update(code).digest('hex');
@@ -106,8 +106,8 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string | 
       // edge case where the row vanishes between the UPDATE and the follow-up SELECT —
       // doesn't permanently burn the code with no token to show for it.
       if (!discordId) throw new CodeNotFoundError();
-      const token = await issueTokenOnConnection(conn, discordId, 'app_login');
-      return { token, discordId };
+      const issued = await issueTokenOnConnection(conn, discordId);
+      return { ...issued, discordId };
     });
   } catch (err) {
     if (err instanceof CodeNotFoundError) return null;

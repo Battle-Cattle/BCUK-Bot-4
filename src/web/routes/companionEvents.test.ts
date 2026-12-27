@@ -34,7 +34,7 @@ vi.mock('../../db', () => ({
 
 import supertest from 'supertest';
 import router, {
-  pushCompanionEvent, disconnectCompanionConnections, MAX_SSE_CONNECTIONS_PER_TOKEN, connections,
+  pushCompanionEvent, disconnectCompanionConnections, disconnectCompanionKeys, MAX_SSE_CONNECTIONS_PER_TOKEN, connections,
   hasCompanionConnection,
 } from './companionEvents';
 import type { CompanionEvent } from '../../twitch/eventsub/twitchEventSubRuntime';
@@ -429,5 +429,56 @@ describe('GET /events/recent', () => {
       ok: true,
       events: [{ type: 'raid', id: 42, displayName: 'raider1', detail: '12 viewers', occurredAt: occurredAt.toISOString() }],
     });
+  });
+});
+
+describe('disconnectCompanionKeys', () => {
+  /** Opens a real stream for a key through the route handler, and returns its response. */
+  async function open(discordId: string, keyId: number) {
+    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue(discordId);
+    const stack = (router as any).stack.find((l: any) => l.route?.path === '/events').route.stack;
+    let close = (): void => {};
+    const res = { setHeader: vi.fn(), flushHeaders: vi.fn(), write: vi.fn(), end: vi.fn(() => close()), status: vi.fn().mockReturnThis(), on: vi.fn() };
+    const req = {
+      apiKey: { id: keyId, discordId, permissions: [], hash: 'h' },
+      on: (event: string, cb: () => void) => { if (event === 'close') close = cb; },
+    };
+    await stack[stack.length - 1].handle(req, res);
+    return res;
+  }
+
+  it('ends only the streams of the keys named, for that owner', async () => {
+    const first = await open('owner', 1);
+    const second = await open('owner', 2);
+    const other = await open('someone-else', 1);
+
+    disconnectCompanionKeys('owner', [1]);
+
+    expect(first.end).toHaveBeenCalled();
+    expect(second.end).not.toHaveBeenCalled();
+    expect(other.end).not.toHaveBeenCalled();
+    second.end();
+    other.end();
+  });
+
+  it('closes nothing for a key id that belongs to another user', async () => {
+    const stream = await open('owner', 3);
+
+    disconnectCompanionKeys('intruder', [3]);
+
+    expect(stream.end).not.toHaveBeenCalled();
+    stream.end();
+  });
+
+  it('carries on when one connection throws on end()', async () => {
+    const throwing = await open('owner', 4);
+    const live = await open('owner', 5);
+    const close = throwing.end.getMockImplementation()!;
+    throwing.end.mockImplementationOnce(() => { throw new Error('already destroyed'); });
+
+    disconnectCompanionKeys('owner', [4, 5]);
+
+    expect(live.end).toHaveBeenCalled();
+    close();
   });
 });

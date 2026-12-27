@@ -110,21 +110,22 @@ describe('exchangeCodeForToken', () => {
       .mockResolvedValueOnce([{ affectedRows: 1 }])
       .mockResolvedValueOnce([[{ discord_id: '42' }]])
       .mockResolvedValueOnce([[{ discord_id: '42' }]]) // owner lock
-      .mockResolvedValueOnce([[]]) // no companion key to revoke
+      .mockResolvedValueOnce([[]]) // no earlier login key to revoke
+      .mockResolvedValueOnce([[{ n: 0 }]]) // keys held
       .mockResolvedValue([{ insertId: 7 }]);
     const conn = buildConn({ execute });
     vi.mocked(getPool).mockReturnValue({ getConnection: vi.fn().mockResolvedValue(conn) } as any);
 
     const result = await exchangeCodeForToken('good-code');
 
-    expect(result?.token).toMatch(/^[0-9a-f]{64}$/); // 32 bytes as hex
+    expect(result?.token).toMatch(/^bcuk_[0-9a-f]{64}$/); // prefix, then 32 bytes as hex
     expect(result?.discordId).toBe('42');
     expect(conn.commit).toHaveBeenCalledTimes(1);
     expect(conn.rollback).not.toHaveBeenCalled();
     expect(conn.release).toHaveBeenCalledTimes(1);
-    const [tokenSql, tokenParams] = execute.mock.calls[4] as [string, unknown[]];
+    const [tokenSql, tokenParams] = execute.mock.calls[5] as [string, unknown[]];
     expect(execute.mock.calls[1]![0]).toContain('FOR UPDATE');
-    expect(tokenSql).toContain('INSERT INTO api_key (');
+    expect(tokenSql).toContain('INSERT INTO api_key\n');
     expect(tokenParams[0]).toBe('42');
     expect(tokenParams[4]).toBe('app_login');
   });

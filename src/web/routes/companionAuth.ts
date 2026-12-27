@@ -1,10 +1,10 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { exchangeCodeForToken, revokeTokenByHash } from '../../db';
+import { ApiKeyLimitError, exchangeCodeForToken, revokeTokenByHash } from '../../db';
 import { isLoopbackRedirectUri } from './validation';
 import { renderError } from './viewHelpers';
 import { authLimiter } from '../rateLimits';
-import { disconnectCompanionConnections } from './companionEvents';
+import { disconnectCompanionKeys } from './companionEvents';
 import { requireApiPermission } from '../apiKeyAuth';
 
 const log = createLogger('CompanionAuth');
@@ -65,13 +65,12 @@ router.get('/companion/login', authLimiter, (req, res) => {
  * POST /api/companion/oauth/token — exchanges a one-time authorization code (issued
  * by the /auth/discord/callback companion branch) for a long-lived companion token.
  * The exchange runs in a single DB transaction (see `exchangeCodeForToken`), so a
- * failure issuing the token doesn't permanently burn the one-time code. Since issuing
- * a token replaces (invalidates) any prior one for the same Discord ID, this also ends
- * any companion SSE connection still open under the token just replaced — otherwise it
- * would keep streaming under a token that's no longer valid for new connections.
+ * failure issuing the token doesn't permanently burn the one-time code. Since a login
+ * replaces the keys earlier app logins made, this also ends the companion SSE connections
+ * still open under them. Keys made on the panel, and their connections, are left alone.
  * @param req.body.code - Plaintext one-time code from the loopback redirect.
  * @param req.body.code_verifier - The PKCE verifier, always required.
- * @returns `{ token }` on success, or a 400/429/500 JSON error response —
+ * @returns `{ token }` on success, or a 400/409 (`key_limit`)/429/500 JSON error response —
  *   429 comes from `authLimiter` and short-circuits before this handler runs.
  */
 router.post('/api/companion/oauth/token', authLimiter, async (req, res) => {
@@ -91,9 +90,14 @@ router.post('/api/companion/oauth/token', authLimiter, async (req, res) => {
       res.status(400).json({ ok: false, error: 'Invalid or expired code' });
       return;
     }
-    disconnectCompanionConnections(result.discordId);
+    disconnectCompanionKeys(result.discordId, result.replacedKeyIds);
     res.json({ token: result.token });
   } catch (err) {
+    // The code is left unused, so the app can retry it once the user has revoked a key.
+    if (err instanceof ApiKeyLimitError) {
+      res.status(409).json({ ok: false, error: 'key_limit' });
+      return;
+    }
     log.error('Companion token exchange failed:', err);
     res.status(500).json({ ok: false, error: 'Internal server error' });
   }
@@ -104,7 +108,7 @@ router.post('/api/companion/oauth/token', authLimiter, async (req, res) => {
  * POST /api/companion/token/revoke — the companion app logging out revokes the token it
  * authenticated with, so a copy of it stops working too, and ends any SSE connection still open
  * under it. Bearer-authenticated by `requireApiPermission`, so only an active token can revoke
- * itself (each user has one companion token at a time). Only the exact token presented is revoked:
+ * itself. Only the exact token presented is revoked:
  * if a re-login replaced it after `requireApiPermission` ran, the new token and its connections are
  * left alone.
  * @param req - Express request; `req.apiKey` is set by
@@ -115,7 +119,7 @@ router.post('/api/companion/oauth/token', authLimiter, async (req, res) => {
 router.post('/api/companion/token/revoke', authLimiter, ...requireApiPermission('companion.events'), async (req, res) => {
   try {
     if (await revokeTokenByHash(req.apiKey!.discordId, req.apiKey!.hash)) {
-      disconnectCompanionConnections(req.apiKey!.discordId);
+      disconnectCompanionKeys(req.apiKey!.discordId, [req.apiKey!.id]);
     }
     res.json({ ok: true });
   } catch (err) {

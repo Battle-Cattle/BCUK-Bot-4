@@ -1,13 +1,23 @@
 // API keys and their permissions (`api_key`, `api_key_permission`): the one store behind the Stream
 // Deck and companion routes. Server approval is per person, in `api_guild_approval`.
+import { createHash } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import { getPool } from './pool';
 import { hashesMatch } from './utils';
 import { isApiPermission, type ApiPermission } from '../shared/apiPermissions';
 import { generateSecretAndHash } from '../shared/crypto';
 
+/** How many unrevoked keys one user can hold. */
+export const API_KEY_LIMIT = 25;
+
+/** Starts every new secret, so a leaked one is recognisable. Older secrets don't have it and still work. */
+const API_KEY_PREFIX = 'bcuk_';
+
+/** A new key was refused: the owner already holds {@link API_KEY_LIMIT} unrevoked keys. */
+export class ApiKeyLimitError extends Error {}
+
 /** How many trailing characters of a secret are kept, so its owner can tell their keys apart. */
-const KEY_HINT_LENGTH = 4;
+export const KEY_HINT_LENGTH = 4;
 
 /** A key that authenticated: who owns it and what it may do. */
 export interface ActiveApiKey {
@@ -78,26 +88,47 @@ export async function lockKeyOwner(conn: mysql.PoolConnection, discordId: string
   if (rows.length === 0) throw new Error('Cannot change API keys: no such user');
 }
 
+/**
+ * Generates a key secret and the hash of it that is stored.
+ * @returns The plaintext secret, prefixed, and the hex SHA-256 of the whole string.
+ */
+export function generateApiKeySecret(): { secret: string; hash: string } {
+  const secret = `${API_KEY_PREFIX}${generateSecretAndHash().secret}`;
+  return { secret, hash: createHash('sha256').update(secret).digest('hex') };
+}
+
 /** What a new key is created with. */
 export interface NewApiKey {
   discordId: string;
   name: string;
   origin: 'manual' | 'app_login';
   permissions: readonly ApiPermission[];
+  /** Days without use before the key expires; the column's default when omitted. */
+  inactivityDays?: number;
 }
 
 /**
- * Creates a key and its permissions. Only the secret's hash and last few characters are stored.
- * @param conn Connection inside a transaction, so the key never exists without its permissions.
- * @param key The owner, name, origin and permissions of the new key.
- * @returns The plaintext secret (only ever returned here) and its hash.
+ * Creates a key and its permissions, unless the owner is at {@link API_KEY_LIMIT}. Only the secret's hash and last few characters are stored.
+ * @param conn Connection inside a transaction that holds {@link lockKeyOwner}, so the key never exists
+ *   without its permissions and two creates can't both pass the limit.
+ * @param key The owner, name, origin, permissions and inactivity limit of the new key.
+ * @returns The key's id, the plaintext secret (only ever returned here) and its hash.
+ * @throws {ApiKeyLimitError} when the owner is at the limit.
  */
-export async function insertApiKey(conn: mysql.PoolConnection, key: NewApiKey): Promise<{ secret: string; hash: string }> {
-  const { secret, hash } = generateSecretAndHash();
+export async function insertApiKey(conn: mysql.PoolConnection, key: NewApiKey): Promise<{ id: number; secret: string; hash: string }> {
+  const [counted] = await conn.execute<mysql.RowDataPacket[]>(
+    'SELECT COUNT(*) AS n FROM api_key WHERE discord_id = ? AND revoked_at IS NULL',
+    [key.discordId],
+  );
+  // COUNT of one user's keys: far within Number's safe range.
+  if (Number(counted[0]?.n ?? 0) >= API_KEY_LIMIT) throw new ApiKeyLimitError('API key limit reached');
+
+  const { secret, hash } = generateApiKeySecret();
   const [result] = await conn.execute<mysql.ResultSetHeader>(
-    `INSERT INTO api_key (discord_id, name, key_hash, key_hint, origin, created_at, secret_created_at, last_used_at)
-     VALUES (?, ?, ?, ?, ?, NOW(), UTC_TIMESTAMP(3), NOW())`,
-    [key.discordId, key.name, hash, secret.slice(-KEY_HINT_LENGTH), key.origin],
+    `INSERT INTO api_key
+       (discord_id, name, key_hash, key_hint, origin, inactivity_days, created_at, secret_created_at, last_used_at)
+     VALUES (?, ?, ?, ?, ?, ?, NOW(), UTC_TIMESTAMP(3), NOW())`,
+    [key.discordId, key.name, hash, secret.slice(-KEY_HINT_LENGTH), key.origin, key.inactivityDays ?? 90],
   );
   for (const permission of key.permissions) {
     await conn.execute(
@@ -105,63 +136,5 @@ export async function insertApiKey(conn: mysql.PoolConnection, key: NewApiKey): 
       [result.insertId, permission],
     );
   }
-  return { secret, hash };
-}
-
-/**
- * Finds the user's newest unrevoked key holding a permission. Until a user can manage several keys
- * (#1594), this is "their Stream Deck key" or "their companion key".
- * @param executor Pool, or a transaction's connection.
- * @param discordId Discord snowflake of the key owner.
- * @param permission The permission the key must hold.
- * @returns The key's id and stored hash, or null when they have none.
- */
-export async function findNewestKeyWith(
-  executor: mysql.Pool | mysql.PoolConnection, discordId: string, permission: ApiPermission,
-): Promise<{ id: number; keyHash: string } | null> {
-  const [rows] = await executor.execute<mysql.RowDataPacket[]>(
-    `SELECT k.id, k.key_hash FROM api_key k
-     JOIN api_key_permission p ON p.api_key_id = k.id AND p.permission = ?
-     WHERE k.discord_id = ? AND k.revoked_at IS NULL
-     ORDER BY k.id DESC LIMIT 1`,
-    [permission, discordId],
-  );
-  const row = rows[0];
-  return row ? { id: Number(row.id), keyHash: String(row.key_hash) } : null;
-}
-
-/**
- * Gives a key a new secret, keeping its name and permissions. The old secret stops working at once.
- * @param keyId Id of an unrevoked key.
- * @returns The new plaintext secret and its hash.
- */
-export async function replaceKeySecret(keyId: number): Promise<{ secret: string; hash: string }> {
-  const { secret, hash } = generateSecretAndHash();
-  const [result] = await getPool().execute<mysql.ResultSetHeader>(
-    `UPDATE api_key SET key_hash = ?, key_hint = ?, secret_created_at = UTC_TIMESTAMP(3), last_used_at = NOW()
-     WHERE id = ? AND revoked_at IS NULL`,
-    [hash, secret.slice(-KEY_HINT_LENGTH), keyId],
-  );
-  if (result.affectedRows === 0) throw new Error('Cannot replace the secret: the key no longer exists or is revoked');
-  return { secret, hash };
-}
-
-/**
- * Revokes every unrevoked key of a user that holds a permission.
- * @param conn Connection inside a transaction that holds {@link lockKeyOwner}.
- * @param discordId Discord snowflake of the key owner.
- * @param permission The permission that selects the keys.
- * @returns Resolves once the update completes.
- */
-export async function revokeKeysWith(conn: mysql.PoolConnection, discordId: string, permission: ApiPermission): Promise<void> {
-  // A plain read, then an update by primary key: see lockKeyOwner on why this takes no gap lock.
-  const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-    `SELECT k.id FROM api_key k
-     JOIN api_key_permission p ON p.api_key_id = k.id AND p.permission = ?
-     WHERE k.discord_id = ? AND k.revoked_at IS NULL`,
-    [permission, discordId],
-  );
-  for (const row of rows) {
-    await conn.execute('UPDATE api_key SET revoked_at = NOW() WHERE id = ? AND revoked_at IS NULL', [row.id]);
-  }
+  return { id: Number(result.insertId), secret, hash };
 }

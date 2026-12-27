@@ -719,14 +719,14 @@ Expected constraints:
 
 ## `api_key`
 
-API keys for the Stream Deck plugin and the companion apps. A user can have several, though the panel and app login still keep one of each kind. What a key may do is in `api_key_permission`; which servers its owner may use it in is in `api_guild_approval`.
+API keys for the Stream Deck plugin and the companion apps. A user can have up to 25 unrevoked keys, made on the API Keys page or by an app login. What a key may do is in `api_key_permission`; which servers its owner may use it in is in `api_guild_approval`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | `INT UNSIGNED` PK AUTO_INCREMENT | Key identifier |
 | `discord_id` | `BIGINT` | Key owner; FK to `user.discord_id` ON DELETE CASCADE |
-| `name` | `VARCHAR(100)` | Display name: `Stream Deck` or `Companion app` |
-| `key_hash` | `CHAR(64)` ASCII | Hex SHA-256 hash of the plaintext key; unique |
+| `name` | `VARCHAR(100)` | Name the owner gave it, not unique; `Companion app` for an app login |
+| `key_hash` | `CHAR(64)` ASCII | Hex SHA-256 hash of the plaintext key; unique. New keys start `bcuk_`, and the prefix is hashed with the rest |
 | `key_hint` | `VARCHAR(16)` nullable | Last four characters of the plaintext, for telling keys apart; `NULL` for keys copied from the old tables |
 | `origin` | `ENUM('manual','app_login')` | Made on the web panel, or by an app's login |
 | `inactivity_days` | `SMALLINT UNSIGNED` | Days without use before the key expires; default 90, must be above 0. Not enforced until #1596 |
@@ -741,7 +741,8 @@ Expected constraints and behavior:
 - A lookup (`findActiveKeyByHash` in `src/db/apiKeys.ts`) only matches an unrevoked key whose owner still belongs to a guild or is the bot owner, and re-verifies the hash with a timing-safe comparison.
 - Each route requires one permission: Stream Deck routes one of the six other than `companion.events`, companion routes `companion.events`. `GET /api/key` takes any key.
 - A key is refused in a server when its `secret_created_at` is not later than that server's `api_guild_approval.last_revoked_at` for its owner, even after re-approval, until the secret is replaced.
-- Changes to a user's keys lock their `user` row first, so two requests can't each create one.
+- Creating, editing, regenerating and revoking all keys lock the owner's `user` row first, so two requests can't pass the limit together or both replace one secret. Revoking one key is a single `UPDATE`.
+- An app login revokes only the `app_login` keys holding `companion.events` before making its own; `manual` keys are left alone.
 - `0024_port_api_keys.sql` copied the keys from `streamdeck_api_keys` and the unrevoked tokens from `companion_app_tokens`.
 
 ## `api_key_permission`
@@ -774,7 +775,8 @@ A user's approval to use their keys in a server: pending in one, approved in ano
 Expected constraints and behavior:
 
 - `PRIMARY KEY (discord_id, guild_id)`.
-- Re-requesting access upserts the row but leaves a `denied` row unchanged, so a denied user can't re-queue themselves (`src/db/streamdeckKeys.ts`).
+- A request only changes a missing or `revoked` row: a `denied` user can't re-queue themselves, and asking again never downgrades an approval (`src/db/streamdeckKeys.ts`).
+- Only an `approved` row can be revoked.
 - An `approved` row alone doesn't grant access: lookups also require the owner to still be a `guild_member` of that guild (or `user.is_owner`), because removing a member doesn't revoke their approvals.
 
 ## `streamdeck_api_keys`
