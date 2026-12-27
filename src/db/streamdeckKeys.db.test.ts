@@ -2,8 +2,12 @@ import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
 import {
   approveApiKey, createApiKeyAndRequestGuildAccess, denyApiKey, getAllApiKeys, getGuildStatusForKey, getPendingRequests,
-  requestGuildAccessForExistingKey, revokeApiKey, revokeApiKeyAsAdmin,
+  requestGuildAccessForExistingKey, revokeApiKey, revokeApiKeyAsAdmin, getApiKeyServers, getApprovedGuildIdsForKey,
+  isKeyApprovedForGuild, rotateApiKey,
 } from './streamdeckKeys';
+import { findActiveKeyByHash, getApiKeyDetails } from './apiKeys';
+import { issueToken } from './companionTokens';
+import { createHash } from 'node:crypto';
 import { AccessLevel } from './users';
 import { insertRow } from '../test-utils/realDbRows';
 import { getPool } from './pool';
@@ -59,6 +63,58 @@ describe('last_revoked_at (real MySQL)', () => {
     await revokeApiKey(discordId, guildId);
     await requestGuildAccessForExistingKey(discordId, AccessLevel.USER, guildId);
     expect(await lastRevokedAt(discordId, guildId)).toEqual(revoked);
+  });
+});
+
+describe('a key older than a server\'s revoke (real MySQL)', () => {
+  const idOf = async (secret: string) => (await findActiveKeyByHash(createHash('sha256').update(secret).digest('hex')))!.id;
+  /** Longer than the millisecond the two times are stored to. */
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  /** A member of two servers with a key approved in both. */
+  async function memberWithKey() {
+    const { discordId, guildId } = await keyAndGuild();
+    const otherGuildId = String((await insertRow('guild')).guild_id);
+    for (const id of [guildId, otherGuildId]) await insertRow('guild_member', { guild_id: id, discord_id: discordId });
+    const { plain } = await createApiKeyAndRequestGuildAccess(discordId, AccessLevel.MANAGER, guildId);
+    await requestGuildAccessForExistingKey(discordId, AccessLevel.MANAGER, otherGuildId);
+    return { discordId, guildId, otherGuildId, keyId: await idOf(plain) };
+  }
+
+  it('stays refused there after re-approval, until its secret is replaced', async () => {
+    const { discordId, guildId, otherGuildId, keyId } = await memberWithKey();
+    await tick();
+    await revokeApiKey(discordId, guildId);
+    await requestGuildAccessForExistingKey(discordId, AccessLevel.MANAGER, guildId);
+
+    expect(await isKeyApprovedForGuild(keyId, guildId)).toBe(false);
+    expect(await getApprovedGuildIdsForKey(keyId)).toEqual([otherGuildId]);
+    expect((await getApiKeyServers(keyId)).find((s) => s.guildId === guildId))
+      .toMatchObject({ status: 'approved', regenerateRequired: true });
+
+    await tick();
+    const { plain } = await rotateApiKey(discordId);
+    const newId = await idOf(plain);
+    expect(await isKeyApprovedForGuild(newId, guildId)).toBe(true);
+    expect((await getApiKeyServers(newId)).map((s) => s.regenerateRequired)).toEqual([false, false]);
+  });
+
+  it('does not block a key made after the revoke', async () => {
+    const { discordId, guildId, keyId } = await memberWithKey();
+    await tick();
+    await revokeApiKey(discordId, guildId);
+    await requestGuildAccessForExistingKey(discordId, AccessLevel.MANAGER, guildId);
+    await tick();
+    const newer = await idOf(await issueToken(discordId));
+
+    expect(await isKeyApprovedForGuild(newer, guildId)).toBe(true);
+    expect(await isKeyApprovedForGuild(keyId, guildId)).toBe(false);
+  });
+
+  it('names the key and its owner', async () => {
+    const { keyId } = await memberWithKey();
+
+    expect(await getApiKeyDetails(keyId)).toMatchObject({ name: 'Stream Deck' });
   });
 });
 

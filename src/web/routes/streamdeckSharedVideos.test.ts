@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mockLogger } from '../../test-utils/loggerMock';
 
-vi.mock('../middleware', () => ({
-  requireApiKey: (req: any, res: any, next: any) => {
+const KEY_ID = vi.hoisted(() => 7);
+vi.mock('../apiKeyAuth', () => ({
+  requireStreamdeckPermission: () => [(req: any, res: any, next: any) => {
     if (req.headers.authorization !== 'Bearer key') { res.status(401).json({ ok: false }); return; }
-    req.apiKeyOwner = '100000000000000001';
+    req.apiKey = { id: KEY_ID, discordId: '100000000000000001', permissions: [], hash: 'key-hash' };
     next();
-  },
+  }],
 }));
 vi.mock('../../db', () => ({
   getSharedVideo: vi.fn(),
@@ -68,7 +69,7 @@ describe('key approval (#1002)', () => {
     const trigger = await supertest(app()).post('/shared-videos/trigger').set(auth).send({ videoId: 2 }).expect(403);
     expect(trigger.body).toEqual({ ok: false, error: 'Key not approved for any guild' });
 
-    expect(getApprovedGuildIdsForKey).toHaveBeenCalledWith('100000000000000001');
+    expect(getApprovedGuildIdsForKey).toHaveBeenCalledWith(KEY_ID);
     expect(listEnabledSharedVideos).not.toHaveBeenCalled();
     expect(getSharedVideo).not.toHaveBeenCalled();
     expect(pushSharedPlay).not.toHaveBeenCalled();

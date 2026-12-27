@@ -3,7 +3,7 @@ import mysql from 'mysql2/promise';
 import { getPool, withTransaction } from './pool';
 import { AccessLevel } from './users';
 import { fromBit } from './utils';
-import { findActiveKeyByHash, findNewestKeyWith, insertApiKey, lockKeyOwner, replaceKeySecret } from './apiKeys';
+import { findNewestKeyWith, insertApiKey, lockKeyOwner, replaceKeySecret } from './apiKeys';
 import { STREAMDECK_PERMISSIONS } from '../shared/apiPermissions';
 
 /** Per-guild approval state for a Streamdeck API key. */
@@ -189,22 +189,6 @@ export async function getApiKeyVersion(discordId: string): Promise<string | null
 }
 
 /**
- * Finds the Discord ID owning a Streamdeck API key by its SHA-256 hash. The key must hold every
- * Stream Deck permission, as the routes don't check them one by one yet (#1593), so a companion
- * key is refused here. This is purely an identity lookup — it does not authorize any guild by
- * itself; every caller must separately check {@link isKeyApprovedForGuild} for the specific guild
- * a request targets, so there is exactly one source of truth for per-guild approval.
- *
- * @param hash SHA-256 hash of the submitted plaintext key.
- * @returns The owning Discord ID, or null when no usable Streamdeck key matches this hash.
- */
-export async function findKeyByHash(hash: string): Promise<{ discordId: string } | null> {
-  const key = await findActiveKeyByHash(hash);
-  if (!key || !STREAMDECK_PERMISSIONS.every((p) => key.permissions.includes(p))) return null;
-  return { discordId: key.discordId };
-}
-
-/**
  * SQL predicate (over `api_guild_approval` aliased `s`) requiring the key owner to
  * still have access to the row's guild: a current `guild_member` row, or the global
  * `user.is_owner` flag — the same rule `requireGuildContext` applies to web sessions (an
@@ -218,40 +202,76 @@ const KEY_OWNER_HAS_GUILD_ACCESS_SQL = `(
 )`;
 
 /**
- * Lists every guild ID a Discord user's Streamdeck key is currently approved
- * for and the user still has access to (see {@link KEY_OWNER_HAS_GUILD_ACCESS_SQL}).
- * Used to browse voice channels across all of a key's approved guilds without
- * needing to guess which single guild the key targets.
- *
- * @param discordId Key owner's Discord snowflake.
- * @returns Discord snowflakes of the approved, still-accessible guilds (empty when none).
+ * SQL predicate (over `api_guild_approval` aliased `s` and `api_key` aliased `k`): the key's secret
+ * is newer than the server's last revoke of its owner, so a key made before a revoke stays refused
+ * there after re-approval until its secret is replaced. Both times are stored in UTC; a tie is refused.
  */
-export async function getApprovedGuildIdsForKey(discordId: string): Promise<string[]> {
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT s.guild_id FROM api_guild_approval s
-     WHERE s.discord_id = ? AND s.status = 'approved' AND ${KEY_OWNER_HAS_GUILD_ACCESS_SQL}`,
-    [discordId],
-  );
+const KEY_NEWER_THAN_REVOKE_SQL = '(s.last_revoked_at IS NULL OR k.secret_created_at > s.last_revoked_at)';
+
+/** Rows of `api_guild_approval` under which one unrevoked key (`k.id = ?`) may act. */
+const APPROVED_FOR_KEY_SQL = `FROM api_key k
+  JOIN api_guild_approval s ON s.discord_id = k.discord_id
+  WHERE k.id = ? AND k.revoked_at IS NULL AND s.status = 'approved'
+    AND ${KEY_NEWER_THAN_REVOKE_SQL} AND ${KEY_OWNER_HAS_GUILD_ACCESS_SQL}`;
+
+/**
+ * Lists every guild ID a key may act in: its owner is approved there and still has access
+ * (see {@link KEY_OWNER_HAS_GUILD_ACCESS_SQL}), and the key's secret is newer than the last revoke
+ * there. Used to browse voice channels across all of them without guessing which one is meant.
+ *
+ * @param keyId Id of the calling key.
+ * @returns Discord snowflakes of the guilds (empty when none).
+ */
+export async function getApprovedGuildIdsForKey(keyId: number): Promise<string[]> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(`SELECT s.guild_id ${APPROVED_FOR_KEY_SQL}`, [keyId]);
   return rows.map((r) => String(r.guild_id));
 }
 
 /**
- * Returns true if the given Discord user's Streamdeck key is approved for the
- * given guild specifically and the user still has access to that guild (a current
- * `guild_member` row, or `user.is_owner`) — a member removed from the guild loses
- * Streamdeck access there even though their approval row remains.
+ * Whether a key may act in one guild, by the rules of {@link getApprovedGuildIdsForKey}. A member
+ * removed from the guild loses access there even though their approval row remains.
  *
- * @param discordId Key owner's Discord snowflake.
+ * @param keyId Id of the calling key.
  * @param guildId Guild to check approval for.
- * @returns True if approved and the user still has access to the guild.
+ * @returns True if the key may act in the guild.
  */
-export async function isKeyApprovedForGuild(discordId: string, guildId: string): Promise<boolean> {
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT 1 FROM api_guild_approval s
-     WHERE s.discord_id = ? AND s.guild_id = ? AND s.status = 'approved' AND ${KEY_OWNER_HAS_GUILD_ACCESS_SQL}`,
-    [discordId, guildId],
-  );
+export async function isKeyApprovedForGuild(keyId: number, guildId: string): Promise<boolean> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(`SELECT 1 ${APPROVED_FOR_KEY_SQL} AND s.guild_id = ?`, [keyId, guildId]);
   return rows.length > 0;
+}
+
+/** One server a key's owner has asked to use keys in, as `GET /api/key` reports it. */
+export interface ApiKeyServer {
+  guildId: string;
+  name: string | null;
+  status: StreamdeckKeyGuildStatusRow['status'];
+  /** True when the key is older than the server's last revoke, so it is refused there until replaced. */
+  regenerateRequired: boolean;
+}
+
+/**
+ * The approval state of a key in every server its owner has a request in and still has access to,
+ * using the same rules as {@link isKeyApprovedForGuild}.
+ *
+ * @param keyId Id of the calling key.
+ * @returns One entry per server, ordered by name (empty when none).
+ */
+export async function getApiKeyServers(keyId: number): Promise<ApiKeyServer[]> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT s.guild_id, g.name, s.status, ${KEY_NEWER_THAN_REVOKE_SQL} AS newer
+     FROM api_key k
+     JOIN api_guild_approval s ON s.discord_id = k.discord_id
+     LEFT JOIN guild g ON g.guild_id = s.guild_id
+     WHERE k.id = ? AND k.revoked_at IS NULL AND ${KEY_OWNER_HAS_GUILD_ACCESS_SQL}
+     ORDER BY g.name, s.guild_id`,
+    [keyId],
+  );
+  return rows.map((r) => ({
+    guildId: String(r.guild_id),
+    name: r.name ?? null,
+    status: r.status as ApiKeyServer['status'],
+    regenerateRequired: Number(r.newer) === 0,
+  }));
 }
 
 /**

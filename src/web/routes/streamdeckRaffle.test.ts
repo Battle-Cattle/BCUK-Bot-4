@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mockLogger } from '../../test-utils/loggerMock';
 
-vi.mock('../middleware', () => ({
-  requireApiKey: (req: any, _res: any, next: any) => {
-    req.apiKeyOwner = 'owner-1';
+const KEY_ID = vi.hoisted(() => 7);
+vi.mock('../apiKeyAuth', () => ({
+  requireStreamdeckPermission: () => [(req: any, _res: any, next: any) => {
+    req.apiKey = { id: KEY_ID, discordId: 'owner-1', permissions: [], hash: 'key-hash' };
     next();
-  },
+  }],
 }));
 vi.mock('../../db', () => ({
   getApprovedGuildIdsForKey: vi.fn(),

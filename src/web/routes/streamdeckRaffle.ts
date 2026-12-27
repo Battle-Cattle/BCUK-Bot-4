@@ -2,7 +2,7 @@
 // same raffle the broadcaster starts with `!raffle <amount>`.
 import { createLogger } from '../../shared/logger';
 import { Router, type Request } from 'express';
-import { requireApiKey } from '../middleware';
+import { requireStreamdeckPermission } from '../apiKeyAuth';
 import { parseRaffleAmount, startRaffle, type StartRaffleResult } from '../../commands/raffle/raffleHandler';
 import { resolveStreamerOrRespond } from './streamdeckStreamerResolution';
 
@@ -34,7 +34,7 @@ function parseAmount(req: Request): number | null {
  *   owner isn't a streamer, 409 `raffle_already_running` / `points_disabled`, 503
  *   `chat_unavailable` when the bot can't post in the chat, or 500 on an error.
  */
-router.post('/raffle', requireApiKey, async (req, res) => {
+router.post('/raffle', ...requireStreamdeckPermission('raffle.start'), async (req, res) => {
   const amount = parseAmount(req);
   if (amount === null) {
     res.status(400).json({ ok: false, error: 'invalid_amount' });

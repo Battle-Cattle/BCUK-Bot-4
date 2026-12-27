@@ -40,7 +40,7 @@ function parseCompanionAck(body: unknown): CompanionAck | null {
 
 /**
  * Whether an event belongs to the companion app's authenticated streamer.
- * @param req - Express request; `req.companionDiscordId` is set by `requireCompanionKey`.
+ * @param req - Express request; `req.apiKey` is set by `requireApiPermission`.
  * @param eventId - The event id.
  * @param getOwnerStreamerId - Looks up which streamer the event belongs to.
  * @returns True if the event is known and the caller's streamer owns it.
@@ -49,7 +49,7 @@ async function isCallersEvent(
   req: Request, eventId: string, getOwnerStreamerId: (eventId: string) => Promise<number | null>,
 ): Promise<boolean> {
   const [streamer, ownerId] = await Promise.all([
-    getStreamerByDiscordId(req.companionDiscordId!),
+    getStreamerByDiscordId(req.apiKey!.discordId),
     getOwnerStreamerId(eventId),
   ]);
   return ownerId !== null && ownerId === streamer?.id;
@@ -69,7 +69,7 @@ export interface CompanionAckHandler {
 /**
  * Handles a companion acknowledgement request: validates the body, checks the event belongs to
  * the authenticated streamer, then applies it.
- * @param req - Express request; `req.companionDiscordId` is set by `requireCompanionKey`, JSON body
+ * @param req - Express request; `req.apiKey` is set by `requireApiPermission`, JSON body
  *   `{ eventId, ok, error? }`.
  * @param res - `{ ok: true, resolved }` (`resolved` false when the event was already resolved, e.g.
  *   after the acknowledgement timeout), 400 for a malformed body, 404 for an unknown or another
@@ -111,7 +111,7 @@ export interface CompanionProgressHandler {
  * Handles a companion progress ping, sent while the app is still running an event's actions:
  * validates the body, checks the event belongs to the authenticated streamer, then restarts the
  * event's acknowledgement timeout.
- * @param req - Express request; `req.companionDiscordId` is set by `requireCompanionKey`, JSON body
+ * @param req - Express request; `req.apiKey` is set by `requireApiPermission`, JSON body
  *   `{ eventId }`.
  * @param res - `{ ok: true, extended }` (`extended` false when the event is no longer waiting, or
  *   has been held as long as allowed), 400 for a malformed body, 404 for an unknown or another

@@ -739,7 +739,8 @@ Expected constraints and behavior:
 
 - `UNIQUE KEY uq_api_key_key_hash (key_hash)` and `idx_api_key_discord_id (discord_id)`.
 - A lookup (`findActiveKeyByHash` in `src/db/apiKeys.ts`) only matches an unrevoked key whose owner still belongs to a guild or is the bot owner, and re-verifies the hash with a timing-safe comparison.
-- Until #1593 checks permissions per route, Stream Deck routes require a key with every permission except `companion.events`, and companion routes require `companion.events`.
+- Each route requires one permission: Stream Deck routes one of the six other than `companion.events`, companion routes `companion.events`. `GET /api/key` takes any key.
+- A key is refused in a server when its `secret_created_at` is not later than that server's `api_guild_approval.last_revoked_at` for its owner, even after re-approval, until the secret is replaced.
 - Changes to a user's keys lock their `user` row first, so two requests can't each create one.
 - `0024_port_api_keys.sql` copied the keys from `streamdeck_api_keys` and the unrevoked tokens from `companion_app_tokens`.
 

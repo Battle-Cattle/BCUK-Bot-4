@@ -46,7 +46,7 @@ export async function resolveGuildIdFromChannelId(client: Client, channelId: str
  * approval denial always produces the same response. A failed approval lookup
  * sends a JSON 500 rather than rejecting, which Express would turn into the
  * panel's HTML error page.
- * @param req - Request whose `apiKeyOwner` was set by `requireApiKey`.
+ * @param req - Request whose `apiKey` was set by `requireStreamdeckPermission`.
  * @param res - Response used to send the 403 or 500.
  * @param guildId - Discord snowflake of the guild the action targets.
  * @returns True when the key is approved for the guild, false after sending a 403 or 500.
@@ -54,7 +54,7 @@ export async function resolveGuildIdFromChannelId(client: Client, channelId: str
 export async function ensureGuildApproved(req: Request, res: Response, guildId: string): Promise<boolean> {
   let approved: boolean;
   try {
-    approved = await isKeyApprovedForGuild(req.apiKeyOwner!, guildId);
+    approved = await isKeyApprovedForGuild(req.apiKey!.id, guildId);
   } catch (err) {
     log.error(`Failed to check key approval for guild ${guildId}:`, err);
     res.status(500).json({ ok: false, error: 'Database error' });
@@ -74,14 +74,14 @@ export async function ensureGuildApproved(req: Request, res: Response, guildId: 
  * revoked everywhere, or whose owner has no guild membership left, is refused.
  * `getApprovedGuildIdsForKey` already drops guilds the owner is no longer a member of. A failed
  * lookup sends a JSON 500 rather than rejecting, as {@link ensureGuildApproved} does.
- * @param req - Request whose `apiKeyOwner` was set by `requireApiKey`.
+ * @param req - Request whose `apiKey` was set by `requireStreamdeckPermission`.
  * @param res - Response used to send the 403 or 500.
  * @returns True when the key is approved for some guild, false after sending a 403 or 500.
  */
 export async function ensureKeyApprovedAnywhere(req: Request, res: Response): Promise<boolean> {
   let approvedGuildIds: string[];
   try {
-    approvedGuildIds = await getApprovedGuildIdsForKey(req.apiKeyOwner!);
+    approvedGuildIds = await getApprovedGuildIdsForKey(req.apiKey!.id);
   } catch (err) {
     log.error('Failed to check key approval:', err);
     res.status(500).json({ ok: false, error: 'Database error' });
@@ -99,7 +99,7 @@ export async function ensureKeyApprovedAnywhere(req: Request, res: Response): Pr
  * target from the request's own `channelId`, and confirms the key is approved
  * for that guild. Sends the appropriate error response and returns null on
  * any failure.
- * @param req - Request whose `apiKeyOwner` was set by `requireApiKey`.
+ * @param req - Request whose `apiKey` was set by `requireStreamdeckPermission`.
  * @param res - Response used to send the 400, 403 or 500.
  * @param client - The bot's Discord client, used to fetch the channel.
  * @param channelId - Discord snowflake of the voice channel from the request.
@@ -120,13 +120,13 @@ export async function resolveChannelGuildOrRespond(req: Request, res: Response, 
  * connection, since a Discord account can only be in one voice channel across
  * every server at a time. Sends the appropriate error response and returns
  * null on any failure.
- * @param req - Request whose `apiKeyOwner` was set by `requireApiKey`.
+ * @param req - Request whose `apiKey` was set by `requireStreamdeckPermission`.
  * @param res - Response used to send the 503, 403 or 500.
  * @param client - The bot's Discord client, used to find the owner's voice connection.
  * @returns Discord snowflake of the approved guild, or null after an error response was sent.
  */
 export async function resolvePresenceGuildOrRespond(req: Request, res: Response, client: Client): Promise<string | null> {
-  const guildId = getActiveGuildForUser(client, req.apiKeyOwner!);
+  const guildId = getActiveGuildForUser(client, req.apiKey!.discordId);
   if (!guildId) {
     res.status(503).json({ ok: false, error: 'Not currently connected to a voice channel in any server' });
     return null;

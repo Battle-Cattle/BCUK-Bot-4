@@ -5,11 +5,11 @@ import type { TwitchCustomReward } from '../../twitch/twitchRewardsApi';
 
 const DISCORD_ID = 'user-1';
 
-vi.mock('../middleware', () => ({
-  requireCompanionKey: (req: any, _res: any, next: any) => {
-    req.companionDiscordId = DISCORD_ID;
+vi.mock('../apiKeyAuth', () => ({
+  requireApiPermission: () => [(req: any, _res: any, next: any) => {
+    req.apiKey = { id: 7, discordId: DISCORD_ID, permissions: [], hash: 'key-hash' };
     next();
-  },
+  }],
 }));
 
 vi.mock('../../db', () => ({

@@ -1,13 +1,7 @@
-import { createHash } from 'crypto';
 import { Request, Response, NextFunction } from 'express';
 import { ensureSessionCsrfToken } from './csrf';
-import {
-  AccessLevel,
-  findKeyByHash,
-  findDiscordIdByTokenHash,
-} from '../db';
+import { AccessLevel } from '../db';
 import { renderView } from './routes/viewHelpers';
-import { parseBearerToken } from './bearerToken';
 import { closeSessionStreamsForGuild } from './sessionStreams';
 import {
   getLiveAccessForRequest,
@@ -193,69 +187,6 @@ export const requireModJson = requireAccessLevelJson(AccessLevel.MOD);
 
 /** Ensures the current-guild access level is Manager or above, otherwise sends a 403 JSON response. */
 export const requireManagerJson = requireAccessLevelJson(AccessLevel.MANAGER);
-
-/**
- * Creates a middleware that authenticates a request via a `Bearer` token (scheme matched
- * case-insensitively, see `parseBearerToken`): hashes it with
- * SHA-256, resolves the hash to an identity via `lookup`, and stores it on `req` via `assign`
- * on success. Responds 401 when the header is missing/empty or `lookup` finds no match, and
- * 500 on any other lookup failure. Shared factory behind `requireApiKey`/`requireCompanionKey`.
- * @param lookup - Resolves a SHA-256 hex hash to the authenticated identity, or null if no match.
- * @param assign - Stores the resolved identity (and the token's own hash, for a caller that
- *   needs to re-verify the exact presented credential later, not just the identity) on `req`.
- * @returns An Express middleware.
- */
-function authenticateBearerToken<T>(
-  lookup: (hash: string) => Promise<T | null>,
-  assign: (req: Request, value: T, hash: string) => void,
-): (req: Request, res: Response, next: NextFunction) => Promise<void> {
-  return async (req, res, next) => {
-    const token = parseBearerToken(req.headers['authorization']);
-    if (!token) {
-      res.status(401).json({ ok: false, error: 'Unauthorized' });
-      return;
-    }
-    const hash = createHash('sha256').update(token).digest('hex');
-    try {
-      const value = await lookup(hash);
-      if (value === null) {
-        res.status(401).json({ ok: false, error: 'Unauthorized' });
-        return;
-      }
-      assign(req, value, hash);
-      next();
-    } catch {
-      res.status(500).json({ ok: false, error: 'Internal server error' });
-    }
-  };
-}
-
-/**
- * Authenticates a Streamdeck API request via a `Bearer` token, hashing it and looking it
- * up by identity only. On success, attaches the key owner's Discord ID to the request —
- * the same key may be approved for more than one guild (or none yet), so each route must
- * resolve its own target guild and check {@link isKeyApprovedForGuild} before acting.
- */
-export const requireApiKey = authenticateBearerToken(
-  async (hash) => (await findKeyByHash(hash))?.discordId ?? null,
-  (req, discordId: string) => { req.apiKeyOwner = discordId; },
-);
-
-/**
- * Authenticates a companion app request via a `Bearer` token, hashing it and looking it
- * up against active (non-revoked) companion tokens. On success, attaches the token
- * owner's Discord ID and the token's own hash to the request — the hash lets a long-lived
- * handler (the SSE stream) re-verify this exact credential is still active later, rather than
- * just whether the Discord ID has *some* active token (which a revoke-then-reissue could pass
- * even for a connection authenticated by the now-dead token).
- */
-export const requireCompanionKey = authenticateBearerToken(
-  findDiscordIdByTokenHash,
-  (req, discordId: string, hash: string) => {
-    req.companionDiscordId = discordId;
-    req.companionTokenHash = hash;
-  },
-);
 
 /** Ensures the current-guild access level is Admin, otherwise renders a 403. */
 export const requireAdmin = requireAccessLevel(AccessLevel.ADMIN, 'Admin');

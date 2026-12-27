@@ -4,7 +4,7 @@ vi.mock('./pool', () => ({ getPool: vi.fn() }));
 vi.mock('mysql2/promise', () => ({ default: {} }));
 
 import { getPool } from './pool';
-import { findActiveKeyByHash, findNewestKeyWith, replaceKeySecret } from './apiKeys';
+import { findActiveKeyByHash, findNewestKeyWith, getApiKeyDetails, replaceKeySecret } from './apiKeys';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 
 beforeEach(() => {
@@ -28,6 +28,35 @@ describe('findActiveKeyByHash', () => {
     vi.mocked(getPool).mockReturnValue(makeMockPool({ rows }) as any);
 
     await expect(findActiveKeyByHash(hash)).resolves.toMatchObject({ permissions: [] });
+  });
+});
+
+describe('findActiveKeyByHash refusals', () => {
+  it('returns null when no key has the hash', async () => {
+    vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [] }) as any);
+
+    await expect(findActiveKeyByHash(hash)).resolves.toBeNull();
+  });
+
+  it.each(['cd'.repeat(32), 'ab'.repeat(16)])('returns null when the stored hash differs (%s)', async (stored) => {
+    const rows = [{ id: 3, discord_id: '42', key_hash: stored, permission: 'sfx.play' }];
+    vi.mocked(getPool).mockReturnValue(makeMockPool({ rows }) as any);
+
+    await expect(findActiveKeyByHash(hash)).resolves.toBeNull();
+  });
+});
+
+describe('getApiKeyDetails', () => {
+  it('returns the key\'s name and its owner\'s display name', async () => {
+    vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [{ name: 'Stream Deck', discord_name: 'Sam' }] }) as any);
+
+    await expect(getApiKeyDetails(7)).resolves.toEqual({ name: 'Stream Deck', ownerName: 'Sam' });
+  });
+
+  it('returns null for a key that is gone or revoked', async () => {
+    vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [] }) as any);
+
+    await expect(getApiKeyDetails(7)).resolves.toBeNull();
   });
 });
 

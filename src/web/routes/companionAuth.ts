@@ -5,7 +5,7 @@ import { isLoopbackRedirectUri } from './validation';
 import { renderError } from './viewHelpers';
 import { authLimiter } from '../rateLimits';
 import { disconnectCompanionConnections } from './companionEvents';
-import { requireCompanionKey } from '../middleware';
+import { requireApiPermission } from '../apiKeyAuth';
 
 const log = createLogger('CompanionAuth');
 const router = Router();
@@ -103,19 +103,19 @@ router.post('/api/companion/oauth/token', authLimiter, async (req, res) => {
 /**
  * POST /api/companion/token/revoke — the companion app logging out revokes the token it
  * authenticated with, so a copy of it stops working too, and ends any SSE connection still open
- * under it. Bearer-authenticated by `requireCompanionKey`, so only an active token can revoke
+ * under it. Bearer-authenticated by `requireApiPermission`, so only an active token can revoke
  * itself (each user has one companion token at a time). Only the exact token presented is revoked:
- * if a re-login replaced it after `requireCompanionKey` ran, the new token and its connections are
+ * if a re-login replaced it after `requireApiPermission` ran, the new token and its connections are
  * left alone.
- * @param req - Express request; `req.companionDiscordId`/`req.companionTokenHash` are set by
- *   `requireCompanionKey`.
+ * @param req - Express request; `req.apiKey` is set by
+ *   `requireApiPermission`.
  * @param res - `{ ok: true }` (also when the token was replaced or revoked in the meantime), 401
- *   from `requireCompanionKey` for an unknown or already-revoked token, or 500 on a DB error.
+ *   from `requireApiPermission` for an unknown or already-revoked token, or 500 on a DB error.
  */
-router.post('/api/companion/token/revoke', authLimiter, requireCompanionKey, async (req, res) => {
+router.post('/api/companion/token/revoke', authLimiter, ...requireApiPermission('companion.events'), async (req, res) => {
   try {
-    if (await revokeTokenByHash(req.companionDiscordId!, req.companionTokenHash!)) {
-      disconnectCompanionConnections(req.companionDiscordId!);
+    if (await revokeTokenByHash(req.apiKey!.discordId, req.apiKey!.hash)) {
+      disconnectCompanionConnections(req.apiKey!.discordId);
     }
     res.json({ ok: true });
   } catch (err) {

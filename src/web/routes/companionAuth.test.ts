@@ -6,16 +6,15 @@ vi.mock('../../db', () => ({
   exchangeCodeForToken: vi.fn(),
   revokeTokenByHash: vi.fn(),
 }));
-vi.mock('../middleware', () => ({
-  requireCompanionKey: (req: any, res: any, next: any) => {
+vi.mock('../apiKeyAuth', () => ({
+  requireApiPermission: () => [(req: any, res: any, next: any) => {
     if (req.headers.authorization !== 'Bearer good-token') {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    req.companionDiscordId = 'user1';
-    req.companionTokenHash = 'hash1';
+    req.apiKey = { id: 7, discordId: 'user1', permissions: [], hash: 'hash1' };
     next();
-  },
+  }],
 }));
 /** Mocks the shared logger so route handlers don't write real log output during tests. */
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));

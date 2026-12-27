@@ -1,6 +1,6 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { requireCompanionKey } from '../middleware';
+import { requireApiPermission } from '../apiKeyAuth';
 import { getStreamerByDiscordId, getRedemptionAckStreamerId, listCompanionConfirmationRewardIds } from '../../db';
 import { getCustomRewards, TwitchCustomReward } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
@@ -43,16 +43,16 @@ function toCompanionReward(reward: TwitchCustomReward, confirmationRewardIds: Se
 }
 
 /**
- * GET /api/companion/rewards — bearer-token authenticated via `requireCompanionKey`. Lists the
+ * GET /api/companion/rewards — bearer-token authenticated via `requireApiPermission`. Lists the
  * authenticated user's live Twitch custom channel-point rewards, so the companion app knows what
  * `channel_points_redemption` events to expect from `/api/companion/events`. Responds with an
  * empty list (not an error) when the user isn't a connected streamer or has no valid Twitch
  * token, like `fetchStreamerRewards` (`streamerRewards.ts`) — but unlike that helper it reports a
  * Twitch/token failure as a 500 rather than an empty list, so the app can tell "none" from "failed".
  */
-router.get('/rewards', requireCompanionKey, async (req, res) => {
+router.get('/rewards', ...requireApiPermission('companion.events'), async (req, res) => {
   try {
-    const streamer = await getStreamerByDiscordId(req.companionDiscordId!);
+    const streamer = await getStreamerByDiscordId(req.apiKey!.discordId);
     if (!streamer?.twitch_user_id) {
       res.json({ ok: true, rewards: [] });
       return;
@@ -83,7 +83,7 @@ router.get('/rewards', requireCompanionKey, async (req, res) => {
  *   e.g. after the acknowledgement timeout), 400 for a malformed body, 404 for an unknown or
  *   another streamer's redemption, or 500 on an error.
  */
-router.post('/rewards/ack', requireCompanionKey, (req, res) => handleCompanionAck(req, res, {
+router.post('/rewards/ack', ...requireApiPermission('companion.events'), (req, res) => handleCompanionAck(req, res, {
   getOwnerStreamerId: getRedemptionAckStreamerId,
   acknowledge: acknowledgeRedemption,
   log,
@@ -100,7 +100,7 @@ router.post('/rewards/ack', requireCompanionKey, (req, res) => handleCompanionAc
  *   held as long as allowed), 400 for a malformed body, 404 for an unknown or another streamer's
  *   redemption, or 500 on an error.
  */
-router.post('/rewards/progress', requireCompanionKey, (req, res) => handleCompanionProgress(req, res, {
+router.post('/rewards/progress', ...requireApiPermission('companion.events'), (req, res) => handleCompanionProgress(req, res, {
   getOwnerStreamerId: getRedemptionAckStreamerId,
   extend: extendRedemptionAck,
   log,

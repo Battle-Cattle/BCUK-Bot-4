@@ -1,7 +1,7 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import { getApprovedGuildIdsForKey } from '../../db';
-import { requireApiKey } from '../middleware';
+import { requireStreamdeckPermission } from '../apiKeyAuth';
 import { getAvailableVoiceChannels } from '../../discord/discordUtils';
 import { connect, disconnect } from '../../audio/audioPlayer';
 import { getDiscordClient } from '../../discord/discordClientStore';
@@ -32,9 +32,9 @@ function cachedGuildName(guildId: string): string | null {
  * was removed from it but its approval row wasn't cleaned up) doesn't block the channel list
  * for every other approved guild — that guild is just reported with an empty list.
  */
-router.get('/voice/channels', requireApiKey, async (req, res) => {
+router.get('/voice/channels', ...requireStreamdeckPermission('voice.control'), async (req, res) => {
   try {
-    const guildIds = await getApprovedGuildIdsForKey(req.apiKeyOwner!);
+    const guildIds = await getApprovedGuildIdsForKey(req.apiKey!.id);
     const results = await Promise.allSettled(
       guildIds.map(async (guildId) => ({ guildId, channels: await getAvailableVoiceChannels(guildId) })),
     );
@@ -52,7 +52,7 @@ router.get('/voice/channels', requireApiKey, async (req, res) => {
 });
 
 /** Disconnects any existing voice connection and joins the voice channel named in the request body. */
-router.post('/voice/join', requireApiKey, async (req, res) => {
+router.post('/voice/join', ...requireStreamdeckPermission('voice.control'), async (req, res) => {
   const { channelId } = (req.body ?? {}) as { channelId?: unknown };
   if (typeof channelId !== 'string') {
     res.status(400).json({ ok: false, error: 'Missing or invalid "channelId" field' });
@@ -90,7 +90,7 @@ router.post('/voice/join', requireApiKey, async (req, res) => {
  * back to wherever the key owner currently has a live voice connection, the
  * same presence-based resolution `/sfx` uses.
  */
-router.post('/voice/leave', requireApiKey, async (req, res) => {
+router.post('/voice/leave', ...requireStreamdeckPermission('voice.control'), async (req, res) => {
   const { channelId, guildId: rawGuildId } = (req.body ?? {}) as { channelId?: unknown; guildId?: unknown };
   const normalizedChannelId = typeof channelId === 'string' ? normalizeDiscordId(channelId) : null;
   const explicitGuildId = typeof rawGuildId === 'string' ? normalizeDiscordId(rawGuildId) : null;

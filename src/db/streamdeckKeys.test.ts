@@ -39,9 +39,9 @@ import {
   rotateApiKey,
   keyVersionFromHash,
   getApiKeyVersion,
-  findKeyByHash,
   isKeyApprovedForGuild,
   getApprovedGuildIdsForKey,
+  getApiKeyServers,
   getGuildStatusForKey,
   approveApiKey,
   denyApiKey,
@@ -263,77 +263,54 @@ describe('rotateApiKey', () => {
   });
 });
 
-// ─── findKeyByHash ────────────────────────────────────────────────────
-
-/** The rows a key lookup returns: one per permission the key holds. */
-function keyRows(discordId: string, hash: string, permissions: readonly string[] = STREAMDECK_PERMISSIONS) {
-  return permissions.map((permission) => ({ id: 7, discord_id: discordId, key_hash: hash, permission }));
-}
-
-describe('findKeyByHash', () => {
-  it('returns null when no rows found', async () => {
-    vi.mocked(getPool).mockReturnValue(makePool([]) as any);
-    const result = await findKeyByHash('a'.repeat(64));
-    expect(result).toBeNull();
-  });
-
-  it('returns null when stored hash does not match incoming hash', async () => {
-    const incoming = 'aa'.repeat(32); // 64 hex chars
-    const stored = 'bb'.repeat(32);   // different 64 hex chars
-    vi.mocked(getPool).mockReturnValue(makePool(keyRows('1', stored)) as any);
-    const result = await findKeyByHash(incoming);
-    expect(result).toBeNull();
-  });
-
-  it('refuses a key that lacks a Stream Deck permission, such as a companion key', async () => {
-    const hash = sha256hex('mysecretkey');
-    vi.mocked(getPool).mockReturnValue(makePool(keyRows('42', hash, ['companion.events'])) as any);
-    await expect(findKeyByHash(hash)).resolves.toBeNull();
-    vi.mocked(getPool).mockReturnValue(makePool(keyRows('42', hash, STREAMDECK_PERMISSIONS.slice(1))) as any);
-    await expect(findKeyByHash(hash)).resolves.toBeNull();
-  });
-
-  it('returns the owning discordId when hash matches, as a pure identity lookup (no approval filter)', async () => {
-    const hash = sha256hex('mysecretkey');
-    const pool = makePool(keyRows('42', hash));
-    vi.mocked(getPool).mockReturnValue(pool as any);
-    const result = await findKeyByHash(hash);
-    expect(result).toEqual({ discordId: '42' });
-    const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
-    expect(sql).not.toContain('approved');
-    expect(params).toEqual([hash]);
-  });
-
-  it('returns null when stored and incoming hash have different lengths', async () => {
-    const incoming = 'ab'.repeat(32); // 64 chars
-    const stored = 'ab'.repeat(16);   // 32 chars — different length
-    vi.mocked(getPool).mockReturnValue(makePool(keyRows('1', stored)) as any);
-    const result = await findKeyByHash(incoming);
-    expect(result).toBeNull();
-  });
-});
-
 // ─── isKeyApprovedForGuild ──────────────────────────────────────────────────────
 
 describe('isKeyApprovedForGuild', () => {
   it('returns true when a matching approved row exists', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ 1: 1 }]) as any);
-    expect(await isKeyApprovedForGuild('1', 'g1')).toBe(true);
+    expect(await isKeyApprovedForGuild(1, 'g1')).toBe(true);
   });
 
   it('returns false when no matching approved row exists', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([]) as any);
-    expect(await isKeyApprovedForGuild('1', 'g1')).toBe(false);
+    expect(await isKeyApprovedForGuild(1, 'g1')).toBe(false);
   });
 
   it('also requires current guild membership or owner status, not just an approval row', async () => {
     const pool = makePool([]);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await isKeyApprovedForGuild('1', 'g1');
+    await isKeyApprovedForGuild(1, 'g1');
     const [sql, params] = vi.mocked(pool.execute).mock.calls[0]!;
     expect(sql).toMatch(/FROM guild_member gm WHERE gm\.guild_id = s\.guild_id AND gm\.discord_id = s\.discord_id/);
     expect(sql).toMatch(/u\.is_owner = 1/);
-    expect(params).toEqual(['1', 'g1']);
+    expect(params).toEqual([1, 'g1']);
+  });
+
+  it('requires the key to be unrevoked and newer than the server\'s last revoke', async () => {
+    const pool = makePool([]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await isKeyApprovedForGuild(1, 'g1');
+    const [sql] = vi.mocked(pool.execute).mock.calls[0]!;
+    expect(sql).toContain('k.revoked_at IS NULL');
+    expect(sql).toContain('(s.last_revoked_at IS NULL OR k.secret_created_at > s.last_revoked_at)');
+  });
+});
+
+// ─── getApiKeyServers ──────────────────────────────────────────────────────────
+
+describe('getApiKeyServers', () => {
+  it('maps each server, flagging one revoked since the key was made', async () => {
+    const pool = makePool([
+      { guild_id: 'g1', name: 'One', status: 'approved', newer: 1 },
+      { guild_id: 'g2', name: null, status: 'pending', newer: 0 },
+    ]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+
+    expect(await getApiKeyServers(7)).toEqual([
+      { guildId: 'g1', name: 'One', status: 'approved', regenerateRequired: false },
+      { guildId: 'g2', name: null, status: 'pending', regenerateRequired: true },
+    ]);
+    expect(vi.mocked(pool.execute).mock.calls[0]![1]).toEqual([7]);
   });
 });
 
@@ -342,18 +319,18 @@ describe('isKeyApprovedForGuild', () => {
 describe('getApprovedGuildIdsForKey', () => {
   it('returns the list of approved guild IDs as strings', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ guild_id: 'g1' }, { guild_id: 'g2' }]) as any);
-    expect(await getApprovedGuildIdsForKey('1')).toEqual(['g1', 'g2']);
+    expect(await getApprovedGuildIdsForKey(1)).toEqual(['g1', 'g2']);
   });
 
   it('returns an empty array when no approved guilds', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([]) as any);
-    expect(await getApprovedGuildIdsForKey('1')).toEqual([]);
+    expect(await getApprovedGuildIdsForKey(1)).toEqual([]);
   });
 
   it('excludes guilds the key owner is no longer a member of (unless owner)', async () => {
     const pool = makePool([]);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await getApprovedGuildIdsForKey('1');
+    await getApprovedGuildIdsForKey(1);
     const [sql] = vi.mocked(pool.execute).mock.calls[0]!;
     expect(sql).toMatch(/FROM guild_member gm/);
     expect(sql).toMatch(/u\.is_owner = 1/);

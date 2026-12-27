@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mockLogger } from '../../test-utils/loggerMock';
 
-vi.mock('../middleware', () => ({
-  requireCompanionKey: (req: any, _res: any, next: any) => {
-    req.companionDiscordId = 'user-1';
+vi.mock('../apiKeyAuth', () => ({
+  requireApiPermission: () => [(req: any, _res: any, next: any) => {
+    req.apiKey = { id: 7, discordId: 'user-1', permissions: [], hash: 'key-hash' };
     next();
-  },
+  }],
 }));
 vi.mock('../../db', () => ({
   getStreamerByDiscordId: vi.fn(),

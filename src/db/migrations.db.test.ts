@@ -5,7 +5,8 @@ import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
 import { createHash } from 'node:crypto';
 import { findDiscordIdByTokenHash } from './companionTokens';
-import { findKeyByHash, getApprovedGuildIdsForKey, isKeyApprovedForGuild } from './streamdeckKeys';
+import { getApprovedGuildIdsForKey, isKeyApprovedForGuild } from './streamdeckKeys';
+import { findActiveKeyByHash } from './apiKeys';
 import { getPool } from './pool';
 import { runMigrations } from './migrations';
 import { createdTables, loadMigrationFiles, MIGRATIONS_DIR } from '../shared/migrationFiles';
@@ -167,14 +168,15 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
 
       await runMigrations();
 
-      expect(await findKeyByHash(hashOf('deck-member'))).toEqual({ discordId: MEMBER });
-      expect(await findKeyByHash(hashOf('deck-neighbour'))).toEqual({ discordId: NEIGHBOUR });
+      const deck = await findActiveKeyByHash(hashOf('deck-member'));
+      expect(deck?.discordId).toBe(MEMBER);
+      expect((await findActiveKeyByHash(hashOf('deck-neighbour')))?.discordId).toBe(NEIGHBOUR);
       expect(await findDiscordIdByTokenHash(hashOf('app-member'))).toBe(MEMBER);
       expect(await findDiscordIdByTokenHash(hashOf('app-neighbour'))).toBeNull();
-      expect(await findKeyByHash(hashOf('app-member'))).toBeNull();
       expect(await findDiscordIdByTokenHash(hashOf('deck-member'))).toBeNull();
-      expect(await isKeyApprovedForGuild(MEMBER, GUILDS[1]!)).toBe(true);
-      expect(await getApprovedGuildIdsForKey(MEMBER)).toEqual([GUILDS[1]]);
+      // Their approval was never revoked in this server, so the ported key may act there.
+      expect(await isKeyApprovedForGuild(deck!.id, GUILDS[1]!)).toBe(true);
+      expect(await getApprovedGuildIdsForKey(deck!.id)).toEqual([GUILDS[1]]);
 
       const [keys] = await getPool().query<mysql.RowDataPacket[]>(
         `SELECT k.name, k.origin, k.created_at = ? AND k.secret_created_at = ? AS keptAge,

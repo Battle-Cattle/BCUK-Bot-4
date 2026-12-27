@@ -2,8 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ACCESS_LEVEL_MOCK } from '../test-utils/accessLevelMock';
 
 vi.mock('../db', () => ({
-  findKeyByHash: vi.fn(),
-  findDiscordIdByTokenHash: vi.fn(),
   getEffectiveAccessLevelForUser: vi.fn(),
   findUser: vi.fn(),
   getAllGuilds: vi.fn(),
@@ -16,10 +14,9 @@ vi.mock('./csrf', () => ({
 // The registry itself is tested in sessionStreams.test.ts; here only that requireGuildContext hands it a dropped guild.
 vi.mock('./sessionStreams', () => ({ closeSessionStreamsForGuild: vi.fn() }));
 
-import { createHash } from 'crypto';
-import { requireAuth, requireAuthJson, requireManager, requireMod, requireAdmin, requireOwner, requireOwnerJson, requireModJson, requireManagerJson, requireAdminJson, requireApiKey, requireCompanionKey, requireGuildContext } from './middleware';
+import { requireAuth, requireAuthJson, requireManager, requireMod, requireAdmin, requireOwner, requireOwnerJson, requireModJson, requireManagerJson, requireAdminJson, requireGuildContext } from './middleware';
 import { closeSessionStreamsForGuild } from './sessionStreams';
-import { findKeyByHash, findDiscordIdByTokenHash, getEffectiveAccessLevelForUser, findUser, getAllGuilds, getGuildsForMember, AccessLevel } from '../db';
+import { getEffectiveAccessLevelForUser, findUser, getAllGuilds, getGuildsForMember, AccessLevel } from '../db';
 
 function makeReq(overrides: object = {}): any {
   return {
@@ -490,150 +487,6 @@ describe('requireAdminJson', () => {
     requireAdminJson(req, res, next);
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith({ error: 'forbidden' });
-    expect(next).not.toHaveBeenCalled();
-  });
-});
-
-// ─── requireApiKey ────────────────────────────────────────────────────────────
-
-describe('requireApiKey', () => {
-  it('returns 401 when Authorization header is absent', async () => {
-    const req = makeReq({ headers: {} });
-    const res = makeRes();
-    await requireApiKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ ok: false, error: 'Unauthorized' });
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 when Authorization header does not start with Bearer', async () => {
-    const req = makeReq({ headers: { authorization: 'Basic abc' } });
-    const res = makeRes();
-    await requireApiKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it.each(['bearer validtoken', 'BEARER validtoken'])('accepts a valid token whatever the scheme\'s case (%s, #923)', async (header) => {
-    vi.mocked(findKeyByHash).mockResolvedValue({ discordId: 'user42' } as any);
-    const req = makeReq({ headers: { authorization: header } });
-    const res = makeRes();
-    await requireApiKey(req, res, next);
-    expect(req.apiKeyOwner).toBe('user42');
-    expect(vi.mocked(findKeyByHash).mock.calls[0]![0]).toBe(createHash('sha256').update('validtoken').digest('hex'));
-    expect(next).toHaveBeenCalled();
-  });
-
-  it.each(['Bearer', 'Bearertoken'])('returns 401 for a Bearer header with no token (%s)', async (header) => {
-    const req = makeReq({ headers: { authorization: header } });
-    const res = makeRes();
-    await requireApiKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 when findKeyByHash returns null', async () => {
-    vi.mocked(findKeyByHash).mockResolvedValue(null);
-    const req = makeReq({ headers: { authorization: 'Bearer mytoken' } });
-    const res = makeRes();
-    await requireApiKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('sets req.apiKeyOwner and calls next() when key is valid', async () => {
-    vi.mocked(findKeyByHash).mockResolvedValue({ discordId: 'user42' } as any);
-    const req = makeReq({ headers: { authorization: 'Bearer validtoken' } });
-    const res = makeRes();
-    await requireApiKey(req, res, next);
-    expect(req.apiKeyOwner).toBe('user42');
-    expect(next).toHaveBeenCalled();
-    expect(res.status).not.toHaveBeenCalled();
-  });
-
-  it('hashes the token before looking it up', async () => {
-    vi.mocked(findKeyByHash).mockResolvedValue({ discordId: 'u1' } as any);
-    const req = makeReq({ headers: { authorization: 'Bearer mytoken' } });
-    await requireApiKey(req, makeRes(), next);
-    const passedHash: string = vi.mocked(findKeyByHash).mock.calls[0]![0];
-    // SHA256 of 'mytoken' is a 64-char hex string
-    expect(passedHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(passedHash).not.toBe('mytoken');
-  });
-
-  it('returns 500 when findKeyByHash throws', async () => {
-    vi.mocked(findKeyByHash).mockRejectedValue(new Error('DB error'));
-    const req = makeReq({ headers: { authorization: 'Bearer tok' } });
-    const res = makeRes();
-    await requireApiKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ ok: false, error: 'Internal server error' });
-    expect(next).not.toHaveBeenCalled();
-  });
-});
-
-// ─── requireCompanionKey ─────────────────────────────────────────────────────
-
-describe('requireCompanionKey', () => {
-  it('returns 401 when Authorization header is absent', async () => {
-    const req = makeReq({ headers: {} });
-    const res = makeRes();
-    await requireCompanionKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(res.json).toHaveBeenCalledWith({ ok: false, error: 'Unauthorized' });
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 when Authorization header does not start with Bearer', async () => {
-    const req = makeReq({ headers: { authorization: 'Basic abc' } });
-    const res = makeRes();
-    await requireCompanionKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 when findDiscordIdByTokenHash returns null (missing/invalid/revoked)', async () => {
-    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue(null);
-    const req = makeReq({ headers: { authorization: 'Bearer mytoken' } });
-    const res = makeRes();
-    await requireCompanionKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(401);
-    expect(next).not.toHaveBeenCalled();
-  });
-
-  it('sets req.companionDiscordId and calls next() when token is valid', async () => {
-    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue('user42');
-    const req = makeReq({ headers: { authorization: 'Bearer validtoken' } });
-    const res = makeRes();
-    await requireCompanionKey(req, res, next);
-    expect(req.companionDiscordId).toBe('user42');
-    expect(next).toHaveBeenCalled();
-    expect(res.status).not.toHaveBeenCalled();
-  });
-
-  it('also sets req.companionTokenHash to the hash of the presented token', async () => {
-    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue('user42');
-    const req = makeReq({ headers: { authorization: 'Bearer validtoken' } });
-    await requireCompanionKey(req, makeRes(), next);
-    expect(req.companionTokenHash).toBe(createHash('sha256').update('validtoken').digest('hex'));
-  });
-
-  it('hashes the token before looking it up', async () => {
-    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue('u1');
-    const req = makeReq({ headers: { authorization: 'Bearer mytoken' } });
-    await requireCompanionKey(req, makeRes(), next);
-    const passedHash: string = vi.mocked(findDiscordIdByTokenHash).mock.calls[0]![0];
-    expect(passedHash).toBe(createHash('sha256').update('mytoken').digest('hex'));
-    expect(passedHash).not.toBe('mytoken');
-  });
-
-  it('returns 500 when findDiscordIdByTokenHash throws', async () => {
-    vi.mocked(findDiscordIdByTokenHash).mockRejectedValue(new Error('DB error'));
-    const req = makeReq({ headers: { authorization: 'Bearer tok' } });
-    const res = makeRes();
-    await requireCompanionKey(req, res, next);
-    expect(res.status).toHaveBeenCalledWith(500);
-    expect(res.json).toHaveBeenCalledWith({ ok: false, error: 'Internal server error' });
     expect(next).not.toHaveBeenCalled();
   });
 });

@@ -4,7 +4,7 @@ import { mockLogger } from '../../test-utils/loggerMock';
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 // Stub auth: tests drive it via the `x-test-discord-id` header instead of a real token,
-// so SSE route behaviour can be exercised without re-testing requireCompanionKey itself
+// so SSE route behaviour can be exercised without re-testing requireApiPermission itself
 // (that's covered in middleware.test.ts).
 vi.mock('../../shared/config', () => ({
   COMPANION_MAX_SSE_PER_TOKEN: 3,
@@ -14,17 +14,16 @@ vi.mock('../../shared/config', () => ({
   DASHBOARD_EVENTS_MAX_SSE_PER_STREAMER: 5,
 }));
 
-vi.mock('../middleware', () => ({
-  requireCompanionKey: (req: any, res: any, next: any) => {
+vi.mock('../apiKeyAuth', () => ({
+  requireApiPermission: () => [(req: any, res: any, next: any) => {
     const id = req.headers['x-test-discord-id'];
     if (!id) {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    req.companionDiscordId = id;
-    req.companionTokenHash = `hash-${id}`;
+    req.apiKey = { id: 7, discordId: id, permissions: [], hash: `hash-${id}` };
     next();
-  },
+  }],
 }));
 
 vi.mock('../../db', () => ({
@@ -43,7 +42,7 @@ import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
 import { getStreamerByDiscordId, getRecentStreamerEvents, findDiscordIdByTokenHash } from '../../db';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 
-/** Builds a supertest-ready app: the companion events router with no body parser or session stub (auth is driven via a test header, see requireCompanionKey mock above). */
+/** Builds a supertest-ready app: the companion events router with no body parser or session stub (auth is driven via a test header, see requireApiPermission mock above). */
 function buildApp() {
   return buildTestApp({ router });
 }
@@ -186,7 +185,7 @@ describe('GET /events — keepalive ping and connection close cleanup', () => {
 describe('GET /events — post-connect token re-check', () => {
   /**
    * Extracts the `/events` route's actual handler (the last middleware in its stack, after
-   * `requireCompanionKey`) so it can be invoked directly with fully-controlled mock req/res —
+   * `requireApiPermission`) so it can be invoked directly with fully-controlled mock req/res —
    * avoids real-socket timing around the async post-connect `findDiscordIdByTokenHash` re-check.
    */
   function getEventsHandler(): (req: any, res: any) => Promise<void> {
@@ -212,8 +211,7 @@ describe('GET /events — post-connect token re-check', () => {
     let closeCb: (() => void) | undefined;
     return {
       req: {
-        companionDiscordId: discordId,
-        companionTokenHash: tokenHash,
+        apiKey: { id: 7, discordId, permissions: [], hash: tokenHash },
         on: (event: string, cb: () => void) => {
           if (event === 'close') closeCb = cb;
         },

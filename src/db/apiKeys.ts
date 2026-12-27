@@ -45,6 +45,22 @@ export async function findActiveKeyByHash(hash: string): Promise<ActiveApiKey | 
 }
 
 /**
+ * What `GET /api/key` says about a key itself.
+ * @param keyId Id of the calling key.
+ * @returns The key's name and its owner's display name, or null when the key is no longer active.
+ */
+export async function getApiKeyDetails(keyId: number): Promise<{ name: string; ownerName: string | null } | null> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT k.name, u.discord_name FROM api_key k
+     JOIN \`user\` u ON u.discord_id = k.discord_id
+     WHERE k.id = ? AND k.revoked_at IS NULL`,
+    [keyId],
+  );
+  const row = rows[0];
+  return row ? { name: String(row.name), ownerName: row.discord_name ?? null } : null;
+}
+
+/**
  * Locks the owner's `user` row until the transaction ends, so two changes to one user's keys can't
  * both pass a check before either writes. Take it before any plain `SELECT` in the transaction, then
  * read normally and write by id. A plain read before the lock fixes an older snapshot, and a locking

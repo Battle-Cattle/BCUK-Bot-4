@@ -160,6 +160,7 @@ vi.mock('./routes/counters', () => ({ default: emptyRouter() }));
 vi.mock('./routes/counterHistory', () => ({ default: emptyRouter() }));
 vi.mock('./routes/loyaltyPoints', () => ({ default: emptyRouter() }));
 vi.mock('./routes/streamdeck', () => ({ default: emptyRouter() }));
+vi.mock('./routes/apiKeyInfo', () => ({ default: emptyRouter() }));
 vi.mock('./routes/streamdeckKeys', () => ({ default: emptyRouter() }));
 vi.mock('./routes/userSettings', () => ({ default: emptyRouter() }));
 vi.mock('./routes/overlaySource', () => ({ default: emptyRouter() }));
