@@ -46,6 +46,7 @@ import {
   approveApiKey,
   denyApiKey,
   revokeApiKey,
+  revokeApiKeyAsAdmin,
   getPendingRequests,
   getAllApiKeys,
 } from './streamdeckKeys';
@@ -414,6 +415,42 @@ describe('revokeApiKey', () => {
     await revokeApiKey('user1', 'g1');
     const [sql] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain("status != 'denied'");
+  });
+});
+
+// ─── revokeApiKeyAsAdmin ──────────────────────────────────────────────────────
+
+describe('revokeApiKeyAsAdmin', () => {
+  /** Runs the revoke against a connection answering the actor's `user` and `guild_member` reads. */
+  async function revoke(user: object | undefined, member: object | undefined) {
+    const pool = makeTransactionalPool();
+    pool._conn.execute
+      .mockResolvedValueOnce([user ? [user] : [], []])
+      .mockResolvedValueOnce([member ? [member] : [], []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    const done = await revokeApiKeyAsAdmin('admin1', 'user1', 'g1');
+    const update = pool._conn.execute.mock.calls.find(([sql]) => String(sql).startsWith('UPDATE'));
+    return { done, update, calls: pool._conn.execute.mock.calls };
+  }
+
+  it.each([
+    ['an Admin of the guild', { is_owner: 0 }, { access_level: AccessLevel.ADMIN }],
+    ['a bot owner with no membership', { is_owner: 1 }, undefined],
+  ])('revokes for %s', async (_name, user, member) => {
+    const { done, update, calls } = await revoke(user, member);
+    expect(done).toBe(true);
+    expect(update?.[1]).toEqual(['user1', 'g1']);
+    expect(calls.slice(0, 2).every(([sql]) => String(sql).endsWith('FOR SHARE'))).toBe(true);
+  });
+
+  it.each([
+    ['a demoted Admin', { is_owner: 0 }, { access_level: AccessLevel.MANAGER }],
+    ['a removed member', { is_owner: 0 }, undefined],
+    ['a deleted user', undefined, undefined],
+  ])('writes nothing for %s', async (_name, user, member) => {
+    const { done, update } = await revoke(user, member);
+    expect(done).toBe(false);
+    expect(update).toBeUndefined();
   });
 });
 

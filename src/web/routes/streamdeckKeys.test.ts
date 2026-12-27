@@ -11,6 +11,7 @@ vi.mock('../../db', () => ({
   getApiKeyVersion: vi.fn().mockResolvedValue('current-version'),
   getGuildStatusForKey: vi.fn().mockResolvedValue(null),
   revokeApiKey: vi.fn().mockResolvedValue(undefined),
+  revokeApiKeyAsAdmin: vi.fn().mockResolvedValue(true),
   approveApiKey: vi.fn().mockResolvedValue(undefined),
   denyApiKey: vi.fn().mockResolvedValue(undefined),
   getAllApiKeys: vi.fn().mockResolvedValue([]),
@@ -18,7 +19,6 @@ vi.mock('../../db', () => ({
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 vi.mock('../guildAccess', () => ({ readCurrentAccessLevel: vi.fn() }));
-vi.mock('./adminUserAuth', () => ({ checkRemoveAuth: vi.fn() }));
 vi.mock('../csrf', () => ({
   csrfProtection: (req: any, _res: any, next: any) => {
     req.csrfToken = () => 'test-token';
@@ -43,12 +43,11 @@ import supertest from 'supertest';
 import router, { __resetRecentRotationsForTests } from './streamdeckKeys';
 import {
   hasApiKey, createApiKeyAndRequestGuildAccess, requestGuildAccessForExistingKey, rotateApiKey,
-  getApiKeyVersion, getGuildStatusForKey, revokeApiKey,
+  getApiKeyVersion, getGuildStatusForKey, revokeApiKey, revokeApiKeyAsAdmin,
   approveApiKey, denyApiKey, getAllApiKeys, getPendingRequests,
 } from '../../db';
 import { AccessLevel } from '../../db';
 import { readCurrentAccessLevel } from '../guildAccess';
-import { checkRemoveAuth } from './adminUserAuth';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { runStreamdeckKeyChange, runStreamdeckKeyRevoke } from '../../shared/streamdeckKeyQueue';
 import { runUserMutation, userMutationQueue } from '../../shared/userMutationQueue';
@@ -72,7 +71,8 @@ function buildApp(sessionUser = SESSION_USER) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(readCurrentAccessLevel).mockResolvedValue(AccessLevel.ADMIN);
-  vi.mocked(checkRemoveAuth).mockResolvedValue(null);
+  vi.mocked(revokeApiKey).mockResolvedValue(undefined);
+  vi.mocked(revokeApiKeyAsAdmin).mockResolvedValue(true);
   vi.mocked(hasApiKey).mockResolvedValue(false);
   vi.mocked(createApiKeyAndRequestGuildAccess).mockResolvedValue({ plain: 'a'.repeat(64), version: 'version-of-aaaa', status: 'pending' } as any);
   vi.mocked(requestGuildAccessForExistingKey).mockResolvedValue({ status: 'pending' } as any);
@@ -398,7 +398,7 @@ describe('POST /streamdeck-key/rotate', () => {
 
     await supertest(buildApp()).post('/streamdeck-key/rotate');
 
-    // Read again afterwards, to show a revoke that was queued ahead of the rotation.
+    // Read again afterwards, to show a revoke written during the rotation.
     expect(callOrder).toEqual(['status', 'rotate', 'status']);
   });
 
@@ -525,7 +525,7 @@ describe('POST /streamdeck-key/revoke', () => {
   });
 
   it('redirects to ?error=revoke_failed on error', async () => {
-    vi.mocked(revokeApiKey).mockRejectedValueOnce(new Error('DB error'));
+    vi.mocked(revokeApiKey).mockRejectedValue(new Error('DB error'));
     const res = await supertest(buildApp()).post('/streamdeck-key/revoke');
     expect(res.headers.location).toBe('/streamdeck-key?error=revoke_failed');
   });
@@ -616,13 +616,13 @@ describe('POST /admin/streamdeck-keys/revoke', () => {
 
     expect(res.headers.location).toBe('/admin/streamdeck-keys');
     expect(runStreamdeckKeyRevoke).not.toHaveBeenCalled();
-    expect(revokeApiKey).not.toHaveBeenCalled();
+    expect(revokeApiKeyAsAdmin).not.toHaveBeenCalled();
   });
 
   it('revokes key and redirects', async () => {
     const res = await supertest(buildApp()).post('/admin/streamdeck-keys/revoke').send(`discord_id=${VALID_DISCORD_ID}&guild_id=${GUILD_ID}`);
     expect(res.headers.location).toBe('/admin/streamdeck-keys');
-    expect(revokeApiKey).toHaveBeenCalledWith(VALID_DISCORD_ID, GUILD_ID);
+    expect(revokeApiKeyAsAdmin).toHaveBeenCalledWith(SESSION_USER.discordId, VALID_DISCORD_ID, GUILD_ID);
   });
 
   it('redirects to ?error=invalid_discord_id for invalid ID', async () => {
@@ -631,7 +631,7 @@ describe('POST /admin/streamdeck-keys/revoke', () => {
   });
 
   it('redirects to ?error=revoke_failed on DB error', async () => {
-    vi.mocked(revokeApiKey).mockRejectedValueOnce(new Error('DB error'));
+    vi.mocked(revokeApiKeyAsAdmin).mockRejectedValue(new Error('DB error'));
     const res = await supertest(buildApp()).post('/admin/streamdeck-keys/revoke').send(`discord_id=${VALID_DISCORD_ID}&guild_id=${GUILD_ID}`);
     expect(res.headers.location).toBe('/admin/streamdeck-keys?error=revoke_failed');
   });
@@ -647,7 +647,7 @@ describe('admin key forms rendered for a guild the session has since left', () =
     expect(res.headers.location).toBe('/admin/streamdeck-keys?error=guild_changed');
     expect(approveApiKey).not.toHaveBeenCalled();
     expect(denyApiKey).not.toHaveBeenCalled();
-    expect(revokeApiKey).not.toHaveBeenCalled();
+    expect(revokeApiKeyAsAdmin).not.toHaveBeenCalled();
   });
 
   it.each(['approve', 'deny', 'revoke'])('POST /admin/streamdeck-keys/%s without a guild_id redirects ?error=guild_changed', async (action) => {
@@ -655,7 +655,7 @@ describe('admin key forms rendered for a guild the session has since left', () =
     expect(res.headers.location).toBe('/admin/streamdeck-keys?error=guild_changed');
     expect(approveApiKey).not.toHaveBeenCalled();
     expect(denyApiKey).not.toHaveBeenCalled();
-    expect(revokeApiKey).not.toHaveBeenCalled();
+    expect(revokeApiKeyAsAdmin).not.toHaveBeenCalled();
   });
 });
 
@@ -687,66 +687,96 @@ describe('Stream Deck key change ordering', () => {
   });
 
   it.each([
+    ['self', selfRevoke, revokeApiKey],
+    ['admin', () => adminRevoke(), revokeApiKeyAsAdmin],
+  ])('a %s revoke is written while that user\'s rotation is still running', async (_name, revoke, write) => {
+    const finishRotation = holdNextCall(rotateApiKey, { plain: 'b'.repeat(64), version: 'version-of-bbbb' });
+    const rotation = rotate();
+    await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
+
+    // Answered before the rotation ends, so a restart now would not drop it.
+    await revoke();
+    expect(write).toHaveBeenCalledTimes(1);
+
+    finishRotation();
+    await rotation;
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
     ['self', selfRevoke],
     ['admin', () => adminRevoke()],
-  ])('a %s revoke waits for that user\'s rotation in progress', async (_name, revoke) => {
-    const finishRotation = holdNextCall(rotateApiKey, { plain: 'b'.repeat(64), version: 'version-of-bbbb' });
-    const rotation = rotate();
-    await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
+  ])('a request made before a %s revoke neither rotates the key nor grants access', async (_name, revoke) => {
+    let release = (): void => {};
+    const held = runUserMutation(SESSION_USER.discordId, () => new Promise<void>((resolve) => { release = resolve; }));
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
+    await revoke();
+    vi.mocked(getGuildStatusForKey).mockResolvedValue({ status: 'revoked' } as any);
 
-    const revocation = revoke();
-    await waitFor(() => expect(runStreamdeckKeyRevoke).toHaveBeenCalled());
-    expect(revokeApiKey).not.toHaveBeenCalled();
+    release();
+    await Promise.all([held, request]);
+
+    expect(rotateApiKey).not.toHaveBeenCalled();
+    expect(requestGuildAccessForExistingKey).not.toHaveBeenCalled();
+  });
+
+  it('a revoke landing while a re-request rotates the key leaves access revoked and shows the new key', async () => {
+    vi.mocked(getGuildStatusForKey).mockResolvedValue({ status: 'revoked' } as any);
+    const finishRotation = holdNextCall(rotateApiKey, { plain: 'b'.repeat(64), version: 'version-of-bbbb' });
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
+    await selfRevoke();
 
     finishRotation();
-    await Promise.all([rotation, revocation]);
-    expect(revokeApiKey).toHaveBeenCalledWith(SESSION_USER.discordId, GUILD_ID);
+    const res = await request;
+
+    expect(requestGuildAccessForExistingKey).not.toHaveBeenCalled();
+    expect((res.body as any).locals.newKey).toBe('b'.repeat(64));
   });
 
-  it('a rotation waits for a revoke ahead of it and shows the status the revoke left', async () => {
-    let status = 'approved';
-    vi.mocked(getGuildStatusForKey).mockImplementation(async () => ({ status }) as any);
+  it('a revoke landing before a first key is created leaves none created', async () => {
+    vi.mocked(getGuildStatusForKey).mockResolvedValue(null);
+    let finishLookup = (_exists: boolean): void => {};
+    vi.mocked(hasApiKey).mockImplementationOnce(() => new Promise((resolve) => { finishLookup = resolve; }));
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(hasApiKey).toHaveBeenCalled());
+    await selfRevoke();
+
+    finishLookup(false);
+    const res = await request;
+
+    expect(createApiKeyAndRequestGuildAccess).not.toHaveBeenCalled();
+    expect((res.body as any).locals.newKey).toBeNull();
+  });
+
+  it('a stalled revoke leaves the user\'s other mutations and rotations running', async () => {
     const finishRevoke = holdNextCall(revokeApiKey);
     const revocation = selfRevoke();
     await waitFor(() => expect(revokeApiKey).toHaveBeenCalled());
-
-    const rotation = rotate();
-    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
-    expect(rotateApiKey).not.toHaveBeenCalled();
-
-    status = 'revoked';
-    finishRevoke();
-    const [, res] = await Promise.all([revocation, rotation]);
-    expect((res.body as any).locals.keyRow).toEqual({ status: 'revoked' });
-  });
-
-  it('a stalled revoke leaves the user\'s other mutations running', async () => {
-    const finishRevoke = holdNextCall(revokeApiKey);
-    const revocation = selfRevoke();
-    await waitFor(() => expect(revokeApiKey).toHaveBeenCalled());
-    const rotation = rotate();
-    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
 
     await expect(runUserMutation(SESSION_USER.discordId, async () => 'removed')).resolves.toBe('removed');
+    await expect(rotate()).resolves.toMatchObject({ status: 200 });
 
     finishRevoke();
-    await Promise.all([revocation, rotation]);
+    await revocation;
   });
 
-  it('an admin demoted while their revoke waits in the queue revokes nothing', async () => {
-    const finishRotation = holdNextCall(rotateApiKey, { plain: 'b'.repeat(64), version: 'version-of-bbbb' });
-    const rotation = rotate();
-    await waitFor(() => expect(rotateApiKey).toHaveBeenCalled());
-    const revocation = adminRevoke();
-    await waitFor(() => expect(runStreamdeckKeyRevoke).toHaveBeenCalled());
+  it('a refused admin revoke is reported as failed and does not block a request made before it', async () => {
+    vi.mocked(getGuildStatusForKey).mockResolvedValue(null);
+    let release = (): void => {};
+    const held = runUserMutation(SESSION_USER.discordId, () => new Promise<void>((resolve) => { release = resolve; }));
+    const request = supertest(buildApp()).post('/streamdeck-key/request').then((r) => r);
+    await waitFor(() => expect(runStreamdeckKeyChange).toHaveBeenCalled());
+    vi.mocked(getGuildStatusForKey).mockResolvedValueOnce({ status: 'approved' } as any);
+    vi.mocked(revokeApiKeyAsAdmin).mockResolvedValue(false);
 
-    vi.mocked(checkRemoveAuth).mockResolvedValue('target_above_level');
-    finishRotation();
-    const [, res] = await Promise.all([rotation, revocation]);
+    const res = await adminRevoke();
+    release();
+    await Promise.all([held, request]);
 
-    expect(checkRemoveAuth).toHaveBeenCalledWith(expect.objectContaining({ discordId: SESSION_USER.discordId }), GUILD_ID);
     expect(res.headers.location).toBe('/admin/streamdeck-keys?error=revoke_failed');
-    expect(revokeApiKey).not.toHaveBeenCalled();
+    expect(requestGuildAccessForExistingKey).toHaveBeenCalled();
   });
 
   it.each([
@@ -806,7 +836,7 @@ describe('Stream Deck key change ordering', () => {
     ['/streamdeck-key/request', createApiKeyAndRequestGuildAccess, '', '/streamdeck-key'],
     ['/streamdeck-key/rotate', rotateApiKey, '', '/streamdeck-key'],
     ['/streamdeck-key/revoke', revokeApiKey, '', '/streamdeck-key'],
-    ['/admin/streamdeck-keys/revoke', revokeApiKey, `discord_id=${VALID_DISCORD_ID}&guild_id=${GUILD_ID}`, '/admin/streamdeck-keys'],
+    ['/admin/streamdeck-keys/revoke', revokeApiKeyAsAdmin, `discord_id=${VALID_DISCORD_ID}&guild_id=${GUILD_ID}`, '/admin/streamdeck-keys'],
   ])('%s reports a change still running after 15s as unresolved, not failed', async (path, write, body, page) => {
     if (write === createApiKeyAndRequestGuildAccess) {
       vi.mocked(hasApiKey).mockResolvedValue(false);
