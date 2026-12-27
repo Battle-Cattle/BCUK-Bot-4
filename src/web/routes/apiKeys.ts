@@ -20,7 +20,7 @@ const log = createLogger('Web');
 const router = Router();
 
 /** The inactivity limits a key can have, in days. */
-export const INACTIVITY_DAYS = [30, 90, 180];
+const INACTIVITY_DAYS = [30, 90, 180];
 const NAME_MAX = 100;
 const READ_TIMEOUT_MS = 5_000;
 
