@@ -229,6 +229,16 @@ describe('two companions sent the same redemption', () => {
     expect(claimRedemptionAck).toHaveBeenCalledTimes(1);
   });
 
+  it('remembers a success that arrives while another refund holds the row', async () => {
+    await pushRedemptionForConfirmation('d1', EVENT);
+    vi.mocked(claimRedemptionAck).mockResolvedValueOnce(null);
+    expect(await acknowledgeRedemption('red1', { ok: true, keyId: 2 })).toBe(false);
+
+    expect(await acknowledgeRedemption('red1', { ok: false, keyId: 1 })).toBe(false);
+
+    expect(claimRedemptionAck).toHaveBeenCalledTimes(1);
+  });
+
   it('refunds once, as unanswered, when one fails and the other stays silent', async () => {
     vi.useFakeTimers();
     trackRedemptionAck('red1', 'streamer');

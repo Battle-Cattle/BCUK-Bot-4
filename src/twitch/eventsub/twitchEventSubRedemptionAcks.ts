@@ -219,7 +219,9 @@ export async function acknowledgeRedemption(
     ? fulfilRedemption(redemptionId)
     : refundRedemption(redemptionId, 'companion_error', { channel, errorMessage: ack.error })));
   // Only once saved: until then a recorded success keeps another companion's failure from refunding.
-  forgetCompanionAcks(redemptionId);
+  // False can mean a refund still holds the row and may yet release it, so the state stays; whoever
+  // settles the row (or its timeout) forgets it.
+  if (resolved) forgetCompanionAcks(redemptionId);
   return resolved;
 }
 

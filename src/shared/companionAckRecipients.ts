@@ -19,8 +19,16 @@ interface Recipients {
   onAllFailed: (error: string | null) => void;
 }
 
-/** Events with recipients, by event id. */
+/** Events with recipients, by event id in lower case (see {@link keyOf}). */
 const events = new Map<string, Recipients>();
+
+/**
+ * The map key for an event. The acknowledgement routes and the database ignore an id's case, so
+ * this does too, whatever case the id was produced in.
+ * @param eventId - The event id.
+ * @returns The id in lower case.
+ */
+const keyOf = (eventId: string): string => eventId.toLowerCase();
 
 /** Which of a user's keys have a stream open. Until the event stream registers, every key counts as connected. */
 let connectedKeys: ((discordId: string) => ReadonlySet<number>) | null = null;
@@ -45,7 +53,7 @@ export function expectCompanionAcks(
   eventId: string, discordId: string, keyIds: readonly number[] | undefined, onAllFailed: (error: string | null) => void,
 ): void {
   if (!keyIds?.length) return;
-  events.set(eventId, { discordId, keyIds, failed: new Set(), error: null, succeeded: false, refunding: false, onAllFailed });
+  events.set(keyOf(eventId), { discordId, keyIds, failed: new Set(), error: null, succeeded: false, refunding: false, onAllFailed });
 }
 
 /**
@@ -67,7 +75,7 @@ function nobodyLeft(event: Recipients): boolean {
  *   or after one already has.
  */
 export function isFinalCompanionFailure(eventId: string, keyId: number, error: string | null): boolean {
-  const event = events.get(eventId);
+  const event = events.get(keyOf(eventId));
   if (!event) return true;
   // A key that was never sent the event says nothing about whether a recipient can still run it.
   if (event.succeeded || !event.keyIds.includes(keyId)) return false;
@@ -81,7 +89,7 @@ export function isFinalCompanionFailure(eventId: string, keyId: number, error: s
  * @param eventId - The event id.
  */
 export function recordCompanionSuccess(eventId: string): void {
-  const event = events.get(eventId);
+  const event = events.get(keyOf(eventId));
   if (event) event.succeeded = true;
 }
 
@@ -106,5 +114,5 @@ export function recheckCompanionAcks(discordId: string): void {
  * @param eventId - The event id.
  */
 export function forgetCompanionAcks(eventId: string): void {
-  events.delete(eventId);
+  events.delete(keyOf(eventId));
 }

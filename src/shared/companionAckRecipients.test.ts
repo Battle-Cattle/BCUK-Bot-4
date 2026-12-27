@@ -82,6 +82,15 @@ describe('companion ack recipients', () => {
     expect(onAllFailed).not.toHaveBeenCalled();
   });
 
+  it('treats an event id the same whatever its case', () => {
+    expect(isFinalCompanionFailure('E1', 1, 'a')).toBe(false);
+    recordCompanionSuccess('E1');
+    expect(isFinalCompanionFailure('e1', 2, 'a')).toBe(false);
+
+    forgetCompanionAcks('E1');
+    expect(isFinalCompanionFailure('e1', 2, 'a')).toBe(true);
+  });
+
   it.each([[undefined], [[]]])('tracks nothing for recipients %j, so a failure counts at once', (keyIds) => {
     forgetCompanionAcks('e1');
     expectCompanionAcks('e1', 'u1', keyIds, onAllFailed);
