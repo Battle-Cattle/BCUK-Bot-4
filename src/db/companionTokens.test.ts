@@ -1,6 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('./pool', () => ({ getPool: vi.fn() }));
+// `withTransaction` is reimplemented here so the test doesn't load pool.ts's config import chain.
+vi.mock('./pool', () => {
+  const getPool = vi.fn();
+  return {
+    getPool,
+    withTransaction: async (work: (conn: unknown) => Promise<unknown>) => {
+      const conn = await getPool().getConnection();
+      try {
+        const result = await work(conn);
+        await conn.commit();
+        return result;
+      } catch (err) {
+        await conn.rollback();
+        throw err;
+      }
+    },
+  };
+});
 vi.mock('mysql2/promise', () => ({ default: {} }));
 
 import { getPool } from './pool';
@@ -24,21 +41,38 @@ beforeEach(() => {
 
 // ─── issueToken ───────────────────────────────────────────────────────────────
 
+/** A pool whose transaction answers the owner lock and the key insert. */
+function makeIssuePool() {
+  const pool = makePool();
+  pool._conn.execute.mockImplementation((sql: string) => Promise.resolve(
+    sql.includes('FROM `user`') ? [[{ discord_id: '123' }], []] : [{ insertId: 7 }, []],
+  ));
+  vi.mocked(getPool).mockReturnValue(pool as any);
+  return pool;
+}
+
 describe('issueToken', () => {
-  it('inserts a hashed token and returns the plaintext', async () => {
-    const pool = makePool();
-    vi.mocked(getPool).mockReturnValue(pool as any);
+  it('locks the owner, revokes their companion key and inserts a hashed replacement', async () => {
+    const pool = makeIssuePool();
     const plain = await issueToken('123');
     expect(plain).toMatch(/^[0-9a-f]{64}$/); // 32 bytes as hex
-    const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
-    expect(sql).toContain('INSERT INTO companion_app_tokens');
-    expect(sql).toContain('ON DUPLICATE KEY UPDATE');
-    expect(params[0]).toBe('123');
-    expect(params[1]).toBe(sha256hex(plain));
+    const [lock, revoke, insert, permission] = pool._conn.execute.mock.calls as [string, unknown[]][];
+    expect(lock![0]).toContain('FOR UPDATE');
+    expect(revoke![0]).toContain('SET k.revoked_at = NOW()');
+    expect(revoke![1]).toEqual(['companion.events', '123']);
+    expect(insert![0]).toContain('INSERT INTO api_key (');
+    expect(insert![1]).toEqual(['123', 'Companion app', sha256hex(plain), plain.slice(-4), 'manual']);
+    expect(permission![1]).toEqual([7, 'companion.events']);
+    expect(pool._conn.commit).toHaveBeenCalledOnce();
   });
 });
 
 // ─── findDiscordIdByTokenHash ─────────────────────────────────────────────────
+
+/** The row a key lookup returns for a key holding one permission. */
+function keyRow(discordId: string, hash: string, permission = 'companion.events') {
+  return { id: 7, discord_id: discordId, key_hash: hash, permission };
+}
 
 describe('findDiscordIdByTokenHash', () => {
   it('returns null when no rows found', async () => {
@@ -50,8 +84,7 @@ describe('findDiscordIdByTokenHash', () => {
   it('returns null when stored hash does not match incoming hash', async () => {
     const incoming = 'aa'.repeat(32);
     const stored = 'bb'.repeat(32);
-    const row = { discord_id: '1', key_hash: stored };
-    vi.mocked(getPool).mockReturnValue(makePool([row]) as any);
+    vi.mocked(getPool).mockReturnValue(makePool([keyRow('1', stored)]) as any);
     const result = await findDiscordIdByTokenHash(incoming);
     expect(result).toBeNull();
   });
@@ -59,21 +92,25 @@ describe('findDiscordIdByTokenHash', () => {
   it('returns null when stored and incoming hash have different lengths', async () => {
     const incoming = 'ab'.repeat(32);
     const stored = 'ab'.repeat(16);
-    const row = { discord_id: '1', key_hash: stored };
-    vi.mocked(getPool).mockReturnValue(makePool([row]) as any);
+    vi.mocked(getPool).mockReturnValue(makePool([keyRow('1', stored)]) as any);
     const result = await findDiscordIdByTokenHash(incoming);
     expect(result).toBeNull();
   });
 
   it('returns the discord_id when hash matches', async () => {
     const hash = sha256hex('mysecrettoken');
-    const row = { discord_id: '42', key_hash: hash };
-    const pool = makePool([row]);
+    const pool = makePool([keyRow('42', hash)]);
     vi.mocked(getPool).mockReturnValue(pool as any);
     const result = await findDiscordIdByTokenHash(hash);
     expect(result).toBe('42');
     const [sql] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('revoked_at IS NULL');
+  });
+
+  it('refuses a Stream Deck key', async () => {
+    const hash = sha256hex('mysecretkey');
+    vi.mocked(getPool).mockReturnValue(makePool([keyRow('42', hash, 'sfx.play')]) as any);
+    await expect(findDiscordIdByTokenHash(hash)).resolves.toBeNull();
   });
 
   it('only matches a token whose owner still belongs to a guild or is the bot owner (#1004)', async () => {
@@ -82,7 +119,7 @@ describe('findDiscordIdByTokenHash', () => {
     vi.mocked(getPool).mockReturnValue(pool as any);
     await expect(findDiscordIdByTokenHash(hash)).resolves.toBeNull();
     const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
-    expect(sql).toMatch(/EXISTS \(SELECT 1 FROM guild_member gm WHERE gm\.discord_id = t\.discord_id\)/);
+    expect(sql).toMatch(/EXISTS \(SELECT 1 FROM guild_member gm WHERE gm\.discord_id = k\.discord_id\)/);
     expect(sql).toMatch(/u\.is_owner = 1/);
     expect(params).toEqual([hash]);
   });
@@ -116,13 +153,21 @@ describe('getTokenStatus', () => {
 // ─── revokeToken ──────────────────────────────────────────────────────────────
 
 describe('revokeToken', () => {
-  it('executes UPDATE setting revoked_at for the given discord ID', async () => {
+  it('locks the owner, then revokes their companion keys', async () => {
+    const pool = makeIssuePool();
+    await revokeToken('123');
+    const [lock, revoke] = pool._conn.execute.mock.calls as [string, unknown[]][];
+    expect(lock![0]).toContain('FOR UPDATE');
+    expect(revoke![0]).toContain('SET k.revoked_at = NOW()');
+    expect(revoke![1]).toEqual(['companion.events', '123']);
+    expect(pool._conn.commit).toHaveBeenCalledOnce();
+  });
+
+  it('writes nothing for a user who does not exist', async () => {
     const pool = makePool();
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await revokeToken('123');
-    const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
-    expect(sql).toContain('SET revoked_at = NOW()');
-    expect(params).toContain('123');
+    await expect(revokeToken('123')).rejects.toThrow('no such user');
+    expect(pool._conn.execute).toHaveBeenCalledOnce();
   });
 });
 
@@ -137,6 +182,7 @@ describe('revokeTokenByHash', () => {
     await expect(revokeTokenByHash('123', 'hash-a')).resolves.toBe(true);
     const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('SET revoked_at = NOW()');
+    expect(sql).toContain('UPDATE api_key SET');
     expect(sql).toContain('discord_id = ? AND key_hash = ? AND revoked_at IS NULL');
     expect(params).toEqual(['123', 'hash-a']);
 

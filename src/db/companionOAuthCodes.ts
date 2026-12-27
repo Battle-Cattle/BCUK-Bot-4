@@ -105,7 +105,7 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string | 
       // edge case where the row vanishes between the UPDATE and the follow-up SELECT —
       // doesn't permanently burn the code with no token to show for it.
       if (!discordId) throw new CodeNotFoundError();
-      const token = await issueTokenOnConnection(conn, discordId);
+      const token = await issueTokenOnConnection(conn, discordId, 'app_login');
       return { token, discordId };
     });
   } catch (err) {

@@ -3,6 +3,9 @@ import os from 'os';
 import path from 'path';
 import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
+import { createHash } from 'node:crypto';
+import { findDiscordIdByTokenHash } from './companionTokens';
+import { findKeyByHash } from './streamdeckKeys';
 import { getPool } from './pool';
 import { runMigrations } from './migrations';
 import { createdTables, loadMigrationFiles, MIGRATIONS_DIR } from '../shared/migrationFiles';
@@ -93,6 +96,95 @@ describe('migrations (real MySQL)', () => {
         { twitch_user_id: 'acct', welcome_twitch_user_id: 'acct' },
         { twitch_user_id: null, welcome_twitch_user_id: null },
       ]);
+    } finally {
+      fs.rmSync(before, { recursive: true, force: true });
+    }
+  });
+});
+
+// 0024 copies the keys and approvals in the old tables. `streamdeck_api_keys` and its status table
+// have two shapes in the wild: the baseline's BIGINT ids, and older installs' VARCHAR(64).
+describe('API key port (0023, 0024) (real MySQL)', () => {
+  const MEMBER = '123456789012345678';
+  const NEIGHBOUR = '123456789012345679'; // equal to MEMBER if compared as a double
+  const APPROVER = '223456789012345678';
+  const GUILDS = ['901', '902', '903', '904'];
+  const STATUSES = ['pending', 'approved', 'revoked', 'denied'];
+  const hashOf = (secret: string) => createHash('sha256').update(secret).digest('hex');
+
+  /** Recreates the old Stream Deck tables as older installs have them, with string ids. */
+  async function useVarcharKeyTables(): Promise<void> {
+    const id = 'VARCHAR(64) COLLATE utf8mb4_0900_ai_ci NOT NULL';
+    await getPool().query('DROP TABLE streamdeck_key_guild_status, streamdeck_api_keys');
+    await getPool().query(`CREATE TABLE streamdeck_api_keys (discord_id ${id} PRIMARY KEY, key_hash VARCHAR(64) NOT NULL,
+      created_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+    await getPool().query(`CREATE TABLE streamdeck_key_guild_status (discord_id ${id}, guild_id BIGINT NOT NULL,
+      status ENUM('pending','approved','revoked','denied') NOT NULL, requested_at DATETIME NOT NULL, approved_at DATETIME,
+      approved_by BIGINT, PRIMARY KEY (discord_id, guild_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+  }
+
+  /** Fills the old tables, as they stand before the upgrade. */
+  async function seed(): Promise<void> {
+    for (const discordId of [MEMBER, NEIGHBOUR, APPROVER]) await insertRow('user', { discord_id: discordId, is_owner: 0 });
+    for (const guildId of GUILDS) await insertRow('guild', { guild_id: guildId });
+    for (const discordId of [MEMBER, NEIGHBOUR]) await insertRow('guild_member', { guild_id: GUILDS[0], discord_id: discordId });
+    const addKey = 'INSERT INTO streamdeck_api_keys (discord_id, key_hash, created_at) VALUES (?, ?, NOW())';
+    await getPool().execute(addKey, [MEMBER, hashOf('deck-member')]);
+    await getPool().execute(addKey, [NEIGHBOUR, hashOf('deck-neighbour')]);
+    for (const [i, status] of STATUSES.entries()) {
+      await getPool().execute(
+        `INSERT INTO streamdeck_key_guild_status (discord_id, guild_id, status, requested_at, approved_at, approved_by)
+         VALUES (?, ?, ?, NOW(), NULL, ?)`,
+        [MEMBER, GUILDS[i]!, status, status === 'approved' ? APPROVER : null],
+      );
+    }
+    const addToken = 'INSERT INTO companion_app_tokens (discord_id, key_hash, created_at, revoked_at) VALUES (?, ?, NOW(), ?)';
+    await getPool().execute(addToken, [MEMBER, hashOf('app-member'), null]);
+    await getPool().execute(addToken, [NEIGHBOUR, hashOf('app-neighbour'), new Date()]);
+  }
+
+  /** Every row 0024 writes, for comparing one run with another. */
+  async function ported(): Promise<unknown> {
+    const tables = ['api_key', 'api_key_permission', 'api_guild_approval'];
+    return Promise.all(tables.map(async (table) => (await getPool().query(`SELECT * FROM ${table} ORDER BY 1, 2`))[0]));
+  }
+
+  it.each([
+    ['the baseline tables', async () => {}],
+    ['VARCHAR(64) Stream Deck tables', useVarcharKeyTables],
+  ])('keeps every key, token and approval working from %s', async (_shape, reshape) => {
+    const before = fs.mkdtempSync(path.join(os.tmpdir(), 'migrations-before-0023-'));
+    try {
+      for (const f of loadMigrationFiles(MIGRATIONS_DIR).filter((m) => m.version < '0023')) {
+        fs.writeFileSync(path.join(before, `${f.version}.sql`), f.sql);
+      }
+      await workerDatabase().recreateEmpty();
+      await runMigrations(before);
+      await reshape();
+      await seed();
+
+      await runMigrations();
+
+      expect(await findKeyByHash(hashOf('deck-member'))).toEqual({ discordId: MEMBER });
+      expect(await findKeyByHash(hashOf('deck-neighbour'))).toEqual({ discordId: NEIGHBOUR });
+      expect(await findDiscordIdByTokenHash(hashOf('app-member'))).toBe(MEMBER);
+      expect(await findDiscordIdByTokenHash(hashOf('app-neighbour'))).toBeNull();
+      expect(await findKeyByHash(hashOf('app-member'))).toBeNull();
+      expect(await findDiscordIdByTokenHash(hashOf('deck-member'))).toBeNull();
+
+      const [approvals] = await getPool().query<mysql.RowDataPacket[]>(
+        `SELECT status, approved_by, last_revoked_at IS NOT NULL AS stamped FROM api_guild_approval
+         WHERE discord_id = ? ORDER BY guild_id`,
+        [MEMBER],
+      );
+      expect(approvals.map((r) => [r.status, r.approved_by === null ? null : String(r.approved_by), Number(r.stamped)]))
+        .toEqual([['pending', null, 0], ['approved', APPROVER, 0], ['revoked', null, 1], ['denied', null, 0]]);
+
+      // A crash between the port committing and it being recorded runs it again: nothing may change.
+      const first = await ported();
+      await getPool().execute("DELETE FROM schema_migrations WHERE version LIKE '0024%'");
+      await runMigrations();
+      expect(await ported()).toEqual(first);
     } finally {
       fs.rmSync(before, { recursive: true, force: true });
     }

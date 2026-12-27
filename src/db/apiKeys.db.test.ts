@@ -1,0 +1,60 @@
+import { describe, it, expect } from 'vitest';
+import { createHash } from 'node:crypto';
+import type mysql from 'mysql2/promise';
+import { getPool } from './pool';
+import { findDiscordIdByTokenHash, issueToken } from './companionTokens';
+import { createApiKeyAndRequestGuildAccess, findKeyByHash } from './streamdeckKeys';
+import { AccessLevel } from './users';
+import { insertRow } from '../test-utils/realDbRows';
+
+// API keys against a real MySQL (npm run test:db): which routes a key can reach, whose keys count,
+// and what deleting a user takes with it.
+
+/** The stored form of a key's secret. */
+const sha256Hex = (secret: string) => createHash('sha256').update(secret).digest('hex');
+
+/** A user who belongs to a new guild, with one key of each kind. */
+async function memberWithKeys() {
+  const discordId = String((await insertRow('user', { is_owner: 0 })).discord_id);
+  const guildId = String((await insertRow('guild')).guild_id);
+  await insertRow('guild_member', { guild_id: guildId, discord_id: discordId });
+  const streamdeck = sha256Hex((await createApiKeyAndRequestGuildAccess(discordId, AccessLevel.MANAGER, guildId)).plain);
+  const companion = sha256Hex(await issueToken(discordId));
+  return { discordId, guildId, streamdeck, companion };
+}
+
+describe('API keys (real MySQL)', () => {
+  it('lets each key reach only its own routes', async () => {
+    const { discordId, streamdeck, companion } = await memberWithKeys();
+
+    expect(await findKeyByHash(streamdeck)).toEqual({ discordId });
+    expect(await findDiscordIdByTokenHash(companion)).toBe(discordId);
+    expect(await findDiscordIdByTokenHash(streamdeck)).toBeNull();
+    expect(await findKeyByHash(companion)).toBeNull();
+  });
+
+  it('refuses keys once their owner belongs to no guild, unless they own the bot', async () => {
+    const { discordId, streamdeck, companion } = await memberWithKeys();
+    await getPool().execute('DELETE FROM guild_member WHERE discord_id = ?', [discordId]);
+
+    expect(await findKeyByHash(streamdeck)).toBeNull();
+    expect(await findDiscordIdByTokenHash(companion)).toBeNull();
+
+    await getPool().execute('UPDATE `user` SET is_owner = 1 WHERE discord_id = ?', [discordId]);
+    expect(await findKeyByHash(streamdeck)).toEqual({ discordId });
+  });
+
+  it('removes a deleted user\'s keys, permissions and approvals', async () => {
+    const { discordId } = await memberWithKeys();
+
+    await getPool().execute('DELETE FROM `user` WHERE discord_id = ?', [discordId]);
+
+    const [rows] = await getPool().query<mysql.RowDataPacket[]>(
+      `SELECT (SELECT COUNT(*) FROM api_key WHERE discord_id = ?) AS apiKeys,
+              (SELECT COUNT(*) FROM api_key_permission p LEFT JOIN api_key k ON k.id = p.api_key_id WHERE k.id IS NULL) AS orphans,
+              (SELECT COUNT(*) FROM api_guild_approval WHERE discord_id = ?) AS approvals`,
+      [discordId, discordId],
+    );
+    expect(Object.values(rows[0]!).map(Number)).toEqual([0, 0, 0]);
+  });
+});
