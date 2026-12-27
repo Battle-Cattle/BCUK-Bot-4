@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+      # Shared feature branches: their runs publish the base coverage Qlty compares sub-issue PRs with.
+      - 'feature/**'
   pull_request:
 
 permissions:

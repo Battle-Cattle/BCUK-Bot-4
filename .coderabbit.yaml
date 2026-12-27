@@ -1,5 +1,10 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 reviews:
+  # Also review PRs into shared feature branches, not only into main: a large change (e.g. #1591) is built
+  # as one PR per sub-issue into feature/<name>, then merged to main in one go.
+  auto_review:
+    base_branches:
+      - "^feature/"
   path_filters:
     - "!.claude/**"
     - "!CLAUDE.md"
