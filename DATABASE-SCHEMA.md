@@ -731,7 +731,7 @@ API keys for the Stream Deck plugin and the companion apps. A user can have seve
 | `origin` | `ENUM('manual','app_login')` | Made on the web panel, or by an app's login |
 | `inactivity_days` | `SMALLINT UNSIGNED` | Days without use before the key expires; default 90, must be above 0. Not enforced until #1596 |
 | `created_at` | `DATETIME` | When the key was created |
-| `secret_created_at` | `DATETIME(3)` | When the current secret was made |
+| `secret_created_at` | `DATETIME(3)` | When the current secret was made, in UTC (compared with `api_guild_approval.last_revoked_at`) |
 | `last_used_at` | `DATETIME` | Set when the key is created or its secret replaced; not yet updated on use (#1596) |
 | `revoked_at` | `DATETIME` nullable | When the key was revoked; `NULL` while active |
 
@@ -768,7 +768,7 @@ A user's approval to use their keys in a server: pending in one, approved in ano
 | `requested_at` | `DATETIME` | When access to this guild was requested |
 | `approved_at` | `DATETIME` nullable | When approved |
 | `approved_by` | `BIGINT` nullable | Approver's `discord_id`; FK to `user.discord_id` ON DELETE SET NULL |
-| `last_revoked_at` | `DATETIME(3)` nullable | When access was last taken away; kept when access is requested again. Approvals already revoked when copied carry the migration time |
+| `last_revoked_at` | `DATETIME(3)` nullable | When access was last taken away, in UTC; kept when access is requested again. Approvals already revoked when copied carry the migration time |
 
 Expected constraints and behavior:
 

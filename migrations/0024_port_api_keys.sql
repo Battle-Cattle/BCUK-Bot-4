@@ -7,11 +7,14 @@
 -- user. Ids are therefore compared as strings: VARCHAR = BIGINT would compare them as doubles, which can
 -- match two different snowflakes. A key or approval whose owner has no user row is left behind, as it
 -- can't be used today either.
+--
+-- secret_created_at and last_revoked_at are compared with each other (#1593), so both are written in
+-- UTC: local time repeats an hour when clocks go back.
 
 START TRANSACTION;
 
 INSERT INTO api_key (discord_id, name, key_hash, origin, created_at, secret_created_at, last_used_at)
-SELECT u.discord_id, 'Stream Deck', LOWER(k.key_hash), 'manual', k.created_at, LEAST(k.created_at, NOW(3)), NOW()
+SELECT u.discord_id, 'Stream Deck', LOWER(k.key_hash), 'manual', k.created_at, LEAST(k.created_at, UTC_TIMESTAMP(3)), NOW()
 FROM streamdeck_api_keys k
 JOIN `user` u ON CAST(u.discord_id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin
                = CAST(k.discord_id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin
@@ -19,7 +22,7 @@ WHERE TRUE
 ON DUPLICATE KEY UPDATE key_hash = api_key.key_hash;
 
 INSERT INTO api_key (discord_id, name, key_hash, origin, created_at, secret_created_at, last_used_at)
-SELECT t.discord_id, 'Companion app', LOWER(t.key_hash), 'app_login', t.created_at, LEAST(t.created_at, NOW(3)), NOW()
+SELECT t.discord_id, 'Companion app', LOWER(t.key_hash), 'app_login', t.created_at, LEAST(t.created_at, UTC_TIMESTAMP(3)), NOW()
 FROM companion_app_tokens t
 WHERE t.revoked_at IS NULL
 ON DUPLICATE KEY UPDATE key_hash = api_key.key_hash;
@@ -46,7 +49,7 @@ ON DUPLICATE KEY UPDATE permission = api_key_permission.permission;
 -- always makes a new key, and this keeps the old secret blocked there once #1593 checks the time.
 INSERT INTO api_guild_approval (discord_id, guild_id, status, requested_at, approved_at, approved_by, last_revoked_at)
 SELECT u.discord_id, s.guild_id, s.status, s.requested_at, s.approved_at, s.approved_by,
-       IF(s.status = 'revoked', NOW(3), NULL)
+       IF(s.status = 'revoked', UTC_TIMESTAMP(3), NULL)
 FROM streamdeck_key_guild_status s
 JOIN `user` u ON CAST(u.discord_id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin
                = CAST(s.discord_id AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin

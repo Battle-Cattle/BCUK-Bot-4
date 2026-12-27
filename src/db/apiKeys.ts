@@ -46,8 +46,9 @@ export async function findActiveKeyByHash(hash: string): Promise<ActiveApiKey | 
 
 /**
  * Locks the owner's `user` row until the transaction ends, so two changes to one user's keys can't
- * both pass a check before either writes. Take it before reading their keys, and read them with a
- * locking read: a plain `SELECT` may still see the transaction's earlier snapshot.
+ * both pass a check before either writes. Take it before any plain `SELECT` in the transaction, then
+ * read normally and write by id. A plain read before the lock fixes an older snapshot, and a locking
+ * read of a user with no keys takes a gap lock that deadlocks with another user doing the same.
  * @param conn Connection inside a transaction.
  * @param discordId Discord snowflake of the key owner.
  * @returns Resolves once the lock is held.
@@ -78,7 +79,7 @@ export async function insertApiKey(conn: mysql.PoolConnection, key: NewApiKey): 
   const { secret, hash } = generateSecretAndHash();
   const [result] = await conn.execute<mysql.ResultSetHeader>(
     `INSERT INTO api_key (discord_id, name, key_hash, key_hint, origin, created_at, secret_created_at, last_used_at)
-     VALUES (?, ?, ?, ?, ?, NOW(), NOW(3), NOW())`,
+     VALUES (?, ?, ?, ?, ?, NOW(), UTC_TIMESTAMP(3), NOW())`,
     [key.discordId, key.name, hash, secret.slice(-KEY_HINT_LENGTH), key.origin],
   );
   for (const permission of key.permissions) {
@@ -120,7 +121,7 @@ export async function findNewestKeyWith(
 export async function replaceKeySecret(keyId: number): Promise<{ secret: string; hash: string }> {
   const { secret, hash } = generateSecretAndHash();
   const [result] = await getPool().execute<mysql.ResultSetHeader>(
-    `UPDATE api_key SET key_hash = ?, key_hint = ?, secret_created_at = NOW(3), last_used_at = NOW()
+    `UPDATE api_key SET key_hash = ?, key_hint = ?, secret_created_at = UTC_TIMESTAMP(3), last_used_at = NOW()
      WHERE id = ? AND revoked_at IS NULL`,
     [hash, secret.slice(-KEY_HINT_LENGTH), keyId],
   );
@@ -136,11 +137,14 @@ export async function replaceKeySecret(keyId: number): Promise<{ secret: string;
  * @returns Resolves once the update completes.
  */
 export async function revokeKeysWith(conn: mysql.PoolConnection, discordId: string, permission: ApiPermission): Promise<void> {
-  await conn.execute(
-    `UPDATE api_key k
+  // A plain read, then an update by primary key: see lockKeyOwner on why this takes no gap lock.
+  const [rows] = await conn.execute<mysql.RowDataPacket[]>(
+    `SELECT k.id FROM api_key k
      JOIN api_key_permission p ON p.api_key_id = k.id AND p.permission = ?
-     SET k.revoked_at = NOW()
      WHERE k.discord_id = ? AND k.revoked_at IS NULL`,
     [permission, discordId],
   );
+  for (const row of rows) {
+    await conn.execute('UPDATE api_key SET revoked_at = NOW() WHERE id = ? AND revoked_at IS NULL', [row.id]);
+  }
 }

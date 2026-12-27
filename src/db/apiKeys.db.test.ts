@@ -24,6 +24,20 @@ async function memberWithKeys() {
 }
 
 describe('API keys (real MySQL)', () => {
+  it('lets many users make their first keys at the same time', async () => {
+    const guildId = String((await insertRow('guild')).guild_id);
+    const users: string[] = [];
+    for (let i = 0; i < 8; i++) users.push(String((await insertRow('user', { is_owner: 0 })).discord_id));
+
+    await Promise.all(users.flatMap((discordId) => [
+      createApiKeyAndRequestGuildAccess(discordId, AccessLevel.USER, guildId),
+      issueToken(discordId),
+    ]));
+
+    const [rows] = await getPool().query<mysql.RowDataPacket[]>('SELECT COUNT(*) AS n FROM api_key');
+    expect(Number(rows[0]!.n)).toBe(16);
+  });
+
   it('lets each key reach only its own routes', async () => {
     const { discordId, streamdeck, companion } = await memberWithKeys();
 

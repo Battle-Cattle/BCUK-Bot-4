@@ -113,12 +113,9 @@ export async function createApiKeyAndRequestGuildAccess(
   // unrecoverable. The owner lock stops two requests each creating a key.
   const { secret, hash } = await withTransaction(async (conn) => {
     await lockKeyOwner(conn, discordId);
-    const [existing] = await conn.execute<mysql.RowDataPacket[]>(
-      `SELECT 1 FROM api_key k JOIN api_key_permission p ON p.api_key_id = k.id AND p.permission = ?
-       WHERE k.discord_id = ? AND k.revoked_at IS NULL LIMIT 1 FOR UPDATE`,
-      [STREAMDECK_KEY_MARKER, discordId],
-    );
-    if (existing.length > 0) throw new Error('Cannot create a Streamdeck API key: the user already has one');
+    if (await findNewestKeyWith(conn, discordId, STREAMDECK_KEY_MARKER)) {
+      throw new Error('Cannot create a Streamdeck API key: the user already has one');
+    }
     const created = await insertApiKey(conn, { discordId, name: 'Stream Deck', origin: 'manual', permissions: STREAMDECK_PERMISSIONS });
     await upsertGuildRequest(conn, discordId, guildId, status);
     return created;
@@ -307,7 +304,7 @@ export async function denyApiKey(discordId: string, guildId: string): Promise<vo
 }
 
 // A repeat revoke matches nothing, so `last_revoked_at` keeps the time access was first taken away.
-const REVOKE_SQL = `UPDATE api_guild_approval SET status = 'revoked', last_revoked_at = NOW(3)
+const REVOKE_SQL = `UPDATE api_guild_approval SET status = 'revoked', last_revoked_at = UTC_TIMESTAMP(3)
   WHERE discord_id = ? AND guild_id = ? AND status IN ('pending','approved')`;
 
 /**

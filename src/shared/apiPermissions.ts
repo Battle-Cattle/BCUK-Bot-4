@@ -17,8 +17,13 @@ export type ApiPermission = (typeof API_PERMISSIONS)[number];
 /** The permission for the companion routes. */
 export const COMPANION_PERMISSION: ApiPermission = 'companion.events';
 
-/** What a Stream Deck key can do: everything except receiving companion events. */
-export const STREAMDECK_PERMISSIONS: readonly ApiPermission[] = API_PERMISSIONS.filter((p) => p !== COMPANION_PERMISSION);
+/**
+ * What a Stream Deck key can do: what one could do before permissions existed. Listed out, so a
+ * permission added later isn't required of, or given to, these keys.
+ */
+export const STREAMDECK_PERMISSIONS: readonly ApiPermission[] = [
+  'sfx.play', 'voice.control', 'commands.trigger', 'commands.manage', 'raffle.start', 'videos.play',
+];
 
 /**
  * Whether a stored string is a permission this build knows.

@@ -44,9 +44,11 @@ beforeEach(() => {
 /** A pool whose transaction answers the owner lock and the key insert. */
 function makeIssuePool() {
   const pool = makePool();
-  pool._conn.execute.mockImplementation((sql: string) => Promise.resolve(
-    sql.includes('FROM `user`') ? [[{ discord_id: '123' }], []] : [{ insertId: 7 }, []],
-  ));
+  pool._conn.execute.mockImplementation((sql: string) => {
+    if (sql.includes('FROM `user`')) return Promise.resolve([[{ discord_id: '123' }], []]);
+    if (sql.startsWith('SELECT k.id')) return Promise.resolve([[{ id: 3 }], []]);
+    return Promise.resolve([{ insertId: 7 }, []]);
+  });
   vi.mocked(getPool).mockReturnValue(pool as any);
   return pool;
 }
@@ -56,10 +58,12 @@ describe('issueToken', () => {
     const pool = makeIssuePool();
     const plain = await issueToken('123');
     expect(plain).toMatch(/^[0-9a-f]{64}$/); // 32 bytes as hex
-    const [lock, revoke, insert, permission] = pool._conn.execute.mock.calls as [string, unknown[]][];
+    const [lock, find, revoke, insert, permission] = pool._conn.execute.mock.calls as [string, unknown[]][];
     expect(lock![0]).toContain('FOR UPDATE');
-    expect(revoke![0]).toContain('SET k.revoked_at = NOW()');
-    expect(revoke![1]).toEqual(['companion.events', '123']);
+    expect(find![0]).not.toContain('FOR UPDATE');
+    expect(find![1]).toEqual(['companion.events', '123']);
+    expect(revoke![0]).toContain('SET revoked_at = NOW()');
+    expect(revoke![1]).toEqual([3]);
     expect(insert![0]).toContain('INSERT INTO api_key (');
     expect(insert![1]).toEqual(['123', 'Companion app', sha256hex(plain), plain.slice(-4), 'manual']);
     expect(permission![1]).toEqual([7, 'companion.events']);
@@ -156,10 +160,10 @@ describe('revokeToken', () => {
   it('locks the owner, then revokes their companion keys', async () => {
     const pool = makeIssuePool();
     await revokeToken('123');
-    const [lock, revoke] = pool._conn.execute.mock.calls as [string, unknown[]][];
+    const [lock, find, revoke] = pool._conn.execute.mock.calls as [string, unknown[]][];
     expect(lock![0]).toContain('FOR UPDATE');
-    expect(revoke![0]).toContain('SET k.revoked_at = NOW()');
-    expect(revoke![1]).toEqual(['companion.events', '123']);
+    expect(find![1]).toEqual(['companion.events', '123']);
+    expect(revoke![1]).toEqual([3]);
     expect(pool._conn.commit).toHaveBeenCalledOnce();
   });
 

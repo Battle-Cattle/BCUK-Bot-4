@@ -94,7 +94,7 @@ function makeCreatePool(existing: unknown[] = []) {
   const pool = makeTransactionalPool();
   pool._conn.execute.mockImplementation((sql: string) => {
     if (sql.includes('FROM `user`')) return Promise.resolve([[{ discord_id: '1' }], []]);
-    if (sql.startsWith('SELECT 1 FROM api_key')) return Promise.resolve([existing, []]);
+    if (sql.startsWith('SELECT k.id, k.key_hash FROM api_key')) return Promise.resolve([existing, []]);
     return Promise.resolve([{ insertId: 7 }, []]);
   });
   vi.mocked(getPool).mockReturnValue(pool as any);
@@ -137,7 +137,7 @@ describe('createApiKeyAndRequestGuildAccess', () => {
   });
 
   it('refuses a second Stream Deck key and writes nothing', async () => {
-    const pool = makeCreatePool([{ 1: 1 }]);
+    const pool = makeCreatePool([{ id: 3, key_hash: 'x' }]);
 
     await expect(createApiKeyAndRequestGuildAccess('1', AccessLevel.USER, 'g1')).rejects.toThrow('already has one');
 
@@ -455,7 +455,7 @@ describe('revokeApiKey', () => {
     await revokeApiKey('user1', 'g1');
     const [sql] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain("status IN ('pending','approved')");
-    expect(sql).toContain('last_revoked_at = NOW(3)');
+    expect(sql).toContain('last_revoked_at = UTC_TIMESTAMP(3)');
   });
 });
 
