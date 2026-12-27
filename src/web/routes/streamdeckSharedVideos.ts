@@ -5,7 +5,7 @@ import { createLogger } from '../../shared/logger';
 import { SHARED_OVERLAY_LEAD_MS, SHARED_OVERLAY_TRIGGER_COOLDOWN_MS } from '../../shared/config';
 import { Router, type Request } from 'express';
 import { getSharedVideo, listEnabledSharedVideos } from '../../db';
-import { requireApiKey } from '../middleware';
+import { requireStreamdeckPermission } from '../apiKeyAuth';
 import { parseJsonIdField } from './validation';
 import { pushSharedPlay, sharedConnections, sharedVideoUrl } from './sharedOverlaySource';
 import { getReadinessSnapshot } from './sharedOverlayReadiness';
@@ -35,11 +35,11 @@ function parseVideoId(req: Request): number | null {
  * and the `ready` / `connected` pair from this response: both must stay non-negative integers (it
  * drops the pair otherwise), and `connected: 0` means "no overlay online". Changing them needs a
  * plugin update; adding other fields is safe.
- * @param req - Express request; authenticated by `requireApiKey`.
+ * @param req - Express request; authenticated by `requireStreamdeckPermission`.
  * @param res - `{ ok, videos: [{ id, name, ready, connected }] }` (`ready` of `connected` overlays
  *   have the video stored), 403 for a key not approved for any guild, or 500 on a DB error.
  */
-router.get('/shared-videos', requireApiKey, async (req, res) => {
+router.get('/shared-videos', ...requireStreamdeckPermission('videos.play'), async (req, res) => {
   if (!(await ensureKeyApprovedAnywhere(req, res))) return;
   try {
     const enabled = await listEnabledSharedVideos();
@@ -65,7 +65,7 @@ router.get('/shared-videos', requireApiKey, async (req, res) => {
  *   'cooldown' }`, 400 for a bad id, 403 for a key not approved for any guild, 404
  *   `video_not_found` (unknown or disabled), or 500.
  */
-router.post('/shared-videos/trigger', requireApiKey, async (req, res) => {
+router.post('/shared-videos/trigger', ...requireStreamdeckPermission('videos.play'), async (req, res) => {
   const videoId = parseVideoId(req);
   if (videoId === null) {
     res.status(400).json({ ok: false, error: 'Missing or invalid "videoId" field' });

@@ -3,11 +3,12 @@ import { mockLogger } from '../../test-utils/loggerMock';
 
 const API_KEY_OWNER = 'user-1';
 
-vi.mock('../middleware', () => ({
-  requireApiKey: (req: any, _res: any, next: any) => {
-    req.apiKeyOwner = API_KEY_OWNER;
+const KEY_ID = vi.hoisted(() => 7);
+vi.mock('../apiKeyAuth', () => ({
+  requireStreamdeckPermission: () => [(req: any, _res: any, next: any) => {
+    req.apiKey = { id: KEY_ID, discordId: API_KEY_OWNER, permissions: [], hash: 'key-hash' };
     next();
-  },
+  }],
 }));
 
 vi.mock('../../db', () => ({
@@ -158,7 +159,7 @@ describe('POST /voice/join', () => {
     expect(res.body).toEqual({ ok: true });
     expect(vi.mocked(disconnect)).toHaveBeenCalledWith('guild-123');
     expect(vi.mocked(connect)).toHaveBeenCalledWith(client, 'guild-123', '123456789012345678');
-    expect(vi.mocked(isKeyApprovedForGuild)).toHaveBeenCalledWith(API_KEY_OWNER, 'guild-123');
+    expect(vi.mocked(isKeyApprovedForGuild)).toHaveBeenCalledWith(KEY_ID, 'guild-123');
     expect(vi.mocked(disconnect).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(connect).mock.invocationCallOrder[0]!);
   });
@@ -249,7 +250,7 @@ describe('POST /voice/leave', () => {
 
     expect(res.body).toEqual({ ok: true });
     expect(vi.mocked(disconnect)).toHaveBeenCalledWith('900000000000000002');
-    expect(vi.mocked(isKeyApprovedForGuild)).toHaveBeenCalledWith(API_KEY_OWNER, '900000000000000002');
+    expect(vi.mocked(isKeyApprovedForGuild)).toHaveBeenCalledWith(KEY_ID, '900000000000000002');
   });
 
   it('falls back to an explicit guildId when the channel no longer exists (e.g. deleted while connected)', async () => {
@@ -262,7 +263,7 @@ describe('POST /voice/leave', () => {
 
     expect(res.body).toEqual({ ok: true });
     expect(vi.mocked(disconnect)).toHaveBeenCalledWith('900000000000000002');
-    expect(vi.mocked(isKeyApprovedForGuild)).toHaveBeenCalledWith(API_KEY_OWNER, '900000000000000002');
+    expect(vi.mocked(isKeyApprovedForGuild)).toHaveBeenCalledWith(KEY_ID, '900000000000000002');
   });
 
   it('returns 400 when only channelId is given and the channel no longer exists', async () => {

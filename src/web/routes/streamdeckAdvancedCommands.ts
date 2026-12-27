@@ -4,7 +4,7 @@
 import { createLogger } from '../../shared/logger';
 import { Router, type Request } from 'express';
 import { listAdvancedCommands, setAdvancedCommandEnabled } from '../../db';
-import { requireApiKey } from '../middleware';
+import { requireStreamdeckPermission } from '../apiKeyAuth';
 import { parseJsonIdField } from './validation';
 import { resolveStreamerOrRespond } from './streamdeckStreamerResolution';
 import { triggerAdvancedCommandFromStreamDeck } from '../../commands/advancedCommands/advancedCommandHandler';
@@ -26,11 +26,11 @@ function parseCommandId(req: Request): number | null {
 /**
  * GET /api/streamdeck/advanced-commands — lists the key owner's advanced commands for the
  * plugin's dropdown and the toggle key's state.
- * @param req - Express request; authenticated by `requireApiKey`.
+ * @param req - Express request; authenticated by `requireStreamdeckPermission`.
  * @param res - `{ ok, commands: [{ id, name, trigger, pointCost, isEnabled }] }`, 403 when the key
  *   isn't approved or its owner isn't a streamer, or 500 on a DB error.
  */
-router.get('/advanced-commands', requireApiKey, async (req, res) => {
+router.get('/advanced-commands', ...requireStreamdeckPermission('commands.trigger', 'commands.manage'), async (req, res) => {
   try {
     const streamer = await resolveStreamerOrRespond(req, res);
     if (!streamer) return;
@@ -51,7 +51,7 @@ router.get('/advanced-commands', requireApiKey, async (req, res) => {
  * @param res - `{ ok: true }`, 400 for a bad id, 403 as for the list route, 404
  *   `command_not_found`, 409 `command_disabled`, or 500 on an error.
  */
-router.post('/advanced-commands/trigger', requireApiKey, async (req, res) => {
+router.post('/advanced-commands/trigger', ...requireStreamdeckPermission('commands.trigger'), async (req, res) => {
   const commandId = parseCommandId(req);
   if (commandId === null) {
     res.status(400).json({ ok: false, error: 'Missing or invalid "commandId" field' });
@@ -82,7 +82,7 @@ router.post('/advanced-commands/trigger', requireApiKey, async (req, res) => {
  * @param res - `{ ok: true, isEnabled }`, 400 for a bad id or `enabled`, 403 as for the list
  *   route, 404 `command_not_found`, or 500 on a DB error.
  */
-router.post('/advanced-commands/enabled', requireApiKey, async (req, res) => {
+router.post('/advanced-commands/enabled', ...requireStreamdeckPermission('commands.manage'), async (req, res) => {
   const commandId = parseCommandId(req);
   const { enabled } = (req.body ?? {}) as { enabled?: unknown };
   if (commandId === null || (enabled !== undefined && typeof enabled !== 'boolean')) {

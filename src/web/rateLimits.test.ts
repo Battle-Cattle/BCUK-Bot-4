@@ -276,7 +276,7 @@ describe('streamdeckAuthFailureWasSuccessful', () => {
 });
 
 describe('streamdeckAuthFailureLimiter', () => {
-  // Mirrors requireApiKey: 401 for anything but the one valid token. The limiter's MemoryStore is
+  // Mirrors authenticateApiKey: 401 for anything but the one valid token. The limiter's MemoryStore is
   // module-level, so each test uses its own client IP (via X-Forwarded-For) to get a fresh bucket.
   function buildApp() {
     const app = express();

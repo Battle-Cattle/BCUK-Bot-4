@@ -129,7 +129,7 @@ router.post('/companion-key/request', csrfProtection, async (req, res) => {
  * Revokes the current user's companion app token, and immediately ends any of their companion
  * app's open SSE connections (see `disconnectCompanionConnections`) — otherwise a connection
  * opened before the revoke would keep receiving events until it happened to disconnect on its
- * own, since `requireCompanionKey` only checks the token once, at connect time. Runs inside
+ * own, since `requireApiPermission` only checks the token once, at connect time. Runs inside
  * {@link tokenMutationQueue} so a revoke racing an in-flight issuance for this Discord ID always
  * runs after that issuance settles, rather than risk being undone by it.
  */

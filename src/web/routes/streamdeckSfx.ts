@@ -5,7 +5,7 @@ import { pickWeightedRandom } from '../../audio/soundSelector';
 import { playFile, VoiceNotConnectedError } from '../../audio/sfxPlayer';
 import { setVoicePlaying } from '../../shared/statusStore';
 import { getVoiceMemberDisplayName } from '../../discord/voicePresence';
-import { requireApiKey } from '../middleware';
+import { requireStreamdeckPermission } from '../apiKeyAuth';
 import { resolvePresenceGuildOrRespond, getReadyDiscordClientOrRespond, ensureKeyApprovedAnywhere } from './streamdeckGuildResolution';
 
 const log = createLogger('Streamdeck');
@@ -19,7 +19,7 @@ const router = Router();
 const SLOW_SFX_REQUEST_MS = 250;
 
 /**
- * Stamps the request's arrival time in `res.locals.sfxStartedAt`, ahead of `requireApiKey`, so
+ * Stamps the request's arrival time in `res.locals.sfxStartedAt`, ahead of `requireStreamdeckPermission`, so
  * the Play SFX log line can include the key lookup's time too.
  * @param _req - Express request (unused).
  * @param res - Express response; its locals get the timestamp.
@@ -68,11 +68,11 @@ function toPlayableTriggers(triggers: SfxTriggerListing[]): SfxTriggerListing[] 
  * trigger off the public list; it still plays), leaving out any a press couldn't play (see
  * {@link toPlayableTriggers}). The SFX catalog itself is global (not
  * guild-scoped), so this only requires the key be approved for at least one guild — matching
- * the old `requireApiKey` semantics before per-guild approval moved out of the identity lookup.
+ * the old key lookup semantics before per-guild approval moved out of the identity lookup.
  * Each trigger carries only what the plugin's dropdown uses, not its sound files, weights or
  * IDs, which would otherwise be sent on every refresh for nothing.
  */
-router.get('/sfx', requireApiKey, async (req, res) => {
+router.get('/sfx', ...requireStreamdeckPermission('sfx.play'), async (req, res) => {
   try {
     if (!(await ensureKeyApprovedAnywhere(req, res))) return;
     const triggers = toPlayableTriggers(await getAllSfxTriggers()).map(({ triggerCommand, categoryName, description }) => ({
@@ -94,7 +94,7 @@ router.get('/sfx', requireApiKey, async (req, res) => {
  * from the owner's (e.g. a bot parked in a dedicated stream channel); that's
  * intended (see #830).
  */
-router.post('/sfx', stampRequestStart, requireApiKey, async (req, res) => {
+router.post('/sfx', stampRequestStart, ...requireStreamdeckPermission('sfx.play'), async (req, res) => {
   const { command } = (req.body ?? {}) as { command?: unknown };
   if (typeof command !== 'string' || !command.trim()) {
     res.status(400).json({ ok: false, error: 'Missing or invalid "command" field' });
@@ -133,7 +133,7 @@ router.post('/sfx', stampRequestStart, requireApiKey, async (req, res) => {
     // Who pressed the button: the key owner's name in this guild's voice cache (null when not cached). No channel.
     setVoicePlaying(guildId, filename, normalizedCommand, {
       source: 'streamdeck',
-      user: getVoiceMemberDisplayName(discordClient, guildId, req.apiKeyOwner),
+      user: getVoiceMemberDisplayName(discordClient, guildId, req.apiKey!.discordId),
     });
     const handledMs = elapsedMs(res);
     const message = `Playing '${filename.replace(/[\r\n]/g, '')}' for trigger '${normalizedCommand.replace(/[\r\n]/g, '')}' in guild ${guildId} (request handled in ${handledMs}ms)`;

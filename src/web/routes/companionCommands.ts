@@ -4,7 +4,7 @@
 // refunds the viewer.
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import { requireCompanionKey } from '../middleware';
+import { requireApiPermission } from '../apiKeyAuth';
 import { getAdvancedCommandUsageStreamerId, getStreamerByDiscordId, listAdvancedCommands } from '../../db';
 import { acknowledgeAdvancedCommandUse, extendAdvancedCommandAck } from '../../commands/advancedCommands/advancedCommandRefunds';
 import { handleCompanionAck, handleCompanionProgress } from './companionAck';
@@ -13,17 +13,17 @@ const log = createLogger('CompanionCommands');
 const router = Router();
 
 /**
- * GET /api/companion/commands — bearer-token authenticated via `requireCompanionKey`. Lists the
+ * GET /api/companion/commands — bearer-token authenticated via `requireApiPermission`. Lists the
  * authenticated streamer's advanced commands (empty when they aren't a streamer), so the
  * companion app knows which `advanced_command` events to expect.
- * @param req - Express request; `req.companionDiscordId` is set by `requireCompanionKey`.
+ * @param req - Express request; `req.apiKey` is set by `requireApiPermission`.
  * @param res - `{ ok, commands: [{ id, name, trigger, pointCost, isEnabled, companionEnabled,
  *   parameters }] }`, or 500 on a DB error.
  */
-router.get('/commands', requireCompanionKey, async (req, res) => {
+router.get('/commands', ...requireApiPermission('companion.events'), async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
-    const streamer = await getStreamerByDiscordId(req.companionDiscordId!);
+    const streamer = await getStreamerByDiscordId(req.apiKey!.discordId);
     const commands = streamer ? await listAdvancedCommands(streamer.id) : [];
     res.json({
       ok: true,
@@ -52,7 +52,7 @@ router.get('/commands', requireCompanionKey, async (req, res) => {
  *   after the acknowledgement timeout), 400 for a malformed body, 404 for an unknown or
  *   another streamer's event, or 500 on an error.
  */
-router.post('/commands/ack', requireCompanionKey, (req, res) => handleCompanionAck(req, res, {
+router.post('/commands/ack', ...requireApiPermission('companion.events'), (req, res) => handleCompanionAck(req, res, {
   getOwnerStreamerId: getAdvancedCommandUsageStreamerId,
   acknowledge: acknowledgeAdvancedCommandUse,
   log,
@@ -69,7 +69,7 @@ router.post('/commands/ack', requireCompanionKey, (req, res) => handleCompanionA
  *   as long as allowed), 400 for a malformed body, 404 for an unknown or another streamer's event,
  *   or 500 on an error.
  */
-router.post('/commands/progress', requireCompanionKey, (req, res) => handleCompanionProgress(req, res, {
+router.post('/commands/progress', ...requireApiPermission('companion.events'), (req, res) => handleCompanionProgress(req, res, {
   getOwnerStreamerId: getAdvancedCommandUsageStreamerId,
   extend: extendAdvancedCommandAck,
   log,

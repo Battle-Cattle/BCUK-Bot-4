@@ -3,11 +3,12 @@ import { mockLogger } from '../../test-utils/loggerMock';
 
 const API_KEY_OWNER = 'user-1';
 
-vi.mock('../middleware', () => ({
-  requireApiKey: (req: any, _res: any, next: any) => {
-    req.apiKeyOwner = API_KEY_OWNER;
+const KEY_ID = vi.hoisted(() => 7);
+vi.mock('../apiKeyAuth', () => ({
+  requireStreamdeckPermission: () => [(req: any, _res: any, next: any) => {
+    req.apiKey = { id: KEY_ID, discordId: API_KEY_OWNER, permissions: [], hash: 'key-hash' };
     next();
-  },
+  }],
 }));
 
 vi.mock('../../db', () => ({

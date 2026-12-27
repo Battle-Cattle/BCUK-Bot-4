@@ -261,7 +261,9 @@ export { getEnabledTimerCommandsForScheduler } from './db/timerCommandCache';
 
 // ─── Streamdeck API keys ─────────────────────────────────────────────────────
 
-export type { StreamdeckKeyGuildStatusRow } from './db/streamdeckKeys';
+export type { ActiveApiKey } from './db/apiKeys';
+export { findActiveKeyByHash, getApiKeyDetails } from './db/apiKeys';
+export type { StreamdeckKeyGuildStatusRow, ApiKeyServer } from './db/streamdeckKeys';
 export {
   hasApiKey,
   createApiKeyAndRequestGuildAccess,
@@ -269,9 +271,9 @@ export {
   rotateApiKey,
   keyVersionFromHash,
   getApiKeyVersion,
-  findKeyByHash,
   isKeyApprovedForGuild,
   getApprovedGuildIdsForKey,
+  getApiKeyServers,
   getGuildStatusForKey,
   approveApiKey,
   denyApiKey,

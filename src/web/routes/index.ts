@@ -25,6 +25,7 @@ import loyaltyPointsRouter from './loyaltyPoints';
 import advancedCommandsRouter from './advancedCommands';
 import streamdeckRouter from './streamdeck';
 import streamdeckKeysRouter from './streamdeckKeys';
+import apiKeyInfoRouter from './apiKeyInfo';
 import companionAuthRouter from './companionAuth';
 import companionEventsRouter from './companionEvents';
 import companionRewardsRouter from './companionRewards';
@@ -94,6 +95,8 @@ export function mountRoutes(app: Express, { streamdeckLimiter }: MountRoutesOpti
   app.use('/api/companion', companionRewardsRouter);
   app.use('/api/companion', companionCommandsRouter);
   app.use('/guild', requireAuth, guildRouter);
+  // Ahead of the session-authenticated '/api' mount below: this one takes an API key.
+  app.use('/api', apiKeyInfoRouter);
   // JSON 401 rather than requireAuth's login redirect: these are fetch()ed by the panel's scripts.
   // The push subscription routes (owner-only, each gated by requireOwnerJson) share the '/api' mount so requireAuthJson runs
   // once; apiRouter has no catch-all, so a '/api/push/*' request falls through it to them.
