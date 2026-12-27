@@ -24,13 +24,13 @@ import counterHistoryRouter from './counterHistory';
 import loyaltyPointsRouter from './loyaltyPoints';
 import advancedCommandsRouter from './advancedCommands';
 import streamdeckRouter from './streamdeck';
-import streamdeckKeysRouter from './streamdeckKeys';
+import apiKeysRouter from './apiKeys';
+import apiAccessRouter from './apiAccess';
 import apiKeyInfoRouter from './apiKeyInfo';
 import companionAuthRouter from './companionAuth';
 import companionEventsRouter from './companionEvents';
 import companionRewardsRouter from './companionRewards';
 import companionCommandsRouter from './companionCommands';
-import companionKeysRouter from './companionKeys';
 import userSettingsRouter from './userSettings';
 import overlaySourceRouter from './overlaySource';
 import sharedOverlaySourceRouter from './sharedOverlaySource';
@@ -126,8 +126,8 @@ export function mountRoutes(app: Express, { streamdeckLimiter }: MountRoutesOpti
   // bypass the Mod check.
   const rootGuildRouter = express.Router();
   rootGuildRouter.use(requireGuildContext);
-  rootGuildRouter.use(streamdeckKeysRouter);
-  rootGuildRouter.use(companionKeysRouter);
+  rootGuildRouter.use(apiKeysRouter);
+  rootGuildRouter.use(apiAccessRouter);
   rootGuildRouter.use(dashboardRouter);
   rootGuildRouter.use(sfxMutationsRouter);
 

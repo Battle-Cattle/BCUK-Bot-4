@@ -37,7 +37,7 @@ describe('views/partials/nav.ejs ordering', () => {
   it('orders the menu day-to-day first, then setup, then Admin last for an admin', async () => {
     const html = await renderNav(makeUser(3, true));
     expect(topLevelLabels(html)).toEqual([
-      'Dashboard', 'Bot Commands', 'Overlays', 'Viewer Rewards', 'Devices', 'Settings', 'Admin',
+      'Dashboard', 'Bot Commands', 'Overlays', 'Viewer Rewards', 'API Keys', 'Settings', 'Admin',
     ]);
   });
 
@@ -83,14 +83,14 @@ describe('views/partials/nav.ejs ordering', () => {
   it('ends with Settings and shows no Admin menu for a plain user', async () => {
     const html = await renderNav(makeUser(0));
     expect(topLevelLabels(html)).toEqual([
-      'Dashboard', 'Bot Commands', 'Overlays', 'Viewer Rewards', 'Devices', 'Settings',
+      'Dashboard', 'Bot Commands', 'Overlays', 'Viewer Rewards', 'API Keys', 'Settings',
     ]);
     expect(html).not.toContain('href="/admin/');
   });
 
-  it('shows only Dashboard, Bot Commands (SFX) and Devices when logged out', async () => {
+  it('shows only Dashboard, Bot Commands (SFX) and API Keys when logged out', async () => {
     const html = await renderNav(null);
-    expect(topLevelLabels(html)).toEqual(['Dashboard', 'Bot Commands', 'Devices']);
+    expect(topLevelLabels(html)).toEqual(['Dashboard', 'Bot Commands', 'API Keys']);
     expect(html).toContain('href="/sfx"');
     expect(html).not.toContain('href="/commands"');
     expect(html).not.toContain('href="/channel-points"');
@@ -122,7 +122,7 @@ function menuEntries(html: string): NavEntry[] {
 const BOT_COMMANDS_SIGNED_IN: [string, string][] = [
   ['/sfx', 'SFX'], ['/commands', 'Commands'], ['/timers', 'Timers'], ['/advanced-commands', 'Advanced Commands'],
 ];
-const DEVICES: NavEntry = { group: 'Devices', items: [['/streamdeck-key', 'Streamdeck Key'], ['/companion-key', 'Companion App']] };
+const API_KEYS: NavEntry = ['/api-keys', 'API Keys'];
 const VIEWER_REWARDS: NavEntry = { group: 'Viewer Rewards', items: [['/channel-points', 'Channel Points'], ['/loyalty-points', 'Loyalty Points'], ['/welcome-messages', 'Welcome Messages']] };
 const OVERLAYS_BELOW_MANAGER: NavEntry = {
   group: 'Overlays',
@@ -139,7 +139,7 @@ const BELOW_MANAGER_MENU: NavEntry[] = [
   { group: 'Bot Commands', items: BOT_COMMANDS_SIGNED_IN },
   OVERLAYS_BELOW_MANAGER,
   VIEWER_REWARDS,
-  DEVICES,
+  API_KEYS,
   ['/user/settings', 'Settings'],
 ];
 
@@ -149,7 +149,7 @@ const managerUpMenu = (adminItems: [string, string][]): NavEntry[] => [
   { group: 'Bot Commands', items: [...BOT_COMMANDS_SIGNED_IN, ['/counters', 'Counters']] },
   OVERLAYS_MANAGER_UP,
   VIEWER_REWARDS,
-  DEVICES,
+  API_KEYS,
   ['/user/settings', 'Settings'],
   { group: 'Admin', items: adminItems },
 ];
@@ -161,16 +161,16 @@ describe('views/partials/nav.ejs entries for every access level', () => {
     ['signed out', null, [
       ['/', 'Dashboard'],
       { group: 'Bot Commands', items: [['/sfx', 'SFX']] },
-      DEVICES,
+      API_KEYS,
     ]],
     ['a User (0)', makeUser(AccessLevel.USER), BELOW_MANAGER_MENU],
     ['a Mod (1)', makeUser(AccessLevel.MOD), BELOW_MANAGER_MENU],
     ['a Manager (2)', makeUser(AccessLevel.MANAGER), managerUpMenu([['/admin/streams', 'Streams'], ['/admin/users', 'Users']])],
     ['an Admin (3), not owner', makeUser(AccessLevel.ADMIN), managerUpMenu([
-      ['/admin/streams', 'Streams'], ['/admin/users', 'Users'], ['/admin/streamdeck-keys', 'Streamdeck Keys'],
+      ['/admin/streams', 'Streams'], ['/admin/users', 'Users'], ['/admin/streamdeck-keys', 'API Access'],
     ])],
     ['the owner (Admin, 3)', makeUser(AccessLevel.ADMIN, true), managerUpMenu([
-      ['/admin/streams', 'Streams'], ['/admin/users', 'Users'], ['/admin/streamdeck-keys', 'Streamdeck Keys'], ['/admin/health', 'Health'],
+      ['/admin/streams', 'Streams'], ['/admin/users', 'Users'], ['/admin/streamdeck-keys', 'API Access'], ['/admin/health', 'Health'],
     ])],
   ] as [string, Record<string, unknown> | null, NavEntry[]][])('lists every entry, in order, for %s', async (_who, user, expected) => {
     expect(menuEntries(await renderNav(user))).toEqual(expected);
@@ -182,7 +182,7 @@ describe('views/partials/nav.ejs entries for every access level', () => {
     expect(html).toContain('<a href="/" class="navbar-brand">');
     expect(html).toContain('<button class="navbar-toggle" aria-label="Toggle navigation" aria-expanded="false" aria-controls="navbar-collapse">');
     expect(html).toContain('<div class="navbar-collapse" id="navbar-collapse" aria-hidden="false">');
-    expect(html.match(/<button class="nav-group-label" aria-haspopup="true" aria-expanded="false">/g)).toHaveLength(4);
+    expect(html.match(/<button class="nav-group-label" aria-haspopup="true" aria-expanded="false">/g)).toHaveLength(3);
     expect(html).toContain('<script src="/navbar.js"></script>');
   });
 });

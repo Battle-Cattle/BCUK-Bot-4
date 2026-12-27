@@ -1,46 +1,45 @@
 import mysql from 'mysql2/promise';
-import { getPool, withTransaction } from './pool';
-import { findActiveKeyByHash, insertApiKey, lockKeyOwner, revokeKeysWith } from './apiKeys';
+import { getPool } from './pool';
+import { findActiveKeyByHash, insertApiKey, lockKeyOwner } from './apiKeys';
 import { COMPANION_PERMISSION } from '../shared/apiPermissions';
-
-export interface CompanionTokenStatus {
-  hasToken: boolean;
-  createdAt: Date;
-}
 
 // A "companion token" is an `api_key` row holding `companion.events`.
 
-/**
- * Issues (or replaces) the companion app token for a Discord user inside a transaction: any
- * companion key they already have is revoked and a new one created, so a user has at most one
- * active token. Takes a connection so it can be part of a larger transaction (the OAuth code
- * exchange).
- *
- * @param conn - Connection inside a transaction.
- * @param discordId - Discord snowflake to issue the token for.
- * @param origin - How the key was made: on the web panel, or by the app's login.
- * @returns The plaintext token (only ever returned here — only the hash is stored).
- */
-export async function issueTokenOnConnection(
-  conn: mysql.PoolConnection,
-  discordId: string,
-  origin: 'manual' | 'app_login',
-): Promise<string> {
-  await lockKeyOwner(conn, discordId);
-  await revokeKeysWith(conn, discordId, COMPANION_PERMISSION);
-  const { secret } = await insertApiKey(conn, { discordId, name: 'Companion app', origin, permissions: [COMPANION_PERMISSION] });
-  return secret;
+/** A token made by an app login, and the keys it replaced. */
+export interface IssuedCompanionToken {
+  /** The plaintext token (only ever returned here — only the hash is stored). */
+  token: string;
+  /** Ids of the earlier login keys it revoked, whose open connections must be closed. */
+  replacedKeyIds: number[];
 }
 
 /**
- * Issues (or replaces) the companion app token for a Discord user from the web panel. See
- * `issueTokenOnConnection` for the behaviour; this variant runs in its own transaction.
+ * Issues the companion app token for an app login inside a transaction: the companion keys earlier
+ * logins made are revoked and a new one created. Keys made on the web panel are left alone, whatever
+ * their permissions. Takes a connection so it can be part of the OAuth code exchange.
  *
+ * @param conn - Connection inside a transaction.
  * @param discordId - Discord snowflake to issue the token for.
- * @returns The plaintext token (only ever returned here — only the hash is stored).
+ * @returns The plaintext token and the ids of the keys it replaced.
+ * @throws {ApiKeyLimitError} when the user already holds as many keys as they can.
  */
-export async function issueToken(discordId: string): Promise<string> {
-  return withTransaction((conn) => issueTokenOnConnection(conn, discordId, 'manual'));
+export async function issueTokenOnConnection(conn: mysql.PoolConnection, discordId: string): Promise<IssuedCompanionToken> {
+  await lockKeyOwner(conn, discordId);
+  // A plain read, then updates by primary key: see lockKeyOwner on why this takes no gap lock.
+  const [rows] = await conn.execute<mysql.RowDataPacket[]>(
+    `SELECT k.id FROM api_key k
+     JOIN api_key_permission p ON p.api_key_id = k.id AND p.permission = ?
+     WHERE k.discord_id = ? AND k.origin = 'app_login' AND k.revoked_at IS NULL`,
+    [COMPANION_PERMISSION, discordId],
+  );
+  const replacedKeyIds = rows.map((r) => Number(r.id));
+  for (const id of replacedKeyIds) {
+    await conn.execute('UPDATE api_key SET revoked_at = NOW() WHERE id = ? AND revoked_at IS NULL', [id]);
+  }
+  const { secret } = await insertApiKey(conn, {
+    discordId, name: 'Companion app', origin: 'app_login', permissions: [COMPANION_PERMISSION],
+  });
+  return { token: secret, replacedKeyIds };
 }
 
 /**
@@ -55,38 +54,6 @@ export async function issueToken(discordId: string): Promise<string> {
 export async function findDiscordIdByTokenHash(hash: string): Promise<string | null> {
   const key = await findActiveKeyByHash(hash);
   return key?.permissions.includes(COMPANION_PERMISSION) ? key.discordId : null;
-}
-
-/**
- * Gets the current companion token status for a Discord user.
- *
- * @param discordId - Discord snowflake to look up.
- * @returns Token presence/creation date, or null if the user never issued one.
- */
-export async function getTokenStatus(discordId: string): Promise<CompanionTokenStatus | null> {
-  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT k.created_at, k.revoked_at FROM api_key k
-     JOIN api_key_permission p ON p.api_key_id = k.id AND p.permission = ?
-     WHERE k.discord_id = ?
-     ORDER BY k.id DESC LIMIT 1`,
-    [COMPANION_PERMISSION, discordId],
-  );
-  const row = rows[0];
-  if (!row) return null;
-  return { hasToken: row.revoked_at === null, createdAt: row.created_at };
-}
-
-/**
- * Revokes a Discord user's companion app token, regardless of its current status.
- *
- * @param discordId - Discord snowflake whose token should be revoked.
- * @returns A promise that resolves once the update completes.
- */
-export async function revokeToken(discordId: string): Promise<void> {
-  await withTransaction(async (conn) => {
-    await lockKeyOwner(conn, discordId);
-    await revokeKeysWith(conn, discordId, COMPANION_PERMISSION);
-  });
 }
 
 /**

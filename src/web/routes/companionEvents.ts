@@ -15,6 +15,9 @@ const router = Router();
 // In-memory map of active SSE connections keyed by Discord ID.
 export const connections = new Map<string, Set<import('express').Response>>();
 
+/** The key each open connection authenticated with, so one key's streams can be closed on their own. */
+const connectionKeys = new WeakMap<import('express').Response, number>();
+
 export const MAX_SSE_CONNECTIONS_PER_TOKEN = COMPANION_MAX_SSE_PER_TOKEN;
 
 /**
@@ -45,7 +48,7 @@ export function hasCompanionConnection(discordId: string): boolean {
  * until the client happens to disconnect on its own. `res.end()` triggers the same `close`-event
  * cleanup path `attachSseConnection` already wires up (clearing the keepalive, releasing the
  * global connection slot, evicting the entry from `connections`), so no separate bookkeeping is
- * needed here. Called from the `/companion-key/revoke` route after the DB revoke succeeds.
+ * needed here. Called when a member is removed; key changes use {@link disconnectCompanionKeys}.
  * @param discordId - Discord snowflake whose companion connections should be torn down.
  */
 export function disconnectCompanionConnections(discordId: string): void {
@@ -61,13 +64,31 @@ export function disconnectCompanionConnections(discordId: string): void {
 }
 
 /**
+ * Ends the open companion SSE connections of some of a user's keys, after those keys were revoked,
+ * regenerated or lost `companion.events`. The user's other keys stay connected.
+ * @param discordId - Discord snowflake of the keys' owner: only their connections are looked at.
+ * @param keyIds - Ids of the keys whose connections to close.
+ */
+export function disconnectCompanionKeys(discordId: string, keyIds: readonly number[]): void {
+  for (const res of Array.from(connections.get(discordId) ?? [])) {
+    const keyId = connectionKeys.get(res);
+    if (keyId === undefined || !keyIds.includes(keyId)) continue;
+    try {
+      res.end();
+    } catch (err) {
+      log.error(`Failed to close a companion connection for discord ${discordId}:`, err);
+    }
+  }
+}
+
+/**
  * GET /api/companion/events — SSE endpoint, bearer-token authenticated via
  * `requireApiPermission`. Streams companion events for the authenticated Discord
  * user until the client disconnects, sending a keepalive ping every 25s and
  * capping concurrent connections per user at `MAX_SSE_CONNECTIONS_PER_TOKEN`.
  *
  * `requireApiPermission`'s token check and this handler's connection admission aren't atomic —
- * a revoke landing in that gap (e.g. via `/companion-key/revoke`, which only closes connections
+ * a revoke landing in that gap (e.g. a revoke on the API Keys page, which only closes connections
  * already registered at the moment it runs) would otherwise leave a newly-admitted connection
  * open indefinitely, since nothing re-checks the token afterward. Closes that race by
  * re-verifying immediately after attaching that the *exact* presented token (`req.apiKey!.hash`,
@@ -87,6 +108,8 @@ router.get('/events', ...requireApiPermission('companion.events'), async (req, r
   const tokenHash = req.apiKey!.hash;
   const attached = attachSseConnection(req, res, { connections, key: discordId, maxPerChannel: MAX_SSE_CONNECTIONS_PER_TOKEN });
   if (!attached) return;
+  // In the same tick as the attach, so no key change can see the connection without its key.
+  connectionKeys.set(res, req.apiKey!.id);
 
   try {
     const stillActive = await findDiscordIdByTokenHash(tokenHash);

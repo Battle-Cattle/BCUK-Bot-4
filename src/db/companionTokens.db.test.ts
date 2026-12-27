@@ -1,40 +1,45 @@
 import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
-import { getPool } from './pool';
-import { getTokenStatus, issueToken, revokeToken } from './companionTokens';
+import { getPool, withTransaction } from './pool';
+import { issueTokenOnConnection } from './companionTokens';
 import { insertRow } from '../test-utils/realDbRows';
+import { makeKey } from '../test-utils/apiKeyRows';
 
-// issueToken against a real MySQL (npm run test:db): re-issuing leaves the old key revoked and one active.
+// App logins against a real MySQL (npm run test:db): which keys a login replaces.
 
-/** The user's keys, oldest first. */
-async function keys(discordId: string): Promise<mysql.RowDataPacket[]> {
+/** One app login for the user. */
+const logIn = (discordId: string) => withTransaction((conn) => issueTokenOnConnection(conn, discordId));
+
+/** Ids of the user's unrevoked keys, oldest first. */
+async function activeIds(discordId: string): Promise<number[]> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    'SELECT key_hash, revoked_at FROM api_key WHERE discord_id = ? ORDER BY id', [discordId],
+    'SELECT id FROM api_key WHERE discord_id = ? AND revoked_at IS NULL ORDER BY id', [discordId],
   );
-  return rows;
+  return rows.map((r) => Number(r.id));
 }
 
-describe('issueToken (real MySQL)', () => {
-  it('adds an active token after a revocation, leaving the old one revoked', async () => {
+describe('an app login (real MySQL)', () => {
+  it('replaces the last login\'s key, leaving keys made on the panel', async () => {
     const discordId = String((await insertRow('user')).discord_id);
-    await issueToken(discordId);
-    await revokeToken(discordId);
-    expect(await getTokenStatus(discordId)).toMatchObject({ hasToken: false });
+    const manual = await makeKey(discordId, ['companion.events']);
+    const first = await logIn(discordId);
+    expect(first.replacedKeyIds).toEqual([]);
 
-    await issueToken(discordId);
+    const second = await logIn(discordId);
 
-    expect(await getTokenStatus(discordId)).toMatchObject({ hasToken: true });
-    const rows = await keys(discordId);
-    expect(rows.map((r) => r.revoked_at === null)).toEqual([false, true]);
-    expect(rows[1]!.key_hash).not.toBe(rows[0]!.key_hash);
+    expect(second.replacedKeyIds).toHaveLength(1);
+    const ids = await activeIds(discordId);
+    expect(ids).toHaveLength(2);
+    expect(ids).toContain(manual.id);
+    expect(ids).not.toContain(second.replacedKeyIds[0]);
   });
 
-  it('leaves one active token when two are issued at once', async () => {
+  it('leaves one login key when two logins arrive at once', async () => {
     const discordId = String((await insertRow('user')).discord_id);
-    await issueToken(discordId);
+    await logIn(discordId);
 
-    await Promise.all([issueToken(discordId), issueToken(discordId)]);
+    await Promise.all([logIn(discordId), logIn(discordId)]);
 
-    expect((await keys(discordId)).filter((r) => r.revoked_at === null)).toHaveLength(1);
+    expect(await activeIds(discordId)).toHaveLength(1);
   });
 });

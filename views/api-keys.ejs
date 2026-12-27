@@ -1,0 +1,240 @@
+<%- include('partials/head', { pageTitle: 'BCUK Bot — API Keys' }) %>
+</head>
+<body>
+  <%- include('partials/nav') %>
+
+  <main class="container">
+    <section class="section">
+      <h2 class="section-title">API Keys</h2>
+      <p class="muted mb-075">Keys let the Stream Deck plugin, the companion apps and other tools act for you. Give each one only what it needs.</p>
+
+      <% const permissionLabels = {
+        'sfx.play': 'List and play sound effects',
+        'voice.control': 'List voice channels, join and leave',
+        'commands.trigger': 'List and trigger advanced commands',
+        'commands.manage': 'List, enable and disable advanced commands',
+        'raffle.start': 'Start a raffle',
+        'videos.play': 'List and play shared videos',
+        'companion.events': 'Receive companion events and report back on them',
+      }; %>
+      <% const defaultPermissions = permissions.filter(function (p) { return p !== 'companion.events'; }); %>
+      <% const day = function (date) { return new Date(date).toLocaleDateString('en-GB'); }; %>
+      <% const severalServers = !!(user.guilds && user.guilds.length > 1); %>
+
+      <% if (error) { %>
+      <% const errorMessages = {
+        invalid_name: 'Give the key a name of 1 to 100 characters.',
+        invalid_permissions: 'Choose at least one permission.',
+        invalid_key: 'That key or setting is no longer valid. Reload the page and try again.',
+        key_limit: 'You already have ' + keyLimit + ' keys, which is the most you can have. Revoke one you no longer use.',
+        already_created: 'Your keys changed after that form was loaded, so no key was created. If you have just created one and did not copy it, regenerate it.',
+        already_regenerated: 'That key had already been regenerated, so it was not changed again. If you did not copy the newest secret, regenerate it once more.',
+        create_failed: 'Failed to create the key. Please try again.',
+        edit_failed: 'Failed to change the key. Please try again.',
+        regenerate_failed: 'Failed to regenerate the key. Please try again.',
+        revoke_failed: 'Failed to revoke. Please try again.',
+        outcome_unknown: 'This is taking longer than expected and may still happen. Wait a moment and reload the page before trying again.',
+        request_failed: 'Failed to request access. Please try again.',
+        request_denied: 'Your request for this server was denied. Ask a server Admin if you think that is a mistake.',
+        guild_changed: 'Nothing was changed: you switched server in another tab after this page loaded. Check the server and try again.',
+      }; %>
+      <div class="card card-alert-danger" role="alert" aria-live="assertive" aria-atomic="true">
+        <span class="text-danger">&#9888; <%= errorMessages[error] || 'Operation failed: ' + error.replace(/_/g, ' ') %></span>
+      </div>
+      <% } %>
+
+      <% if (newSecret) { %>
+      <div class="card card-alert-success" role="alert">
+        <p><strong>&#10003; Your new key.</strong> Copy it now — it will not be shown again.</p>
+        <div class="mt-075 d-flex gap-05 items-center flex-wrap">
+          <code class="mono token-display" id="new-key"><%= newSecret %></code>
+          <button type="button" class="btn btn-sm" id="copy-key-btn">Copy</button>
+        </div>
+      </div>
+      <% } %>
+
+      <div class="card card-spaced">
+        <div class="card-header">
+          <span class="card-icon">&#127760;</span>
+          <span class="card-label">Server Access</span>
+        </div>
+        <div class="card-body">
+          <p class="muted">Your keys only act in servers that have approved you. One approval covers all your keys.</p>
+          <% if (keys === null) { %>
+          <p>Server access could not be loaded. Reload the page to see it.</p>
+          <% } else if (!access) { %>
+          <p>You have not asked to use keys in this server.</p>
+          <% } else if (access.status === 'approved') { %>
+          <p><span class="badge badge-active">Approved</span> Your keys can act in this server.</p>
+          <% } else if (access.status === 'pending') { %>
+          <p><span class="badge badge-hidden">Pending Approval</span> Waiting for an Admin to approve you. There is nothing else to do.</p>
+          <% } else if (access.status === 'revoked') { %>
+          <p><span class="badge badge-offline">Revoked</span> Your keys are blocked in this server. After access is approved again, regenerate any key made before it was revoked.</p>
+          <% } else { %>
+          <p><span class="badge badge-offline">Denied</span> Your request was denied. Ask a server Admin if you think that is a mistake.</p>
+          <% } %>
+
+          <% if (keys !== null && (!access || access.status === 'revoked')) { %>
+          <% if (user.accessLevel >= 2) { %><p class="muted">As a Manager or above, you are approved immediately.</p><% } %>
+          <form method="POST" action="/api-keys/access/request" class="mt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="guild_id" value="<%= user.currentGuildId %>">
+            <button type="submit" class="btn btn-sm">Request access</button>
+          </form>
+          <% } else if (access && access.status === 'approved') { %>
+          <form method="POST" action="/api-keys/access/revoke" class="mt-1 js-confirm-give-up-access">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="guild_id" value="<%= user.currentGuildId %>">
+            <button type="submit" class="btn btn-sm btn-ghost">Give up access</button>
+          </form>
+          <% if (severalServers) { %><p class="muted mt-05">This only affects this server.</p><% } %>
+          <% } %>
+        </div>
+      </div>
+
+      <% if (keys === null) { %>
+      <div class="card card-alert-warning" role="status">Your list of keys could not be loaded. Copy the key above, then reload the page.</div>
+      <% } else { %>
+      <div class="card card-spaced">
+        <div class="card-header">
+          <span class="card-icon">&#128273;</span>
+          <span class="card-label">Your Keys (<%= keys.length %> of <%= keyLimit %>)</span>
+        </div>
+        <div class="card-body">
+          <% if (keys.length === 0) { %>
+          <p class="muted">You have no keys yet.</p>
+          <% } %>
+          <% keys.forEach(function (key) { %>
+          <article class="mb-1" aria-labelledby="key-name-<%= key.id %>">
+            <h3 class="api-key-name" id="key-name-<%= key.id %>"><%= key.name %></h3>
+            <p class="text-muted-sm">
+              <%= key.hint ? 'Ends in ' + key.hint : 'Ending not recorded' %> ·
+              <%= key.origin === 'app_login' ? 'Made by an app login' : 'Made on this page' %> ·
+              Created <%= day(key.createdAt) %> · Last use not tracked yet ·
+              Expiry: <%= key.inactivityDays %> days without use (not enforced yet)
+            </p>
+            <ul class="text-muted-sm">
+              <% key.permissions.forEach(function (p) { %><li><%= permissionLabels[p] %></li><% }); %>
+            </ul>
+            <% if (key.regenerateRequired) { %>
+            <p class="text-danger">Blocked in this server: it was made before your access was revoked. Regenerate it to use it here again.</p>
+            <% } %>
+            <details>
+              <summary>Edit</summary>
+              <form method="POST" action="/api-keys/<%= key.id %>/edit" class="mt-075">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <label for="name-<%= key.id %>">Name</label>
+                <input class="input" type="text" id="name-<%= key.id %>" name="name" value="<%= key.name %>" maxlength="100" required>
+                <fieldset class="key-permissions mt-075">
+                  <legend>Permissions</legend>
+                  <% permissions.forEach(function (p) { %>
+                  <label class="checkbox-input-label"><input type="checkbox" name="permissions" value="<%= p %>"<%= key.permissions.includes(p) ? ' checked' : '' %>> <%= permissionLabels[p] %></label>
+                  <% }); %>
+                </fieldset>
+                <label for="days-<%= key.id %>">Expiry after days without use (not enforced yet)</label>
+                <select class="input" id="days-<%= key.id %>" name="inactivity_days">
+                  <% inactivityOptions.forEach(function (days) { %>
+                  <option value="<%= days %>"<%= days === key.inactivityDays ? ' selected' : '' %>><%= days %></option>
+                  <% }); %>
+                </select>
+                <div class="mt-075"><button type="submit" class="btn btn-sm">Save</button></div>
+              </form>
+            </details>
+            <div class="d-flex gap-05 flex-wrap mt-075">
+              <form method="POST" action="/api-keys/<%= key.id %>/regenerate" class="js-confirm-regenerate-key">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <input type="hidden" name="key_version" value="<%= key.version %>">
+                <button type="submit" class="btn btn-sm btn-ghost">Regenerate</button>
+              </form>
+              <form method="POST" action="/api-keys/<%= key.id %>/revoke" class="js-confirm-revoke-key">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="submit" class="btn btn-sm btn-ghost">Revoke</button>
+              </form>
+            </div>
+          </article>
+          <% }); %>
+          <% if (keys.length > 1) { %>
+          <form method="POST" action="/api-keys/revoke-all" class="mt-1 js-confirm-revoke-all">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <button type="submit" class="btn btn-sm btn-ghost">Revoke all keys</button>
+          </form>
+          <% } %>
+        </div>
+      </div>
+
+      <div class="card card-spaced">
+        <div class="card-header">
+          <span class="card-icon">&#10133;</span>
+          <span class="card-label">Create a Key</span>
+        </div>
+        <div class="card-body">
+          <% if (keys.length >= keyLimit) { %>
+          <p>You already have <%= keyLimit %> keys, which is the most you can have. Revoke one you no longer use.</p>
+          <% } else { %>
+          <form method="POST" action="/api-keys/create">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="create_marker" value="<%= createMarker %>">
+            <label for="new-name">Name</label>
+            <input class="input" type="text" id="new-name" name="name" maxlength="100" placeholder="Stream Deck" required>
+            <fieldset class="key-permissions mt-075">
+              <legend>Permissions</legend>
+              <% permissions.forEach(function (p) { %>
+              <label class="checkbox-input-label"><input type="checkbox" name="permissions" value="<%= p %>"<%= defaultPermissions.includes(p) ? ' checked' : '' %>> <%= permissionLabels[p] %></label>
+              <% }); %>
+            </fieldset>
+            <label for="new-days">Expiry after days without use (not enforced yet)</label>
+            <select class="input" id="new-days" name="inactivity_days">
+              <% inactivityOptions.forEach(function (days) { %>
+              <option value="<%= days %>"<%= days === 90 ? ' selected' : '' %>><%= days %></option>
+              <% }); %>
+            </select>
+            <div class="mt-075"><button type="submit" class="btn">Create key</button></div>
+          </form>
+          <% } %>
+        </div>
+      </div>
+      <% } %>
+
+      <div class="card card-spaced">
+        <div class="card-header">
+          <span class="card-icon">&#11015;</span>
+          <span class="card-label">Downloads</span>
+        </div>
+        <div class="card-body">
+          <h3>Stream Deck plugin</h3>
+          <p class="d-flex gap-05 items-center flex-wrap">
+            <a href="/downloads/com.expiredminotaur.bcuk.streamDeckPlugin" class="btn" download>Download Plugin</a>
+            <a href="https://github.com/Battle-Cattle/BCUK-StreamDeck-Plugin/releases" class="text-muted-sm" target="_blank" rel="noopener noreferrer">What's new</a>
+          </p>
+          <ol>
+            <li>Double-click the downloaded file to install it in the Stream Deck software. To update, download and install it again: your buttons and settings are kept.</li>
+            <li>Drag an action from the <strong>BCUK Bot</strong> category onto a button and open its Property Inspector.</li>
+            <li>Enter <span class="mono" id="sd-server-url">this site's address</span> as the Server URL, and paste a key made above.</li>
+            <li>Press <strong>Refresh Commands</strong>, choose what the button does, and press it.</li>
+          </ol>
+          <p class="muted">Once the plugin and apps support logging in through your browser, you won't need to create a key by hand.</p>
+
+          <details class="mt-1">
+            <summary>For companion app developers</summary>
+            <p class="mt-075"><strong>Login flow (loopback OAuth, RFC 8252):</strong></p>
+            <ol>
+              <li>Start a local HTTP listener on an ephemeral loopback port and generate a random <code>state</code> value and a PKCE <code>code_verifier</code> (RFC 7636: 43&ndash;128 characters from <code>A-Z a-z 0-9 - . _ ~</code>). Its <code>code_challenge</code> is the base64url (no padding) SHA-256 of the verifier.</li>
+              <li>Open the user's browser to <code>/companion/login?redirect_uri=http://127.0.0.1:&lt;port&gt;/callback&amp;state=&lt;state&gt;&amp;code_challenge=&lt;challenge&gt;&amp;code_challenge_method=S256</code>. The challenge is required and only <code>S256</code> is accepted.</li>
+              <li>The user logs in with Discord. On success, the browser is redirected back to your <code>redirect_uri</code> with <code>code</code> and <code>state</code> query parameters.</li>
+              <li>Verify <code>state</code> matches, then exchange the code directly: <code>POST /api/companion/oauth/token</code> with JSON body <code>{ "code": "...", "code_verifier": "..." }</code>. The response is <code>{ "token": "..." }</code> — store this token; it is shown only once. Treat it as opaque text.</li>
+            </ol>
+            <p class="muted">Only loopback redirect URIs (<code>http://127.0.0.1:*</code> or <code>http://localhost:*</code>) are accepted.</p>
+            <p class="mt-1"><strong>Event feed:</strong> <code>GET /api/companion/events</code> with <code>Authorization: Bearer &lt;token&gt;</code> is a Server-Sent Events stream of activity on your own channel. A channel-point redemption looks like:</p>
+            <pre class="mono event-feed-sample">data: {"type":"channel_points_redemption","rewardId":"...","rewardTitle":"...","userLogin":"...","userName":"...","userInput":"...","redeemedAt":"2026-01-01T00:00:00.000Z"}</pre>
+            <p>A follow, sub, resub, gift sub or raid looks like:</p>
+            <pre class="mono event-feed-sample">data: {"type":"follow","displayName":"...","detail":null,"occurredAt":"2026-01-01T00:00:00.000Z"}</pre>
+            <p><strong>Missed events:</strong> <code>GET /api/companion/events/recent</code> returns your most recent follow, sub, resub, gift sub and raid activity. Redemptions are only on the live feed.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+  <%- include('partials/page-end') %>
+  <script src="/api-keys.js"></script>
+</body>
+</html>

@@ -2,11 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
-import { findDiscordIdByTokenHash, issueToken } from './companionTokens';
-import { createApiKeyAndRequestGuildAccess } from './streamdeckKeys';
+import { findDiscordIdByTokenHash } from './companionTokens';
+import { makeKey } from '../test-utils/apiKeyRows';
 import { findActiveKeyByHash } from './apiKeys';
 import { STREAMDECK_PERMISSIONS } from '../shared/apiPermissions';
-import { AccessLevel } from './users';
 import { insertRow } from '../test-utils/realDbRows';
 
 // API keys against a real MySQL (npm run test:db): which routes a key can reach, whose keys count,
@@ -23,24 +22,22 @@ async function memberWithKeys() {
   const discordId = String((await insertRow('user', { is_owner: 0 })).discord_id);
   const guildId = String((await insertRow('guild')).guild_id);
   await insertRow('guild_member', { guild_id: guildId, discord_id: discordId });
-  const streamdeck = sha256Hex((await createApiKeyAndRequestGuildAccess(discordId, AccessLevel.MANAGER, guildId)).plain);
-  const companion = sha256Hex(await issueToken(discordId));
+  const streamdeck = sha256Hex((await makeKey(discordId)).secret);
+  const companion = sha256Hex((await makeKey(discordId, ['companion.events'])).secret);
   return { discordId, guildId, streamdeck, companion };
 }
 
 describe('API keys (real MySQL)', () => {
   it('lets many users make their first keys at the same time', async () => {
-    const guildId = String((await insertRow('guild')).guild_id);
     const users: string[] = [];
     for (let i = 0; i < 8; i++) users.push(String((await insertRow('user', { is_owner: 0 })).discord_id));
 
     await Promise.all(users.flatMap((discordId) => [
-      createApiKeyAndRequestGuildAccess(discordId, AccessLevel.USER, guildId),
-      issueToken(discordId),
+      makeKey(discordId),
     ]));
 
     const [rows] = await getPool().query<mysql.RowDataPacket[]>('SELECT COUNT(*) AS n FROM api_key');
-    expect(Number(rows[0]!.n)).toBe(16);
+    expect(Number(rows[0]!.n)).toBe(8);
   });
 
   it('gives each kind of key only its own permissions', async () => {
@@ -64,7 +61,8 @@ describe('API keys (real MySQL)', () => {
   });
 
   it('removes a deleted user\'s keys, permissions and approvals', async () => {
-    const { discordId } = await memberWithKeys();
+    const { discordId, guildId } = await memberWithKeys();
+    await insertRow('api_guild_approval', { discord_id: discordId, guild_id: guildId, status: 'approved' });
 
     await getPool().execute('DELETE FROM `user` WHERE discord_id = ?', [discordId]);
 

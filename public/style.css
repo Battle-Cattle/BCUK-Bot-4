@@ -334,6 +334,8 @@ p a:not(.btn), li a:not(.btn) { text-decoration: underline; text-underline-offse
 .stream-state--unknown::before     { content: "?"; content: "?" / ""; }
 .stream-state--unavailable { border-color: var(--border); color: var(--muted); }
 .stream-state--unavailable::before { content: "\2013"; content: "\2013" / ""; }
+.api-key-name { overflow-wrap: anywhere; }
+.key-permissions { border: 1px solid var(--border); border-radius: 6px; padding: .5rem .75rem; margin-bottom: .75rem; }
 .stream-channel { margin: .4rem 0 0; font-family: var(--mono); font-size: .88rem; overflow-wrap: anywhere; }
 .stream-note { margin: .35rem 0 0; color: var(--muted); font-size: .82rem; }
 /* The light brand indigo: the default link blue is only 3.8:1 on the card, below AA. */

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { runStreamdeckKeyChange, runStreamdeckKeyGrant, runStreamdeckKeyRevoke, streamdeckKeyRevokeCount } from './streamdeckKeyQueue';
+import { runStreamdeckKeyGrant, runStreamdeckKeyRevoke, streamdeckKeyRevokeCount } from './streamdeckKeyQueue';
 import { runUserMutation } from './userMutationQueue';
 import { TimeoutError } from './withTimeout';
 
@@ -20,42 +20,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('Stream Deck key queue', () => {
-  it('makes a change wait for another mutation of the same user', async () => {
+describe('server access ordering', () => {
+  it('writes a revoke at once, whatever user mutation is running', async () => {
     const mutation = held();
-    const first = runUserMutation('a', mutation.operation);
-    const change = vi.fn(async () => {});
-    const second = runStreamdeckKeyChange('a', change);
-    await settle();
-    expect(change).not.toHaveBeenCalled();
-
-    mutation.release();
-    await Promise.all([first, second]);
-    expect(change).toHaveBeenCalled();
-  });
-
-  it('writes a revoke at once, whatever key change or user mutation is running', async () => {
-    const mutation = held();
-    const change = held();
     const first = runUserMutation('b', mutation.operation);
-    const second = runStreamdeckKeyChange('b', change.operation);
 
     await expect(runStreamdeckKeyRevoke('b', 'g', async () => 'done')).resolves.toBe('done');
 
     mutation.release();
-    await settle();
-    change.release();
-    await Promise.all([first, second]);
-  });
-
-  it('does not make one user wait for another', async () => {
-    const revoke = held();
-    const first = runStreamdeckKeyRevoke('c', 'g', revoke.operation);
-    await settle();
-
-    await expect(runStreamdeckKeyChange('d', async () => 'done')).resolves.toBe('done');
-
-    revoke.release();
     await first;
   });
 

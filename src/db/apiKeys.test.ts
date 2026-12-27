@@ -3,8 +3,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('./pool', () => ({ getPool: vi.fn() }));
 vi.mock('mysql2/promise', () => ({ default: {} }));
 
+import { createHash } from 'node:crypto';
 import { getPool } from './pool';
-import { findActiveKeyByHash, findNewestKeyWith, getApiKeyDetails, replaceKeySecret } from './apiKeys';
+import { ApiKeyLimitError, findActiveKeyByHash, getApiKeyDetails, insertApiKey, API_KEY_LIMIT } from './apiKeys';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 
 beforeEach(() => {
@@ -60,22 +61,35 @@ describe('getApiKeyDetails', () => {
   });
 });
 
-describe('findNewestKeyWith', () => {
-  it('returns the newest unrevoked key holding the permission', async () => {
-    const pool = makeMockPool({ rows: [{ id: 9, key_hash: hash }] });
+describe('insertApiKey', () => {
+  const key = { discordId: '42', name: 'Mine', origin: 'manual' as const, permissions: ['sfx.play' as const] };
 
-    await expect(findNewestKeyWith(pool as any, '42', 'sfx.play')).resolves.toEqual({ id: 9, keyHash: hash });
-    const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
-    expect(sql).toContain('k.revoked_at IS NULL');
-    expect(sql).toContain('ORDER BY k.id DESC');
-    expect(params).toEqual(['sfx.play', '42']);
+  /** A connection that reports `held` unrevoked keys. */
+  function connWith(held: number) {
+    const execute = vi.fn((sql: string) => Promise.resolve(
+      sql.startsWith('SELECT COUNT') ? [[{ n: held }], []] : [{ insertId: 7 }, []],
+    ));
+    return { execute };
+  }
+
+  it('stores only the hash and last characters of a prefixed secret', async () => {
+    const conn = connWith(0);
+
+    const made = await insertApiKey(conn as any, { ...key, inactivityDays: 30 });
+
+    expect(made.secret).toMatch(/^bcuk_[0-9a-f]{64}$/);
+    expect(made.hash).toBe(createHash('sha256').update(made.secret).digest('hex'));
+    expect(made.id).toBe(7);
+    expect((conn.execute.mock.calls[1] as unknown[])[1])
+      .toEqual(['42', 'Mine', made.hash, made.secret.slice(-4), 'manual', 30]);
+    expect((conn.execute.mock.calls[2] as unknown[])[1]).toEqual([7, 'sfx.play']);
   });
-});
 
-describe('replaceKeySecret', () => {
-  it('rejects when the key is gone or revoked', async () => {
-    vi.mocked(getPool).mockReturnValue(makeMockPool({ executeResult: [{ affectedRows: 0 }, []] }) as any);
+  it('refuses a key past the limit and writes nothing', async () => {
+    const conn = connWith(API_KEY_LIMIT);
 
-    await expect(replaceKeySecret(9)).rejects.toThrow('no longer exists or is revoked');
+    await expect(insertApiKey(conn as any, key)).rejects.toBeInstanceOf(ApiKeyLimitError);
+
+    expect(conn.execute).toHaveBeenCalledOnce();
   });
 });
