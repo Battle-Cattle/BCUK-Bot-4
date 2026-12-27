@@ -82,11 +82,12 @@ export function requireApiPermission(...accepted: AcceptedPermissions): RequestH
 }
 
 /**
- * The middleware for a Stream Deck route: authentication, the per-user rate limit (which needs the
- * key's owner), then the permission check.
+ * The middleware for a Stream Deck route: authentication, the permission check, then the per-user
+ * rate limit (which needs the key's owner). Checked first, so a key that may not use a route can't
+ * spend the allowance of the owner's other keys.
  * @param accepted - The permissions that let a key through.
  * @returns The middlewares, to spread into the route.
  */
 export function requireStreamdeckPermission(...accepted: AcceptedPermissions): RequestHandler[] {
-  return [authenticateApiKey, streamdeckUserLimiter, permissionCheck(accepted)];
+  return [authenticateApiKey, permissionCheck(accepted), streamdeckUserLimiter];
 }

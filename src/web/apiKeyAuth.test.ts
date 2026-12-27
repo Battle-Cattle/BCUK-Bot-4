@@ -109,6 +109,16 @@ describe('a key holding both kinds of permission', () => {
 });
 
 describe('per-user Stream Deck rate limit', () => {
+  it('is not spent by a key that lacks the route\'s permission', async () => {
+    const a = app();
+    vi.mocked(findActiveKeyByHash).mockResolvedValue(keyWith('refused-user', ['companion.events']));
+    for (let i = 0; i < 121; i++) await request(a).get('/sfx').set('Authorization', 'Bearer companion');
+
+    vi.mocked(findActiveKeyByHash).mockResolvedValue(keyWith('refused-user', ['sfx.play']));
+
+    expect((await request(a).get('/sfx').set('Authorization', 'Bearer deck')).status).toBe(200);
+  });
+
   it('is shared by two keys of one user across routes, and not by another user', async () => {
     vi.mocked(findActiveKeyByHash).mockImplementation(async (hash) => ({
       id: hash === hashOf('second') ? 2 : 1,

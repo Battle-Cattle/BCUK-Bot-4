@@ -77,7 +77,7 @@ function apiKeyRoutes(): FoundRoute[] {
       for (const handler of handlers) found.push(...routesOf(path, handler));
     },
   } as any, { streamdeckLimiter: passThrough });
-  return found.filter(({ route }) => / \/api\/(streamdeck|companion)\//.test(route));
+  return found.filter(({ route }) => / \/api\/(streamdeck|companion)(\/|$)/.test(route));
 }
 
 const checkOf = (handlers: unknown[]) => handlers.findIndex((h) => (h as Partial<PermissionCheck>)[ACCEPTED_PERMISSIONS] !== undefined);
@@ -97,7 +97,7 @@ describe('API key routes', () => {
   });
 
   it('count against the per-user limit on every Stream Deck route', () => {
-    for (const { route, handlers } of keyRoutes.filter((r) => r.route.includes('/api/streamdeck/'))) {
+    for (const { route, handlers } of keyRoutes.filter((r) => / \/api\/streamdeck(\/|$)/.test(r.route))) {
       expect(handlers.indexOf(streamdeckUserLimiter), route).toBeGreaterThanOrEqual(0);
     }
   });

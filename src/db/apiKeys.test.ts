@@ -50,13 +50,13 @@ describe('getApiKeyDetails', () => {
   it('returns the key\'s name and its owner\'s display name', async () => {
     vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [{ name: 'Stream Deck', discord_name: 'Sam' }] }) as any);
 
-    await expect(getApiKeyDetails(7)).resolves.toEqual({ name: 'Stream Deck', ownerName: 'Sam' });
+    await expect(getApiKeyDetails(7, hash)).resolves.toEqual({ name: 'Stream Deck', ownerName: 'Sam' });
   });
 
   it('returns null for a key that is gone or revoked', async () => {
     vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [] }) as any);
 
-    await expect(getApiKeyDetails(7)).resolves.toBeNull();
+    await expect(getApiKeyDetails(7, hash)).resolves.toBeNull();
   });
 });
 

@@ -26,10 +26,13 @@ router.get(
   keyInfoLimiter,
   authenticateApiKey,
   async (req, res) => {
-    const { id, permissions } = req.apiKey!;
+    const { id, hash, permissions } = req.apiKey!;
     try {
-      const [details, servers] = await Promise.all([getApiKeyDetails(id), getApiKeyServers(id)]);
-      // Revoked between authentication and the read.
+      // In this order: the key still having the caller's secret afterwards means the servers,
+      // whose approval is judged against that secret's age, described it too.
+      const servers = await getApiKeyServers(id);
+      const details = await getApiKeyDetails(id, hash);
+      // Revoked, or its secret replaced, since authentication.
       if (!details) {
         res.status(401).json({ ok: false, error: 'Unauthorized' });
         return;

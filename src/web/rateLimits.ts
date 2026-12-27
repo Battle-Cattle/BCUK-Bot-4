@@ -227,7 +227,8 @@ export function streamdeckLimiterKey(req: Request): string {
  * @returns true for a Stream Deck or key-info request
  */
 function hasApiKeyLimiter(req: Request): boolean {
-  if (req.path === '/api/key') return req.method === 'GET' || req.method === 'HEAD';
+  // Express routes case-insensitively and allows a trailing slash.
+  if (/^\/api\/key\/?$/i.test(req.path)) return req.method === 'GET' || req.method === 'HEAD';
   return req.path.startsWith('/api/streamdeck');
 }
 

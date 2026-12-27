@@ -47,14 +47,15 @@ export async function findActiveKeyByHash(hash: string): Promise<ActiveApiKey | 
 /**
  * What `GET /api/key` says about a key itself.
  * @param keyId Id of the calling key.
+ * @param keyHash Hash of the secret the caller authenticated with; replaced since, the key reads as gone.
  * @returns The key's name and its owner's display name, or null when the key is no longer active.
  */
-export async function getApiKeyDetails(keyId: number): Promise<{ name: string; ownerName: string | null } | null> {
+export async function getApiKeyDetails(keyId: number, keyHash: string): Promise<{ name: string; ownerName: string | null } | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT k.name, u.discord_name FROM api_key k
      JOIN \`user\` u ON u.discord_id = k.discord_id
-     WHERE k.id = ? AND k.revoked_at IS NULL`,
-    [keyId],
+     WHERE k.id = ? AND k.key_hash = ? AND k.revoked_at IS NULL`,
+    [keyId, keyHash],
   );
   const row = rows[0];
   return row ? { name: String(row.name), ownerName: row.discord_name ?? null } : null;

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { createHash } from 'node:crypto';
 import { mockLogger } from '../../test-utils/loggerMock';
 
 vi.mock('../../db', () => ({ findActiveKeyByHash: vi.fn(), getApiKeyDetails: vi.fn(), getApiKeyServers: vi.fn() }));
@@ -36,7 +37,7 @@ describe('GET /api/key', () => {
       ok: true, name: 'Stream Deck', permissions: ['sfx.play'], expiresAt: null,
       owner: { displayName: 'Sam' }, servers: [server],
     });
-    expect(getApiKeyDetails).toHaveBeenCalledWith(7);
+    expect(getApiKeyDetails).toHaveBeenCalledWith(7, createHash('sha256').update('tok').digest('hex'));
     expect(getApiKeyServers).toHaveBeenCalledWith(7);
   });
 
@@ -56,7 +57,7 @@ describe('GET /api/key', () => {
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
-  it('answers 401 when the key is revoked between authentication and the read', async () => {
+  it('answers 401 when the key is revoked or regenerated between authentication and the read', async () => {
     vi.mocked(getApiKeyDetails).mockResolvedValue(null);
 
     expect((await get()).status).toBe(401);
@@ -80,6 +81,12 @@ describe('the IP and session limiters', () => {
     expect(generalLimiterSkip(anonymous('/api/key'))).toBe(true);
     expect(preSessionLimiterSkip(anonymous('/api/key'))).toBe(true);
     expect(sessionLimiterSkip(at('/api/key'))).toBe(true);
+  });
+
+  it.each(['/api/key/', '/api/KEY'])('leave %s, which reaches the same route, to it too', (path) => {
+    expect(generalLimiterSkip(anonymous(path))).toBe(true);
+    expect(preSessionLimiterSkip(anonymous(path))).toBe(true);
+    expect(sessionLimiterSkip(at(path))).toBe(true);
   });
 
   it('still count other methods on /api/key, which never reach its limiter', () => {

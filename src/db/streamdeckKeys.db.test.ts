@@ -119,10 +119,13 @@ describe('a key older than a server\'s revoke (real MySQL)', () => {
     expect((await getApiKeyServers(keyId)).map((s) => s.guildId)).toEqual([otherGuildId]);
   });
 
-  it('names the key and its owner', async () => {
-    const { keyId } = await memberWithKey();
+  it('names the key and its owner, only while it has the secret asked about', async () => {
+    const { discordId, keyId } = await memberWithKey();
+    const hash = String((await getPool().execute<mysql.RowDataPacket[]>('SELECT key_hash FROM api_key WHERE id = ?', [keyId]))[0][0]!.key_hash);
 
-    expect(await getApiKeyDetails(keyId)).toMatchObject({ name: 'Stream Deck' });
+    expect(await getApiKeyDetails(keyId, hash)).toMatchObject({ name: 'Stream Deck' });
+    await rotateApiKey(discordId);
+    expect(await getApiKeyDetails(keyId, hash)).toBeNull();
   });
 });
 
