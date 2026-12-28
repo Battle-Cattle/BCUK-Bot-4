@@ -7,8 +7,8 @@
       "connected": false,
       "warning": null,
       "stranded": [
-        { "accountId": "101", "rewardId": "123e4567-e89b-42d3-a456-426614174000", "current": true },
-        { "accountId": "102", "rewardId": "123e4567-e89b-42d3-a456-426614174001", "current": false }
+        { "accountId": "101", "rewardId": "123e4567-e89b-42d3-a456-426614174000", "current": true, "dismissible": true },
+        { "accountId": "102", "rewardId": "123e4567-e89b-42d3-a456-426614174001", "current": false, "dismissible": true }
       ]
     }
   }

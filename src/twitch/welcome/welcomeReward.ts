@@ -6,7 +6,7 @@
 // live by a disconnect or account change is known, and connecting that account again repairs it.
 import {
   getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes, markWelcomeRewardShown,
-  markWelcomeRewardHidden,
+  markWelcomeRewardHidden, markWelcomeRewardLive,
 } from '../../db';
 import type { DbStreamerEventSub, ViewerWelcomeState } from '../../db';
 import { createLogger } from '../../shared/logger';
@@ -210,7 +210,14 @@ async function hide(streamerId: number, reading: Promise<HideTarget | null>): Pr
     // It can't be reached, so it may still be enabled.
     if (!broadcaster) return false;
     // Gone from Twitch already counts as hidden.
-    if (await getCustomReward(accountId, rewardId, broadcaster.token)) {
+    const found = await getCustomReward(accountId, rewardId, broadcaster.token);
+    if (found) {
+      // It may have been re-enabled on Twitch since it was last hidden, and the disable below may fail.
+      if (found.is_enabled) {
+        await markWelcomeRewardLive(streamerId, accountId, rewardId).catch((err: unknown) => {
+          log.warn(`Could not record the welcome reward of streamer ${streamerId} as live:`, err);
+        });
+      }
       await updateCustomReward(accountId, rewardId, broadcaster.token, { is_enabled: false });
     }
     // Best-effort: Twitch is done, and a record left behind only warns.

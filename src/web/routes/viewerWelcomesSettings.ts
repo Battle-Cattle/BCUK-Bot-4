@@ -32,6 +32,9 @@ const REWARD_LOOKUP_TIMEOUT_MS = 3000;
 /** How long the page waits for the welcome settings, for the same reason. */
 const SETTINGS_READ_TIMEOUT_MS = 3000;
 
+/** A live reward the panel warns about. */
+type StrandedReward = LiveWelcomeReward & { current: boolean; dismissible: boolean };
+
 /** What the welcome section of the page shows. */
 export interface WelcomePanel {
   enabled: boolean;
@@ -45,7 +48,7 @@ export interface WelcomePanel {
   /** What is wrong with the reward on Twitch, if anything, or `unknown` when it couldn't be checked. */
   warning: 'not_redeemable' | 'still_visible' | 'unknown' | null;
   /** Rewards that may still be redeemable on an account that isn't usably connected, so nothing here can hide them. */
-  stranded: (LiveWelcomeReward & { current: boolean })[];
+  stranded: StrandedReward[];
 }
 
 /**
@@ -116,6 +119,23 @@ function dismissReward(streamerId: number, account: string, rewardId: string): P
 }
 
 /**
+ * The live rewards to warn about: all but the one the welcome section's own status already covers.
+ * @param live - Rewards that may still be redeemable.
+ * @param connectedId - Twitch user ID of the usably connected account, or null.
+ * @param accountId - Twitch user ID on the streamer's row, connected or not.
+ * @param welcomeAccountId - Twitch user ID of the account the welcomes belong to.
+ * @returns Each with whether it is the streamer's current channel, and whether its warning can be dismissed.
+ */
+function strandedOf(
+  live: LiveWelcomeReward[], connectedId: string | null, accountId: string | null, welcomeAccountId: string | null,
+): StrandedReward[] {
+  return live.filter((r) => r.accountId !== connectedId || r.accountId !== welcomeAccountId)
+    .map((r) => ({
+      ...r, current: r.accountId === (accountId ?? welcomeAccountId), dismissible: r.accountId !== connectedId,
+    }));
+}
+
+/**
  * Reads the welcome section's state, listing the streamer's rewards on Twitch when their connection allows it.
  * @param streamer - The signed-in user's streamer row, or nothing when they aren't a streamer.
  * @returns The state, or null for a non-streamer.
@@ -140,8 +160,7 @@ export async function loadWelcomePanel(streamer: DbStreamerEventSub | null | und
   const reward = listed?.find((r) => r.id === rewardId);
   return {
     enabled, connected, rewardId, ownsWelcomes,
-    stranded: live.filter((r) => !connected || r.accountId !== current.twitch_user_id)
-      .map((r) => ({ ...r, current: r.accountId === (current.twitch_user_id ?? welcomeAccountId) })),
+    stranded: strandedOf(live, connected ? current.twitch_user_id : null, current.twitch_user_id, welcomeAccountId),
     // A default in place of a cost that couldn't be read would overwrite it on the next save.
     cost: reward?.cost ?? (rewardId ? null : DEFAULT_WELCOME_COST),
     warning: panelWarning(connected, enabled, listed === null, reward),

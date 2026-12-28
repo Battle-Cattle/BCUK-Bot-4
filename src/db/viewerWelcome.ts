@@ -357,6 +357,19 @@ export async function markWelcomeRewardShown(streamerId: number, accountId: stri
 }
 
 /**
+ * Records that a welcome reward was found enabled on Twitch, whatever the switch says.
+ * @param streamerId - The streamer's `streamer.id`; another streamer's row is never touched.
+ * @param accountId - Twitch user ID of the account the reward is on.
+ * @param rewardId - Twitch reward UUID; a reward since replaced is left alone.
+ */
+export async function markWelcomeRewardLive(streamerId: number, accountId: string, rewardId: string): Promise<void> {
+  await getPool().execute(
+    'UPDATE welcome_reward_account SET maybe_live = 1 WHERE streamer_id = ? AND twitch_user_id = ? AND reward_id = ?',
+    [streamerId, accountId, rewardId],
+  );
+}
+
+/**
  * Records that a welcome reward can no longer be redeemed: it was hidden, is gone, or the streamer says so.
  * @param streamerId - The streamer's `streamer.id`; another streamer's row is never touched.
  * @param accountId - Twitch user ID of the account the reward is on.

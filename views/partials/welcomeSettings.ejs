@@ -46,12 +46,12 @@
         <input type="hidden" name="account" value="<%= r.accountId %>">
         <input type="hidden" name="reward" value="<%= r.rewardId %>">
         <p class="hint hint-compact text-danger form-col-grow">
-          Viewers may still be able to redeem “Set your welcome message” on <%= r.current ? 'your channel' : 'a Twitch channel you connected before' %>,
+          Viewers may still be able to redeem “Set your welcome message” on <%= r.current ? 'your channel' : 'a Twitch channel you connected before (account ID ' + r.accountId + ')' %>,
           and won't be welcomed or refunded.
           <% if (r.current && welcome.enabled) { %>Reconnect Twitch to get welcomes working again; to have the reward hidden instead, untick “Welcome my viewers” and save first.<% } else { %>Connect that account to hide it.<% } %>
-          Or disable it on Twitch and dismiss this.
+          <% if (r.dismissible) { %>Or disable it on Twitch and dismiss this.<% } else { %>Or disable it on Twitch.<% } %>
         </p>
-        <button type="submit" class="btn btn-ghost btn-sm" aria-label="Dismiss the warning for <%= r.current ? 'your channel' : 'earlier Twitch account ' + r.accountId %>">Dismiss</button>
+        <% if (r.dismissible) { %><button type="submit" class="btn btn-ghost btn-sm" aria-label="Dismiss the warning for <%= r.current ? 'your channel' : 'earlier Twitch account ' + r.accountId %>">Dismiss</button><% } %>
       </form>
       <% } %>
     </div>

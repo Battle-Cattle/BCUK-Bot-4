@@ -162,6 +162,15 @@ describe('rewards left live', () => {
     await expect(loadWelcomePanel({ id: 7, twitch_name: 's', twitch_user_id: 'a', ...over } as never)).resolves.toMatchObject({ stranded });
   });
 
+  it('warns, without offering to dismiss, when the connected account has not taken the welcomes over', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
+    vi.mocked(listLiveWelcomeRewards).mockResolvedValue([live[1]!]);
+    vi.mocked(listStreamerRewards).mockResolvedValue([]);
+    vi.mocked(hasAuthFailedSubs).mockReturnValue(false);
+    await expect(loadWelcomePanel({ id: 7, twitch_name: 's', twitch_user_id: 'b', eventsub_access_token: 'enc' } as never))
+      .resolves.toMatchObject({ stranded: [{ accountId: 'b', current: true, dismissible: false }] });
+  });
+
   it('still warns about the current account when the failed lookup cleared its credentials', async () => {
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
     vi.mocked(listLiveWelcomeRewards).mockResolvedValue([live[0]!]);

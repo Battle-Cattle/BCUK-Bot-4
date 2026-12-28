@@ -10,6 +10,7 @@ vi.mock('../../db', () => ({
   disableViewerWelcomes: vi.fn(),
   markWelcomeRewardShown: vi.fn(),
   markWelcomeRewardHidden: vi.fn(),
+  markWelcomeRewardLive: vi.fn(),
 }));
 
 vi.mock('../twitchUserTokens', () => ({ getValidToken: vi.fn() }));
@@ -26,6 +27,7 @@ vi.mock('../twitchRewardsApi', () => {
 
 import {
   getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes, markWelcomeRewardShown, markWelcomeRewardHidden,
+  markWelcomeRewardLive,
 } from '../../db';
 import { getValidToken } from '../twitchUserTokens';
 import { isHeld } from '../rewardOfflinePauseQueue';
@@ -59,6 +61,7 @@ beforeEach(() => {
   vi.mocked(enableViewerWelcomes).mockResolvedValue(true);
   vi.mocked(markWelcomeRewardShown).mockResolvedValue(true);
   vi.mocked(markWelcomeRewardHidden).mockResolvedValue(undefined);
+  vi.mocked(markWelcomeRewardLive).mockResolvedValue(undefined);
   settings();
 });
 
@@ -264,6 +267,24 @@ describe('the record of a shown reward', () => {
     vi.mocked(updateCustomReward).mockRejectedValue(new Error('down'));
     await hideWelcomeReward(7);
     expect(markWelcomeRewardHidden).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['records', true, 1], ['does not record', false, 0],
+  ])('%s a reward found on Twitch with enabled %s before disabling it', async (_case, enabled, times) => {
+    settings({ rewardId: 'old' });
+    vi.mocked(getCustomReward).mockResolvedValue({ id: 'old', is_enabled: enabled } as never);
+    vi.mocked(updateCustomReward).mockRejectedValue(new Error('down'));
+    await expect(disableWelcomeReward(7)).resolves.toBe('welcome_hide_failed');
+    expect(markWelcomeRewardLive).toHaveBeenCalledTimes(times);
+  });
+
+  it('still disables a reward it could not record as live', async () => {
+    settings({ rewardId: 'old' });
+    vi.mocked(getCustomReward).mockResolvedValue({ id: 'old', is_enabled: true } as never);
+    vi.mocked(markWelcomeRewardLive).mockRejectedValue(new Error('db down'));
+    await expect(disableWelcomeReward(7)).resolves.toBeNull();
+    expect(updateCustomReward).toHaveBeenCalledWith('acct', 'old', 'tok', { is_enabled: false });
   });
 
   it('still counts the reward as hidden when clearing it fails', async () => {

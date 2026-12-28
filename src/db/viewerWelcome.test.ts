@@ -6,7 +6,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { getPool, withTransaction } from './pool';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, isViewerWelcomeUsed, releaseViewerWelcome, markWelcomeRewardShown, markWelcomeRewardHidden, listLiveWelcomeRewards, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
+  claimViewerWelcome, isViewerWelcomeUsed, releaseViewerWelcome, markWelcomeRewardShown, markWelcomeRewardHidden, markWelcomeRewardLive, listLiveWelcomeRewards, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
 } from './viewerWelcome';
 import { makeMockPool, type MockPool } from '../test-utils/mockMysqlPool';
 
@@ -194,6 +194,12 @@ describe('welcome reward records', () => {
     pool.execute.mockResolvedValue([{}, []]);
     await markWelcomeRewardHidden(5, 'acct', 'r');
     expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('SET maybe_live = 0'), [5, 'acct', 'r']);
+  });
+
+  it('marks one live on that streamer\'s account and reward only', async () => {
+    pool.execute.mockResolvedValue([{}, []]);
+    await markWelcomeRewardLive(5, 'acct', 'r');
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('SET maybe_live = 1'), [5, 'acct', 'r']);
   });
 
   it('lists the rewards that may still be live', async () => {

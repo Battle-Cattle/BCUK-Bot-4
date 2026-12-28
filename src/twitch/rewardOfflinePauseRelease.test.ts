@@ -16,6 +16,7 @@ const db = vi.hoisted(() => ({
   getViewerWelcomeSettings: vi.fn(),
   markWelcomeRewardShown: vi.fn(),
   markWelcomeRewardHidden: vi.fn(),
+  markWelcomeRewardLive: vi.fn(),
   listLiveWelcomeRewards: vi.fn(),
 }));
 vi.mock('../db', () => db);
@@ -58,6 +59,7 @@ beforeEach(async () => {
   db.getStreamerById.mockResolvedValue(STREAMER);
   db.markWelcomeRewardShown.mockResolvedValue(true);
   db.markWelcomeRewardHidden.mockResolvedValue(undefined);
+  db.markWelcomeRewardLive.mockResolvedValue(undefined);
   db.listLiveWelcomeRewards.mockResolvedValue([]);
   vi.mocked(getCustomRewards).mockResolvedValue([reward] as never);
   vi.mocked(getCustomReward).mockResolvedValue(reward as never);
