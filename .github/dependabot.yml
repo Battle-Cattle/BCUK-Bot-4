@@ -41,6 +41,13 @@ updates:
         patterns:
           - "vitest"
           - "@vitest/*"
+      # discord.js depends on the `@discordjs/*` packages and `discord-api-types`, so separate PRs
+      # conflict as soon as the first one merges.
+      discordjs:
+        patterns:
+          - "discord.js"
+          - "discord-api-types"
+          - "@discordjs/*"
       twurple:
         patterns:
           - "@twurple/*"
