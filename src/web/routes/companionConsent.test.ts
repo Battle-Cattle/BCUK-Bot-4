@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mockLogger } from '../../test-utils/loggerMock';
+import { waitFor } from '../../test-utils/waitFor';
 
 vi.mock('../../db', () => ({
   API_KEY_LIMIT: 25,
@@ -25,17 +26,21 @@ import express from 'express';
 import supertest from 'supertest';
 import router from './companionConsent';
 import { countActiveApiKeys, createCode, findUser, getGuildStatusForKey } from '../../db';
+import { runStreamdeckKeyRevoke, streamdeckKeyRevokeCount } from '../../shared/streamdeckKeyQueue';
 import { resolveAccessibleGuilds } from '../loginSession';
 import { applyAccessRequest } from '../serverAccessRequest';
 
 const POLICY = "default-src 'self';form-action 'self';base-uri 'self'";
+
+/** Each pending login gets its own ID, as the router remembers answered ones. */
+let requests = 0;
 
 /** A login waiting on the consent page. */
 function consent(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     redirectUri: 'http://127.0.0.1:9999/callback', appState: 'st', expiresAt: Date.now() + 60_000, codeChallenge: 'ch',
     appName: 'Deck', deviceName: 'Desk', permissions: ['sfx.play', 'voice.control', 'companion.events'],
-    discordId: '42', displayName: 'Alice', requestId: 'req1', ...extra,
+    discordId: '42', displayName: 'Alice', requestId: `req${++requests}`, ...extra,
   };
 }
 
@@ -66,7 +71,8 @@ beforeEach(() => {
 
 /** Posts an answer to the pending login. */
 const answer = (session: Record<string, unknown>, form: Record<string, unknown>) =>
-  build(session).post('/companion/consent').type('form').send({ request_id: 'req1', ...form });
+  build(session).post('/companion/consent').type('form')
+    .send({ request_id: (session.companionConsent as { requestId?: string } | undefined)?.requestId, ...form });
 
 describe('GET /companion/consent', () => {
   it('shows the request, lets the form end at the app and is never cached', async () => {
@@ -183,9 +189,52 @@ describe('POST /companion/consent', () => {
     expect(session.companionConsent).toBeDefined();
   });
 
-  it('refuses a user who has lost access, and a request with nothing pending', async () => {
+  it('sends a user who has lost access, or with nothing pending, to the page that says so', async () => {
     vi.mocked(findUser).mockResolvedValue(null as never);
-    expect((await answer({ companionConsent: consent() }, { action: 'allow', permissions: 'sfx.play' })).status).toBe(403);
-    expect((await answer({}, { action: 'allow' })).status).toBe(400);
+    const lost = await answer({ companionConsent: consent() }, { action: 'allow', permissions: 'sfx.play' });
+    const nothing = await answer({}, { action: 'allow' });
+
+    for (const res of [lost, nothing]) {
+      expect(res.status).toBe(302);
+      expect(res.headers.location).toBe('/companion/consent');
+    }
+    expect(createCode).not.toHaveBeenCalled();
+  });
+
+  it.each(['allow', 'cancel'])('answers once: %s sent while an Allow is running gets the Allow outcome', async (second) => {
+    let store!: (code: string) => void;
+    vi.mocked(createCode).mockReturnValue(new Promise((resolve) => { store = resolve; }));
+    const pending = consent();
+    const first = answer({ companionConsent: { ...pending } }, { action: 'allow', permissions: 'sfx.play' }).then((r) => r);
+    await waitFor(() => expect(createCode).toHaveBeenCalled());
+    const other = answer({ companionConsent: { ...pending } }, { action: second, permissions: 'sfx.play' }).then((r) => r);
+    store('the-code');
+
+    const results = await Promise.all([first, other]);
+
+    for (const res of results) expect(res.headers.location).toBe('http://127.0.0.1:9999/callback?code=the-code&state=st');
+    expect(createCode).toHaveBeenCalledTimes(1);
+  });
+
+  it('can be tried again after an answer that sent the user back', async () => {
+    vi.mocked(createCode).mockRejectedValueOnce(new Error('DB down'));
+    const session = { companionConsent: consent() };
+    await answer(session, { action: 'allow', permissions: 'sfx.play' });
+
+    const res = await answer(session, { action: 'allow', permissions: 'sfx.play' });
+
+    expect(res.headers.location).toContain('code=the-code');
+  });
+
+  it('reads how often each ticked server has revoked before doing anything slow', async () => {
+    const before = streamdeckKeyRevokeCount('42', '2');
+    vi.mocked(findUser).mockImplementation(async () => {
+      await runStreamdeckKeyRevoke('42', '2', async () => {});
+      return { discord_id: '42' } as never;
+    });
+
+    await answer({ companionConsent: consent() }, { action: 'allow', permissions: 'sfx.play', guild_ids: '2' });
+
+    expect(applyAccessRequest).toHaveBeenCalledWith('42', '2', before);
   });
 });

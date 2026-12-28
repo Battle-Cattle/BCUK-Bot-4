@@ -75,11 +75,14 @@ function allowFormRedirect(res: Response, redirectUri: string): void {
  * @returns One entry per server.
  */
 async function readGuildAccess(discordId: string, guilds: DbGuild[]): Promise<ConsentGuild[]> {
-  return Promise.all(guilds.map(async (guild) => {
+  // One at a time: an owner belongs to every server, and the connection pool is small.
+  const access: ConsentGuild[] = [];
+  for (const guild of guilds) {
     const row = await getGuildStatusForKey(discordId, guild.guild_id);
     const status = !row || row.status === 'revoked' ? 'none' : row.status;
-    return { guildId: guild.guild_id, name: guild.name, status };
-  }));
+    access.push({ guildId: guild.guild_id, name: guild.name, status });
+  }
+  return access;
 }
 
 /**
@@ -151,28 +154,33 @@ function fieldList(value: unknown): string[] {
 }
 
 /**
- * Sends the browser back to the app with the outcome.
- * @param res - Express response.
+ * Where to send the browser to tell the app the outcome.
  * @param consent - The login being answered.
  * @param params - Query parameters to add to the app's redirect URI, besides `state`.
+ * @returns The app's URL.
  */
-function redirectToApp(res: Response, consent: Consent, params: Record<string, string>): void {
+function appUrl(consent: Consent, params: Record<string, string>): string {
   const url = new URL(consent.redirectUri);
   for (const [name, value] of Object.entries({ ...params, state: consent.appState })) url.searchParams.set(name, value);
-  res.redirect(303, url.toString());
+  return url.toString();
+}
+
+/** A ticked server and how often the user's keys had been revoked there when Allow was pressed. */
+interface TickedGuild {
+  guildId: string;
+  since: number;
 }
 
 /**
  * Sends the requests to use keys in the ticked servers. A failure is logged and doesn't stop the
  * login: the API Keys page can send it again.
  * @param discordId - Discord snowflake of the user.
- * @param guildIds - The ticked servers, already limited to ones the user belongs to.
+ * @param ticked - The ticked servers, already limited to ones the user belongs to.
  * @returns Resolves once every request has been tried.
  */
-async function requestAccess(discordId: string, guildIds: string[]): Promise<void> {
-  for (const guildId of guildIds) {
+async function requestAccess(discordId: string, ticked: TickedGuild[]): Promise<void> {
+  for (const { guildId, since } of ticked) {
     try {
-      const since = streamdeckKeyRevokeCount(discordId, guildId);
       await runUserMutation(discordId, () => applyAccessRequest(discordId, guildId, since));
     } catch (err) {
       log.warn('Access request from the consent page failed:', err);
@@ -183,22 +191,26 @@ async function requestAccess(discordId: string, guildIds: string[]): Promise<voi
 /**
  * Carries out an Allow: makes the one-time code for exactly what was both asked for and left ticked.
  * @param req - Express request with the posted form.
- * @param res - Express response; redirected to the app, or back to the page with `?error=`.
  * @param consent - The login being answered.
- * @returns Resolves once the response is sent.
+ * @returns Where to redirect: the app, or back to the page with `?error=`.
  */
-async function allow(req: Request, res: Response, consent: Consent): Promise<void> {
+async function allow(req: Request, consent: Consent): Promise<string> {
   const body = req.body as { permissions?: unknown; guild_ids?: unknown };
   const ticked = new Set(fieldList(body.permissions));
   const permissions = consent.permissions.filter((permission) => ticked.has(permission));
-  if (permissions.length === 0) return res.redirect(`${CONSENT_PATH}?error=no_permissions`);
+  if (permissions.length === 0) return `${CONSENT_PATH}?error=no_permissions`;
+  // Read before the first await, so a revoke made while this is in progress wins over the request.
+  const wanted = [...new Set(fieldList(body.guild_ids))].map(
+    (guildId) => ({ guildId, since: streamdeckKeyRevokeCount(consent.discordId, guildId) }),
+  );
   const guilds = await currentGuilds(consent.discordId);
-  if (!guilds) return renderError(res, 403, 'You no longer have access to any server.', undefined);
-  if ((await countActiveApiKeys(consent.discordId)) >= API_KEY_LIMIT) return res.redirect(`${CONSENT_PATH}?error=key_limit`);
+  // The page itself says why there is no access.
+  if (!guilds) return CONSENT_PATH;
+  if ((await countActiveApiKeys(consent.discordId)) >= API_KEY_LIMIT) return `${CONSENT_PATH}?error=key_limit`;
 
   if (actsInServers(permissions)) {
-    const wanted = new Set(fieldList(body.guild_ids));
-    await requestAccess(consent.discordId, guilds.map((g) => g.guild_id).filter((id) => wanted.has(id)));
+    const mine = new Set(guilds.map((g) => g.guild_id));
+    await requestAccess(consent.discordId, wanted.filter(({ guildId }) => mine.has(guildId)));
   }
   // Last, as the code only lasts a minute.
   const code = await createCode({
@@ -207,22 +219,54 @@ async function allow(req: Request, res: Response, consent: Consent): Promise<voi
     keyName: appKeyName(consent),
     permissions,
   });
-  delete req.session.companionConsent;
-  redirectToApp(res, consent, { code });
+  return appUrl(consent, { code });
+}
+
+/**
+ * The answer being worked out, or already given to the app, for each consent request. A second
+ * submission (a double-click, or Cancel after Allow) gets the first one's outcome, so one request
+ * never makes two codes. In memory: the bot is a single instance.
+ */
+const answers = new Map<string, Promise<string>>();
+
+/**
+ * Answers a consent request once. An answer that sends the user back to the page is forgotten, so
+ * they can try again.
+ * @param req - Express request with the posted form.
+ * @param consent - The login being answered.
+ * @returns Where to redirect.
+ */
+function answerOnce(req: Request, consent: Consent): Promise<string> {
+  const { requestId } = consent;
+  const given = answers.get(requestId);
+  if (given) return given;
+  const answer = (req.body as { action?: unknown }).action === 'allow'
+    ? allow(req, consent)
+    : Promise.resolve(appUrl(consent, { error: 'access_denied', error_description: 'Login cancelled' }));
+  answers.set(requestId, answer);
+  answer.then(
+    (location) => {
+      if (location.startsWith(CONSENT_PATH)) answers.delete(requestId);
+      // Kept past the login's own expiry, after which no submission for it gets this far.
+      else setTimeout(() => answers.delete(requestId), consent.expiresAt - Date.now()).unref();
+    },
+    () => answers.delete(requestId),
+  );
+  return answer;
 }
 
 router.post(CONSENT_PATH, consentLimiter, csrfProtection, async (req, res) => {
   const consent = pendingConsent(req);
-  if (!consent) return renderExpired(res);
-  const body = (req.body ?? {}) as { request_id?: unknown; action?: unknown };
+  // The page itself says the login has expired.
+  if (!consent) return res.redirect(CONSENT_PATH);
+  const body = (req.body ?? {}) as { request_id?: unknown };
   // The form of an earlier login, left open in another tab, must not answer a later one.
   if (body.request_id !== consent.requestId) return res.redirect(`${CONSENT_PATH}?error=stale`);
   try {
-    if (body.action !== 'allow') {
-      delete req.session.companionConsent;
-      return redirectToApp(res, consent, { error: 'access_denied', error_description: 'Login cancelled' });
-    }
-    await allow(req, res, consent);
+    const location = await answerOnce(req, consent);
+    if (location.startsWith(CONSENT_PATH)) return res.redirect(location);
+    delete req.session.companionConsent;
+    res.redirect(303, location);
   } catch (err) {
     log.error('Consent answer failed:', err);
     res.redirect(`${CONSENT_PATH}?error=failed`);
