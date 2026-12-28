@@ -261,8 +261,16 @@ export { getEnabledTimerCommandsForScheduler } from './db/timerCommandCache';
 
 // ─── API keys ────────────────────────────────────────────────────────────────
 
-export type { ActiveApiKey } from './db/apiKeys';
-export { findActiveKeyByHash, getApiKeyDetails, countActiveApiKeys, API_KEY_LIMIT, ApiKeyLimitError } from './db/apiKeys';
+export type { ActiveApiKey, ApiKeyLookup } from './db/apiKeys';
+export {
+  findActiveKeyByHash,
+  getApiKeyDetails,
+  countActiveApiKeys,
+  touchApiKeys,
+  deleteDeadApiKeys,
+  API_KEY_LIMIT,
+  ApiKeyLimitError,
+} from './db/apiKeys';
 export type { ManagedApiKey, ManagedApiKeys, ApiKeySettings, NewKeySecret } from './db/apiKeyManagement';
 export {
   listApiKeys,
@@ -272,6 +280,7 @@ export {
   isApiKeyVersionCurrent,
   revokeApiKeyById,
   revokeAllApiKeys,
+  reactivateApiKey,
   ApiKeyNotFoundError,
   StaleKeyFormError,
 } from './db/apiKeyManagement';

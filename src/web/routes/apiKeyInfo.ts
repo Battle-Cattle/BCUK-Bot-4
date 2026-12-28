@@ -14,7 +14,7 @@ const router = Router();
  * @param req - Express request; authenticated by `authenticateApiKey`.
  * @param res - `{ ok: true, name, permissions, expiresAt, owner: { displayName }, servers: [{ guildId,
  *   name, status, regenerateRequired }] }`, 401 for an unknown or revoked key, or 500 on a DB error.
- *   `expiresAt` is null until keys expire (#1596).
+ *   `expiresAt` is when the key expires if it isn't used again after this request (ISO 8601).
  */
 router.get(
   '/key',
@@ -41,7 +41,7 @@ router.get(
         ok: true,
         name: details.name,
         permissions,
-        expiresAt: null,
+        expiresAt: details.expiresAt.toISOString(),
         owner: { displayName: details.ownerName },
         servers,
       });

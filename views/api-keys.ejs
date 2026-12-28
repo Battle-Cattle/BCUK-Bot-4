@@ -24,6 +24,7 @@
         edit_failed: 'Failed to change the key. Please try again.',
         regenerate_failed: 'Failed to regenerate the key. Please try again.',
         revoke_failed: 'Failed to revoke. Please try again.',
+        reactivate_failed: 'Failed to turn the key back on. Please try again.',
         outcome_unknown: 'This is taking longer than expected and may still happen. Wait a moment and reload the page before trying again.',
         request_failed: 'Failed to request access. Please try again.',
         request_denied: 'Your request for this server was denied. Ask a server Admin if you think that is a mistake.',
@@ -101,15 +102,21 @@
             <p class="text-muted-sm">
               <%= key.hint ? 'Ends in ' + key.hint : 'Ending not recorded' %> ·
               <%= key.origin === 'app_login' ? 'Made by an app login' : 'Made on this page' %> ·
-              Created <%= day(key.createdAt) %> · Last use not tracked yet ·
-              Expiry: <%= key.inactivityDays %> days without use (not enforced yet)
+              Created <%= day(key.createdAt) %> · Last activity <%= day(key.lastUsedAt) %> ·
+              Expires after <%= key.inactivityDays %> days without use
             </p>
+            <% if (key.expired) { %>
+            <p><span class="badge badge-offline">Expired</span> Unused since <%= day(key.lastUsedAt) %>, so apps using it are refused. Turn it back on to use it again.</p>
+            <% } else if (key.expiresSoon) { %>
+            <p><span class="badge badge-hidden">Expiring soon</span> It expires on <%= day(key.expiresAt) %> unless something uses it first.</p>
+            <% } %>
             <ul class="text-muted-sm">
               <% key.permissions.forEach(function (p) { %><li><%= permissionLabels[p] %></li><% }); %>
             </ul>
             <% if (key.regenerateRequired) { %>
             <p class="text-danger">Blocked in this server: it was made before your access was revoked. Regenerate it to use it here again.</p>
             <% } %>
+            <% if (!key.expired) { %>
             <details>
               <summary>Edit</summary>
               <form method="POST" action="/api-keys/<%= key.id %>/edit" class="mt-075">
@@ -122,7 +129,7 @@
                   <label class="checkbox-input-label"><input type="checkbox" name="permissions" value="<%= p %>"<%= key.permissions.includes(p) ? ' checked' : '' %>> <%= permissionLabels[p] %></label>
                   <% }); %>
                 </fieldset>
-                <label for="days-<%= key.id %>">Expiry after days without use (not enforced yet)</label>
+                <label for="days-<%= key.id %>">Expiry after days without use</label>
                 <select class="input" id="days-<%= key.id %>" name="inactivity_days">
                   <% inactivityOptions.forEach(function (days) { %>
                   <option value="<%= days %>"<%= days === key.inactivityDays ? ' selected' : '' %>><%= days %></option>
@@ -131,7 +138,14 @@
                 <div class="mt-075"><button type="submit" class="btn btn-sm">Save</button></div>
               </form>
             </details>
+            <% } %>
             <div class="d-flex gap-05 flex-wrap mt-075">
+              <% if (key.expired) { %>
+              <form method="POST" action="/api-keys/<%= key.id %>/reactivate">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+                <button type="submit" class="btn btn-sm">Turn back on</button>
+              </form>
+              <% } %>
               <form method="POST" action="/api-keys/<%= key.id %>/regenerate" class="js-confirm-regenerate-key">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                 <input type="hidden" name="key_version" value="<%= key.version %>">
@@ -173,7 +187,7 @@
               <label class="checkbox-input-label"><input type="checkbox" name="permissions" value="<%= p %>"<%= defaultPermissions.includes(p) ? ' checked' : '' %>> <%= permissionLabels[p] %></label>
               <% }); %>
             </fieldset>
-            <label for="new-days">Expiry after days without use (not enforced yet)</label>
+            <label for="new-days">Expiry after days without use</label>
             <select class="input" id="new-days" name="inactivity_days">
               <% inactivityOptions.forEach(function (days) { %>
               <option value="<%= days %>"<%= days === 90 ? ' selected' : '' %>><%= days %></option>
@@ -212,7 +226,7 @@
               <li>Start a local HTTP listener on an ephemeral loopback port and generate a random <code>state</code> value and a PKCE <code>code_verifier</code> (RFC 7636: 43&ndash;128 characters from <code>A-Z a-z 0-9 - . _ ~</code>). Its <code>code_challenge</code> is the base64url (no padding) SHA-256 of the verifier.</li>
               <li>Open the user's browser to <code>/companion/login?redirect_uri=http://127.0.0.1:&lt;port&gt;/callback&amp;state=&lt;state&gt;&amp;code_challenge=&lt;challenge&gt;&amp;code_challenge_method=S256</code>. The challenge is required and only <code>S256</code> is accepted. Say who you are with <code>app_name</code> and <code>device_name</code>, and what you need with <code>permissions</code> (space-separated: <% permissions.forEach(function (p, i) { %><%= i ? ', ' : '' %><code><%= p %></code><% }); %>). Without <code>permissions</code> you get <code>companion.events</code> only.</li>
               <li>The user logs in with Discord and chooses what to allow. The browser is then redirected back to your <code>redirect_uri</code> with <code>code</code> and <code>state</code> query parameters, or with <code>error=access_denied</code> if they cancel.</li>
-              <li>Verify <code>state</code> matches, then exchange the code directly: <code>POST /api/companion/oauth/token</code> with JSON body <code>{ "code": "...", "code_verifier": "..." }</code>. The response is <code>{ "token": "..." }</code> — store this token; it is shown only once. Treat it as opaque text. Each login makes a new key; <code>POST /api/companion/token/revoke</code> with it logs that one out. A <code>409</code> with <code>key_limit</code> means the user has to revoke a key first; <code>GET /api/key</code> says what your key may do.</li>
+              <li>Verify <code>state</code> matches, then exchange the code directly: <code>POST /api/companion/oauth/token</code> with JSON body <code>{ "code": "...", "code_verifier": "..." }</code>. The response is <code>{ "token": "..." }</code> — store this token; it is shown only once. Treat it as opaque text. Each login makes a new key; <code>POST /api/companion/token/revoke</code> with it logs that one out. A <code>409</code> with <code>key_limit</code> means the user has to revoke a key first; <code>GET /api/key</code> says what your key may do and when it expires. A <code>401</code> with <code>key_expired</code> means it went unused too long: the user can turn it back on from this page.</li>
             </ol>
             <p class="muted">Only loopback redirect URIs (<code>http://127.0.0.1:*</code> or <code>http://localhost:*</code>) are accepted.</p>
             <p class="mt-1"><strong>Event feed:</strong> <code>GET /api/companion/events</code> with <code>Authorization: Bearer &lt;token&gt;</code> is a Server-Sent Events stream of activity on your own channel. A channel-point redemption looks like:</p>

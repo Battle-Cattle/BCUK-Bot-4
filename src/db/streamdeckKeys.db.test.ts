@@ -5,9 +5,9 @@ import {
   revokeApiKey, revokeApiKeyAsAdmin, getApiKeyServers, getApprovedGuildIdsForKey, isKeyApprovedForGuild,
   GrantChangedError,
 } from './streamdeckKeys';
-import { findActiveKeyByHash, getApiKeyDetails } from './apiKeys';
+import { getApiKeyDetails } from './apiKeys';
 import { regenerateApiKey } from './apiKeyManagement';
-import { makeKey } from '../test-utils/apiKeyRows';
+import { findUsableKey, makeKey } from '../test-utils/apiKeyRows';
 import { createHash } from 'node:crypto';
 import { AccessLevel } from './users';
 import { insertRow } from '../test-utils/realDbRows';
@@ -105,7 +105,7 @@ describe('last_revoked_at (real MySQL)', () => {
 });
 
 describe('a key older than a server\'s revoke (real MySQL)', () => {
-  const idOf = async (secret: string) => (await findActiveKeyByHash(createHash('sha256').update(secret).digest('hex')))!.id;
+  const idOf = async (secret: string) => (await findUsableKey(createHash('sha256').update(secret).digest('hex')))!.id;
   /** Longer than the millisecond the two times are stored to. */
   const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
 

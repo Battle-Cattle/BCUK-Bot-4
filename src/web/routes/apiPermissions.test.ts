@@ -13,8 +13,8 @@ vi.hoisted(() => {
 });
 vi.mock('../../db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../db')>()),
-  findActiveKeyByHash: vi.fn(async () => ({ id: 1, discordId: '42', permissions: [] })),
-  getApiKeyDetails: vi.fn(async () => ({ name: 'Stream Deck', ownerName: null })),
+  findActiveKeyByHash: vi.fn(async () => ({ expired: false, stale: false, id: 1, discordId: '42', permissions: [] })),
+  getApiKeyDetails: vi.fn(async () => ({ name: 'Stream Deck', ownerName: null, expiresAt: new Date() })),
   getApiKeyServers: vi.fn(async () => []),
 }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => mockLogger() }));

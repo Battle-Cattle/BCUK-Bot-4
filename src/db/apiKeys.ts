@@ -6,6 +6,7 @@ import { getPool } from './pool';
 import { hashesMatch } from './utils';
 import { isApiPermission, type ApiPermission } from '../shared/apiPermissions';
 import { generateSecretAndHash } from '../shared/crypto';
+import { EXPIRES_AT, IS_EXPIRED, IS_STALE } from './apiKeyExpiry';
 
 /** How many unrevoked keys one user can hold. */
 export const API_KEY_LIMIT = 25;
@@ -26,16 +27,24 @@ export interface ActiveApiKey {
   permissions: ApiPermission[];
 }
 
+/** What a secret's hash leads to. An expired key says so and nothing else, so it can't be used by mistake. */
+export type ApiKeyLookup =
+  | { expired: true }
+  /** `stale` marks a key whose `last_used_at` is due to be written again (see {@link touchApiKeys}). */
+  | (ActiveApiKey & { expired: false; stale: boolean });
+
 /**
  * Finds the unrevoked key with this hash. A key only counts while its owner can still use the panel:
  * they belong to at least one guild or are the bot owner. The hash is compared again after the lookup,
  * with a timing-safe comparison. This identifies the caller only: each route checks server approval.
  * @param hash Hex SHA-256 hash of the submitted secret.
- * @returns The key with its permissions, or null when no usable key has this hash.
+ * @returns The key with its permissions, `{ expired: true }` for one unused for longer than its limit,
+ *   or null when no usable key has this hash.
  */
-export async function findActiveKeyByHash(hash: string): Promise<ActiveApiKey | null> {
+export async function findActiveKeyByHash(hash: string): Promise<ApiKeyLookup | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT k.id, k.discord_id, k.key_hash, p.permission
+    `SELECT k.id, k.discord_id, k.key_hash, p.permission,
+       (${IS_EXPIRED}) AS expired, (${IS_STALE}) AS stale
      FROM api_key k
      LEFT JOIN api_key_permission p ON p.api_key_id = k.id
      WHERE k.key_hash = ? AND k.revoked_at IS NULL
@@ -47,7 +56,11 @@ export async function findActiveKeyByHash(hash: string): Promise<ActiveApiKey | 
   );
   const row = rows[0];
   if (!row || !hashesMatch(String(row.key_hash), hash)) return null;
+  // Comparisons come back as the strings '0' and '1' (`bigNumberStrings`).
+  if (Number(row.expired) === 1) return { expired: true };
   return {
+    expired: false,
+    stale: Number(row.stale) === 1,
     id: Number(row.id),
     discordId: String(row.discord_id),
     permissions: rows.map((r) => String(r.permission)).filter(isApiPermission),
@@ -55,20 +68,55 @@ export async function findActiveKeyByHash(hash: string): Promise<ActiveApiKey | 
 }
 
 /**
+ * Records that keys are in use, at most once an hour each. An expired or revoked key is left alone,
+ * so this can't bring one back.
+ * @param keyIds Ids of the keys in use.
+ * @returns Resolves once written.
+ */
+export async function touchApiKeys(keyIds: readonly number[]): Promise<void> {
+  if (keyIds.length === 0) return;
+  await getPool().execute(
+    `UPDATE api_key SET last_used_at = NOW()
+     WHERE id IN (${keyIds.map(() => '?').join(', ')}) AND revoked_at IS NULL
+       AND ${IS_STALE} AND NOT (${IS_EXPIRED})`,
+    [...keyIds],
+  );
+}
+
+/**
+ * Deletes keys that were revoked, or have been expired, for over a year.
+ * @returns How many keys were deleted.
+ */
+export async function deleteDeadApiKeys(): Promise<number> {
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `DELETE FROM api_key
+     WHERE revoked_at < NOW() - INTERVAL 1 YEAR
+        OR (revoked_at IS NULL AND ${EXPIRES_AT} < NOW() - INTERVAL 1 YEAR)`,
+  );
+  return result.affectedRows;
+}
+
+/**
  * What `GET /api/key` says about a key itself.
  * @param keyId Id of the calling key.
  * @param keyHash Hash of the secret the caller authenticated with; replaced since, the key reads as gone.
- * @returns The key's name and its owner's display name, or null when the key is no longer active.
+ * @returns The key's name, its owner's display name and when it expires if not used after this
+ *   request, or null when the key is no longer active.
  */
-export async function getApiKeyDetails(keyId: number, keyHash: string): Promise<{ name: string; ownerName: string | null } | null> {
+export async function getApiKeyDetails(
+  keyId: number, keyHash: string,
+): Promise<{ name: string; ownerName: string | null; expiresAt: Date } | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT k.name, u.discord_name FROM api_key k
+    // This request's own use may not be written yet, so a stale date counts as now.
+    `SELECT k.name, u.discord_name,
+       IF(${IS_STALE}, NOW(), last_used_at) + INTERVAL inactivity_days DAY AS expires_at
+     FROM api_key k
      JOIN \`user\` u ON u.discord_id = k.discord_id
      WHERE k.id = ? AND k.key_hash = ? AND k.revoked_at IS NULL`,
     [keyId, keyHash],
   );
   const row = rows[0];
-  return row ? { name: String(row.name), ownerName: row.discord_name ?? null } : null;
+  return row ? { name: String(row.name), ownerName: row.discord_name ?? null, expiresAt: row.expires_at } : null;
 }
 
 /**

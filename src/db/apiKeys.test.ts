@@ -5,7 +5,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 
 import { createHash } from 'node:crypto';
 import { getPool } from './pool';
-import { ApiKeyLimitError, countActiveApiKeys, findActiveKeyByHash, getApiKeyDetails, insertApiKey, API_KEY_LIMIT } from './apiKeys';
+import { ApiKeyLimitError, countActiveApiKeys, deleteDeadApiKeys, findActiveKeyByHash, getApiKeyDetails, insertApiKey, touchApiKeys, API_KEY_LIMIT } from './apiKeys';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 
 beforeEach(() => {
@@ -21,7 +21,18 @@ describe('findActiveKeyByHash', () => {
     vi.mocked(getPool).mockReturnValue(makeMockPool({ rows }) as any);
 
     await expect(findActiveKeyByHash(hash)).resolves
-      .toEqual({ id: 3, discordId: '42', permissions: ['sfx.play', 'companion.events'] });
+      .toEqual({ expired: false, stale: false, id: 3, discordId: '42', permissions: ['sfx.play', 'companion.events'] });
+  });
+
+  // The pool returns comparisons as strings, and '0' is truthy.
+  it.each([
+    [{ expired: '1', stale: '1' }, { expired: true }],
+    [{ expired: '0', stale: '1' }, { expired: false, stale: true, id: 3, discordId: '42', permissions: ['sfx.play'] }],
+  ])('reads the flags %j', async (flags, expected) => {
+    const rows = [{ id: 3, discord_id: '42', key_hash: hash, permission: 'sfx.play', ...flags }];
+    vi.mocked(getPool).mockReturnValue(makeMockPool({ rows }) as any);
+
+    await expect(findActiveKeyByHash(hash)).resolves.toEqual(expected);
   });
 
   it('gives a key with no permissions an empty list', async () => {
@@ -49,9 +60,10 @@ describe('findActiveKeyByHash refusals', () => {
 
 describe('getApiKeyDetails', () => {
   it('returns the key\'s name and its owner\'s display name', async () => {
-    vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [{ name: 'Stream Deck', discord_name: 'Sam' }] }) as any);
+    const expiresAt = new Date();
+    vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [{ name: 'Stream Deck', discord_name: 'Sam', expires_at: expiresAt }] }) as any);
 
-    await expect(getApiKeyDetails(7, hash)).resolves.toEqual({ name: 'Stream Deck', ownerName: 'Sam' });
+    await expect(getApiKeyDetails(7, hash)).resolves.toEqual({ name: 'Stream Deck', ownerName: 'Sam', expiresAt });
   });
 
   it('returns null for a key that is gone or revoked', async () => {
@@ -103,5 +115,30 @@ describe('insertApiKey', () => {
     await expect(insertApiKey(conn as any, key)).rejects.toBeInstanceOf(ApiKeyLimitError);
 
     expect(conn.execute).toHaveBeenCalledOnce();
+  });
+});
+
+describe('touchApiKeys', () => {
+  it('writes nothing for no keys', async () => {
+    const pool = makeMockPool({ rows: [] });
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await touchApiKeys([]);
+    expect(pool.execute).not.toHaveBeenCalled();
+  });
+
+  it('writes the given keys in one statement', async () => {
+    const pool = makeMockPool({ rows: [] });
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await touchApiKeys([3, 5]);
+    expect(pool.execute).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('id IN (?, ?)'), [3, 5]);
+  });
+});
+
+describe('deleteDeadApiKeys', () => {
+  it('returns how many keys it deleted', async () => {
+    const pool = makeMockPool();
+    pool.execute.mockResolvedValue([{ affectedRows: 2 }, []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await expect(deleteDeadApiKeys()).resolves.toBe(2);
   });
 });

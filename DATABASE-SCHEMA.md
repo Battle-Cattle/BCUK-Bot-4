@@ -729,15 +729,17 @@ API keys for the Stream Deck plugin and the companion apps. A user can have up t
 | `key_hash` | `CHAR(64)` ASCII | Hex SHA-256 hash of the plaintext key; unique. New keys start `bcuk_`, and the prefix is hashed with the rest |
 | `key_hint` | `VARCHAR(16)` nullable | Last four characters of the plaintext, for telling keys apart; `NULL` for keys copied from the old tables |
 | `origin` | `ENUM('manual','app_login')` | Made on the web panel, or by an app's login |
-| `inactivity_days` | `SMALLINT UNSIGNED` | Days without use before the key expires; default 90, must be above 0. Not enforced until #1596 |
+| `inactivity_days` | `SMALLINT UNSIGNED` | Days without use before the key expires; default 90, must be above 0 |
 | `created_at` | `DATETIME` | When the key was created |
 | `secret_created_at` | `DATETIME(3)` | When the current secret was made, in UTC (compared with `api_guild_approval.last_revoked_at`) |
-| `last_used_at` | `DATETIME` | Set when the key is created or its secret replaced; not yet updated on use (#1596) |
+| `last_used_at` | `DATETIME` | Last activity: an authenticated request or an open companion event stream (written at most once an hour), or when the secret was made or the key was turned back on |
 | `revoked_at` | `DATETIME` nullable | When the key was revoked; `NULL` while active |
 
 Expected constraints and behavior:
 
 - `UNIQUE KEY uq_api_key_key_hash (key_hash)` and `idx_api_key_discord_id (discord_id)`.
+- A key is expired once `last_used_at + inactivity_days` has passed (`src/db/apiKeyExpiry.ts`); no column records it. It is refused with `key_expired`, stays listed and counts toward the 25, until its owner turns it back on or regenerates it. It can't be edited while expired.
+- Keys revoked, or expired, for over a year are deleted hourly (`src/web/apiKeyMaintenance.ts`), with their permissions.
 - A lookup (`findActiveKeyByHash` in `src/db/apiKeys.ts`) only matches an unrevoked key whose owner still belongs to a guild or is the bot owner, and re-verifies the hash with a timing-safe comparison.
 - Each route requires one permission: Stream Deck routes one of the six other than `companion.events`, companion routes `companion.events`. `GET /api/key` takes any key.
 - A key is refused in a server when its `secret_created_at` is not later than that server's `api_guild_approval.last_revoked_at` for its owner, even after re-approval, until the secret is replaced.

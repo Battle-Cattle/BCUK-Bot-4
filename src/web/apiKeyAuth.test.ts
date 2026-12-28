@@ -4,16 +4,16 @@ import express from 'express';
 import request from 'supertest';
 import { mockLogger } from '../test-utils/loggerMock';
 
-vi.mock('../db', () => ({ findActiveKeyByHash: vi.fn() }));
+vi.mock('../db', () => ({ findActiveKeyByHash: vi.fn(), touchApiKeys: vi.fn() }));
 vi.mock('../shared/logger', () => ({ createLogger: () => mockLogger() }));
 vi.mock('../shared/rateLimitLog', () => ({ recordRateLimitedPath: vi.fn() }));
 
 import { authenticateApiKey, requireApiPermission, requireStreamdeckPermission } from './apiKeyAuth';
-import { findActiveKeyByHash } from '../db';
+import { findActiveKeyByHash, touchApiKeys } from '../db';
 import type { ApiPermission } from '../shared/apiPermissions';
 
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
-const keyWith = (discordId: string, permissions: ApiPermission[]) => ({ id: 1, discordId, permissions });
+const keyWith = (discordId: string, permissions: ApiPermission[], stale = false) => ({ expired: false as const, stale, id: 1, discordId, permissions });
 
 function app() {
   const a = express();
@@ -31,6 +31,7 @@ const get = (path: string, header?: string) => {
 
 beforeEach(() => {
   vi.mocked(findActiveKeyByHash).mockReset();
+  vi.mocked(touchApiKeys).mockReset().mockResolvedValue();
 });
 
 describe('authenticateApiKey', () => {
@@ -60,6 +61,43 @@ describe('authenticateApiKey', () => {
   it('lets a key with no permissions through', async () => {
     vi.mocked(findActiveKeyByHash).mockResolvedValue(keyWith('bare-user', []));
 
+    expect((await get('/any', 'Bearer tok')).status).toBe(200);
+  });
+
+  it('answers 401 key_expired for an expired key, without recording a use', async () => {
+    vi.mocked(findActiveKeyByHash).mockResolvedValue({ expired: true });
+
+    const res = await get('/any', 'Bearer tok');
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ ok: false, error: 'key_expired' });
+    expect(touchApiKeys).not.toHaveBeenCalled();
+  });
+
+  it('marks an expired key\'s 401, so the failure limiters don\'t count it', async () => {
+    vi.mocked(findActiveKeyByHash).mockResolvedValueOnce({ expired: true }).mockResolvedValueOnce(null);
+    const marks: unknown[] = [];
+    const a = express();
+    a.get('/any', (_req, res, next) => { res.on('finish', () => marks.push(res.locals.apiKeyExpired)); next(); }, authenticateApiKey);
+
+    await request(a).get('/any').set('Authorization', 'Bearer old');
+    await request(a).get('/any').set('Authorization', 'Bearer guess');
+
+    expect(marks).toEqual([true, undefined]);
+  });
+
+  it.each([[true, 1], [false, 0]])('records the use of a key whose last one is stale (%s)', async (stale, writes) => {
+    vi.mocked(findActiveKeyByHash).mockResolvedValue(keyWith('use-user', [], stale));
+
+    expect((await get('/any', 'Bearer tok')).status).toBe(200);
+    expect(touchApiKeys).toHaveBeenCalledTimes(writes);
+  });
+
+  it('does not wait for, or fail on, the write of the use', async () => {
+    vi.mocked(findActiveKeyByHash).mockResolvedValue(keyWith('slow-user', [], true));
+    vi.mocked(touchApiKeys).mockReturnValueOnce(new Promise(() => {})).mockRejectedValueOnce(new Error('db down'));
+
+    expect((await get('/any', 'Bearer tok')).status).toBe(200);
     expect((await get('/any', 'Bearer tok')).status).toBe(200);
   });
 
@@ -121,6 +159,8 @@ describe('per-user Stream Deck rate limit', () => {
 
   it('is shared by two keys of one user across routes, and not by another user', async () => {
     vi.mocked(findActiveKeyByHash).mockImplementation(async (hash) => ({
+      expired: false as const,
+      stale: false,
       id: hash === hashOf('second') ? 2 : 1,
       discordId: hash === hashOf('other') ? 'other-user' : 'limited-user',
       permissions: ['sfx.play', 'voice.control'],
