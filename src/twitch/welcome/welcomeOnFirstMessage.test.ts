@@ -247,12 +247,12 @@ describe('welcomeOnFirstMessage', () => {
     expect(claimViewerWelcome).toHaveBeenCalledOnce();
   });
 
-  it('leaves the viewer dealt with when another claim holds the welcome by the time it is given back', async () => {
+  it('tries the viewer again when the release matched nothing, as after their row was deleted', async () => {
     vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Edited');
     vi.mocked(releaseViewerWelcome).mockResolvedValue(false);
     await chat();
     vi.advanceTimersByTime(5_000);
     await chat();
-    expect(claimViewerWelcome).toHaveBeenCalledOnce();
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
   });
 });

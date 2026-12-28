@@ -74,6 +74,15 @@ function panelWarning(
 }
 
 /**
+ * Whether the streamer's Twitch connection can be used to read and change their reward.
+ * @param streamer - The streamer's row.
+ * @returns False while disconnected or their authorisation has failed.
+ */
+function isUsablyConnected(streamer: DbStreamerEventSub): boolean {
+  return !!streamer.eventsub_access_token && !(streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name));
+}
+
+/**
  * Reads the welcome section's state, listing the streamer's rewards on Twitch when their connection allows it.
  * @param streamer - The signed-in user's streamer row, or nothing when they aren't a streamer.
  * @returns The state, or null for a non-streamer.
@@ -88,7 +97,7 @@ export async function loadWelcomePanel(streamer: DbStreamerEventSub | null | und
     : [null, []];
   if (!streamer || !settings) return null;
   const { enabled, rewardId, ownsWelcomes, welcomeAccountId } = settings;
-  const connected = !!streamer.eventsub_access_token && !(streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name));
+  const connected = isUsablyConnected(streamer);
   const rewards = connected
     ? await withTimeout(listStreamerRewards(streamer, log), REWARD_LOOKUP_TIMEOUT_MS, 'Welcome reward lookup')
       .catch((err: unknown) => { log.warn('Welcome reward lookup gave up:', err); return null; })
@@ -97,7 +106,7 @@ export async function loadWelcomePanel(streamer: DbStreamerEventSub | null | und
   return {
     enabled, connected, rewardId, ownsWelcomes,
     stranded: live.filter((r) => !connected || r.accountId !== streamer.twitch_user_id)
-      .map((r) => ({ ...r, current: r.accountId === welcomeAccountId })),
+      .map((r) => ({ ...r, current: r.accountId === (streamer.twitch_user_id ?? welcomeAccountId) })),
     // A default in place of a cost that couldn't be read would overwrite it on the next save.
     cost: reward?.cost ?? (rewardId ? null : DEFAULT_WELCOME_COST),
     warning: panelWarning(connected, enabled, rewards === null, reward),
@@ -150,6 +159,8 @@ router.post('/reward-dismissed', requireAuth, csrfProtection, async (req, res) =
     if (typeof account !== 'string' || !TWITCH_ACCOUNT_ID.test(account) || rewardId === null) {
       return redirectWithError(res, PAGE, 'welcome_switch_failed');
     }
+    // A page loaded before a reconnect still offers this, and by now the reward may be shown on purpose.
+    if (isUsablyConnected(streamer) && streamer.twitch_user_id === account) return redirectWithError(res, PAGE, 'welcome_switch_failed');
     await markWelcomeRewardHidden(streamer.id, account, rewardId);
     res.redirect(`${PAGE}?success=welcome_dismissed`);
   } catch (err) {

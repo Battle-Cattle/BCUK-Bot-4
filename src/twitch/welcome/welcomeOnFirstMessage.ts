@@ -99,8 +99,9 @@ interface ClaimedWelcome {
  */
 async function giveBack({ streamerId, twitchUserId, startedAt, token }: ClaimedWelcome): Promise<void> {
   try {
-    // Another claim holds the welcome by now, so the viewer stays dealt with.
-    if (!(await releaseViewerWelcome(streamerId, twitchUserId, startedAt, token))) return;
+    // Forgotten below even when nothing matched: the row may have been deleted, and if another claim holds it
+    // instead, the next message's claim finds that.
+    await releaseViewerWelcome(streamerId, twitchUserId, startedAt, token);
     // Read directly: viewersWelcomed() would start the old stream's set over if a new one has begun.
     const entry = welcomed.get(streamerId);
     if (entry?.stream === startedAt.getTime()) entry.viewers.delete(twitchUserId);

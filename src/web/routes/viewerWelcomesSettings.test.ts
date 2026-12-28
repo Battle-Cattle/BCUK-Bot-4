@@ -179,6 +179,13 @@ describe('rewards left live', () => {
     expect(markWelcomeRewardHidden).not.toHaveBeenCalled();
   });
 
+  it('refuses a stale page\'s dismissal for the account now connected', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 7, twitch_user_id: '42', eventsub_access_token: 'enc' } as never);
+    const res = await post({ account: '42', reward: REWARD_ID }, '/reward-dismissed');
+    expect(res.headers.location).toBe('/welcome-messages?error=welcome_switch_failed');
+    expect(markWelcomeRewardHidden).not.toHaveBeenCalled();
+  });
+
   it('reports a failed dismissal, and one by someone who is not a streamer', async () => {
     vi.mocked(markWelcomeRewardHidden).mockRejectedValue(new Error('db down'));
     const send = () => post({ account: '42', reward: REWARD_ID }, '/reward-dismissed');
