@@ -749,14 +749,20 @@ describe('shutdown', () => {
     const { stopWebPanel } = await import('./web/server.js');
     const { abortTwitchReads } = await import('./twitch/twitchApi.js');
     const { stopRewardOfflinePause } = await import('./twitch/rewardOfflinePause.js');
+    let finishDrain: () => void = () => undefined;
+    vi.mocked(stopWebPanel).mockReturnValueOnce(new Promise<void>((resolve) => { finishDrain = resolve; }));
 
     await runMain();
     process.emit('SIGINT');
     await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(vi.mocked(stopWebPanel)).toHaveBeenCalledOnce();
+    expect(vi.mocked(abortTwitchReads)).not.toHaveBeenCalled();
+
+    finishDrain();
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(vi.mocked(abortTwitchReads)).toHaveBeenCalledOnce();
     const [abortOrder] = vi.mocked(abortTwitchReads).mock.invocationCallOrder;
-    expect(vi.mocked(stopWebPanel).mock.invocationCallOrder[0]).toBeLessThan(abortOrder!);
     expect(abortOrder).toBeLessThan(vi.mocked(stopRewardOfflinePause).mock.invocationCallOrder[0]!);
   });
 
