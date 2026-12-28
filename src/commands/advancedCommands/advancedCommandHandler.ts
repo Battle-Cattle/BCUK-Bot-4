@@ -252,7 +252,7 @@ async function runUseEffects(use: AdvancedCommandUse): Promise<void> {
   // Track the acknowledgement the moment the event is pushed, not after the chat reply below it
   // is sent — otherwise a fast failure acknowledgement could arrive before it's being waited for.
   const outcome = await runAdvancedCommandEffects(use, {
-    onPushed: () => trackAdvancedCommandAck(use.eventId, use.channel),
+    onPushed: (keyIds) => trackAdvancedCommandAck(use.eventId, use.channel, { discordId: use.discordId, keyIds }),
   });
   if (outcome === 'no_companion') {
     try {

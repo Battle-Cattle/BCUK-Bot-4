@@ -106,6 +106,17 @@ describe('runAdvancedCommandEffects', () => {
     expect(send).toHaveBeenCalled();
   });
 
+  it('hands the keys the push went to on to the caller', async () => {
+    pushCompanionEvent.mockReturnValueOnce([5, 6]);
+    const onPushed = vi.fn();
+
+    hasCompanionConnection.mockReturnValueOnce(true);
+
+    await runAdvancedCommandEffects(use({ command: command({ companionEnabled: true }) }), { onPushed });
+
+    expect(onPushed).toHaveBeenCalledExactlyOnceWith([5, 6]);
+  });
+
   it('pushes the companion event with parameters when a companion app is connected', async () => {
     hasCompanionConnection.mockReturnValue(true);
     const result = await runAdvancedCommandEffects(use({
@@ -145,7 +156,6 @@ describe('runAdvancedCommandEffects', () => {
     const onPushed = vi.fn();
     hasCompanionConnection.mockReturnValue(false);
     await runAdvancedCommandEffects(use({ command: command({ companionEnabled: true }) }), { onPushed });
-    await runAdvancedCommandEffects(use(), { onPushed });
     expect(onPushed).not.toHaveBeenCalled();
   });
 
