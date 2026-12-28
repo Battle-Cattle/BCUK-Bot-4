@@ -74,6 +74,18 @@ describe('authenticateApiKey', () => {
     expect(touchApiKeys).not.toHaveBeenCalled();
   });
 
+  it('marks an expired key\'s 401, so the failure limiters don\'t count it', async () => {
+    vi.mocked(findActiveKeyByHash).mockResolvedValueOnce({ expired: true }).mockResolvedValueOnce(null);
+    const marks: unknown[] = [];
+    const a = express();
+    a.get('/any', (_req, res, next) => { res.on('finish', () => marks.push(res.locals.apiKeyExpired)); next(); }, authenticateApiKey);
+
+    await request(a).get('/any').set('Authorization', 'Bearer old');
+    await request(a).get('/any').set('Authorization', 'Bearer guess');
+
+    expect(marks).toEqual([true, undefined]);
+  });
+
   it.each([[true, 1], [false, 0]])('records the use of a key whose last one is stale (%s)', async (stale, writes) => {
     vi.mocked(findActiveKeyByHash).mockResolvedValue(keyWith('use-user', [], stale));
 

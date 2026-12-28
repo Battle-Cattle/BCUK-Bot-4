@@ -181,15 +181,15 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
 
       const [keys] = await getPool().query<mysql.RowDataPacket[]>(
         `SELECT k.name, k.origin, k.created_at = ? AND k.secret_created_at = ? AS keptAge,
-                k.last_used_at > NOW() - INTERVAL 1 MINUTE AS usedNow,
+                k.last_used_at > NOW() - INTERVAL 1 MINUTE AS usedNow, k.inactivity_days,
                 GROUP_CONCAT(p.permission ORDER BY p.permission) AS permissions
          FROM api_key k JOIN api_key_permission p ON p.api_key_id = k.id
          WHERE k.discord_id = ? GROUP BY k.id ORDER BY k.name`,
         [CREATED, CREATED, MEMBER],
       );
-      expect(keys.map((k) => [k.name, k.origin, Number(k.keptAge), Number(k.usedNow), k.permissions])).toEqual([
-        ['Companion app', 'app_login', 1, 1, 'companion.events'],
-        ['Stream Deck', 'manual', 1, 1, 'commands.manage,commands.trigger,raffle.start,sfx.play,videos.play,voice.control'],
+      expect(keys.map((k) => [k.name, k.origin, Number(k.keptAge), Number(k.usedNow), Number(k.inactivity_days), k.permissions])).toEqual([
+        ['Companion app', 'app_login', 1, 1, 90, 'companion.events'],
+        ['Stream Deck', 'manual', 1, 1, 90, 'commands.manage,commands.trigger,raffle.start,sfx.play,videos.play,voice.control'],
       ]);
 
       const [approvals] = await getPool().query<mysql.RowDataPacket[]>(
