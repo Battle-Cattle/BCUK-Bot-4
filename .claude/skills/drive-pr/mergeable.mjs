@@ -55,7 +55,7 @@ function reviewBodyReasons(review, accepted) {
  * @returns the reasons, empty when CodeRabbit is satisfied (or skipped the PR by path filters)
  */
 function codeRabbitReasons(s, accepted) {
-  const { risk, archRisk, limited, waitSpent, next, cleanAtHead, skipped } = s.coderabbit;
+  const { risk, archRisk, limited, waitSpent, next, cleanAtHead, carried, skipped } = s.coderabbit;
   if (skipped) return [];
   const out = [];
   const reviewAtHead = s.review && !s.review.stale;
@@ -64,6 +64,7 @@ function codeRabbitReasons(s, accepted) {
   else if (risk.stale) out.push(`CodeRabbit's Merge Risk covers ${risk.sha}, not the head ${s.head.slice(0, 7)}`);
   if (out.length && limited) out[out.length - 1] += waitSpent ? ` (the rate limit's stated wait has passed: post ${next} now)` : ' (CodeRabbit is rate-limited: schedule the send_later wake-up now)';
   if (risk && !risk.stale && NEEDS_ACCEPTANCE.has(risk.level) && !accepted) out.push(`Merge Risk is ${risk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`);
+  if (carried && !reviewAtHead && !accepted) out.push("earlier Architecture findings still apply (fix them, or have the owner accept them and pass --accepted-risk)");
   out.push(...architectureReasons(archRisk, s.head, accepted), ...reviewBodyReasons(s.review, accepted));
   return out;
 }

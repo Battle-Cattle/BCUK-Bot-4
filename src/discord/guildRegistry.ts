@@ -83,7 +83,10 @@ export function getRegisteredGuilds(): DbGuild[] {
   return [...registry.values()];
 }
 
-/** Test-only: clears the in-memory registry so each test starts from a clean slate. */
+/**
+ * Test-only: clears the in-memory registry so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetGuildRegistryForTests(): void {
   registry = new Map<string, DbGuild>();
 }

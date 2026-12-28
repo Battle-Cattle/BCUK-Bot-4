@@ -218,7 +218,10 @@ router.post('/push/test', requireOwnerJson, csrfProtection, async (req, res) => 
   res.json({ ok: true, delivered });
 });
 
-/** Test-only: forgets every user's test-notification cooldown. */
+/**
+ * Test-only: forgets every user's test-notification cooldown.
+ * @internal
+ */
 export function __resetPushTestCooldownForTests(): void {
   lastTestAt.clear();
 }

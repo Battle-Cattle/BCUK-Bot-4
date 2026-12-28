@@ -58,6 +58,7 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   const archRisk = coderabbit.map((c) => parseArchitectureRisk(c.body)).findLast(Boolean) ?? null;
   const coverage = coderabbit.map((c) => parseReviewCoverage(c.body)).findLast(Boolean) ?? null;
   const cleanAtHead = Boolean(coverage?.clean) && !isStale(coverage.sha, head);
+  const carried = cleanAtHead && Boolean(coverage.carried);
   const at = (t) => Date.parse(t ?? '') || 0;
   const notices = coderabbit.filter((c) => /Review limit reached/i.test(c.body));
   const lastLimit = Math.max(0, ...notices.map((c) => at(c.updated_at ?? c.created_at)));
@@ -79,7 +80,7 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
     review: latest,
     checks: checkRuns.map((r) => ({ name: r.name, state: r.status === 'completed' ? (r.conclusion ?? 'unknown') : r.status })),
     threads: threads.filter((t) => !t.resolved).map((t) => ({ path: t.path, line: t.line, outdated: t.outdated })),
-    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, skipped, next },
+    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, carried, skipped, next },
     qlty: { sha: qltyCommit, stale: isStale(qltyCommit, head) },
   };
 }

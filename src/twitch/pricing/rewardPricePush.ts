@@ -63,12 +63,16 @@ export function clearRewardPushRecord(streamerId: number, twitchRewardId: string
 /**
  * Test-only: number of rewards currently tracked by the push rate limiter.
  * @returns The size of `lastPushedAt`.
+ * @internal
  */
 export function __pushRateLimiterSizeForTests(): number {
   return lastPushedAt.size;
 }
 
-/** Test-only: clears the in-memory last-pushed-at cache so each test starts from a clean slate. */
+/**
+ * Test-only: clears the in-memory last-pushed-at cache so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetPushRateLimiterForTests(): void {
   lastPushedAt.clear();
 }

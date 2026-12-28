@@ -11,7 +11,10 @@ import { normalizeTwitchChannelName } from './twitchChannelName';
  */
 const privilegedChannels = new Set<string>();
 
-/** Test-only: clears {@link privilegedChannels} so each test starts from a clean slate. */
+/**
+ * Test-only: clears {@link privilegedChannels} so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetTwitchPrivilegedChannelsForTests(): void {
   privilegedChannels.clear();
 }

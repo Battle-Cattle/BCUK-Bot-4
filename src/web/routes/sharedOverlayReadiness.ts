@@ -179,6 +179,7 @@ export function getReadinessSnapshot(
 
 /**
  * Clears every report (listeners stay subscribed). Exported for tests only.
+ * @internal
  */
 export function resetReadiness(): void {
   reports.clear();

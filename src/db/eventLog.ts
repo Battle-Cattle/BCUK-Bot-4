@@ -197,7 +197,10 @@ export async function getRecentStreamerEvents(streamerId: number, limit: number)
   }));
 }
 
-/** Test-only: clears the in-memory per-streamer prune-cadence counters so each test starts from a clean slate. */
+/**
+ * Test-only: clears the in-memory per-streamer prune-cadence counters so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetEventLogPruneCountersForTests(): void {
   insertsSincePrune.clear();
   pruneInFlight.clear();

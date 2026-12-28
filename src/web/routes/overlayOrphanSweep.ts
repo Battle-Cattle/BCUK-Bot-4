@@ -236,7 +236,10 @@ export function stopOverlayOrphanSweep(): void {
   if (sweepTimer) { clearInterval(sweepTimer); sweepTimer = null; }
 }
 
-/** Test-only: resets the module's state so each test starts from a clean slate. */
+/**
+ * Test-only: resets the module's state so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetOverlayOrphanSweepForTests(): void {
   stopOverlayOrphanSweep();
   sweepRunning = false;

@@ -140,6 +140,7 @@ export function recordRateLimitedPath(requestPath: string): void {
 /**
  * Forgets the in-memory counts, cancels any pending flush and points the recorder at another file; for tests.
  * @param file - File to read and write from now on; the default log file when omitted.
+ * @internal
  */
 export function resetRateLimitedPathsForTest(file: string = RATE_LIMITED_PATHS_FILE): void {
   if (flushTimer) clearTimeout(flushTimer);

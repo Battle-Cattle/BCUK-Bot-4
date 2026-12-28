@@ -36,7 +36,7 @@ npm run test:toolchain  # ts-node smoke test only — slow; CI runs it
 npm run test:skills     # the skill self-tests (.claude/skills/*/selftest.mjs); CI runs it, precommit runs those of the skills you changed
 npm run test:db         # *.db.test.ts against a real MySQL (see src/db/CLAUDE.md); CI runs it
 npm run lint / lint:css (Stylelint) / check:circular (madge) / check:unused (knip)
-npm run report:test-only # exports only tests use (knip production mode, knip.production.json); a report, not a gate
+npm run report:test-only # exports only tests use (knip production mode, knip.production.json); a report, not a gate; tag a test-only hook `@internal` to leave it out
 ```
 
 Tests run in Vitest's `vmThreads` pool: objects from Node built-ins come from a different realm, so assert on `.name`/`.code`, not `instanceof` against a Node built-in class. Prefer `waitFor` from `src/test-utils/waitFor.ts` over `vi.waitFor`. If a run looks stale, `rm -rf .vitest-cache`. For knip, an export used only in its own file is fine; an alias of another export needs an `@alias` JSDoc tag.

@@ -51,6 +51,7 @@ function claimPreloadSlot(req: Request, res: Response): boolean {
 /**
  * Open preload responses right now. Exported for tests only.
  * @returns How many preload slots are held in total.
+ * @internal
  */
 export function openPreloadCount(): number {
   return preloadSlots.count;

@@ -41,6 +41,7 @@ const transientRebuildInFlight = new Set<number>();
  * Clears tracked in-flight transient-rebuild state. For tests only: this state is intentionally
  * module-level (it must survive a rebuild replacing the whole provider instance), so without this,
  * independent test cases that reuse the same `connectionId` would otherwise leak into each other.
+ * @internal
  */
 export function __resetTransientRebuildStateForTests(): void {
   transientRebuildInFlight.clear();

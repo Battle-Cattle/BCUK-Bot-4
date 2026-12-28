@@ -51,13 +51,15 @@ function limitNote(waitSpent, waitEndsAt) {
  * @returns the report lines
  */
 function renderCodeRabbit(s) {
-  const { risk, archRisk, limited, waitEndsAt, waitSpent, cleanAtHead, skipped, next } = s.coderabbit;
+  const { risk, archRisk, limited, waitEndsAt, waitSpent, cleanAtHead, carried, skipped, next } = s.coderabbit;
   const missing = ['comments', 'reviews'].filter((part) => s.unavailable?.[part]);
   if (missing.length) return [`CodeRabbit review and Merge Risk: unavailable (${missing.map((part) => `${part}: ${s.unavailable[part]}`).join(', ')})`];
   if (skipped) return ['CodeRabbit review body: skipped (path filters)', 'CodeRabbit Merge Risk: skipped (path filters)'];
   const reviewCoversHead = s.review && !s.review.stale;
   return [
-    ...(cleanAtHead && !reviewCoversHead ? ['CodeRabbit review: clean at head (no actionable comments, no review body to read)'] : renderReview(s.review)),
+    ...(cleanAtHead && !reviewCoversHead ? [carried
+      ? 'CodeRabbit review: no new findings at head, but earlier Architecture findings still apply (read them in the walkthrough)'
+      : 'CodeRabbit review: clean at head (no actionable comments, no review body to read)'] : renderReview(s.review)),
     `CodeRabbit Merge Risk: ${risk ? `${risk.level} up to ${risk.sha}${risk.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}${limited ? limitNote(waitSpent, waitEndsAt) : ''}`,
     ...(archRisk ? [`CodeRabbit Security architecture risk: ${archRisk.level} up to ${archRisk.sha}${archRisk.stale ? ' STALE (covers an older commit)' : ''}${archRisk.partial ? ' (partial coverage)' : ''}`] : []),
     `Next CodeRabbit request: ${next}${limited ? '' : ' (only for a review a rate limit stopped)'}`,

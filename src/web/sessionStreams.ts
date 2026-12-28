@@ -347,12 +347,16 @@ export function wrapStoreDestroy(store: Store): void {
 /**
  * Counts of what the registry holds, so tests can prove nothing leaks. Exported for tests.
  * @returns The number of registered streams, each index's session and user keys, and the remembered destroyed sessions, minimum generations and session guild switches.
+ * @internal
  */
 export function getSessionStreamStats(): { streams: number; bySession: number; byUser: number; tombstones: number; minGenerations: number; sessionGuilds: number } {
   return { streams: streams.size, bySession: bySession.size, byUser: byUser.size, tombstones: tombstones.size, minGenerations: minGenerations.size, sessionGuilds: sessionGuilds.size };
 }
 
-/** Empties the registry, the tombstones and their timers. Exported for tests. */
+/**
+ * Empties the registry, the tombstones and their timers. Exported for tests.
+ * @internal
+ */
 export function resetSessionStreamsForTests(): void {
   for (const res of Array.from(streams.keys())) unregister(res);
   tombstones.clear();

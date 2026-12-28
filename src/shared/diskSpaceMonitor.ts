@@ -76,7 +76,10 @@ export function stopDiskSpaceMonitor(): void {
   if (checkTimer) { clearInterval(checkTimer); checkTimer = null; }
 }
 
-/** Test-only: resets the module's state so each test starts from a clean slate. */
+/**
+ * Test-only: resets the module's state so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetDiskSpaceMonitorForTests(): void {
   stopDiskSpaceMonitor();
   checkInFlight = false;

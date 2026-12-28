@@ -25,8 +25,10 @@ const BELOW_WEB_FILES = ['audio', 'commands', 'db', 'discord', 'push', 'shared',
 // esquery needs the slashes in its regex written as \u002F.
 const WEB_PATH_SELECTOR = String.raw`/^(\.\.?\u002F)+web(\u002F|$)/`;
 const RESTRICTED_WEB_SYNTAX = [
-  { selector: `TSImportType Literal[value=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
+  // Direct children only: a generic argument of the imported type is not a module path.
+  { selector: `TSImportType > Literal.source[value=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
   { selector: `ImportExpression > Literal.source[value=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
+  { selector: `ImportExpression > TemplateLiteral.source > TemplateElement:first-child[value.cooked=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
 ];
 
 module.exports = tseslint.config(
