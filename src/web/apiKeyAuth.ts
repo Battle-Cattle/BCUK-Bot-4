@@ -2,7 +2,7 @@
 // `/api/key`): every route names the permission it needs, and a key only gets what it holds.
 import { createHash } from 'node:crypto';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
-import { findActiveKeyByHash } from '../db';
+import { findActiveKeyByHash, touchApiKeys } from '../db';
 import { createLogger } from '../shared/logger';
 import type { ApiPermission } from '../shared/apiPermissions';
 import { parseBearerToken } from './bearerToken';
@@ -22,9 +22,11 @@ export type PermissionCheck = RequestHandler & { [ACCEPTED_PERMISSIONS]: Accepte
 /**
  * Authenticates a request's `Bearer` key (scheme matched case-insensitively) by its SHA-256 hash
  * and stores it on `req.apiKey`. It identifies the caller only: permissions and server approval are
- * checked separately. Answers 401 for a missing, unknown or revoked key, and 500 if the lookup fails.
+ * checked separately. Answers 401 for a missing, unknown or revoked key, 401 `key_expired` for one
+ * unused for longer than its limit, and 500 if the lookup fails. Records the use without waiting.
  * @param req - Express request.
- * @param res - Express response, used for the 401 or 500.
+ * @param res - Express response, used for the 401 or 500; `res.locals.apiKeyExpired` marks an
+ *   expired key, so it isn't counted as a guess by the failure limiters.
  * @param next - Called once `req.apiKey` is set.
  * @returns Resolves once `next()` or an error response has been issued.
  */
@@ -41,7 +43,14 @@ export async function authenticateApiKey(req: Request, res: Response, next: Next
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    req.apiKey = { ...key, hash };
+    if (key.expired) {
+      res.locals.apiKeyExpired = true;
+      res.status(401).json({ ok: false, error: 'key_expired' });
+      return;
+    }
+    const { id, discordId, permissions, stale } = key;
+    if (stale) touchApiKeys([id]).catch((err: unknown) => log.warn('Failed to record API key use:', err));
+    req.apiKey = { id, discordId, permissions, hash };
     next();
   } catch (err) {
     log.error('Failed to authenticate an API key:', err);

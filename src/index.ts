@@ -20,6 +20,7 @@ import { startWebPanel, stopWebPanel } from './web/server';
 import { flushRateLimitedPaths } from './web/rateLimitedPaths';
 import { stopWebmTranscodes } from './web/routes/overlayVideoTranscode';
 import { startOverlayOrphanSweep, stopOverlayOrphanSweep } from './web/routes/overlayOrphanSweep';
+import { startApiKeyMaintenance, stopApiKeyMaintenance } from './web/apiKeyMaintenance';
 import { disconnect } from './audio/audioPlayer';
 import { registerTwitchChatRuntime } from './commands/customCommandHandler';
 import { registerCounterTwitchRuntime } from './commands/counterHandler';
@@ -227,6 +228,7 @@ async function teardown(): Promise<void> {
   // child isn't left encoding after the bot exits.
   stopWebmTranscodes();
   stopOverlayOrphanSweep();
+  stopApiKeyMaintenance();
   stopDbHealthCheck();
   stopEventLoopMonitor();
   stopDiskSpaceMonitor();
@@ -460,6 +462,7 @@ async function main(): Promise<void> {
   startRewardOfflinePause();
   startTimerCommandScheduler();
   startOverlayOrphanSweep();
+  startApiKeyMaintenance();
   startDbHealthCheck();
   startEventLoopMonitor();
   startDiskSpaceMonitor();

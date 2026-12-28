@@ -29,7 +29,8 @@ function render(locals: Record<string, unknown> = {}): Promise<string> {
 function key(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: 9, name: 'Deck', hint: 'ab12', origin: 'manual', permissions: ['sfx.play'], inactivityDays: 30,
-    createdAt: new Date(), lastUsedAt: null, version: 'v1', regenerateRequired: false, ...over,
+    createdAt: new Date(), lastUsedAt: new Date(), expiresAt: new Date(), expired: false, expiresSoon: false,
+    version: 'v1', regenerateRequired: false, ...over,
   };
 }
 
@@ -74,13 +75,32 @@ describe('views/api-keys.ejs', () => {
     expect(html).not.toContain('action="/api-keys/revoke-all"');
   });
 
-  it('shows when a key was made and its limit, and no invented last use', async () => {
-    const html = await render({ keys: [key({ createdAt: new Date(2026, 2, 4), lastUsedAt: new Date() })] });
+  it('shows when a key was made, its last activity and its limit', async () => {
+    const html = await render({ keys: [key({ createdAt: new Date(2026, 2, 4), lastUsedAt: new Date(2026, 4, 6) })] });
 
     expect(html).toContain('Created 04/03/2026');
-    expect(html).toContain('Last use not tracked yet');
-    expect(html).toContain('Expiry: 30 days without use (not enforced yet)');
-    expect(html).not.toContain('Expires after');
+    expect(html).toContain('Last activity 06/05/2026');
+    expect(html).toContain('Expires after 30 days without use');
+    expect(html).not.toContain('Expiring soon');
+    expect(html).not.toContain('action="/api-keys/9/reactivate"');
+  });
+
+  it('warns about a key that expires soon', async () => {
+    const html = await render({ keys: [key({ expiresSoon: true, expiresAt: new Date(2026, 6, 8) })] });
+
+    expect(html).toContain('It expires on 08/07/2026 unless something uses it first.');
+    expect(html).toContain('action="/api-keys/9/edit"');
+  });
+
+  it('offers to turn an expired key back on, and not to edit it', async () => {
+    const html = await render({ keys: [key({ expired: true, expiresSoon: true, lastUsedAt: new Date(2026, 0, 2) })] });
+
+    expect(html).toContain('Unused since 02/01/2026');
+    expect(html).toContain('action="/api-keys/9/reactivate"');
+    expect(html).toContain('action="/api-keys/9/regenerate"');
+    expect(html).toContain('action="/api-keys/9/revoke"');
+    expect(html).not.toContain('action="/api-keys/9/edit"');
+    expect(html).not.toContain('Expiring soon');
   });
 
   it('gives the plugin\'s release notes, install and key-pasting steps', async () => {

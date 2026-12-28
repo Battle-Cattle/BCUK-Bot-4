@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import { getPool, withTransaction } from './pool';
 import { generateApiKeySecret, insertApiKey, KEY_HINT_LENGTH, lockKeyOwner } from './apiKeys';
+import { EXPIRES_AT, IS_EXPIRED } from './apiKeyExpiry';
 import { COMPANION_PERMISSION, isApiPermission, type ApiPermission } from '../shared/apiPermissions';
 
 /** No active key of this user has the id. */
@@ -22,7 +23,13 @@ export interface ManagedApiKey {
   permissions: ApiPermission[];
   inactivityDays: number;
   createdAt: Date;
-  lastUsedAt: Date | null;
+  /** Last request with the key, or when its secret was made or it was turned back on. */
+  lastUsedAt: Date;
+  expiresAt: Date;
+  /** True once unused for longer than its limit: refused until turned back on. */
+  expired: boolean;
+  /** True from 14 days before expiry. */
+  expiresSoon: boolean;
   /** Marker for the current secret, for the regenerate form (see {@link keyVersionFromHash}). */
   version: string;
   /** True when the key is older than the server's last revoke, so it is refused there until replaced. */
@@ -76,7 +83,10 @@ function mapManagedKey(rows: mysql.RowDataPacket[]): ManagedApiKey {
     permissions: rows.map((r) => String(r.permission)).filter(isApiPermission),
     inactivityDays: Number(row.inactivity_days),
     createdAt: row.created_at,
-    lastUsedAt: row.last_used_at ?? null,
+    lastUsedAt: row.last_used_at,
+    expiresAt: row.expires_at,
+    expired: Number(row.expired) === 1,
+    expiresSoon: Number(row.expires_soon) === 1,
     version: keyVersionFromHash(String(row.key_hash)),
     regenerateRequired: Number(row.blocked ?? 0) === 1,
   };
@@ -95,6 +105,8 @@ export async function listApiKeys(discordId: string, guildId: string): Promise<M
   );
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT k.id, k.name, k.key_hint, k.key_hash, k.origin, k.inactivity_days, k.created_at, k.last_used_at,
+            ${EXPIRES_AT} AS expires_at, (${IS_EXPIRED}) AS expired,
+            (${EXPIRES_AT} <= NOW() + INTERVAL 14 DAY) AS expires_soon,
             p.permission, (s.last_revoked_at IS NOT NULL AND k.secret_created_at <= s.last_revoked_at) AS blocked
      FROM api_key k
      LEFT JOIN api_key_permission p ON p.api_key_id = k.id
@@ -138,7 +150,8 @@ export async function createApiKey(discordId: string, settings: ApiKeySettings, 
  * @param keyId Id of the key.
  * @param settings The new name, permissions and inactivity limit.
  * @returns Whether `companion.events` was taken away, so the key's open event streams must be closed.
- * @throws {ApiKeyNotFoundError} when the user has no such active key.
+ * @throws {ApiKeyNotFoundError} when the user has no such active key, or it has expired: changing
+ *   the limit must not be a way to bring one back.
  */
 export async function updateApiKey(discordId: string, keyId: number, settings: ApiKeySettings): Promise<{ lostEvents: boolean }> {
   return withTransaction(async (conn) => {
@@ -148,10 +161,10 @@ export async function updateApiKey(discordId: string, keyId: number, settings: A
     );
     if (owned.length === 0) throw new ApiKeyNotFoundError('No such API key');
     const [result] = await conn.execute<mysql.ResultSetHeader>(
-      'UPDATE api_key SET name = ?, inactivity_days = ? WHERE id = ? AND revoked_at IS NULL',
+      `UPDATE api_key SET name = ?, inactivity_days = ? WHERE id = ? AND revoked_at IS NULL AND NOT (${IS_EXPIRED})`,
       [settings.name, settings.inactivityDays, keyId],
     );
-    // Revoked since the read above: a revoke takes no lock on the owner.
+    // Expired, or revoked since the read above: a revoke takes no lock on the owner.
     if (result.affectedRows === 0) throw new ApiKeyNotFoundError('No such API key');
     const [rows] = await conn.execute<mysql.RowDataPacket[]>('SELECT permission FROM api_key_permission WHERE api_key_id = ?', [keyId]);
     const held = rows.map((r) => String(r.permission)).filter(isApiPermission);
@@ -194,6 +207,21 @@ export async function regenerateApiKey(discordId: string, keyId: number, version
     if (result.affectedRows === 0) throw new ApiKeyNotFoundError('No such API key');
     return { id: keyId, secret, version: keyVersionFromHash(hash) };
   });
+}
+
+/**
+ * Turns an expired key back on by restarting its inactivity period. It keeps its secret.
+ * @param discordId Discord snowflake of the key owner.
+ * @param keyId Id of the key.
+ * @returns False when the user has no such unrevoked key.
+ */
+export async function reactivateApiKey(discordId: string, keyId: number): Promise<boolean> {
+  // Not limited to expired keys, so a form sent twice succeeds both times.
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    'UPDATE api_key SET last_used_at = NOW() WHERE id = ? AND discord_id = ? AND revoked_at IS NULL',
+    [keyId, discordId],
+  );
+  return result.affectedRows > 0;
 }
 
 /**

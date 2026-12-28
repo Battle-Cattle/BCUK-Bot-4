@@ -3,8 +3,7 @@ import { createHash } from 'node:crypto';
 import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
 import { findDiscordIdByTokenHash } from './companionTokens';
-import { makeKey } from '../test-utils/apiKeyRows';
-import { findActiveKeyByHash } from './apiKeys';
+import { findUsableKey, makeKey } from '../test-utils/apiKeyRows';
 import { STREAMDECK_PERMISSIONS } from '../shared/apiPermissions';
 import { insertRow } from '../test-utils/realDbRows';
 
@@ -15,7 +14,7 @@ import { insertRow } from '../test-utils/realDbRows';
 const sha256Hex = (secret: string) => createHash('sha256').update(secret).digest('hex');
 
 /** The owner of the active key with this hash, or null. */
-const ownerOf = async (hash: string) => (await findActiveKeyByHash(hash))?.discordId ?? null;
+const ownerOf = async (hash: string) => (await findUsableKey(hash))?.discordId ?? null;
 
 /** A user who belongs to a new guild, with one key of each kind. */
 async function memberWithKeys() {
@@ -43,8 +42,8 @@ describe('API keys (real MySQL)', () => {
   it('gives each kind of key only its own permissions', async () => {
     const { discordId, streamdeck, companion } = await memberWithKeys();
 
-    expect((await findActiveKeyByHash(streamdeck))?.permissions.sort()).toEqual([...STREAMDECK_PERMISSIONS].sort());
-    expect((await findActiveKeyByHash(companion))?.permissions).toEqual(['companion.events']);
+    expect((await findUsableKey(streamdeck))?.permissions.sort()).toEqual([...STREAMDECK_PERMISSIONS].sort());
+    expect((await findUsableKey(companion))?.permissions).toEqual(['companion.events']);
     expect(await findDiscordIdByTokenHash(companion)).toBe(discordId);
     expect(await findDiscordIdByTokenHash(streamdeck)).toBeNull();
   });

@@ -10,6 +10,7 @@ vi.mock('../../db', () => ({
   getGuildStatusForKey: vi.fn(),
   isApiKeyVersionCurrent: vi.fn(),
   listApiKeys: vi.fn(),
+  reactivateApiKey: vi.fn(),
   regenerateApiKey: vi.fn(),
   revokeAllApiKeys: vi.fn(),
   revokeApiKeyById: vi.fn(),
@@ -25,10 +26,11 @@ vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('./companionEvents', () => ({ disconnectCompanionKeys: vi.fn() }));
 
 import supertest from 'supertest';
-import router, { __resetRecentSecretsForTests } from './apiKeys';
+import router from './apiKeys';
+import { __resetRecentSecretsForTests } from './apiKeySecrets';
 import {
   ApiKeyLimitError, ApiKeyNotFoundError, StaleKeyFormError, createApiKey, getGuildStatusForKey, isApiKeyVersionCurrent,
-  listApiKeys, regenerateApiKey, revokeAllApiKeys, revokeApiKeyById, updateApiKey,
+  listApiKeys, reactivateApiKey, regenerateApiKey, revokeAllApiKeys, revokeApiKeyById, updateApiKey,
 } from '../../db';
 import { disconnectCompanionKeys } from './companionEvents';
 import { buildTestApp } from '../../test-utils/expressTestApp';
@@ -277,5 +279,34 @@ describe('revoking', () => {
 
     expect(res.headers.location).toBe(`/api-keys?error=${code}`);
     expect(disconnectCompanionKeys).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api-keys/:id/reactivate', () => {
+  it.each([
+    [true, '/api-keys'],
+    [false, '/api-keys?error=invalid_key'],
+  ])('turns the user\'s key back on (found: %s)', async (found, location) => {
+    vi.mocked(reactivateApiKey).mockResolvedValue(found);
+
+    const res = await post('/api-keys/9/reactivate');
+
+    expect(res.headers.location).toBe(location);
+    expect(reactivateApiKey).toHaveBeenCalledWith('111', 9);
+  });
+
+  it('refuses a key id that is not a number', async () => {
+    const res = await post('/api-keys/x/reactivate');
+
+    expect(res.headers.location).toBe('/api-keys?error=invalid_key');
+    expect(reactivateApiKey).not.toHaveBeenCalled();
+  });
+
+  it('redirects with an error when the write fails', async () => {
+    vi.mocked(reactivateApiKey).mockRejectedValue(new Error('DB down'));
+
+    const res = await post('/api-keys/9/reactivate');
+
+    expect(res.headers.location).toBe('/api-keys?error=reactivate_failed');
   });
 });

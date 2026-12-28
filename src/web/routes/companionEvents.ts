@@ -31,6 +31,14 @@ function openKeyIds(discordId: string): number[] {
   return Array.from(connections.get(discordId) ?? [], (res) => connectionKeys.get(res)).filter((id) => id !== undefined);
 }
 
+/**
+ * Every key with an open event stream.
+ * @returns Key ids, each once.
+ */
+export function connectedCompanionKeyIds(): number[] {
+  return [...new Set([...connections.keys()].flatMap(openKeyIds))];
+}
+
 registerConnectedCompanionKeys((discordId) => new Set(openKeyIds(discordId)));
 onConnectionCountChange(connections, recheckCompanionAcks);
 

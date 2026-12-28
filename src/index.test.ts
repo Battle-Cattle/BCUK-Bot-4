@@ -79,6 +79,7 @@ vi.mock('./twitch/twitchScopeBackfill', () => ({ backfillStreamerScopes: vi.fn()
 vi.mock('./web/server', () => ({ startWebPanel: vi.fn(), stopWebPanel: vi.fn() }));
 vi.mock('./web/routes/overlayVideoTranscode', () => ({ stopWebmTranscodes: vi.fn() }));
 vi.mock('./web/routes/overlayOrphanSweep', () => ({ startOverlayOrphanSweep: vi.fn(), stopOverlayOrphanSweep: vi.fn() }));
+vi.mock('./web/apiKeyMaintenance', () => ({ startApiKeyMaintenance: vi.fn(), stopApiKeyMaintenance: vi.fn() }));
 vi.mock('./audio/audioPlayer', () => ({ disconnect: vi.fn() }));
 vi.mock('./web/rateLimitedPaths', () => ({ flushRateLimitedPaths: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./commands/customCommandHandler', () => ({ registerTwitchChatRuntime: vi.fn() }));
@@ -433,6 +434,8 @@ describe('startup — reward pricing scheduler', () => {
     expect(vi.mocked(restoreDebugLogging)).toHaveBeenCalledOnce();
     expect(vi.mocked(startDebugLogPruning)).toHaveBeenCalledOnce();
     expect(vi.mocked(startOverlayOrphanSweep)).toHaveBeenCalledOnce();
+    const { startApiKeyMaintenance } = await import('./web/apiKeyMaintenance.js');
+    expect(vi.mocked(startApiKeyMaintenance)).toHaveBeenCalledOnce();
     expect(vi.mocked(startRewardPricingScheduler)).toHaveBeenCalledOnce();
     expect(vi.mocked(startRewardOfflinePause)).toHaveBeenCalledOnce();
     expect(vi.mocked(startEventLoopMonitor)).toHaveBeenCalledOnce();
@@ -682,6 +685,8 @@ describe('shutdown', () => {
 
     expect(vi.mocked(stopDebugLogPruning)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopOverlayOrphanSweep)).toHaveBeenCalledOnce();
+    const { stopApiKeyMaintenance } = await import('./web/apiKeyMaintenance.js');
+    expect(vi.mocked(stopApiKeyMaintenance)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopRewardPricingScheduler)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopRewardOfflinePause)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopEventLoopMonitor)).toHaveBeenCalledOnce();

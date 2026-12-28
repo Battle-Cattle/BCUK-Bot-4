@@ -13,7 +13,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { createHash } from 'node:crypto';
 import { getPool } from './pool';
 import {
-  ApiKeyNotFoundError, StaleKeyFormError, createApiKey, isApiKeyVersionCurrent, keyVersionFromHash, listApiKeys,
+  ApiKeyNotFoundError, StaleKeyFormError, createApiKey, isApiKeyVersionCurrent, keyVersionFromHash, listApiKeys, reactivateApiKey,
   regenerateApiKey, revokeAllApiKeys, revokeApiKeyById, updateApiKey,
 } from './apiKeyManagement';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
@@ -177,5 +177,16 @@ describe('revoking', () => {
     await expect(revokeAllApiKeys('1')).resolves.toEqual([3, 5]);
 
     expect(writes(execute, 'UPDATE')).toEqual([[3], [5]]);
+  });
+});
+
+describe('reactivateApiKey', () => {
+  it.each([[1, true], [0, false]])('restarts the owner\'s unrevoked key (%i row)', async (affectedRows, expected) => {
+    const pool = makeMockPool();
+    pool.execute.mockResolvedValue([{ affectedRows }, []]);
+    vi.mocked(getPool).mockReturnValue(pool as any);
+
+    await expect(reactivateApiKey('42', 9)).resolves.toBe(expected);
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('discord_id = ? AND revoked_at IS NULL'), [9, '42']);
   });
 });

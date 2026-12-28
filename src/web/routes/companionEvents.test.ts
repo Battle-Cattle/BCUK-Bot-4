@@ -36,7 +36,7 @@ vi.mock('../../db', () => ({
 import supertest from 'supertest';
 import router, {
   pushCompanionEvent, disconnectCompanionConnections, disconnectCompanionKeys, MAX_SSE_CONNECTIONS_PER_TOKEN, MAX_SSE_CONNECTIONS_PER_USER, connections,
-  hasCompanionConnection,
+  hasCompanionConnection, connectedCompanionKeyIds,
 } from './companionEvents';
 import type { CompanionEvent } from '../../twitch/eventsub/twitchEventSubRuntime';
 import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
@@ -521,5 +521,24 @@ describe('disconnectCompanionKeys', () => {
 
     expect(live.end).toHaveBeenCalled();
     close();
+  });
+});
+
+describe('connectedCompanionKeyIds', () => {
+  it('names each key with an open stream once', async () => {
+    const app = buildApp();
+    const server = app.listen(0);
+    const { port } = server.address() as { port: number };
+    const open = (user: string, keyId: string) => fetch(`http://127.0.0.1:${port}/events`, {
+      headers: { 'x-test-discord-id': user, 'x-test-key-id': keyId },
+    });
+    try {
+      await Promise.all([open('a', '1'), open('a', '1'), open('a', '2'), open('b', '3')]);
+
+      expect(connectedCompanionKeyIds().sort()).toEqual([1, 2, 3]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });

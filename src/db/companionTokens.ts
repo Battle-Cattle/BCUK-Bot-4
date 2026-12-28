@@ -6,7 +6,7 @@ import { COMPANION_PERMISSION } from '../shared/apiPermissions';
 // A "companion token" is an `api_key` row holding `companion.events`.
 
 /**
- * Looks up the Discord ID owning an active (non-revoked) companion token by its SHA-256 hash. The
+ * Looks up the Discord ID owning an active (non-revoked, unexpired) companion token by its SHA-256 hash. The
  * key must hold `companion.events`, so a Stream Deck key is refused. A member removed from their
  * last guild is refused without their token being revoked (see `findActiveKeyByHash`), so it
  * works again if they are added back.
@@ -16,7 +16,7 @@ import { COMPANION_PERMISSION } from '../shared/apiPermissions';
  */
 export async function findDiscordIdByTokenHash(hash: string): Promise<string | null> {
   const key = await findActiveKeyByHash(hash);
-  return key?.permissions.includes(COMPANION_PERMISSION) ? key.discordId : null;
+  return key && !key.expired && key.permissions.includes(COMPANION_PERMISSION) ? key.discordId : null;
 }
 
 /**

@@ -4,7 +4,7 @@ import request from 'supertest';
 import { createHash } from 'node:crypto';
 import { mockLogger } from '../../test-utils/loggerMock';
 
-vi.mock('../../db', () => ({ findActiveKeyByHash: vi.fn(), getApiKeyDetails: vi.fn(), getApiKeyServers: vi.fn() }));
+vi.mock('../../db', () => ({ findActiveKeyByHash: vi.fn(), touchApiKeys: vi.fn(), getApiKeyDetails: vi.fn(), getApiKeyServers: vi.fn() }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => mockLogger() }));
 vi.mock('../../shared/rateLimitLog', () => ({ recordRateLimitedPath: vi.fn() }));
 
@@ -22,8 +22,8 @@ const get = () => request(app()).get('/api/key').set('Authorization', 'Bearer to
 const server = { guildId: 'g1', name: 'One', status: 'approved' as const, regenerateRequired: false };
 
 beforeEach(() => {
-  vi.mocked(findActiveKeyByHash).mockReset().mockResolvedValue({ id: 7, discordId: '42', permissions: ['sfx.play'] });
-  vi.mocked(getApiKeyDetails).mockReset().mockResolvedValue({ name: 'Stream Deck', ownerName: 'Sam' });
+  vi.mocked(findActiveKeyByHash).mockReset().mockResolvedValue({ expired: false, stale: false, id: 7, discordId: '42', permissions: ['sfx.play'] });
+  vi.mocked(getApiKeyDetails).mockReset().mockResolvedValue({ name: 'Stream Deck', ownerName: 'Sam', expiresAt: new Date('2027-03-28T10:00:00Z') });
   vi.mocked(getApiKeyServers).mockReset().mockResolvedValue([server]);
 });
 
@@ -34,7 +34,7 @@ describe('GET /api/key', () => {
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(res.body).toEqual({
-      ok: true, name: 'Stream Deck', permissions: ['sfx.play'], expiresAt: null,
+      ok: true, name: 'Stream Deck', permissions: ['sfx.play'], expiresAt: '2027-03-28T10:00:00.000Z',
       owner: { displayName: 'Sam' }, servers: [server],
     });
     expect(getApiKeyDetails).toHaveBeenCalledWith(7, createHash('sha256').update('tok').digest('hex'));
@@ -42,7 +42,7 @@ describe('GET /api/key', () => {
   });
 
   it('answers a key with no permissions too', async () => {
-    vi.mocked(findActiveKeyByHash).mockResolvedValue({ id: 8, discordId: '42', permissions: [] });
+    vi.mocked(findActiveKeyByHash).mockResolvedValue({ expired: false, stale: false, id: 8, discordId: '42', permissions: [] });
 
     expect((await get()).status).toBe(200);
   });
@@ -55,6 +55,16 @@ describe('GET /api/key', () => {
     expect(res.status).toBe(401);
     expect(res.body).toEqual({ ok: false, error: 'Unauthorized' });
     expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('tells an app its key has expired, without reading anything about it', async () => {
+    vi.mocked(findActiveKeyByHash).mockResolvedValue({ expired: true });
+
+    const res = await get();
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ ok: false, error: 'key_expired' });
+    expect(getApiKeyDetails).not.toHaveBeenCalled();
   });
 
   it('answers 401 when the key is revoked or regenerated between authentication and the read', async () => {

@@ -261,13 +261,14 @@ export const streamdeckUserLimiter = rateLimit({
 
 /**
  * Decides whether a Streamdeck API response should be left uncounted by
- * {@link streamdeckAuthFailureLimiter}: everything except a 401 is "successful" for its purposes.
+ * {@link streamdeckAuthFailureLimiter}: everything except a 401 is "successful" for its purposes, and
+ * so is the 401 for an expired key, which is a real secret rather than a guess.
  * @param _req - Express request (unused).
- * @param res - Express response; reads `statusCode` once the response has finished.
- * @returns false only for a 401 (failed Bearer-token authentication), true otherwise.
+ * @param res - Express response; reads `statusCode` and `locals.apiKeyExpired` once the response has finished.
+ * @returns false only for a 401 other than an expired key's, true otherwise.
  */
 export function streamdeckAuthFailureWasSuccessful(_req: Request, res: Response): boolean {
-  return res.statusCode !== 401;
+  return res.statusCode !== 401 || res.locals.apiKeyExpired === true;
 }
 
 /**

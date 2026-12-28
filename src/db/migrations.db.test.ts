@@ -6,12 +6,13 @@ import type mysql from 'mysql2/promise';
 import { createHash } from 'node:crypto';
 import { findDiscordIdByTokenHash } from './companionTokens';
 import { getApprovedGuildIdsForKey, isKeyApprovedForGuild } from './streamdeckKeys';
-import { findActiveKeyByHash } from './apiKeys';
 import { getPool } from './pool';
 import { runMigrations } from './migrations';
 import { createdTables, loadMigrationFiles, MIGRATIONS_DIR } from '../shared/migrationFiles';
 import { workerDatabase } from '../test-utils/realDb';
 import { insertRow } from '../test-utils/realDbRows';
+
+import { findUsableKey } from '../test-utils/apiKeyRows';
 
 // The real migration runner against a real MySQL (npm run test:db): every file in migrations/
 // applies cleanly to an empty database, end to end.
@@ -168,9 +169,9 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
 
       await runMigrations();
 
-      const deck = await findActiveKeyByHash(hashOf('deck-member'));
+      const deck = await findUsableKey(hashOf('deck-member'));
       expect(deck?.discordId).toBe(MEMBER);
-      expect((await findActiveKeyByHash(hashOf('deck-neighbour')))?.discordId).toBe(NEIGHBOUR);
+      expect((await findUsableKey(hashOf('deck-neighbour')))?.discordId).toBe(NEIGHBOUR);
       expect(await findDiscordIdByTokenHash(hashOf('app-member'))).toBe(MEMBER);
       expect(await findDiscordIdByTokenHash(hashOf('app-neighbour'))).toBeNull();
       expect(await findDiscordIdByTokenHash(hashOf('deck-member'))).toBeNull();
