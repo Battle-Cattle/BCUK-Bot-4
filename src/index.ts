@@ -48,6 +48,7 @@ import { pushDashboardEvent } from './web/routes/dashboardEvents';
 import { startCounterScheduler, stopCounterScheduler } from './commands/counterScheduler';
 import { startRewardPricingScheduler, stopRewardPricingScheduler } from './twitch/pricing/rewardPricingScheduler';
 import { startRewardOfflinePause, stopRewardOfflinePause } from './twitch/rewardOfflinePause';
+import { abortTwitchReads } from './twitch/twitchApi';
 import { registerRewardPricingRuntime } from './twitch/pricing/rewardPricingService';
 import { startTimerCommandScheduler, stopTimerCommandScheduler, registerTimerCommandsRuntime } from './twitch/timers/timerCommandScheduler';
 import { createLogger, flushLogs } from './shared/logger';
@@ -84,6 +85,11 @@ const DISCORD_READY_FOR_OWNER_DM_TIMEOUT_MS = 30_000;
  */
 const SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS = 5_000;
 
+/**
+ * Longest each of shutdown's two waits for a redemption reconciliation pass lasts: before the web panel closes, and
+ * again after Twitch reads are cancelled. A healthy pass takes far less than the first.
+ */
+const RECONCILIATION_STOP_TIMEOUT_MS = 5_000;
 /** Longest shutdown waits for the rate-limited paths file to be written before moving on. */
 const RATE_LIMITED_PATHS_FLUSH_TIMEOUT_MS = 3_000;
 /**
@@ -203,8 +209,17 @@ async function shutdown(signal: string): Promise<void> {
 }
 
 /**
- * The teardown steps of {@link shutdown}, in order: owner alerts, the web panel, the rate-limited paths file, transcodes and
- * schedulers, EventSub and the monitor, the bots, audio, then the DB pool.
+ * Stops redemption reconciliation, waiting a bounded time for a pass under way. Safe to call again.
+ * @returns Resolves once no pass is running.
+ * @throws If the pass is still running after {@link RECONCILIATION_STOP_TIMEOUT_MS}.
+ */
+function stopReconciliation(): Promise<void> {
+  return withTimeout(stopEventSubReconciliation(), RECONCILIATION_STOP_TIMEOUT_MS, 'Reconciliation stop');
+}
+
+/**
+ * The teardown steps of {@link shutdown}, in order: owner alerts (with redemption reconciliation), the web panel, the
+ * rate-limited paths file, Twitch reads, transcodes and schedulers, EventSub and the monitor, the bots, audio, then the DB pool.
  * @returns Resolves once every step has run; a failing step is logged and skipped (see {@link safeStop}).
  */
 async function teardown(): Promise<void> {
@@ -215,8 +230,14 @@ async function teardown(): Promise<void> {
   // stopDiscordBot() below tears it down.
   // Bounded, so a Discord client that's reconnecting can't eat the time the web drain and the
   // rest of shutdown need inside the unit's TimeoutStopSec.
-  await safeStop('owner alert shutdown announcement', () =>
-    withTimeout(announceShutdown(), SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS, 'Shutdown announcement'));
+  // Alongside it, redemption reconciliation is stopped while the web panel can still push what a replay produces
+  // (overlay, companion) and before Twitch reads are cancelled: a pass cut between its two fetches replays nothing and
+  // its cursor is lost with the process, so a redemption EventSub missed might never be handled.
+  await Promise.all([
+    safeStop('owner alert shutdown announcement', () =>
+      withTimeout(announceShutdown(), SHUTDOWN_ANNOUNCEMENT_TIMEOUT_MS, 'Shutdown announcement')),
+    safeStop('EventSub reconciliation', stopReconciliation),
+  ]);
   // Stop taking web requests before the components they'd act on start disconnecting.
   await safeStop('web panel', stopWebPanel);
   // The panel no longer answers requests, so no more rate-limited hits arrive: persist the ones still
@@ -224,6 +245,10 @@ async function teardown(): Promise<void> {
   // so a stuck write or a hanging component can't cost the counts or the clean exit.
   await safeStop('rate-limited paths', () =>
     withTimeout(flushRateLimitedPaths(), RATE_LIMITED_PATHS_FLUSH_TIMEOUT_MS, 'Rate-limited paths flush'));
+  // Cut Twitch reads and retry delays, so the schedulers and passes stopped below don't wait out a slow one. After the
+  // web drain, so a request still being answered gets its read: a disconnect or removal goes ahead even when it can't
+  // read the welcome reward it should hide.
+  abortTwitchReads();
   // With no more uploads coming in, kill any overlay video conversion still running, so an ffmpeg
   // child isn't left encoding after the bot exits.
   stopWebmTranscodes();
@@ -239,7 +264,8 @@ async function teardown(): Promise<void> {
   await safeStop('reward pricing scheduler', stopRewardPricingScheduler);
   await safeStop('reward offline pause', stopRewardOfflinePause);
   await safeStop('timer command scheduler', stopTimerCommandScheduler);
-  await safeStop('EventSub reconciliation', stopEventSubReconciliation);
+  // Again, for a pass that outlasted the first wait: its reads are cancelled now, and the pool mustn't close under it.
+  await safeStop('EventSub reconciliation', stopReconciliation);
   await safeStop('EventSub', () => stopEventSub());
   await safeStop('Twitch monitor', stopTwitchMonitor);
   await safeStop('Twitch bot', stopTwitchBot);
