@@ -26,7 +26,8 @@ export const router = Router();
  * @param reward - The reward to edit: its broadcaster's Twitch user ID, its Twitch UUID and the broadcaster's user token.
  * @param body - Parsed edit form body.
  * @returns The fields to send to Twitch (empty when nothing changed and no companion confirmation applies) with the reward's current state, or the redirect error code when
- *   the reward no longer exists (`reward_not_found`) or a supplied field is invalid (`invalid_reward_fields`).
+ *   the reward no longer exists (`reward_not_found`), a supplied field is invalid (`invalid_reward_fields`), or a hidden
+ *   reward left over from setting up welcomes would be renamed, enabled or repriced (`welcome_reward_leftover`).
  */
 async function prepareRewardEdit(
   streamerId: number, reward: { broadcasterId: string; twitchRewardId: string; token: string }, body: Record<string, string | string[] | undefined>,
@@ -43,9 +44,9 @@ async function prepareRewardEdit(
   const stored = await isWelcomeReward(streamerId, reward.twitchRewardId);
   // What an interrupted save could have left behind: the same title, hidden and taking text. It can only be deleted.
   const unstored = !stored && current.title === WELCOME_REWARD_TITLE && !current.is_enabled && current.is_user_input_required;
+  // Said, rather than reported as saved with those changes dropped.
+  if (unstored && [changes.title, changes.is_enabled, changes.cost].some((v) => v !== undefined)) return { error: 'welcome_reward_leftover' };
   if (stored || unstored) lockWelcomeFields(changes);
-  // Renaming an unstored one would get past the check above on the next edit.
-  if (unstored) delete changes.title;
   return { changes, current };
 }
 
@@ -87,7 +88,8 @@ async function applyRewardEdit(
  * @param res - Express response; redirects to `/channel-points?success=reward_updated` on success
  *   (including when nothing changed, which sends no Twitch update but still syncs the pricing cooldown), or to `/channel-points?error=<code>`
  *   if the requester isn't a streamer (`not_a_streamer`), the reward ID isn't a valid UUID
- *   (`invalid_reward_id`), a supplied field is invalid (`invalid_reward_fields`), Twitch has no such
+ *   (`invalid_reward_id`), a supplied field is invalid (`invalid_reward_fields`), it is a welcome setup leftover being
+ *   renamed, enabled or repriced (`welcome_reward_leftover`), Twitch has no such
  *   reward, or none this app created (`reward_not_found`), or reading or updating it fails (`update_failed`, including a 403
  *   for a reward this app didn't create, or a 401 needing reconnection).
  */

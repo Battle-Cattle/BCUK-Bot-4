@@ -35,8 +35,22 @@
       <p class="hint hint-compact text-danger mt-05">Your Twitch account has changed — reconnect Twitch before switching welcomes on.</p>
       <% } else if (welcome.warning === 'not_redeemable') { %>
       <p class="hint hint-compact text-danger mt-05">Viewers can't set a welcome properly: the reward is missing, disabled or was changed on Twitch. Check the cost and save to repair it.</p>
+      <% } else if (welcome.warning === 'unknown') { %>
+      <p class="hint hint-compact mt-05">Couldn't check the reward on Twitch. Reload the page to try again.</p>
       <% } else if (welcome.warning === 'still_visible') { %>
       <p class="hint hint-compact text-danger mt-05">The reward is still enabled on Twitch. Save to disable it.</p>
+      <% } %>
+      <% for (const r of welcome.stranded ?? []) { %>
+      <form method="POST" action="/welcome-messages/reward-dismissed" class="form-row-wrap items-center mt-05">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+        <input type="hidden" name="account" value="<%= r.accountId %>">
+        <input type="hidden" name="reward" value="<%= r.rewardId %>">
+        <p class="hint hint-compact text-danger form-col-grow">
+          Viewers may still be able to redeem “Set your welcome message” on <%= r.current ? 'your channel' : 'a Twitch channel you connected before' %>,
+          and won't be welcomed or refunded. Connect that account to hide it, or disable it on Twitch and dismiss this.
+        </p>
+        <button type="submit" class="btn btn-ghost btn-sm" aria-label="Dismiss the warning for <%= r.current ? 'your channel' : 'earlier Twitch account ' + r.accountId %>">Dismiss</button>
+      </form>
       <% } %>
     </div>
   </div>

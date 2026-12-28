@@ -39,7 +39,7 @@ const rejected = { ok: false, problem: 'link' } as const;
  * @returns The settings.
  */
 function settings(over: { enabled?: boolean; rewardId?: string | null; connectedAccountId?: string | null; ownsWelcomes?: boolean } = {}) {
-  return { enabled: true, rewardId: 'welcome', connectedAccountId: '900', ownsWelcomes: true, ...over };
+  return { enabled: true, rewardId: 'welcome', connectedAccountId: '900', ownsWelcomes: true, welcomeAccountId: '900', ...over };
 }
 
 beforeEach(() => {

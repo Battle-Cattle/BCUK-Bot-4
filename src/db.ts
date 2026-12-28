@@ -337,7 +337,7 @@ export {
 } from './db/passkeyEnrollmentCodes';
 export type { EnrollmentCodeResult } from './db/passkeyEnrollmentCodes';
 
-export { listViewerWelcomes, updateViewerWelcomeMessage, claimViewerWelcome, getViewerWelcomeMessage, getViewerWelcomeSettings, isViewerWelcomeUsed, releaseViewerWelcome } from './db/viewerWelcome';
-export type { ViewerWelcome, ViewerWelcomeEditor, RedeemedViewerWelcome, ViewerWelcomeSettings, ViewerWelcomeState } from './db/viewerWelcome';
+export { listViewerWelcomes, updateViewerWelcomeMessage, claimViewerWelcome, getViewerWelcomeMessage, getViewerWelcomeSettings, isViewerWelcomeUsed, releaseViewerWelcome, markWelcomeRewardShown, markWelcomeRewardHidden, listLiveWelcomeRewards } from './db/viewerWelcome';
+export type { ViewerWelcome, ViewerWelcomeEditor, RedeemedViewerWelcome, ViewerWelcomeSettings, ViewerWelcomeState, LiveWelcomeReward, ViewerWelcomeClaim } from './db/viewerWelcome';
 export { hasViewerWelcome } from './db/viewerWelcomeCache';
 export { saveRedeemedViewerWelcome, deleteViewerWelcome, enableViewerWelcomes, disableViewerWelcomes, adoptViewerWelcomeAccount } from './db/viewerWelcomeWrites';

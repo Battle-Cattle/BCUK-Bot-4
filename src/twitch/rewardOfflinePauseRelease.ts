@@ -1,12 +1,13 @@
 // Unpauses what the offline reward pause paused before a streamer is removed, disconnected or connected to another
 // Twitch account (#1493): afterwards the ledger row is gone, or the token can no longer manage the old rewards.
+// The welcome reward is hidden first for the same reason, and repaired afterwards (#1630).
 import { createLogger } from '../shared/logger';
 import { withTimeout } from '../shared/withTimeout';
-import { getStreamerById, listBotPausedRewardIds } from '../db';
+import { getStreamerById, listBotPausedRewardIds, listLiveWelcomeRewards } from '../db';
 import { holdPauses, resumePauses } from './rewardOfflinePauseState';
 import { queueForStreamer } from './rewardOfflinePauseQueue';
 import { unpauseRewards } from './rewardOfflineUnpausePass';
-import { hideWelcomeReward } from './welcome/welcomeReward';
+import { hideWelcomeReward, resyncWelcomeReward } from './welcome/welcomeReward';
 
 const log = createLogger('RewardOfflinePause');
 
@@ -71,12 +72,29 @@ async function hideWelcome(streamerId: number): Promise<void> {
   } catch (err) {
     log.warn(`Could not hide the welcome reward of streamer ${streamerId} before the change:`, err);
   }
+  await logLiveWelcomeRewards(streamerId);
+}
+
+/**
+ * Logs the welcome rewards that may still be redeemable: removing the streamer deletes the only other record.
+ * @param streamerId - The streamer's `streamer.id`.
+ */
+async function logLiveWelcomeRewards(streamerId: number): Promise<void> {
+  try {
+    const live = await withTimeout(listLiveWelcomeRewards(streamerId), LIST_WAIT_MS, 'Listing live welcome rewards');
+    for (const { accountId, rewardId } of live) {
+      log.error(`Welcome reward ${rewardId} of streamer ${streamerId} may still be redeemable on Twitch account ${accountId}`);
+    }
+  } catch (err) {
+    log.error(`Could not list the welcome rewards still live for streamer ${streamerId}:`, err);
+  }
 }
 
 /**
  * Makes a change that removes or replaces streamers' credentials, unpausing their rewards first while the old token still
  * works, disabling their welcome reward, and holding their pauses until the change is made. The change is made even when
- * either fails.
+ * either fails. Afterwards, without waiting, the welcome reward is brought back in line with whatever the change left
+ * connected, so a refused or failed change doesn't leave it hidden.
  * @param streamerIds - `streamer.id` of each streamer the change affects; the caller has checked it may change them.
  * @param change - The removal, disconnect or replacement. It is told whether every streamer's rewards were unpaused or
  *   logged; when false, it must not delete ledger rows itself.
@@ -91,5 +109,7 @@ export async function withRewardsReleased<T>(streamerIds: number[], change: (rec
     return await change(recorded.every(Boolean));
   } finally {
     streamerIds.forEach(resumePauses);
+    // After the holds are gone, or it would do nothing.
+    streamerIds.forEach((id) => { void resyncWelcomeReward(id); });
   }
 }

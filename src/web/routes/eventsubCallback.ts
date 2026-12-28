@@ -5,6 +5,7 @@ import {
 } from '../../db';
 import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { withTokenLock } from '../../twitch/twitchUserTokens';
+import { resyncWelcomeReward } from '../../twitch/welcome/welcomeReward';
 import { exchangeCode, getUserFromToken } from '../../twitch/twitchUserTokens';
 import { TWITCH_EVENTSUB_REDIRECT_URI } from '../../shared/config';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
@@ -86,7 +87,8 @@ async function saveConnection(
   const current = await getStreamerById(streamer.id);
   if (!current || !isExpectedTwitchAccount(current.twitch_name, login)) return false;
   const save = (): Promise<boolean> => withTokenLock(streamer.id, () => saveStreamerToken(streamer.id, token, login));
-  if (!streamer.twitch_user_id || streamer.twitch_user_id === token.twitchUserId) return save();
+  // The row as it is now: another callback may have connected an account since the one passed in was read.
+  if (!current.twitch_user_id || current.twitch_user_id === token.twitchUserId) return save();
   let saved = false;
   await withRewardsReleased([streamer.id], async (recorded) => {
     saved = await save();
@@ -122,6 +124,8 @@ async function activateConnection(streamerId: number, account: { login: string; 
   reloadEventSubSubscriptions();
   // Last, so a failure here leaves the new connection fully set up.
   await retireOtherAccountsWelcomes(streamerId, account.id);
+  // Not awaited: it can take several Twitch calls, and the streamer is waiting for the redirect.
+  void resyncWelcomeReward(streamerId);
 }
 
 // GET /auth/twitch/eventsub/callback

@@ -5,7 +5,7 @@ vi.mock('../../twitch/twitchUserTokens', () => ({ getValidToken: vi.fn() }));
 
 import { getCustomRewards } from '../../twitch/twitchRewardsApi';
 import { getValidToken } from '../../twitch/twitchUserTokens';
-import { fetchStreamerRewards } from './streamerRewards';
+import { fetchStreamerRewards, listStreamerRewards } from './streamerRewards';
 
 const log = { warn: vi.fn() } as any;
 const streamer = { id: 1, twitch_user_id: 'tuid-1' } as any;
@@ -44,5 +44,16 @@ describe('fetchStreamerRewards', () => {
     vi.mocked(getCustomRewards).mockRejectedValue(new Error('500'));
     expect(await fetchStreamerRewards(streamer, log)).toEqual([]);
     expect(log.warn).toHaveBeenCalled();
+  });
+});
+
+describe('listStreamerRewards', () => {
+  it('tells a failure apart from having no rewards', async () => {
+    vi.mocked(getValidToken).mockResolvedValue('tok');
+    vi.mocked(getCustomRewards).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('500'));
+    expect(await listStreamerRewards(streamer, log)).toEqual([]);
+    expect(await listStreamerRewards(streamer, log)).toBeNull();
+    vi.mocked(getValidToken).mockResolvedValue(null);
+    expect(await listStreamerRewards(streamer, log)).toBeNull();
   });
 });

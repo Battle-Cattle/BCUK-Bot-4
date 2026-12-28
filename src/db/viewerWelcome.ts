@@ -1,6 +1,8 @@
 // Custom welcome messages (#1513): the message each viewer set with channel points
-// (`viewer_welcome_message`) and the streamer's switch and reward (`streamer.welcome_*`). A pure DB layer:
+// (`viewer_welcome_message`), the streamer's switch and reward (`streamer.welcome_*`) and each account's reward
+// (`welcome_reward_account`). A pure DB layer:
 // the viewer-id cache is invalidated by the wrappers in viewerWelcomeWrites.ts.
+import { randomUUID } from 'node:crypto';
 import mysql from 'mysql2/promise';
 import { getPool, withTransaction } from './pool';
 import { fromBit } from './utils';
@@ -41,6 +43,22 @@ export interface ViewerWelcomeState extends ViewerWelcomeSettings {
   connectedAccountId: string | null;
   /** False while the connected account hasn't taken the welcomes over yet, so none can be stored or posted. */
   ownsWelcomes: boolean;
+  /** Twitch user ID of the account the welcomes and reward belong to, kept through a disconnect. */
+  welcomeAccountId: string | null;
+}
+
+/** A welcome reward the bot showed and hasn't confirmed hiding. */
+export interface LiveWelcomeReward {
+  /** Twitch user ID of the account the reward is on. */
+  accountId: string;
+  /** Twitch reward UUID. */
+  rewardId: string;
+}
+
+/** A claimed welcome: what to post, and the token that gives this claim back. */
+export interface ViewerWelcomeClaim {
+  message: string;
+  token: string;
 }
 
 /**
@@ -194,21 +212,22 @@ export async function isViewerWelcomeUsed(streamerId: number, twitchUserId: stri
  * @param streamStartedAt - When the current stream began; it identifies the stream.
  * @param channelId - Twitch user ID of the channel the viewer chatted in. Only its own welcomes are claimed, which
  * covers a streamer renamed to a new channel but not yet reconnected.
- * @returns The message to post, or null when there is none, welcomes are off, they belong to another account or this
+ * @returns The claim, or null when there is no message, welcomes are off, they belong to another account or this
  * stream's is already claimed.
  */
 export async function claimViewerWelcome(
   streamerId: number, twitchUserId: string, streamStartedAt: Date, channelId: string | null,
-): Promise<string | null> {
+): Promise<ViewerWelcomeClaim | null> {
   const stream = wholeSeconds(streamStartedAt);
+  const token = randomUUID();
   return withTransaction(async (conn) => {
     const [result] = await conn.execute<mysql.ResultSetHeader>(
-      `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?
+      `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?, welcome_claim_token = ?
        WHERE streamer_id = ? AND twitch_user_id = ? AND message IS NOT NULL
          AND (last_welcomed_stream_started_at IS NULL OR last_welcomed_stream_started_at < ?)
          AND EXISTS (SELECT 1 FROM streamer s WHERE s.id = viewer_welcome_message.streamer_id AND s.welcome_enabled = 1
            AND s.welcome_twitch_user_id = ? AND ${WELCOMES_OF_CONNECTED_ACCOUNT})`,
-      [stream, streamerId, twitchUserId, stream, channelId],
+      [stream, token, streamerId, twitchUserId, stream, channelId],
     );
     if (result.affectedRows !== 1) return null;
     const [rows] = await conn.execute<mysql.RowDataPacket[]>(
@@ -216,24 +235,30 @@ export async function claimViewerWelcome(
       [streamerId, twitchUserId],
     );
     // The UPDATE's row lock is held until commit, so the message it matched is still there.
-    return String(rows[0]!.message);
+    return { message: String(rows[0]!.message), token };
   });
 }
 
 /**
  * Gives back a claimed welcome that was never posted, so the viewer can still be welcomed this stream. The stored
- * start goes back to just before this one, which still refuses any earlier stream. A later stream's claim is left alone.
+ * start goes back to just before this one, which still refuses any earlier stream. A claim made since, of this
+ * stream or a later one, is left alone, even when the row was deleted and created again in between.
  * @param streamerId - The streamer's `streamer.id`.
  * @param twitchUserId - Twitch user ID of the viewer.
  * @param streamStartedAt - The start the welcome was claimed for.
+ * @param token - The claim's token.
+ * @returns True when this claim was given back.
  */
-export async function releaseViewerWelcome(streamerId: number, twitchUserId: string, streamStartedAt: Date): Promise<void> {
+export async function releaseViewerWelcome(
+  streamerId: number, twitchUserId: string, streamStartedAt: Date, token: string,
+): Promise<boolean> {
   const stream = wholeSeconds(streamStartedAt);
-  await getPool().execute(
-    `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?
-     WHERE streamer_id = ? AND twitch_user_id = ? AND last_welcomed_stream_started_at = ?`,
-    [new Date(stream.getTime() - 1000), streamerId, twitchUserId, stream],
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE viewer_welcome_message SET last_welcomed_stream_started_at = ?, welcome_claim_token = NULL
+     WHERE streamer_id = ? AND twitch_user_id = ? AND welcome_claim_token = ?`,
+    [new Date(stream.getTime() - 1000), streamerId, twitchUserId, token],
   );
+  return result.affectedRows > 0;
 }
 
 /**
@@ -265,25 +290,96 @@ export async function getViewerWelcomeSettings(streamerId: number): Promise<View
     rewardId: row.welcome_reward_id === null ? null : String(row.welcome_reward_id),
     connectedAccountId: row.twitch_user_id === null ? null : String(row.twitch_user_id),
     ownsWelcomes: row.twitch_user_id === null || row.twitch_user_id === row.welcome_twitch_user_id,
+    welcomeAccountId: row.welcome_twitch_user_id === null ? null : String(row.welcome_twitch_user_id),
   };
 }
 
 /**
  * Switches welcomes on with their reward, only while the streamer's connected account is the one given and owns
- * the welcomes, so a change of account meanwhile can't bring another channel's reward back.
+ * the welcomes, so a change of account meanwhile can't bring another channel's reward back. The reward is also
+ * remembered as that account's, not yet shown when it is a new one.
  * @param streamerId - The streamer's `streamer.id`.
  * @param rewardId - Twitch reward UUID of the welcome reward, created for that account.
  * @param accountId - Twitch user ID of the account the reward belongs to.
  * @returns False when the streamer is on another account or it hasn't taken the welcomes over, so nothing changed.
  */
 export async function enableViewerWelcomes(streamerId: number, rewardId: string, accountId: string): Promise<boolean> {
-  const [result] = await getPool().execute<mysql.ResultSetHeader>(
-    `UPDATE streamer SET welcome_enabled = 1, welcome_reward_id = ?
-     WHERE id = ? AND twitch_user_id = ? AND welcome_twitch_user_id = ?`,
-    [rewardId, streamerId, accountId, accountId],
+  return withTransaction(async (conn) => {
+    const [result] = await conn.execute<mysql.ResultSetHeader>(
+      `UPDATE streamer SET welcome_enabled = 1, welcome_reward_id = ?
+       WHERE id = ? AND twitch_user_id = ? AND welcome_twitch_user_id = ?`,
+      [rewardId, streamerId, accountId, accountId],
+    );
+    // Matched rows are counted, so saving the same settings again still reports true.
+    if (result.affectedRows === 0) return false;
+    await rememberReward(conn, streamerId, { accountId, rewardId }, false);
+    return true;
+  });
+}
+
+/**
+ * Records an account's welcome reward. What is known about the same reward already is kept.
+ * @param conn - The transaction to write in.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param reward - The account and its reward.
+ * @param maybeLive - Whether a reward not recorded before may be showing.
+ */
+async function rememberReward(
+  conn: mysql.PoolConnection, streamerId: number, reward: LiveWelcomeReward, maybeLive: boolean,
+): Promise<void> {
+  // MySQL applies the assignments left to right, so reward_id must stay last: the condition reads the old value.
+  await conn.execute(
+    `INSERT INTO welcome_reward_account (streamer_id, twitch_user_id, reward_id, maybe_live)
+     VALUES (?, ?, ?, ?) AS new_row
+     ON DUPLICATE KEY UPDATE
+       maybe_live = IF(welcome_reward_account.reward_id = new_row.reward_id, welcome_reward_account.maybe_live, new_row.maybe_live),
+       reward_id = new_row.reward_id`,
+    [streamerId, reward.accountId, reward.rewardId, maybeLive ? 1 : 0],
   );
-  // Matched rows are counted, so saving the same settings again still reports true.
+}
+
+/**
+ * Records that the welcome reward is about to be shown, only while welcomes are on with it on the connected account.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param accountId - Twitch user ID of the account the reward is on.
+ * @param rewardId - Twitch reward UUID.
+ * @returns False when the switch, reward or account has changed, so it must not be shown.
+ */
+export async function markWelcomeRewardShown(streamerId: number, accountId: string, rewardId: string): Promise<boolean> {
+  const [result] = await getPool().execute<mysql.ResultSetHeader>(
+    `UPDATE welcome_reward_account a JOIN streamer s ON s.id = a.streamer_id SET a.maybe_live = 1
+     WHERE a.streamer_id = ? AND a.twitch_user_id = ? AND a.reward_id = ? AND s.welcome_enabled = 1
+       AND s.twitch_user_id = a.twitch_user_id AND s.welcome_twitch_user_id = a.twitch_user_id
+       AND s.welcome_reward_id = a.reward_id`,
+    [streamerId, accountId, rewardId],
+  );
   return result.affectedRows > 0;
+}
+
+/**
+ * Records that a welcome reward can no longer be redeemed: it was hidden, is gone, or the streamer says so.
+ * @param streamerId - The streamer's `streamer.id`; another streamer's row is never touched.
+ * @param accountId - Twitch user ID of the account the reward is on.
+ * @param rewardId - Twitch reward UUID; a reward since replaced is left alone.
+ */
+export async function markWelcomeRewardHidden(streamerId: number, accountId: string, rewardId: string): Promise<void> {
+  await getPool().execute(
+    'UPDATE welcome_reward_account SET maybe_live = 0 WHERE streamer_id = ? AND twitch_user_id = ? AND reward_id = ?',
+    [streamerId, accountId, rewardId],
+  );
+}
+
+/**
+ * Lists the streamer's welcome rewards that may still be redeemable, on any account.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @returns Each account with its reward.
+ */
+export async function listLiveWelcomeRewards(streamerId: number): Promise<LiveWelcomeReward[]> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    'SELECT twitch_user_id, reward_id FROM welcome_reward_account WHERE streamer_id = ? AND maybe_live = 1 ORDER BY twitch_user_id',
+    [streamerId],
+  );
+  return rows.map((r) => ({ accountId: String(r.twitch_user_id), rewardId: String(r.reward_id) }));
 }
 
 /**
@@ -296,8 +392,10 @@ export async function disableViewerWelcomes(streamerId: number): Promise<void> {
 
 /**
  * Records which Twitch account a streamer's welcomes belong to. When they belonged to another one, that
- * channel's welcomes are deleted and welcomes are switched off, forgetting its reward. Does nothing unless the
- * row's token is still that account's, so a connection since replaced or disconnected can't retire anything.
+ * channel's welcomes are deleted and welcomes are switched off. Its reward is remembered as that account's, the
+ * new account's remembered one (if any) takes its place, and unfinished accepted redemptions are turned into
+ * refunds so a replay can't bring a deleted welcome back. Does nothing unless the row's token is still that
+ * account's, so a connection since replaced or disconnected can't retire anything.
  * @param streamerId - The streamer's `streamer.id`.
  * @param twitchUserId - Twitch user ID of the account being connected.
  * @returns True when another account's welcomes were retired.
@@ -305,7 +403,7 @@ export async function disableViewerWelcomes(streamerId: number): Promise<void> {
 export async function adoptViewerWelcomeAccount(streamerId: number, twitchUserId: string): Promise<boolean> {
   return withTransaction(async (conn) => {
     const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-      'SELECT twitch_user_id, welcome_twitch_user_id FROM streamer WHERE id = ? FOR UPDATE',
+      'SELECT twitch_user_id, welcome_twitch_user_id, welcome_reward_id, welcome_enabled FROM streamer WHERE id = ? FOR UPDATE',
       [streamerId],
     );
     const row = rows[0];
@@ -313,7 +411,21 @@ export async function adoptViewerWelcomeAccount(streamerId: number, twitchUserId
     const changed = row.welcome_twitch_user_id !== null;
     if (changed) {
       await conn.execute('DELETE FROM viewer_welcome_message WHERE streamer_id = ?', [streamerId]);
-      await conn.execute('UPDATE streamer SET welcome_enabled = 0, welcome_reward_id = NULL WHERE id = ?', [streamerId]);
+      if (row.welcome_reward_id !== null) {
+        const outgoing = { accountId: String(row.welcome_twitch_user_id), rewardId: String(row.welcome_reward_id) };
+        await rememberReward(conn, streamerId, outgoing, fromBit(row.welcome_enabled));
+      }
+      await conn.execute(
+        `UPDATE streamer SET welcome_enabled = 0, welcome_reward_id =
+           (SELECT reward_id FROM welcome_reward_account WHERE streamer_id = ? AND twitch_user_id = ?)
+         WHERE id = ?`,
+        [streamerId, twitchUserId, streamerId],
+      );
+      await conn.execute(
+        `UPDATE redemption_handled SET welcome_verdict = 'refunded'
+         WHERE streamer_id = ? AND welcome_verdict = 'accepted' AND handled_at IS NULL`,
+        [streamerId],
+      );
     }
     await conn.execute('UPDATE streamer SET welcome_twitch_user_id = ? WHERE id = ?', [twitchUserId, streamerId]);
     return changed;

@@ -1,0 +1,15 @@
+{
+  "_comment": "Illustrative data for ui-check only. The welcome switch with rewards that may still be redeemable on channels that aren't usably connected (#1630).",
+  "extends": "viewer-welcomes.json",
+  "locals": {
+    "welcome": {
+      "enabled": true,
+      "connected": false,
+      "warning": null,
+      "stranded": [
+        { "accountId": "101", "rewardId": "123e4567-e89b-42d3-a456-426614174000", "current": true },
+        { "accountId": "102", "rewardId": "123e4567-e89b-42d3-a456-426614174001", "current": false }
+      ]
+    }
+  }
+}

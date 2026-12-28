@@ -4,14 +4,16 @@ import { withTimeout } from '../../shared/withTimeout';
 import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
-import { getViewerWelcomeSettings, type DbStreamerEventSub } from '../../db';
+import {
+  getViewerWelcomeSettings, listLiveWelcomeRewards, markWelcomeRewardHidden, type DbStreamerEventSub, type LiveWelcomeReward,
+} from '../../db';
 import type { TwitchCustomReward } from '../../twitch/twitchRewardsApi';
 import { enableWelcomeReward, disableWelcomeReward } from '../../twitch/welcome/welcomeReward';
-import { parsePositiveIntId, parseCheckboxField } from './validation';
+import { parsePositiveIntId, parseCheckboxField, parseRewardIdParam } from './validation';
 import { requireStreamer } from './viewHelpers';
 import { logAndRedirectError, redirectWithError } from './errorHandling';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
-import { fetchStreamerRewards } from './streamerRewards';
+import { listStreamerRewards } from './streamerRewards';
 
 const log = createLogger('ViewerWelcomesSettings');
 export const router = Router();
@@ -38,8 +40,10 @@ export interface WelcomePanel {
   ownsWelcomes: boolean;
   /** The cost to fill the form with, or null to leave it blank because the reward's own cost couldn't be read. */
   cost: number | null;
-  /** What is wrong with the reward on Twitch, if anything: a `welcome_*` warning key, or null. */
-  warning: 'not_redeemable' | 'still_visible' | null;
+  /** What is wrong with the reward on Twitch, if anything, or `unknown` when it couldn't be checked. */
+  warning: 'not_redeemable' | 'still_visible' | 'unknown' | null;
+  /** Rewards that may still be redeemable on an account that isn't usably connected, so nothing here can hide them. */
+  stranded: (LiveWelcomeReward & { current: boolean })[];
 }
 
 /**
@@ -48,10 +52,25 @@ export interface WelcomePanel {
  * @param reward - The reward as listed, or undefined when it wasn't found.
  * @returns The warning, or null when they agree.
  */
-function rewardWarning(enabled: boolean, reward: TwitchCustomReward | undefined): WelcomePanel['warning'] {
+function rewardWarning(enabled: boolean, reward: TwitchCustomReward | undefined): 'not_redeemable' | 'still_visible' | null {
   if (!enabled) return reward?.is_enabled ? 'still_visible' : null;
   const usable = reward?.is_enabled && reward.is_user_input_required && !reward.should_redemptions_skip_request_queue;
   return usable ? null : 'not_redeemable';
+}
+
+/**
+ * The warning to show about the reward.
+ * @param connected - Whether the reward could be asked about at all.
+ * @param enabled - Whether welcomes are on.
+ * @param failed - Whether listing the rewards failed.
+ * @param reward - The reward as listed, or undefined when it wasn't found.
+ * @returns The warning, or null.
+ */
+function panelWarning(
+  connected: boolean, enabled: boolean, failed: boolean, reward: TwitchCustomReward | undefined,
+): WelcomePanel['warning'] {
+  if (!connected) return null;
+  return failed ? 'unknown' : rewardWarning(enabled, reward);
 }
 
 /**
@@ -61,22 +80,27 @@ function rewardWarning(enabled: boolean, reward: TwitchCustomReward | undefined)
  * @throws {TimeoutError} If the settings aren't read in time.
  */
 export async function loadWelcomePanel(streamer: DbStreamerEventSub | null | undefined): Promise<WelcomePanel | null> {
-  const settings = streamer
-    ? await withTimeout(getViewerWelcomeSettings(streamer.id), SETTINGS_READ_TIMEOUT_MS, 'Welcome settings read')
-    : null;
+  const [settings, live] = streamer
+    ? await withTimeout(
+      Promise.all([getViewerWelcomeSettings(streamer.id), listLiveWelcomeRewards(streamer.id)]),
+      SETTINGS_READ_TIMEOUT_MS, 'Welcome settings read',
+    )
+    : [null, []];
   if (!streamer || !settings) return null;
-  const { enabled, rewardId, ownsWelcomes } = settings;
+  const { enabled, rewardId, ownsWelcomes, welcomeAccountId } = settings;
   const connected = !!streamer.eventsub_access_token && !(streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name));
   const rewards = connected
-    ? await withTimeout(fetchStreamerRewards(streamer, log), REWARD_LOOKUP_TIMEOUT_MS, 'Welcome reward lookup')
-      .catch((err: unknown) => { log.warn('Welcome reward lookup gave up:', err); return []; })
+    ? await withTimeout(listStreamerRewards(streamer, log), REWARD_LOOKUP_TIMEOUT_MS, 'Welcome reward lookup')
+      .catch((err: unknown) => { log.warn('Welcome reward lookup gave up:', err); return null; })
     : [];
-  const reward = rewards.find((r) => r.id === rewardId);
+  const reward = rewards?.find((r) => r.id === rewardId);
   return {
     enabled, connected, rewardId, ownsWelcomes,
+    stranded: live.filter((r) => !connected || r.accountId !== streamer.twitch_user_id)
+      .map((r) => ({ ...r, current: r.accountId === welcomeAccountId })),
     // A default in place of a cost that couldn't be read would overwrite it on the next save.
     cost: reward?.cost ?? (rewardId ? null : DEFAULT_WELCOME_COST),
-    warning: connected ? rewardWarning(enabled, reward) : null,
+    warning: panelWarning(connected, enabled, rewards === null, reward),
   };
 }
 
@@ -103,5 +127,32 @@ router.post('/settings', requireAuth, csrfProtection, async (req, res) => {
     res.redirect(`${PAGE}?success=${enabled ? 'welcome_on' : 'welcome_off'}`);
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Welcome switch error:', err, basePath: PAGE, errorCode: 'welcome_switch_failed' });
+  }
+});
+
+// Twitch user IDs are digits; the column holds up to 50 characters.
+const TWITCH_ACCOUNT_ID = /^\d{1,50}$/;
+
+/**
+ * POST /welcome-messages/reward-dismissed — drops the warning about a reward that may still be redeemable, for a
+ * streamer who has disabled or deleted it on Twitch themselves. Nothing is sent to Twitch.
+ * @param req - Express request; reads the `account` and `reward` form fields.
+ * @param res - Express response; redirects to `/welcome-messages?success=welcome_dismissed`, or to
+ *   `/welcome-messages?error=<code>`: `not_a_streamer`, or `welcome_switch_failed` for a bad field or a failed save.
+ */
+router.post('/reward-dismissed', requireAuth, csrfProtection, async (req, res) => {
+  try {
+    const streamer = await requireStreamer(req, res, NOT_A_STREAMER_REDIRECT);
+    if (!streamer) return;
+
+    const { account, reward } = req.body as Record<string, unknown>;
+    const rewardId = typeof reward === 'string' ? parseRewardIdParam(reward) : null;
+    if (typeof account !== 'string' || !TWITCH_ACCOUNT_ID.test(account) || rewardId === null) {
+      return redirectWithError(res, PAGE, 'welcome_switch_failed');
+    }
+    await markWelcomeRewardHidden(streamer.id, account, rewardId);
+    res.redirect(`${PAGE}?success=welcome_dismissed`);
+  } catch (err) {
+    logAndRedirectError({ res, log, logLabel: 'Welcome reward dismiss error:', err, basePath: PAGE, errorCode: 'welcome_switch_failed' });
   }
 });

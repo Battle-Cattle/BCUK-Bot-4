@@ -2,8 +2,11 @@
 // is created disabled and its ID stored before viewers can see it, so no redemption is ever treated as an
 // ordinary reward's, and a part-way failure leaves at most a hidden reward. It isn't adopted later, as nothing
 // proves a same-titled reward was made for welcomes: the streamer deletes it and saves again.
+// Showing it is recorded first and cleared only once it is confirmed hidden or gone (#1630), so a reward left
+// live by a disconnect or account change is known, and connecting that account again repairs it.
 import {
-  getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
+  getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes, markWelcomeRewardShown,
+  markWelcomeRewardHidden,
 } from '../../db';
 import type { DbStreamerEventSub, ViewerWelcomeState } from '../../db';
 import { createLogger } from '../../shared/logger';
@@ -95,27 +98,30 @@ async function enable(
 }
 
 /**
- * Makes the stored reward redeemable at its cost.
+ * Makes the stored reward redeemable, recording that first.
  * @param streamerId - The streamer's `streamer.id`.
  * @param broadcaster - The account the reward belongs to.
  * @param rewardId - The reward.
- * @param cost - Channel point cost.
- * @param releasedBefore - The streamer's release count when the save began.
+ * @param cost - Channel point cost, or undefined to leave it as it is.
+ * @param releasedBefore - The streamer's release count when the caller began.
  * @returns Null when Twitch accepted it, `welcome_reward_pending` when it may not have, or `welcome_reconnect` when
- *   the credentials were being removed, leaving it hidden.
+ *   the credentials were being removed or the switch or account changed, leaving it hidden.
  */
 async function show(
-  streamerId: number, broadcaster: Broadcaster, rewardId: string, cost: number, releasedBefore: number | undefined,
+  streamerId: number, broadcaster: Broadcaster, rewardId: string, cost: number | undefined, releasedBefore: number | undefined,
 ): Promise<WelcomeRewardError | null> {
-  // A release only waits so long for this save, then removes the credentials. One that began before now may not have
-  // seen this reward's ID, so it must not be shown at all.
+  // A release only waits so long for this, then removes the credentials, so one that began since the caller did
+  // means it must not be shown at all.
   const releasing = (): boolean => releases.get(streamerId) !== releasedBefore || isHeld(streamerId);
-  if (releasing()) return 'welcome_reconnect';
+  if (releasing() || !(await markWelcomeRewardShown(streamerId, broadcaster.accountId, rewardId)) || releasing()) {
+    return 'welcome_reconnect';
+  }
   let shown: WelcomeRewardError | null = null;
   try {
     // Never `is_paused`: that belongs to the offline pause.
     await updateCustomReward(broadcaster.accountId, rewardId, broadcaster.token, {
-      cost, is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false,
+      ...(cost === undefined ? {} : { cost }),
+      is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false,
     });
   } catch (err) {
     // Not rolled back: Twitch may have applied it, and welcomes on with a hidden reward is safe.
@@ -126,6 +132,7 @@ async function show(
   if (!releasing()) return shown;
   try {
     await updateCustomReward(broadcaster.accountId, rewardId, broadcaster.token, { is_enabled: false });
+    await markWelcomeRewardHidden(streamerId, broadcaster.accountId, rewardId);
   } catch (err) {
     log.warn(`Could not hide the welcome reward of streamer ${streamerId} after their connection changed:`, err);
   }
@@ -169,6 +176,7 @@ export function enableWelcomeReward(streamerId: number, cost: number): Promise<W
 
 /** The reward to hide, and the credentials for it: null when they can't be used. */
 interface HideTarget {
+  accountId: string;
   rewardId: string;
   broadcaster: Broadcaster | null;
 }
@@ -180,12 +188,16 @@ interface HideTarget {
  */
 async function hideTargetOf(streamerId: number): Promise<HideTarget | null> {
   const settings = await getViewerWelcomeSettings(streamerId);
-  if (!settings?.rewardId || !settings.ownsWelcomes) return null;
-  return { rewardId: settings.rewardId, broadcaster: await broadcasterOf(await getStreamerById(streamerId)) };
+  if (!settings?.rewardId || !settings.welcomeAccountId || !settings.ownsWelcomes) return null;
+  const broadcaster = await broadcasterOf(await getStreamerById(streamerId));
+  // The account may have changed between the two reads, and asking another one about this reward would answer
+  // that it is gone.
+  const own = broadcaster?.accountId === settings.welcomeAccountId ? broadcaster : null;
+  return { accountId: settings.welcomeAccountId, rewardId: settings.rewardId, broadcaster: own };
 }
 
 /**
- * Disables a reward on Twitch.
+ * Disables a reward on Twitch and records that it is.
  * @param streamerId - The streamer's `streamer.id`.
  * @param reading - The reward to hide, being read.
  * @returns False when it may still be redeemable.
@@ -194,17 +206,53 @@ async function hide(streamerId: number, reading: Promise<HideTarget | null>): Pr
   try {
     const target = await reading;
     if (!target) return true;
-    const { rewardId, broadcaster } = target;
+    const { accountId, rewardId, broadcaster } = target;
     // It can't be reached, so it may still be enabled.
     if (!broadcaster) return false;
     // Gone from Twitch already counts as hidden.
-    if (!(await getCustomReward(broadcaster.accountId, rewardId, broadcaster.token))) return true;
-    await updateCustomReward(broadcaster.accountId, rewardId, broadcaster.token, { is_enabled: false });
+    if (await getCustomReward(accountId, rewardId, broadcaster.token)) {
+      await updateCustomReward(accountId, rewardId, broadcaster.token, { is_enabled: false });
+    }
+    // Best-effort: Twitch is done, and a record left behind only warns.
+    await markWelcomeRewardHidden(streamerId, accountId, rewardId).catch((err: unknown) => {
+      log.warn(`Could not record the welcome reward of streamer ${streamerId} as hidden:`, err);
+    });
     return true;
   } catch (err) {
     log.warn(`Could not hide the welcome reward of streamer ${streamerId}:`, err);
     return false;
   }
+}
+
+/**
+ * Brings the reward on the connected account back in line with the switch: shown while welcomes are on, else hidden.
+ * Does nothing while disconnected, while the credentials are being changed, or before the connected account has
+ * taken the welcomes over.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param releasedBefore - The streamer's release count when this began.
+ */
+async function resync(streamerId: number, releasedBefore: number | undefined): Promise<void> {
+  if (isHeld(streamerId)) return;
+  const settings = await getViewerWelcomeSettings(streamerId);
+  if (!settings?.rewardId || !settings.ownsWelcomes) return;
+  if (!settings.enabled) {
+    await hide(streamerId, hideTargetOf(streamerId));
+    return;
+  }
+  const broadcaster = await broadcasterOf(await getStreamerById(streamerId));
+  if (broadcaster) await show(streamerId, broadcaster, settings.rewardId, undefined, releasedBefore);
+}
+
+/**
+ * Repairs the reward after the streamer's connection was changed or a change of it was refused. Queued, so it runs
+ * after any hide still going.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @returns Resolves once tried. Never rejects.
+ */
+export function resyncWelcomeReward(streamerId: number): Promise<void> {
+  return runWelcomeExclusive(streamerId, () => resync(streamerId, releases.get(streamerId))).catch((err: unknown) => {
+    log.warn(`Could not resync the welcome reward of streamer ${streamerId}:`, err);
+  });
 }
 
 /**
