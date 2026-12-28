@@ -97,6 +97,19 @@ export function generateApiKeySecret(): { secret: string; hash: string } {
   return { secret, hash: createHash('sha256').update(secret).digest('hex') };
 }
 
+/**
+ * How many unrevoked keys a user holds, out of {@link API_KEY_LIMIT}.
+ * @param discordId Discord snowflake of the key owner.
+ * @returns The count.
+ */
+export async function countActiveApiKeys(discordId: string): Promise<number> {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    'SELECT COUNT(*) AS n FROM api_key WHERE discord_id = ? AND revoked_at IS NULL', [discordId],
+  );
+  // COUNT of one user's keys: far within Number's safe range.
+  return Number(rows[0]?.n ?? 0);
+}
+
 /** What a new key is created with. */
 export interface NewApiKey {
   discordId: string;

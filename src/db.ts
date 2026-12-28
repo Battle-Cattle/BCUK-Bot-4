@@ -262,7 +262,7 @@ export { getEnabledTimerCommandsForScheduler } from './db/timerCommandCache';
 // ─── API keys ────────────────────────────────────────────────────────────────
 
 export type { ActiveApiKey } from './db/apiKeys';
-export { findActiveKeyByHash, getApiKeyDetails, API_KEY_LIMIT, ApiKeyLimitError } from './db/apiKeys';
+export { findActiveKeyByHash, getApiKeyDetails, countActiveApiKeys, API_KEY_LIMIT, ApiKeyLimitError } from './db/apiKeys';
 export type { ManagedApiKey, ManagedApiKeys, ApiKeySettings, NewKeySecret } from './db/apiKeyManagement';
 export {
   listApiKeys,

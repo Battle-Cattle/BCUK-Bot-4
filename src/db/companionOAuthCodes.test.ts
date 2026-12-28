@@ -40,13 +40,21 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+const GRANT = {
+  discordId: '123', codeChallenge: null as string | null, keyName: 'Deck',
+  permissions: ['sfx.play', 'companion.events'] as const,
+};
+
+/** The row a consumed code reads back as. */
+const CODE_ROW = { discord_id: '42', key_name: 'Deck', permissions: 'sfx.play made.up companion.events' };
+
 // ─── createCode ───────────────────────────────────────────────────────────────
 
 describe('createCode', () => {
   it('inserts a hashed code with an expiry and returns the plaintext', async () => {
     const execute = vi.fn().mockResolvedValue([{}]);
     vi.mocked(getPool).mockReturnValue({ execute } as any);
-    const plain = await createCode('123');
+    const plain = await createCode({ ...GRANT, codeChallenge: null });
     expect(plain).toMatch(/^[0-9a-f]{48}$/); // 24 bytes as hex
     const [sql, params] = execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('INSERT INTO companion_oauth_codes');
@@ -54,13 +62,13 @@ describe('createCode', () => {
     expect(params[0]).toBe(sha256hex(plain));
     expect(params[1]).toBe('123');
     expect(params[2]).toBe(60);
-    expect(params[3]).toBeNull();
+    expect(params.slice(3)).toEqual([null, 'Deck', 'sfx.play companion.events']);
   });
 
   it('stores the PKCE challenge with the code when one was sent', async () => {
     const execute = vi.fn().mockResolvedValue([{}]);
     vi.mocked(getPool).mockReturnValue({ execute } as any);
-    await createCode('123', 'challenge');
+    await createCode({ ...GRANT, codeChallenge: 'challenge' });
     const [sql, params] = execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('code_challenge');
     expect(params[3]).toBe('challenge');
@@ -104,13 +112,12 @@ describe('exchangeCodeForToken', () => {
     expect(conn.rollback).toHaveBeenCalledTimes(1);
   });
 
-  it('commits and returns a plaintext token and its owning discord ID when the code is valid', async () => {
+  it('commits, and creates the key the code describes, ignoring a permission it does not know', async () => {
     const execute = vi
       .fn()
       .mockResolvedValueOnce([{ affectedRows: 1 }])
-      .mockResolvedValueOnce([[{ discord_id: '42' }]])
+      .mockResolvedValueOnce([[CODE_ROW]])
       .mockResolvedValueOnce([[{ discord_id: '42' }]]) // owner lock
-      .mockResolvedValueOnce([[]]) // no earlier login key to revoke
       .mockResolvedValueOnce([[{ n: 0 }]]) // keys held
       .mockResolvedValue([{ insertId: 7 }]);
     const conn = buildConn({ execute });
@@ -123,18 +130,20 @@ describe('exchangeCodeForToken', () => {
     expect(conn.commit).toHaveBeenCalledTimes(1);
     expect(conn.rollback).not.toHaveBeenCalled();
     expect(conn.release).toHaveBeenCalledTimes(1);
-    const [tokenSql, tokenParams] = execute.mock.calls[5] as [string, unknown[]];
-    expect(execute.mock.calls[1]![0]).toContain('FOR UPDATE');
-    expect(tokenSql).toContain('INSERT INTO api_key\n');
-    expect(tokenParams[0]).toBe('42');
-    expect(tokenParams[4]).toBe('app_login');
+    const calls = execute.mock.calls as unknown as [string, unknown[]][];
+    expect(calls[1]![0]).toContain('FOR UPDATE');
+    expect(calls[4]![0]).toContain('INSERT INTO api_key\n');
+    expect(calls[4]![1].slice(0, 2)).toEqual(['42', 'Deck']);
+    expect(calls[4]![1][4]).toBe('app_login');
+    expect(calls.slice(5).map((call) => call[1])).toEqual([[7, 'sfx.play'], [7, 'companion.events']]);
+    expect(calls.some((call) => call[0].includes('revoked_at = NOW()'))).toBe(false);
   });
 
   it('rolls back and rethrows if issuing the token fails, leaving the code unconsumed for retry', async () => {
     const execute = vi
       .fn()
       .mockResolvedValueOnce([{ affectedRows: 1 }])
-      .mockResolvedValueOnce([[{ discord_id: '42' }]])
+      .mockResolvedValueOnce([[CODE_ROW]])
       .mockRejectedValueOnce(new Error('insert failed'));
     const conn = buildConn({ execute });
     vi.mocked(getPool).mockReturnValue({ getConnection: vi.fn().mockResolvedValue(conn) } as any);

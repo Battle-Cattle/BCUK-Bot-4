@@ -645,6 +645,9 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
 .login-title { font-size: 1.5rem; font-weight: 700; margin-bottom: .25rem; }
 .login-subtitle { color: var(--muted); font-size: .9rem; margin-bottom: 1.75rem; }
 .login-note { color: var(--muted); font-size: .78rem; margin-top: 1rem; }
+.consent-card { width: min(460px, calc(100vw - 2rem)); margin-block: 1rem; text-align: left; overflow-wrap: anywhere; }
+.consent-card p { margin-bottom: .75rem; }
+.consent-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 
 /* ── Error page ────────────────────────────────────────── */
 .error-page  { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; }

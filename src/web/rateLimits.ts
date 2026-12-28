@@ -89,6 +89,17 @@ export const authLimiter = rateLimit({
   handler: limitReachedHandler('auth'),
 });
 
+/** The app consent page: looser than {@link authLimiter}, which the same login also passes through. */
+export const consentLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: ipKey,
+  message: 'Too many requests, please try again shortly.',
+  handler: limitReachedHandler('consent'),
+});
+
 /**
  * Derives a rate-limit key from the request's IP address.
  * Falls back to socket.remoteAddress, then "unknown" if neither is available.

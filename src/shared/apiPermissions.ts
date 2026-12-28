@@ -14,6 +14,17 @@ export const API_PERMISSIONS = [
 /** One permission an API key can hold. */
 export type ApiPermission = (typeof API_PERMISSIONS)[number];
 
+/** What each permission lets an app do, as the web panel words it. */
+export const API_PERMISSION_LABELS: Readonly<Record<ApiPermission, string>> = {
+  'sfx.play': 'List and play sound effects',
+  'voice.control': 'List voice channels, join and leave',
+  'commands.trigger': 'List and trigger advanced commands',
+  'commands.manage': 'List, enable and disable advanced commands',
+  'raffle.start': 'Start a raffle',
+  'videos.play': 'List and play shared videos',
+  'companion.events': 'Receive companion events and report back on them',
+};
+
 /** The permission for the companion routes. */
 export const COMPANION_PERMISSION: ApiPermission = 'companion.events';
 

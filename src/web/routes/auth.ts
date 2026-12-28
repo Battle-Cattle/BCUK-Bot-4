@@ -2,16 +2,21 @@ import { createLogger } from '../../shared/logger';
 import { Router, type Request, type Response } from 'express';
 import crypto from 'crypto';
 import { DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, DISCORD_CALLBACK_URL } from '../../shared/config';
-import { findUser, createCode } from '../../db';
-import { resolveAccessibleGuilds, establishDashboardSession, type DiscordProfile } from '../loginSession';
+import { findUser, type DbUser } from '../../db';
+import {
+  resolveAccessibleGuilds, establishDashboardSession, regenerateKeepingContents, type DiscordProfile,
+} from '../loginSession';
 import { csrfProtection, oauthStateMatches } from '../csrf';
 import { requireAuth } from '../middleware';
-import { filterQueryParam, isLoopbackRedirectUri } from './validation';
+import { filterQueryParam } from './validation';
 import { renderError, renderView } from './viewHelpers';
 import { fetchWithRetry } from '../../shared/fetchWithRetry';
 
 const log = createLogger('Web');
 const router = Router();
+
+/** How long the consent page can be left before the login has to be started again. */
+const CONSENT_TTL_MS = 10 * 60 * 1000;
 
 /**
  * Error codes `GET /auth/login` accepts via `?error=`: `user_not_found`/`no_guilds` originate from
@@ -23,6 +28,8 @@ const LOGIN_KNOWN_ERRORS = new Set(['user_not_found', 'no_guilds', 'not_whitelis
 // than a caller-supplied path, so the parameter can't be used as an open redirect.
 const LOGIN_RETURN_PATHS: Record<string, string> = {
   passkey: '/user/settings?success=passkey_reauthed',
+  companion: '/companion/consent',
+  'api-keys': '/api-keys',
 };
 
 // ─── Redirect to Discord OAuth2 ─────────────────────────────────────────────
@@ -99,32 +106,30 @@ async function fetchDiscordProfile(accessToken: string): Promise<DiscordProfile>
 }
 
 /**
- * Completes the companion app's loopback OAuth flow, if one is pending on the
- * session: hands back a one-time code via the app's `redirectUri` instead of
- * creating a dashboard session. Re-validates `redirectUri` at point of use
- * (defense-in-depth against session tampering) before minting the code.
- * @param req - Express request; reads and clears `session.companionOAuth`.
- * @param res - Express response; redirected on success, or rendered as a 400
- *   error page if `redirectUri` fails the loopback check.
- * @param discordId - The authenticated user's Discord ID.
- * @returns True if a companion login was pending and the response was already
- *   sent (redirect or error) — the caller must stop. False if there was no
- *   pending companion login and normal dashboard-session creation should proceed.
+ * Hands a pending app login on to the consent page instead of creating a dashboard session. No code
+ * is made here: only the user's Allow does that. The session ID changes, keeping its contents.
+ * @param req - Express request; moves `session.companionOAuth` to `session.companionConsent`.
+ * @param res - Express response; redirected to the consent page when a login was pending.
+ * @param returnTo - Where this OAuth round trip was to end up; only the app flow's own leads to consent,
+ *   so a panel login never turns into an app login.
+ * @param dbUser - The whitelisted user row.
+ * @param profile - The authenticated user's Discord profile.
+ * @returns True if an app login was pending and the response has been sent — the caller must stop.
+ *   False if there was none and normal dashboard-session creation should proceed.
  */
-async function tryCompleteCompanionLogin(req: Request, res: Response, discordId: string): Promise<boolean> {
-  const companionOAuth = req.session.companionOAuth;
-  if (!companionOAuth || Date.now() > companionOAuth.expiresAt) return false;
+async function tryStartAppConsent(
+  req: Request, res: Response, returnTo: string | undefined, dbUser: DbUser, profile: DiscordProfile,
+): Promise<boolean> {
+  const pending = req.session.companionOAuth;
+  if (returnTo !== LOGIN_RETURN_PATHS.companion || !pending || Date.now() > pending.expiresAt) return false;
 
   delete req.session.companionOAuth;
-  if (!isLoopbackRedirectUri(companionOAuth.redirectUri)) {
-    renderError(res, 400, 'Invalid companion redirect URI.', undefined);
-    return true;
-  }
-  const authCode = await createCode(discordId, companionOAuth.codeChallenge ?? null);
-  const redirectUrl = new URL(companionOAuth.redirectUri);
-  redirectUrl.searchParams.set('code', authCode);
-  redirectUrl.searchParams.set('state', companionOAuth.appState);
-  res.redirect(redirectUrl.toString());
+  await regenerateKeepingContents(req, {
+    companionConsent: {
+      ...pending, discordId: profile.id, displayName: dbUser.discord_name?.trim() || profile.username, requestId: crypto.randomBytes(16).toString('hex'), expiresAt: Date.now() + CONSENT_TTL_MS,
+    },
+  });
+  res.redirect(LOGIN_RETURN_PATHS.companion!); // a key of the map above
   return true;
 }
 
@@ -137,18 +142,17 @@ async function tryCompleteCompanionLogin(req: Request, res: Response, discordId:
  * Then either:
  * creates/refreshes the dashboard session as usual (resolving accessible guilds,
  * syncing the display name, regenerating the session), or — if this login was
- * initiated via the companion app's loopback flow (`req.session.companionOAuth`
- * set by companionAuth.ts) — skips session creation entirely and redirects to
- * the companion app's `redirectUri` with a one-time code instead. The
+ * started by an app's loopback flow (`req.session.companionOAuth`, set by
+ * companionAuth.ts) — creates no dashboard session and redirects to the consent
+ * page (`/companion/consent`) instead. The
  * `discord_name` sync is serialized per Discord ID through `runUserMutation`,
  * so it can't race a concurrent admin edit or the name-refresh job on the same
  * user row.
  * @param req - Express request; reads `code`/`state` query params and the stored
  *   `oauthState` session value.
  * @param res - Express response; redirects to `/` (or the allowlisted `oauthState.returnTo`)
- *   on success, or to the companion app's `redirectUri` for the loopback flow. Renders a 400 error
- *   page when the OAuth state is invalid/missing or the companion redirectUri
- *   fails the loopback re-validation check (defense-in-depth), a 403 error page
+ *   on success, or to `/companion/consent` for an app login. Renders a 400 error
+ *   page when the OAuth state is invalid/missing, a 403 error page
  *   when the user is not whitelisted or has no accessible guild, or a 500 error
  *   page if any step of the exchange/profile-fetch/session-save fails.
  */
@@ -188,7 +192,7 @@ router.get('/discord/callback', async (req, res) => {
       );
     }
 
-    if (await tryCompleteCompanionLogin(req, res, profile.id)) return;
+    if (await tryStartAppConsent(req, res, storedOAuth.returnTo, dbUser, profile)) return;
     delete req.session.companionOAuth;
 
     await establishDashboardSession(req, profile, dbUser, accessibleGuilds, { discordAuthAt: Date.now() });

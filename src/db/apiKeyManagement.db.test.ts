@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
-import { getPool, withTransaction } from './pool';
+import { getPool } from './pool';
 import {
   ApiKeyNotFoundError, StaleKeyFormError, createApiKey, listApiKeys, regenerateApiKey, revokeAllApiKeys,
   revokeApiKeyById, updateApiKey,
 } from './apiKeyManagement';
 import { API_KEY_LIMIT, ApiKeyLimitError } from './apiKeys';
-import { issueTokenOnConnection } from './companionTokens';
+import { createCode, exchangeCodeForToken } from './companionOAuthCodes';
 import { insertRow } from '../test-utils/realDbRows';
 import { makeKey } from '../test-utils/apiKeyRows';
 
@@ -41,7 +41,7 @@ describe('createApiKey (real MySQL)', () => {
 
     const results = await Promise.allSettled([
       createApiKey(discordId, settings, createMarker),
-      withTransaction((conn) => issueTokenOnConnection(conn, discordId)),
+      createCode({ discordId, codeChallenge: null, keyName: 'App', permissions: ['companion.events'] }).then((code) => exchangeCodeForToken(code)),
     ]);
 
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
