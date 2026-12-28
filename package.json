@@ -80,7 +80,7 @@
     "@types/supertest": "^7.2.1",
     "@types/web-push": "^3.6.4",
     "@vitest/coverage-v8": "^5.1.2",
-    "@vitest/eslint-plugin": "^1.6.28",
+    "@vitest/eslint-plugin": "^1.6.29",
     "acorn": "^8.19.2",
     "eslint": "^10.17.0",
     "eslint-plugin-jsdoc": "^65.10.0",
