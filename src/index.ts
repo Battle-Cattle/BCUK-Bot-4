@@ -48,6 +48,7 @@ import { pushDashboardEvent } from './web/routes/dashboardEvents';
 import { startCounterScheduler, stopCounterScheduler } from './commands/counterScheduler';
 import { startRewardPricingScheduler, stopRewardPricingScheduler } from './twitch/pricing/rewardPricingScheduler';
 import { startRewardOfflinePause, stopRewardOfflinePause } from './twitch/rewardOfflinePause';
+import { abortTwitchReads } from './twitch/twitchApi';
 import { registerRewardPricingRuntime } from './twitch/pricing/rewardPricingService';
 import { startTimerCommandScheduler, stopTimerCommandScheduler, registerTimerCommandsRuntime } from './twitch/timers/timerCommandScheduler';
 import { createLogger, flushLogs } from './shared/logger';
@@ -203,8 +204,8 @@ async function shutdown(signal: string): Promise<void> {
 }
 
 /**
- * The teardown steps of {@link shutdown}, in order: owner alerts, the web panel, the rate-limited paths file, transcodes and
- * schedulers, EventSub and the monitor, the bots, audio, then the DB pool.
+ * The teardown steps of {@link shutdown}, in order: owner alerts, the web panel, the rate-limited paths file, Twitch reads,
+ * transcodes and schedulers, EventSub and the monitor, the bots, audio, then the DB pool.
  * @returns Resolves once every step has run; a failing step is logged and skipped (see {@link safeStop}).
  */
 async function teardown(): Promise<void> {
@@ -224,6 +225,10 @@ async function teardown(): Promise<void> {
   // so a stuck write or a hanging component can't cost the counts or the clean exit.
   await safeStop('rate-limited paths', () =>
     withTimeout(flushRateLimitedPaths(), RATE_LIMITED_PATHS_FLUSH_TIMEOUT_MS, 'Rate-limited paths flush'));
+  // Cut Twitch reads and retry delays, so the schedulers and passes stopped below don't wait out a slow one. After the
+  // web drain, so a request still being answered gets its read: a disconnect or removal goes ahead even when it can't
+  // read the welcome reward it should hide.
+  abortTwitchReads();
   // With no more uploads coming in, kill any overlay video conversion still running, so an ffmpeg
   // child isn't left encoding after the bot exits.
   stopWebmTranscodes();

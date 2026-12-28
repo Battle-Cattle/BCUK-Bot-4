@@ -29,7 +29,7 @@ import { decidePauseAction } from './rewardOfflinePauseDecision';
 
 const log = createLogger('RewardOfflinePause');
 
-/** The longest shutdown waits for passes under way: a hung Twitch request must not use up the 25s shutdown deadline. */
+/** The longest shutdown waits for passes under way: a hung write or query must not use up the 25s shutdown deadline. */
 const STOP_WAIT_MS = 5000;
 
 /** What the monitor said about a login when an update was taken. */
@@ -203,7 +203,8 @@ export async function stopRewardOfflinePause(): Promise<void> {
   running = false;
   states.clear();
   latestUpdate.clear();
-  // A pass is cut short at its next reward (its generation is gone), but one Twitch call can take ~36s to time out, so
-  // the wait is bounded: the shutdown deadline is 25s. A call still out then finishes into a login nobody tracks.
+  // A pass is cut short at its next reward (its generation is gone). Shutdown has already cancelled Twitch reads
+  // (`abortTwitchReads`), but a write can still take its 10s timeout, so the wait is bounded. A call still out then
+  // finishes into a login nobody tracks.
   await waitForPasses(STOP_WAIT_MS);
 }

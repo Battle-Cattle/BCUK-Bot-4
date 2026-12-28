@@ -7,14 +7,30 @@ const log = createLogger('TwitchAPI');
 
 const FETCH_TIMEOUT_MS = 10_000;
 
+/** Fired once by {@link abortTwitchReads} at shutdown. Never reset: the process exits next. */
+const shutdownController = new AbortController();
+
 /**
- * Fetches `url`, aborting if the request takes longer than {@link FETCH_TIMEOUT_MS}.
+ * Cancels every Twitch read in flight (the response body included) and every retry delay, and makes later reads fail
+ * at once, so a slow or retrying read can't outlast shutdown. Writes (POST, PATCH, DELETE) are not cancelled, only bounded by
+ * {@link FETCH_TIMEOUT_MS}: cutting one would leave it unknown whether Twitch applied it, and cutting a token refresh
+ * could lose a rotated refresh token.
+ */
+export function abortTwitchReads(): void {
+  shutdownController.abort(new Error('[TwitchAPI] read cancelled: the bot is shutting down'));
+}
+
+/**
+ * Fetches `url`, aborting if the request takes longer than {@link FETCH_TIMEOUT_MS}, or, for a GET, once
+ * {@link abortTwitchReads} has been called.
  * @param url URL to fetch.
- * @param init Standard `fetch` options; its `signal` (if any) is overridden by the timeout signal.
+ * @param init Standard `fetch` options; its `signal` (if any) is overridden.
  * @returns The fetch response.
  */
 export function twitchFetch(url: string, init?: RequestInit): Promise<Response> {
-  return fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+  const signal = (init?.method ?? 'GET') === 'GET' ? AbortSignal.any([shutdownController.signal, timeout]) : timeout;
+  return fetch(url, { ...init, signal });
 }
 
 let cachedAppToken: string | null = null;
@@ -121,10 +137,11 @@ const NETWORK_RETRY_DELAYS_MS = [2_000, 4_000];
 /**
  * GETs a Helix URL, retrying network errors with fixed backoff ({@link NETWORK_RETRY_DELAYS_MS})
  * and 429s up to {@link HELIX_MAX_RETRIES} times, waiting until the `ratelimit-reset` time.
+ * {@link abortTwitchReads} ends both the request and the waits.
  * @param url - Full Helix URL.
  * @param headers - Request headers (auth + client ID).
  * @returns The final response, which may still be a 429 if retries ran out.
- * @throws The last network error if every attempt failed to connect.
+ * @throws The last network error if every attempt failed to connect, or the cancellation error once shutting down.
  */
 export async function fetchHelixWithRetry(url: string, headers: Record<string, string>): Promise<Response> {
   let res: Response;
@@ -133,10 +150,10 @@ export async function fetchHelixWithRetry(url: string, headers: Record<string, s
       res = await twitchFetch(url, { headers });
       break;
     } catch (err) {
-      if (attempt >= NETWORK_RETRY_DELAYS_MS.length) throw err;
+      if (shutdownController.signal.aborted || attempt >= NETWORK_RETRY_DELAYS_MS.length) throw err;
       const wait = NETWORK_RETRY_DELAYS_MS[attempt] ?? 0; // in range: the guard above throws once attempt reaches the array length
       log.warn(`Network error (attempt ${attempt + 1}), retrying in ${wait}ms`);
-      await sleep(wait);
+      await sleep(wait, shutdownController.signal);
     }
   }
 
@@ -146,7 +163,7 @@ export async function fetchHelixWithRetry(url: string, headers: Record<string, s
     const resetAt = Number.isFinite(parsedReset) ? parsedReset * 1000 : Date.now() + 5_000;
     const wait = Math.max(0, resetAt - Date.now());
     log.warn(`Rate limited (attempt ${attempt}/${HELIX_MAX_RETRIES}). Retrying after ${wait}ms`);
-    await sleep(wait);
+    await sleep(wait, shutdownController.signal);
     res = await twitchFetch(url, { headers });
   }
 

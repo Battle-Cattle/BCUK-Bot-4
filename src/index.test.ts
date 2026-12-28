@@ -75,6 +75,7 @@ vi.mock('./twitch/eventsub/twitchEventSubReconciliation', () => ({
   startEventSubReconciliation: vi.fn(),
   stopEventSubReconciliation: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('./twitch/twitchApi', () => ({ abortTwitchReads: vi.fn() }));
 vi.mock('./twitch/twitchScopeBackfill', () => ({ backfillStreamerScopes: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('./web/server', () => ({ startWebPanel: vi.fn(), stopWebPanel: vi.fn() }));
 vi.mock('./web/routes/overlayVideoTranscode', () => ({ stopWebmTranscodes: vi.fn() }));
@@ -742,6 +743,21 @@ describe('shutdown', () => {
     const [stopTwitchOrder] = vi.mocked(stopTwitchBot).mock.invocationCallOrder;
     expect(announceOrder).toBeLessThan(stopWebOrder!);
     expect(stopWebOrder).toBeLessThan(stopTwitchOrder!);
+  });
+
+  it('cancels Twitch reads after the web panel has drained and before the Twitch work is stopped', async () => {
+    const { stopWebPanel } = await import('./web/server.js');
+    const { abortTwitchReads } = await import('./twitch/twitchApi.js');
+    const { stopRewardOfflinePause } = await import('./twitch/rewardOfflinePause.js');
+
+    await runMain();
+    process.emit('SIGINT');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(vi.mocked(abortTwitchReads)).toHaveBeenCalledOnce();
+    const [abortOrder] = vi.mocked(abortTwitchReads).mock.invocationCallOrder;
+    expect(vi.mocked(stopWebPanel).mock.invocationCallOrder[0]).toBeLessThan(abortOrder!);
+    expect(abortOrder).toBeLessThan(vi.mocked(stopRewardOfflinePause).mock.invocationCallOrder[0]!);
   });
 
   it('stops overlay video conversions once the web panel has stopped taking uploads', async () => {
