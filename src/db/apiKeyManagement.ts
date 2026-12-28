@@ -39,7 +39,7 @@ export interface ManagedApiKey {
 /** A user's active keys, plus what the create form carries. */
 export interface ManagedApiKeys {
   keys: ManagedApiKey[];
-  /** Highest key id the user has ever had (0 for none): a create made for an older value is stale. */
+  /** Highest key id the user still has a row for (0 for none): a create made for another value is stale. */
   createMarker: number;
 }
 
