@@ -23,8 +23,10 @@ export function parseMergeRisk(body) {
 
 /**
  * Reads which commit a CodeRabbit walkthrough's latest review covered, and whether it found nothing to act on.
- * While automatic reviews are paused, a clean re-review says nothing about comments: it only moves the
- * coverage to the new commit. A review with findings still posts a review object for that commit.
+ * Two clean re-reviews don't say "No actionable comments": while automatic reviews are paused one only moves
+ * the coverage to the new commit, and one that carries earlier Architecture findings forward says only that they
+ * still apply (their rating is the Security architecture risk, judged on its own). A review with new findings
+ * still posts a review object for that commit.
  * @param body the walkthrough comment text
  * @returns the covered commit sha and whether the walkthrough shows no new comments, or null when the comment has no coverage marker
  */
@@ -32,7 +34,9 @@ export function parseReviewCoverage(body) {
   const m = /final_review_risk_coverage:\s*(?:&#123;|\{)"sourceCommitId":"[0-9a-f]+","coveredCommitId":"([0-9a-f]{40})"(?:,"kind":"(\w+)")?/.exec(body);
   if (!m) return null;
   const reviewedWhilePaused = m[2] === 'reviewed' && /<!-- This is an auto-generated comment: review paused by coderabbit\.ai -->/.test(body);
-  return { sha: m[1], clean: reviewedWhilePaused || /No actionable comments were generated/i.test(body) };
+  const status = /<!-- recent_review_status_start -->([\s\S]*?)<!-- recent_review_status_end -->/.exec(body)?.[1] ?? '';
+  const carriedForward = m[2] === 'reviewed' && /Architecture findings still apply to this revision/i.test(status);
+  return { sha: m[1], clean: reviewedWhilePaused || carriedForward || /No actionable comments were generated/i.test(body) };
 }
 
 /**

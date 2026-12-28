@@ -39,7 +39,13 @@ describe('the next CodeRabbit request (#1414)', () => {
 
   it('ignores the Merge Risk level', () => {
     const high = risk('a1b2c').replaceAll('Low', 'High');
-    assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(high)] })), /Next CodeRabbit request: @coderabbitai review\n/);
+    assert.match(render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(high)] })), /Next CodeRabbit request: @coderabbitai review \(/);
+  });
+
+  it('says the request is only for a rate-limited review, unless one is rate-limited now (#1673)', () => {
+    const text = (comments) => render(summarize({ head: HEAD, checkRuns: [], threads: [], comments, reviews: [] }));
+    assert.match(text([]), /Next CodeRabbit request: @coderabbitai review \(only for a review a rate limit stopped\)/);
+    assert.match(text([cr('## Review limit reached', '2026-12-22T10:00:00Z')]), /Next CodeRabbit request: @coderabbitai review(\n|$)/);
   });
 
   it('keeps a rate limit in force past a later thread reply', () => {

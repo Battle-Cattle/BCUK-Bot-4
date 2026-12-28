@@ -60,7 +60,7 @@ function renderCodeRabbit(s) {
     ...(cleanAtHead && !reviewCoversHead ? ['CodeRabbit review: clean at head (no actionable comments, no review body to read)'] : renderReview(s.review)),
     `CodeRabbit Merge Risk: ${risk ? `${risk.level} up to ${risk.sha}${risk.stale ? ' STALE (covers an older commit)' : ''}` : 'none yet'}${limited ? limitNote(waitSpent, waitEndsAt) : ''}`,
     ...(archRisk ? [`CodeRabbit Security architecture risk: ${archRisk.level} up to ${archRisk.sha}${archRisk.stale ? ' STALE (covers an older commit)' : ''}${archRisk.partial ? ' (partial coverage)' : ''}`] : []),
-    `Next CodeRabbit request: ${next}`,
+    `Next CodeRabbit request: ${next}${limited ? '' : ' (only for a review a rate limit stopped)'}`,
   ];
 }
 

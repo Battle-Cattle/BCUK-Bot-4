@@ -10,7 +10,8 @@ import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
 import { missingScopeLabels } from '../../twitch/twitchScopeBackfill';
 import { renderView } from './viewHelpers';
 import { renderOrError } from './errorHandling';
-import { RECENT_EVENTS_LIMIT, type DashboardEvent } from './dashboardEvents';
+import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
+import type { DashboardEvent } from '../../shared/panelEvents';
 
 const log = createLogger('Web');
 const router = Router();

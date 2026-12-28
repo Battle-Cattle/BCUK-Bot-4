@@ -5,7 +5,7 @@
 const NEEDS_ACCEPTANCE = new Set(['Moderate', 'High', 'Critical']);
 
 /**
- * Names the CodeRabbit request to post next, from the severity of the findings in its latest review
+ * Names the CodeRabbit request to post once a rate limit that stopped a review has passed, from the severity of the findings in its latest review
  * body: a plain review when they are all Minor or lower, a full review when any is higher. Earlier
  * findings the walkthrough carries forward don't choose it (#1555), nor do the risk levels.
  * @param review the latest review `{ stale, aboveMinor, unreadable }`, or undefined when there is none
@@ -29,7 +29,7 @@ export function nextCodeRabbitRequest(review, { cleanAtHead = false } = {}) {
  */
 function architectureReasons(archRisk, head, accepted) {
   if (!archRisk || !NEEDS_ACCEPTANCE.has(archRisk.level)) return [];
-  if (archRisk.stale) return [`CodeRabbit's Security architecture risk is ${archRisk.level} for ${archRisk.sha}, not the head ${head.slice(0, 7)}: post the next CodeRabbit request`];
+  if (archRisk.stale) return [`CodeRabbit's Security architecture risk is ${archRisk.level} for ${archRisk.sha}, not the head ${head.slice(0, 7)}: wait for the review of the head, or request one if a rate limit stopped it`];
   return accepted ? [] : [`Security architecture risk is ${archRisk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`];
 }
 

@@ -6,6 +6,29 @@ const vitest = require('@vitest/eslint-plugin');
 const globals = require('globals');
 const sonarjs = require('eslint-plugin-sonarjs');
 
+// Relative paths only (one or more leading ./ or ../ segments): a glob group like '**/db/*' would also
+// match an unrelated third-party package with its own "db" subpath (e.g. 'some-pkg/db/foo').
+const DB_MODULE_IMPORT = {
+  regex: '^(\\.\\.?/)+db/.+$',
+  message: 'Import DB functions from src/db.ts only, not directly from src/db/* modules — see CLAUDE.md Critical Invariants.',
+};
+const WEB_IMPORT = {
+  regex: '^(\\.\\.?/)+web(/.*)?$',
+  message: 'The layers under the web panel must not import from src/web: move the shared piece out of it (e.g. to src/shared/).',
+};
+// The layers the web panel calls into. src/index.ts wires the panel up, and src/build/ and src/types/
+// import from it for good reason, so they aren't listed.
+const BELOW_WEB_FILES = ['audio', 'commands', 'db', 'discord', 'push', 'shared', 'twitch']
+  .map((layer) => `src/${layer}/**/*.ts`)
+  .concat('src/db.ts');
+// `no-restricted-imports` doesn't see `import('…')`, as a type or at runtime, so those forms are matched here.
+// esquery needs the slashes in its regex written as \u002F.
+const WEB_PATH_SELECTOR = String.raw`/^(\.\.?\u002F)+web(\u002F|$)/`;
+const RESTRICTED_WEB_SYNTAX = [
+  { selector: `TSImportType Literal[value=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
+  { selector: `ImportExpression > Literal.source[value=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
+];
+
 module.exports = tseslint.config(
   {
     ignores: ['dist/**', 'dist.new/**', 'dist.old/**', 'node_modules/**', 'node_modules.old/**', 'coverage/**', '.vitest-cache/**', 'eslint.config.js', 'public/vendor/**'],
@@ -214,15 +237,25 @@ module.exports = tseslint.config(
     files: ['src/**/*.ts'],
     ignores: ['src/db.ts', 'src/db/**', 'src/**/*.test.ts'],
     rules: {
-      'no-restricted-imports': ['error', {
-        patterns: [{
-          // Relative paths only (one or more leading ./ or ../ segments) — a glob group like
-          // '**/db/*' would also match an unrelated third-party package with its own "db"
-          // subpath (e.g. 'some-pkg/db/foo'), which isn't what this rule is meant to catch.
-          regex: '^(\\.\\.?/)+db/.+$',
-          message: 'Import DB functions from src/db.ts only, not directly from src/db/* modules — see CLAUDE.md Critical Invariants.',
-        }],
-      }],
+      'no-restricted-imports': ['error', { patterns: [DB_MODULE_IMPORT] }],
+    },
+  },
+  {
+    // The layers under the web panel don't import from it (#1690). ESLint replaces a rule's options when
+    // two blocks match a file, so this one repeats the src/db/* restriction above for the files that have it.
+    files: BELOW_WEB_FILES,
+    ignores: ['src/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [DB_MODULE_IMPORT, WEB_IMPORT] }],
+      'no-restricted-syntax': ['error', ...RESTRICTED_WEB_SYNTAX],
+    },
+  },
+  {
+    // The DB layer's own modules import each other, so only the web restriction applies to them.
+    files: ['src/db.ts', 'src/db/**/*.ts'],
+    ignores: ['src/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: [WEB_IMPORT] }],
     },
   },
   {

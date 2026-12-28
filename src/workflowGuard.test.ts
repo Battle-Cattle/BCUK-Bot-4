@@ -20,6 +20,9 @@ const PRECOMMIT = path.join(ROOT, '.claude/skills/precommit/precommit.mjs');
 // The hooks run in Linux cloud sessions and on developers' Unix machines; the fake npm scripts
 // and shell quoting below assume a POSIX shell.
 const isWindows = process.platform === 'win32';
+// A real precommit run starts git and npm many times over, so on a loaded CI runner it outlasts the suite's
+// default limit (21s against 15s on #1680). Tests that run one get a limit only a hung process would reach.
+const REAL_PRECOMMIT_TIMEOUT_MS = 60_000;
 
 let repo: string;
 let origin: string;
@@ -372,7 +375,7 @@ describe.skipIf(isWindows)('workflow-guard pre: advisor before push', () => {
     // The one push test that runs precommit itself, so the marker it writes is proven to be one the guard accepts.
     expect(runPrecommitWithFakeNpx(0).status).toBe(0);
     expect(bash('git push -u origin feature').status).toBe(0);
-  });
+  }, REAL_PRECOMMIT_TIMEOUT_MS);
 
   it('blocks a push when only a --quick precommit passed, or when files changed after the full one', async () => {
     write('src/feature.ts', 'export const a = 2;\n');
@@ -699,7 +702,7 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
   });
 });
 
-describe.skipIf(isWindows)('precommit.mjs', () => {
+describe.skipIf(isWindows)('precommit.mjs', { timeout: REAL_PRECOMMIT_TIMEOUT_MS }, () => {
   it('records nothing when files change while the checks run', () => {
     write('package.json', JSON.stringify({
       name: 'fixture',

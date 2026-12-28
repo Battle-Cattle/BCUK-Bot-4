@@ -17,7 +17,7 @@ Every issue has three independent ratings:
 
 The three can differ (e.g. a low-impact fix that's wanted soon, a high-impact feature that can wait, or an urgent change that's small). Don't "correct" one to match another. When an issue is re-scoped or its plan changes, recheck its Effort.
 
-**Large issues are split into sub-issues**, linked as real GitHub sub-issues (not just mentioned in the body):
+**Large issues are split into sub-issues**, linked as real GitHub sub-issues (not just mentioned in the body). Before splitting, ask "what should we reshape or delete first?": any reshaping is its own first part, with no behaviour change. For a cross-module feature the parent says what existing code changes or goes first, or that nothing needs to.
 
 - Title: `<parent topic> n/N: <what this part does>`, e.g. `Faster test suite 2/4: sub-second, configurable polling in deploy.sh`. Mark optional parts `(optional)`.
 - Body: which parent it's part of and which step of the parent's plan it covers, its scope, tests, and a "Depends on" list of the other parts it needs, each also recorded as a blocked-by link (below). The full design stays in the parent.
@@ -27,6 +27,10 @@ The three can differ (e.g. a low-impact fix that's wanted soon, a high-impact fe
 - Closing the last open sub-issue completes the parent. Close a part that turned out not to be needed as "not planned", with a note on the parent.
 
 **Keeping issues up to date:** an issue says which commit it was checked against (``checked against `main` @ `<sha>` ``). When you recheck one, add a dated note with the new sha rather than silently rewriting it. Mark finished items as done (strike through or tick them, saying when and in which PR) instead of deleting them. When an issue's premise has changed (e.g. the code it describes was rewritten), re-scope it and keep the original description in a collapsed `<details>` block at the bottom. Before starting on an issue, check its file paths, line counts and defaults against current `main`.
+
+## Simplification share
+
+Scope rules keep each PR tight, so cleanup is filed for later and, at Low priority, may never be picked up. **One simplification PR follows every three or four feature PRs** (agreed by the owner, 2026-12-27). When proposing what to work on next and three feature PRs have merged since the last simplification one, propose an open `Simplify:` issue. The `simplify-area` skill finds and files them.
 
 ## Blocked-by links
 

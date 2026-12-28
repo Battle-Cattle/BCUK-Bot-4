@@ -134,12 +134,24 @@ describe('CodeRabbit review-body findings', () => {
     const banner = '<!-- This is an auto-generated comment: review paused by coderabbit.ai -->\n> ## Reviews paused\n';
     const moved = WALKTHROUGH.replace('No actionable comments were generated in the recent review.', 'Architecture findings still apply to this revision.');
     assert.deepEqual(parseReviewCoverage(banner + moved), { sha: HEAD, clean: true });
-    assert.deepEqual(parseReviewCoverage(moved), { sha: HEAD, clean: false });
+    const silent = WALKTHROUGH.replace('No actionable comments were generated in the recent review.', '');
+    assert.deepEqual(parseReviewCoverage(silent), { sha: HEAD, clean: false });
     const text = render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(banner + moved)], reviews: [review(OUTSIDE, OLD)] }));
     assert.match(text, /CodeRabbit review: clean at head/);
     // A review with findings posts a review object for the head, which is what gets reported.
     const found = render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(banner + moved)], reviews: [review(OUTSIDE, HEAD)] }));
     assert.doesNotMatch(found, /clean at head/);
+  });
+
+  it('reads a re-review that only carries Architecture findings forward as clean at head (#1658)', () => {
+    // Trimmed from #1672: automatic reviews not paused, and no review object for the head.
+    const carried = WALKTHROUGH.replace('No actionable comments were generated in the recent review.', 'Architecture findings still apply to this revision. See Security Architecture Review.');
+    assert.deepEqual(parseReviewCoverage(carried), { sha: HEAD, clean: true });
+    const text = render(summarize({ head: HEAD, checkRuns: [], threads: [], comments: [cr(carried)], reviews: [review(OUTSIDE, OLD)] }));
+    assert.match(text, /CodeRabbit review: clean at head/);
+    // The sentence outside the review status block says nothing about this review.
+    const quoted = `${WALKTHROUGH.replace('No actionable comments were generated in the recent review.', '')}\nArchitecture findings still apply to this revision.`;
+    assert.deepEqual(parseReviewCoverage(quoted), { sha: HEAD, clean: false });
   });
 
   it('keeps reporting the limit until a review or a walkthrough for the head arrives, and survives a review with no commit', () => {

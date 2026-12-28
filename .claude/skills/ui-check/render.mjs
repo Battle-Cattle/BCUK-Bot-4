@@ -179,6 +179,20 @@ export async function seedSessionStorage(context, items) {
 }
 
 /**
+ * Stops the page registering its service worker. A fresh context installs it on every load, and
+ * `pwa-register.js` then reloads the page once the worker takes control, at a moment that depends on how
+ * busy the machine is: a check reading the page across that reload sees a half-loaded one (#1682).
+ * The registration never settles, so the page logs no error for it.
+ * @param target - The Playwright browser context or page, before it navigates.
+ */
+export async function blockServiceWorker(target) {
+  await target.addInitScript(() => {
+    const worker = globalThis.navigator.serviceWorker;
+    if (worker) worker.register = () => new Promise(() => {});
+  });
+}
+
+/**
  * Loads the page in one browser context and records what a reviewer needs to check.
  * @param browser - The Playwright browser.
  * @param baseUrl - The throwaway server's URL.
@@ -192,6 +206,7 @@ async function inspect(browser, baseUrl, run) {
     deviceScaleFactor: 1,
     reducedMotion: run.reducedMotion ? 'reduce' : 'no-preference',
   });
+  await blockServiceWorker(context);
   if (run.sessionStorage) await seedSessionStorage(context, run.sessionStorage);
   const page = await context.newPage();
   if (run.clock) await page.clock.install();
