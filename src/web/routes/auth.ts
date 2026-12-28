@@ -126,7 +126,12 @@ async function tryStartAppConsent(
   delete req.session.companionOAuth;
   await regenerateKeepingContents(req, {
     companionConsent: {
-      ...pending, discordId: profile.id, displayName: dbUser.discord_name?.trim() || profile.username, requestId: crypto.randomBytes(16).toString('hex'), expiresAt: Date.now() + CONSENT_TTL_MS,
+      ...pending,
+      discordId: profile.id,
+      displayName: dbUser.discord_name?.trim() || profile.username,
+      requestId: crypto.randomBytes(16).toString('hex'),
+      sessionGeneration: dbUser.session_generation,
+      expiresAt: Date.now() + CONSENT_TTL_MS,
     },
   });
   res.redirect(LOGIN_RETURN_PATHS.companion!); // a key of the map above

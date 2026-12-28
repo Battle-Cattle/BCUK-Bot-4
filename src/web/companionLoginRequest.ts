@@ -18,14 +18,19 @@ export interface AppLoginRequest {
  * Makes an app-supplied name safe to show and store: control, format and unassigned characters are
  * removed, whitespace collapsed and the length capped.
  * @param value - The query value.
- * @param max - Most characters to keep.
+ * @param max - Most UTF-16 units to keep, the measure the API Keys page limits a name by.
  * @returns The cleaned name, empty when nothing usable was sent.
  */
 function cleanName(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
   const spaced = value.replace(/\s+/g, ' ').replace(/\p{C}/gu, '').trim();
-  // Cut by code point, so a surrogate pair is never split.
-  return Array.from(spaced).slice(0, max).join('').trim();
+  // Built up by code point, so a surrogate pair is never split.
+  let cut = '';
+  for (const char of spaced) {
+    if (cut.length + char.length > max) break;
+    cut += char;
+  }
+  return cut.trim();
 }
 
 /**

@@ -148,6 +148,11 @@ describe('what /companion/login is asked for', () => {
     expect((await stash(`&app_name=${'y'.repeat(60)}`)).pending.appName).toBe('y'.repeat(50));
   });
 
+  it('counts an emoji as two towards the cap, without splitting it', async () => {
+    const { pending } = await stash(`&app_name=a${'%F0%9F%8E%A7'.repeat(30)}`);
+    expect(pending.appName).toBe(`a${'🎧'.repeat(24)}`);
+  });
+
   it('ignores a repeated name parameter', async () => {
     expect((await stash('&app_name=a&app_name=b')).pending.appName).toBe('Companion app');
   });

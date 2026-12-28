@@ -71,7 +71,11 @@ declare module 'express-session' {
     /** Pending app loopback OAuth login, set by /companion/login. */
     companionOAuth?: PendingAppLogin;
     /** An app login waiting on the consent page: set once Discord has proved who is logging in. */
-    companionConsent?: PendingAppLogin & { discordId: string; displayName: string; requestId: string };
+    companionConsent?: PendingAppLogin & {
+      discordId: string; displayName: string; requestId: string;
+      /** `user.session_generation` when Discord signed the user in; "sign out other sessions" moves it on. */
+      sessionGeneration: number;
+    };
     /** Pending WebAuthn (passkey) challenge, set by the /auth/passkey options routes and consumed by verify. */
     webauthnChallenge?: {
       purpose: 'register' | 'login';

@@ -94,13 +94,14 @@ const actsInServers = (permissions: readonly ApiPermission[]): boolean =>
   permissions.some((permission) => permission !== COMPANION_PERMISSION);
 
 /**
- * The user's servers, or null when the user can no longer use the panel.
- * @param discordId - Discord snowflake of the user.
+ * The user's servers, or null when this login may no longer be answered: the user can't use the panel,
+ * or has signed out other sessions since it started.
+ * @param consent - The login waiting for an answer.
  * @returns The servers, or null.
  */
-async function currentGuilds(discordId: string): Promise<DbGuild[] | null> {
-  const dbUser = await findUser(discordId);
-  if (!dbUser) return null;
+async function currentGuilds(consent: Consent): Promise<DbGuild[] | null> {
+  const dbUser = await findUser(consent.discordId);
+  if (dbUser?.session_generation !== consent.sessionGeneration) return null;
   const guilds = await resolveAccessibleGuilds(dbUser);
   return guilds.length > 0 ? guilds : null;
 }
@@ -113,8 +114,8 @@ async function currentGuilds(discordId: string): Promise<DbGuild[] | null> {
  * @returns Resolves once the response is sent.
  */
 async function showConsent(req: Request, res: Response, consent: Consent): Promise<void> {
-  const guilds = await currentGuilds(consent.discordId);
-  if (!guilds) return renderError(res, 403, 'You no longer have access to any server.', undefined);
+  const guilds = await currentGuilds(consent);
+  if (!guilds) return renderError(res, 403, 'This login can no longer be allowed. Start it again from the app.', undefined);
   const [keyCount, access] = await Promise.all([
     countActiveApiKeys(consent.discordId),
     actsInServers(consent.permissions) ? readGuildAccess(consent.discordId, guilds) : [],
@@ -203,7 +204,7 @@ async function allow(req: Request, consent: Consent): Promise<string> {
   const wanted = [...new Set(fieldList(body.guild_ids))].map(
     (guildId) => ({ guildId, since: streamdeckKeyRevokeCount(consent.discordId, guildId) }),
   );
-  const guilds = await currentGuilds(consent.discordId);
+  const guilds = await currentGuilds(consent);
   // The page itself says why there is no access.
   if (!guilds) return CONSENT_PATH;
   if ((await countActiveApiKeys(consent.discordId)) >= API_KEY_LIMIT) return `${CONSENT_PATH}?error=key_limit`;

@@ -40,7 +40,7 @@ function consent(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     redirectUri: 'http://127.0.0.1:9999/callback', appState: 'st', expiresAt: Date.now() + 60_000, codeChallenge: 'ch',
     appName: 'Deck', deviceName: 'Desk', permissions: ['sfx.play', 'voice.control', 'companion.events'],
-    discordId: '42', displayName: 'Alice', requestId: `req${++requests}`, ...extra,
+    discordId: '42', displayName: 'Alice', requestId: `req${++requests}`, sessionGeneration: 3, ...extra,
   };
 }
 
@@ -62,7 +62,7 @@ const GUILDS = [{ guild_id: '1', name: 'One' }, { guild_id: '2', name: 'Two' }];
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(findUser).mockResolvedValue({ discord_id: '42' } as never);
+  vi.mocked(findUser).mockResolvedValue({ discord_id: '42', session_generation: 3 } as never);
   vi.mocked(resolveAccessibleGuilds).mockResolvedValue(GUILDS as never);
   vi.mocked(countActiveApiKeys).mockResolvedValue(0);
   vi.mocked(createCode).mockResolvedValue('the-code');
@@ -109,7 +109,7 @@ describe('GET /companion/consent', () => {
   it('refuses a user who can no longer use the panel', async () => {
     vi.mocked(findUser).mockResolvedValue(null as never);
     expect((await build({ companionConsent: consent() }).get('/companion/consent')).status).toBe(403);
-    vi.mocked(findUser).mockResolvedValue({ discord_id: '42' } as never);
+    vi.mocked(findUser).mockResolvedValue({ discord_id: '42', session_generation: 3 } as never);
     vi.mocked(resolveAccessibleGuilds).mockResolvedValue([]);
     expect((await build({ companionConsent: consent() }).get('/companion/consent')).status).toBe(403);
   });
@@ -201,6 +201,16 @@ describe('POST /companion/consent', () => {
     expect(createCode).not.toHaveBeenCalled();
   });
 
+  it('refuses a login started before the user signed out other sessions', async () => {
+    const stale = { companionConsent: consent({ sessionGeneration: 2 }) };
+
+    expect((await build(stale).get('/companion/consent')).status).toBe(403);
+    const res = await answer(stale, { action: 'allow', permissions: 'sfx.play' });
+
+    expect(res.headers.location).toBe('/companion/consent');
+    expect(createCode).not.toHaveBeenCalled();
+  });
+
   it.each(['allow', 'cancel'])('answers once: %s sent while an Allow is running gets the Allow outcome', async (second) => {
     let store!: (code: string) => void;
     vi.mocked(createCode).mockReturnValue(new Promise((resolve) => { store = resolve; }));
@@ -230,7 +240,7 @@ describe('POST /companion/consent', () => {
     const before = streamdeckKeyRevokeCount('42', '2');
     vi.mocked(findUser).mockImplementation(async () => {
       await runStreamdeckKeyRevoke('42', '2', async () => {});
-      return { discord_id: '42' } as never;
+      return { discord_id: '42', session_generation: 3 } as never;
     });
 
     await answer({ companionConsent: consent() }, { action: 'allow', permissions: 'sfx.play', guild_ids: '2' });
