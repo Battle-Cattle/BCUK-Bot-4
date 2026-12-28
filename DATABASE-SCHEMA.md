@@ -725,7 +725,7 @@ API keys for the Stream Deck plugin and the companion apps. A user can have up t
 | --- | --- | --- |
 | `id` | `INT UNSIGNED` PK AUTO_INCREMENT | Key identifier |
 | `discord_id` | `BIGINT` | Key owner; FK to `user.discord_id` ON DELETE CASCADE |
-| `name` | `VARCHAR(100)` | Name the owner gave it, not unique; `Companion app` for an app login |
+| `name` | `VARCHAR(100)` | Name the owner gave it, not unique. For an app login, the app and device names shown on the consent page, such as `Stream Deck (Desk PC)`; `Companion app` when the app names itself nothing |
 | `key_hash` | `CHAR(64)` ASCII | Hex SHA-256 hash of the plaintext key; unique. New keys start `bcuk_`, and the prefix is hashed with the rest |
 | `key_hint` | `VARCHAR(16)` nullable | Last four characters of the plaintext, for telling keys apart; `NULL` for keys copied from the old tables |
 | `origin` | `ENUM('manual','app_login')` | Made on the web panel, or by an app's login |
@@ -742,7 +742,7 @@ Expected constraints and behavior:
 - Each route requires one permission: Stream Deck routes one of the six other than `companion.events`, companion routes `companion.events`. `GET /api/key` takes any key.
 - A key is refused in a server when its `secret_created_at` is not later than that server's `api_guild_approval.last_revoked_at` for its owner, even after re-approval, until the secret is replaced.
 - Creating, editing, regenerating and revoking all keys lock the owner's `user` row first, so two requests can't pass the limit together or both replace one secret. Revoking one key is a single `UPDATE`.
-- An app login revokes only the `app_login` keys holding `companion.events` before making its own; `manual` keys are left alone.
+- Each app login makes a new `app_login` key with the permissions allowed on the consent page and revokes nothing. An app logging out revokes the key it calls with.
 - `0024_port_api_keys.sql` copied the keys from `streamdeck_api_keys` and the unrevoked tokens from `companion_app_tokens`.
 
 ## `api_key_permission`

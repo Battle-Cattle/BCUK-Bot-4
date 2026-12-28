@@ -23,6 +23,7 @@ describe('companionConsent view', () => {
 
     expect(html).toContain('Signed in as <strong>Alice</strong>');
     expect(html).toContain('An app calling itself');
+    expect(html).toContain('>Desk</strong>');
     expect(html).toContain('&lt;b&gt;Deck&lt;/b&gt;');
     expect(html).toContain('value="sfx.play" checked');
     expect(html).toContain('List and play sound effects');

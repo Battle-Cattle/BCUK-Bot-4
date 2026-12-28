@@ -9,8 +9,10 @@ vi.mock('../../db', () => ({
   getGuildStatusForKey: vi.fn(),
 }));
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
+const { csrfSeen } = vi.hoisted(() => ({ csrfSeen: [] as string[] }));
 vi.mock('../csrf', () => ({
   csrfProtection: (req: any, _res: any, next: any) => {
+    csrfSeen.push(req.method);
     req.csrfToken = () => 'csrf';
     next();
   },
@@ -113,6 +115,12 @@ describe('GET /companion/consent', () => {
 });
 
 describe('POST /companion/consent', () => {
+  it('is behind the CSRF check', async () => {
+    csrfSeen.length = 0;
+    await answer({ companionConsent: consent() }, { action: 'cancel' });
+    expect(csrfSeen).toEqual(['POST']);
+  });
+
   it('gives the key only what was asked for and left ticked, whatever is posted', async () => {
     const session = { companionConsent: consent() };
 

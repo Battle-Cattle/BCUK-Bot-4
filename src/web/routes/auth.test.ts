@@ -114,6 +114,8 @@ describe('GET /discord', () => {
 
   it.each([
     ['passkey', '/user/settings?success=passkey_reauthed'],
+    ['companion', '/companion/consent'],
+    ['api-keys', '/api-keys'],
     ['https://evil.example', undefined],
     ['constructor', undefined],
   ])('maps ?return=%s to the allowlisted return path %s', async (key, expected) => {
