@@ -38,6 +38,7 @@ vi.mock('./monitor/streamStatsStore', () => ({
 import { getCustomRewards, getCustomReward, updateCustomReward } from './twitchRewardsApi';
 import { processStatsUpdate, startRewardOfflinePause, stopRewardOfflinePause } from './rewardOfflinePause';
 import { withRewardsReleased } from './rewardOfflinePauseRelease';
+import { runWelcomeExclusive } from './welcome/welcomeRewardGuard';
 import { OFFLINE_PAUSE_GRACE_MS } from './rewardOfflinePauseDecision';
 
 const T0 = 1_000_000;
@@ -216,10 +217,16 @@ describe('withRewardsReleased: the welcome reward', () => {
   });
 
   it('does not keep the change waiting on the repair afterwards', async () => {
-    const enabling = deferred<never>();
+    const enabling = deferred<Record<string, never>>();
     vi.mocked(updateCustomReward).mockImplementation(((_b: string, _r: string, _t: string, changes: { is_enabled?: boolean }) =>
       (changes.is_enabled ? enabling.promise : Promise.resolve({}))) as never);
-    await expect(withRewardsReleased([7], async () => 'done')).resolves.toBe('done');
+    try {
+      await expect(withRewardsReleased([7], async () => 'done')).resolves.toBe('done');
+    } finally {
+      // Or the repair holds the streamer's queue into the next test.
+      enabling.resolve({});
+      await runWelcomeExclusive(7, async () => {});
+    }
   });
 
   it('still makes the change when disabling it stalls', async () => {

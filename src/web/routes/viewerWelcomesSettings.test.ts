@@ -4,7 +4,7 @@ import { ACCESS_LEVEL_MOCK } from '../../test-utils/accessLevelMock';
 
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 vi.mock('../../db', () => ({
-  getStreamerByDiscordId: vi.fn(), getViewerWelcomeSettings: vi.fn(), listLiveWelcomeRewards: vi.fn(), markWelcomeRewardHidden: vi.fn(),
+  getStreamerById: vi.fn(), getStreamerByDiscordId: vi.fn(), getViewerWelcomeSettings: vi.fn(), listLiveWelcomeRewards: vi.fn(), markWelcomeRewardHidden: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 vi.mock('../../twitch/welcome/welcomeReward', () => ({ enableWelcomeReward: vi.fn(), disableWelcomeReward: vi.fn() }));
@@ -17,7 +17,7 @@ vi.mock('../middleware', () => ({ requireAuth: (_req: any, _res: any, next: any)
 
 import supertest from 'supertest';
 import { router, loadWelcomePanel } from './viewerWelcomesSettings';
-import { getStreamerByDiscordId, getViewerWelcomeSettings, listLiveWelcomeRewards, markWelcomeRewardHidden } from '../../db';
+import { getStreamerById, getStreamerByDiscordId, getViewerWelcomeSettings, listLiveWelcomeRewards, markWelcomeRewardHidden } from '../../db';
 import { enableWelcomeReward, disableWelcomeReward } from '../../twitch/welcome/welcomeReward';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
 import { listStreamerRewards } from './streamerRewards';
@@ -36,6 +36,7 @@ beforeEach(() => {
   vi.mocked(enableWelcomeReward).mockResolvedValue(null);
   vi.mocked(disableWelcomeReward).mockResolvedValue(null);
   vi.mocked(listLiveWelcomeRewards).mockResolvedValue([]);
+  vi.mocked(getStreamerById).mockResolvedValue(null);
   vi.mocked(markWelcomeRewardHidden).mockResolvedValue(undefined);
 });
 
@@ -161,6 +162,25 @@ describe('rewards left live', () => {
     await expect(loadWelcomePanel({ id: 7, twitch_name: 's', twitch_user_id: 'a', ...over } as never)).resolves.toMatchObject({ stranded });
   });
 
+  it('still warns about the current account when the failed lookup cleared its credentials', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
+    vi.mocked(listLiveWelcomeRewards).mockResolvedValue([live[0]!]);
+    vi.mocked(listStreamerRewards).mockResolvedValue(null);
+    vi.mocked(hasAuthFailedSubs).mockReturnValue(false);
+    vi.mocked(getStreamerById).mockResolvedValue({ id: 7, twitch_user_id: null, eventsub_access_token: null } as never);
+    await expect(loadWelcomePanel({ id: 7, twitch_name: 's', twitch_user_id: 'a', eventsub_access_token: 'enc' } as never))
+      .resolves.toMatchObject({ connected: false, stranded: [{ accountId: 'a', current: true }] });
+  });
+
+  it('keeps the row it has when it cannot be re-read', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
+    vi.mocked(listStreamerRewards).mockResolvedValue(null);
+    vi.mocked(hasAuthFailedSubs).mockReturnValue(false);
+    vi.mocked(getStreamerById).mockRejectedValue(new Error('db down'));
+    await expect(loadWelcomePanel({ id: 7, twitch_user_id: 'a', eventsub_access_token: 'enc' } as never))
+      .resolves.toMatchObject({ connected: true, warning: 'unknown' });
+  });
+
   const REWARD_ID = '123e4567-e89b-42d3-a456-426614174000';
 
   it('can be dismissed on the streamer\'s own row', async () => {
@@ -180,7 +200,8 @@ describe('rewards left live', () => {
   });
 
   it('refuses a stale page\'s dismissal for the account now connected', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue({ id: 7, twitch_user_id: '42', eventsub_access_token: 'enc' } as never);
+    // The row the request began with is disconnected; the reconnect landed since.
+    vi.mocked(getStreamerById).mockResolvedValue({ id: 7, twitch_user_id: '42', eventsub_access_token: 'enc' } as never);
     const res = await post({ account: '42', reward: REWARD_ID }, '/reward-dismissed');
     expect(res.headers.location).toBe('/welcome-messages?error=welcome_switch_failed');
     expect(markWelcomeRewardHidden).not.toHaveBeenCalled();

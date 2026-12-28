@@ -5,10 +5,12 @@ import { Router } from 'express';
 import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
 import {
-  getViewerWelcomeSettings, listLiveWelcomeRewards, markWelcomeRewardHidden, type DbStreamerEventSub, type LiveWelcomeReward,
+  getViewerWelcomeSettings, getStreamerById, listLiveWelcomeRewards, markWelcomeRewardHidden,
+  type DbStreamerEventSub, type LiveWelcomeReward,
 } from '../../db';
 import type { TwitchCustomReward } from '../../twitch/twitchRewardsApi';
 import { enableWelcomeReward, disableWelcomeReward } from '../../twitch/welcome/welcomeReward';
+import { runWelcomeExclusive } from '../../twitch/welcome/welcomeRewardGuard';
 import { parsePositiveIntId, parseCheckboxField, parseRewardIdParam } from './validation';
 import { requireStreamer } from './viewHelpers';
 import { logAndRedirectError, redirectWithError } from './errorHandling';
@@ -83,6 +85,37 @@ function isUsablyConnected(streamer: DbStreamerEventSub): boolean {
 }
 
 /**
+ * The streamer's row as it is now.
+ * @param streamer - The row read earlier.
+ * @returns The fresh row, or the earlier one when it can't be read in time, so the page still shows.
+ */
+async function rereadStreamer(streamer: DbStreamerEventSub): Promise<DbStreamerEventSub> {
+  try {
+    return await withTimeout(getStreamerById(streamer.id), SETTINGS_READ_TIMEOUT_MS, 'Streamer re-read') ?? streamer;
+  } catch (err) {
+    log.warn('Could not re-read the streamer after a failed reward lookup:', err);
+    return streamer;
+  }
+}
+
+/**
+ * Drops the record of a reward, unless it is on the account now usably connected. Queued with the reward's other
+ * changes and read afresh, so it can't undo a repair that has just shown the reward.
+ * @param streamerId - The streamer's `streamer.id`.
+ * @param account - Twitch user ID of the account the reward is on.
+ * @param rewardId - Twitch reward UUID.
+ * @returns False when refused.
+ */
+function dismissReward(streamerId: number, account: string, rewardId: string): Promise<boolean> {
+  return runWelcomeExclusive(streamerId, async () => {
+    const streamer = await getStreamerById(streamerId);
+    if (streamer && isUsablyConnected(streamer) && streamer.twitch_user_id === account) return false;
+    await markWelcomeRewardHidden(streamerId, account, rewardId);
+    return true;
+  });
+}
+
+/**
  * Reads the welcome section's state, listing the streamer's rewards on Twitch when their connection allows it.
  * @param streamer - The signed-in user's streamer row, or nothing when they aren't a streamer.
  * @returns The state, or null for a non-streamer.
@@ -97,19 +130,21 @@ export async function loadWelcomePanel(streamer: DbStreamerEventSub | null | und
     : [null, []];
   if (!streamer || !settings) return null;
   const { enabled, rewardId, ownsWelcomes, welcomeAccountId } = settings;
-  const connected = isUsablyConnected(streamer);
-  const rewards = connected
+  const listed = isUsablyConnected(streamer)
     ? await withTimeout(listStreamerRewards(streamer, log), REWARD_LOOKUP_TIMEOUT_MS, 'Welcome reward lookup')
       .catch((err: unknown) => { log.warn('Welcome reward lookup gave up:', err); return null; })
     : [];
-  const reward = rewards?.find((r) => r.id === rewardId);
+  // A lookup fails when the token refresh is refused, which clears the credentials the row passed in still shows.
+  const current = listed === null ? await rereadStreamer(streamer) : streamer;
+  const connected = isUsablyConnected(current);
+  const reward = listed?.find((r) => r.id === rewardId);
   return {
     enabled, connected, rewardId, ownsWelcomes,
-    stranded: live.filter((r) => !connected || r.accountId !== streamer.twitch_user_id)
-      .map((r) => ({ ...r, current: r.accountId === (streamer.twitch_user_id ?? welcomeAccountId) })),
+    stranded: live.filter((r) => !connected || r.accountId !== current.twitch_user_id)
+      .map((r) => ({ ...r, current: r.accountId === (current.twitch_user_id ?? welcomeAccountId) })),
     // A default in place of a cost that couldn't be read would overwrite it on the next save.
     cost: reward?.cost ?? (rewardId ? null : DEFAULT_WELCOME_COST),
-    warning: panelWarning(connected, enabled, rewards === null, reward),
+    warning: panelWarning(connected, enabled, listed === null, reward),
   };
 }
 
@@ -160,8 +195,7 @@ router.post('/reward-dismissed', requireAuth, csrfProtection, async (req, res) =
       return redirectWithError(res, PAGE, 'welcome_switch_failed');
     }
     // A page loaded before a reconnect still offers this, and by now the reward may be shown on purpose.
-    if (isUsablyConnected(streamer) && streamer.twitch_user_id === account) return redirectWithError(res, PAGE, 'welcome_switch_failed');
-    await markWelcomeRewardHidden(streamer.id, account, rewardId);
+    if (!(await dismissReward(streamer.id, account, rewardId))) return redirectWithError(res, PAGE, 'welcome_switch_failed');
     res.redirect(`${PAGE}?success=welcome_dismissed`);
   } catch (err) {
     logAndRedirectError({ res, log, logLabel: 'Welcome reward dismiss error:', err, basePath: PAGE, errorCode: 'welcome_switch_failed' });
