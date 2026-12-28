@@ -82,7 +82,7 @@ describe('viewer_welcome_message (real MySQL)', () => {
   it('reads back the current message only while welcomes are on and it is stored', async () => {
     const id = await newWelcomingStreamer();
     await saveRedeemedViewerWelcome(id, redeemed('hi', '2026-01-01T10:00:00Z'), 'acct');
-    await expect(getViewerWelcomeMessage(id, '42')).resolves.toMatchObject({ message: 'hi' });
+    await expect(getViewerWelcomeMessage(id, '42')).resolves.toBe('hi');
     await disableViewerWelcomes(id);
     await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
     await expect(getViewerWelcomeSettings(id)).resolves.toMatchObject({ enabled: false, rewardId: 'rwd' });
@@ -170,7 +170,7 @@ describe('viewer_welcome_message (real MySQL)', () => {
     await expect(getViewerWelcomeMessage(id, '42')).resolves.toBeNull();
     await expect(claimViewerWelcome(id, '42', new Date('2026-01-03T18:00:00Z'), 'first')).resolves.toBeNull();
     await connect('first');
-    await expect(getViewerWelcomeMessage(id, '42')).resolves.toMatchObject({ message: 'hi' });
+    await expect(getViewerWelcomeMessage(id, '42')).resolves.toBe('hi');
     // A connection that the row no longer holds retires nothing.
     await expect(adoptViewerWelcomeAccount(id, 'second')).resolves.toBe(false);
     await expect(listViewerWelcomes(id, 50, 0)).resolves.toHaveLength(1);

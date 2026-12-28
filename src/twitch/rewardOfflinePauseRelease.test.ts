@@ -215,6 +215,13 @@ describe('withRewardsReleased: the welcome reward', () => {
     }));
   });
 
+  it('does not keep the change waiting on the repair afterwards', async () => {
+    const enabling = deferred<never>();
+    vi.mocked(updateCustomReward).mockImplementation(((_b: string, _r: string, _t: string, changes: { is_enabled?: boolean }) =>
+      (changes.is_enabled ? enabling.promise : Promise.resolve({}))) as never);
+    await expect(withRewardsReleased([7], async () => 'done')).resolves.toBe('done');
+  });
+
   it('still makes the change when disabling it stalls', async () => {
     vi.useFakeTimers();
     db.listBotPausedRewardIds.mockResolvedValue([]);

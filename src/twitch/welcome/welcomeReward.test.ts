@@ -308,6 +308,18 @@ describe('resyncWelcomeReward', () => {
     expect(updateCustomReward).not.toHaveBeenCalled();
   });
 
+  it('runs after a hide still going, so a late hide is not what the reward is left as', async () => {
+    settings({ enabled: true, rewardId: 'old' });
+    const gate = deferred();
+    vi.mocked(updateCustomReward).mockImplementationOnce(async () => { await gate.promise; return {} as never; });
+    const hiding = hideWelcomeReward(7);
+    const repairing = resyncWelcomeReward(7);
+    await waitFor(() => expect(updateCustomReward).toHaveBeenCalledOnce());
+    gate.resolve();
+    await Promise.all([hiding, repairing]);
+    expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'old', 'tok', expect.objectContaining({ is_enabled: true }));
+  });
+
   it('never rejects', async () => {
     vi.mocked(getViewerWelcomeSettings).mockRejectedValue(new Error('db down'));
     await expect(resyncWelcomeReward(7)).resolves.toBeUndefined();

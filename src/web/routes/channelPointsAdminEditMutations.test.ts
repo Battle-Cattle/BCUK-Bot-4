@@ -264,6 +264,18 @@ describe('editing a welcome reward that was never stored', () => {
     expect(updateCustomReward).not.toHaveBeenCalled();
   });
 
+  it('still sends a permitted edit of it, keeping the fields a refund depends on', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue(null);
+    vi.mocked(getCustomReward).mockResolvedValue({ ...CURRENT_REWARD, title: 'Set your welcome message', is_enabled: false, is_user_input_required: true } as any);
+    vi.mocked(updateCustomReward).mockResolvedValue(CURRENT_REWARD as any);
+    await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
+      .send({ is_global_cooldown_enabled: 'on', global_cooldown_seconds: '300' });
+    expect(vi.mocked(updateCustomReward).mock.calls[0]![3]).toMatchObject({
+      is_user_input_required: true, should_redemptions_skip_request_queue: false,
+    });
+  });
+
   it('edits an ordinary reward with that title as usual', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue(null);
