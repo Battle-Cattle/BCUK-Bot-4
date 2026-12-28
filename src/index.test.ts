@@ -699,7 +699,7 @@ describe('shutdown', () => {
     expect(vi.mocked(stopRewardOfflinePause)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopEventLoopMonitor)).toHaveBeenCalledOnce();
     expect(vi.mocked(stopDiskSpaceMonitor)).toHaveBeenCalledOnce();
-    expect(vi.mocked(stopEventSubReconciliation)).toHaveBeenCalledOnce();
+    expect(vi.mocked(stopEventSubReconciliation)).toHaveBeenCalledTimes(2);
     expect(vi.mocked(stopChannelReconciliationPoll)).toHaveBeenCalledOnce();
   });
 
@@ -764,6 +764,41 @@ describe('shutdown', () => {
     expect(vi.mocked(abortTwitchReads)).toHaveBeenCalledOnce();
     const [abortOrder] = vi.mocked(abortTwitchReads).mock.invocationCallOrder;
     expect(abortOrder).toBeLessThan(vi.mocked(stopRewardOfflinePause).mock.invocationCallOrder[0]!);
+  });
+
+  it('lets a running reconciliation pass finish before the web panel closes and Twitch reads are cancelled', async () => {
+    const { stopWebPanel } = await import('./web/server.js');
+    const { abortTwitchReads } = await import('./twitch/twitchApi.js');
+    const { stopEventSubReconciliation } = await import('./twitch/eventsub/twitchEventSubReconciliation.js');
+    let finishPass: () => void = () => undefined;
+    vi.mocked(stopEventSubReconciliation).mockReturnValueOnce(new Promise<void>((resolve) => { finishPass = resolve; }));
+
+    await runMain();
+    process.emit('SIGINT');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(vi.mocked(stopEventSubReconciliation)).toHaveBeenCalledOnce();
+    expect(vi.mocked(stopWebPanel)).not.toHaveBeenCalled();
+    expect(vi.mocked(abortTwitchReads)).not.toHaveBeenCalled();
+
+    finishPass();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(vi.mocked(abortTwitchReads)).toHaveBeenCalledOnce();
+  });
+
+  it('cancels Twitch reads anyway when a reconciliation pass is stuck', async () => {
+    const { abortTwitchReads } = await import('./twitch/twitchApi.js');
+    const { stopEventSubReconciliation } = await import('./twitch/eventsub/twitchEventSubReconciliation.js');
+    vi.mocked(stopEventSubReconciliation).mockReturnValueOnce(new Promise<void>(() => undefined));
+
+    await runMain();
+    vi.useFakeTimers();
+    try {
+      process.emit('SIGINT');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(vi.mocked(abortTwitchReads)).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stops overlay video conversions once the web panel has stopped taking uploads', async () => {
