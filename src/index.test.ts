@@ -801,6 +801,27 @@ describe('shutdown', () => {
     }
   });
 
+  it('keeps the DB pool open for a reconciliation pass that outlasted the first wait', async () => {
+    const { stopEventSubReconciliation } = await import('./twitch/eventsub/twitchEventSubReconciliation.js');
+    const { closePool } = await import('./db.js');
+    const stuck = new Promise<void>(() => undefined);
+    vi.mocked(stopEventSubReconciliation).mockReturnValueOnce(stuck).mockReturnValueOnce(stuck);
+
+    await runMain();
+    vi.useFakeTimers();
+    try {
+      process.emit('SIGINT');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(vi.mocked(stopEventSubReconciliation)).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(closePool)).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(vi.mocked(closePool)).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('stops overlay video conversions once the web panel has stopped taking uploads', async () => {
     const { stopWebPanel } = await import('./web/server.js');
     const { stopWebmTranscodes } = await import('./web/routes/overlayVideoTranscode.js');
