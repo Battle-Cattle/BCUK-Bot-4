@@ -287,6 +287,21 @@ describe('the record of a shown reward', () => {
     expect(updateCustomReward).toHaveBeenCalledWith('acct', 'old', 'tok', { is_enabled: false });
   });
 
+  it('disables the reward even when recording it as live never finishes', async () => {
+    vi.useFakeTimers();
+    try {
+      settings({ rewardId: 'old' });
+      vi.mocked(getCustomReward).mockResolvedValue({ id: 'old', is_enabled: true } as never);
+      vi.mocked(markWelcomeRewardLive).mockReturnValue(new Promise(() => {}));
+      const hiding = disableWelcomeReward(7);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(hiding).resolves.toBeNull();
+      expect(updateCustomReward).toHaveBeenCalledWith('acct', 'old', 'tok', { is_enabled: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('still counts the reward as hidden when clearing it fails', async () => {
     settings({ enabled: true, rewardId: 'old' });
     vi.mocked(markWelcomeRewardHidden).mockRejectedValue(new Error('db down'));

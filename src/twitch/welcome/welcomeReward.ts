@@ -15,6 +15,7 @@ import { getValidToken } from '../twitchUserTokens';
 import {
   createCustomReward, getCustomReward, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
+import { withTimeout } from '../../shared/withTimeout';
 import { WELCOME_MESSAGE_MAX_LENGTH } from './welcomeMessageValidation';
 import { runWelcomeExclusive, WELCOME_REWARD_TITLE } from './welcomeRewardGuard';
 
@@ -174,6 +175,9 @@ export function enableWelcomeReward(streamerId: number, cost: number): Promise<W
   });
 }
 
+/** Longest a hide waits on the database before disabling anyway: a release only waits so long for the whole hide. */
+const LIVE_RECORD_WAIT_MS = 2_000;
+
 /** The reward to hide, and the credentials for it: null when they can't be used. */
 interface HideTarget {
   accountId: string;
@@ -214,7 +218,8 @@ async function hide(streamerId: number, reading: Promise<HideTarget | null>): Pr
     if (found) {
       // It may have been re-enabled on Twitch since it was last hidden, and the disable below may fail.
       if (found.is_enabled) {
-        await markWelcomeRewardLive(streamerId, accountId, rewardId).catch((err: unknown) => {
+        const marked = markWelcomeRewardLive(streamerId, accountId, rewardId);
+        await withTimeout(marked, LIVE_RECORD_WAIT_MS, 'Recording the welcome reward as live').catch((err: unknown) => {
           log.warn(`Could not record the welcome reward of streamer ${streamerId} as live:`, err);
         });
       }

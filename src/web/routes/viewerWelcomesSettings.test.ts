@@ -149,14 +149,14 @@ describe('loadWelcomePanel', () => {
 
 describe('rewards left live', () => {
   const stored = { enabled: false, rewardId: 'r', connectedAccountId: 'a', ownsWelcomes: true, welcomeAccountId: 'a' };
-  const live = [{ accountId: 'a', rewardId: 'r' }, { accountId: 'b', rewardId: 's' }];
+  const live = [{ accountId: 'a', rewardId: 'r' }, { accountId: 'b', rewardId: 's' }] as const;
 
   it.each([
     ['only other accounts\' while connected', { eventsub_access_token: 'enc' }, [{ accountId: 'b', rewardId: 's', current: false }]],
     ['all of them while disconnected', { eventsub_access_token: null }, [{ accountId: 'a', rewardId: 'r', current: true }, { accountId: 'b', rewardId: 's', current: false }]],
   ])('lists %s', async (_case, over, stranded) => {
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
-    vi.mocked(listLiveWelcomeRewards).mockResolvedValue(live);
+    vi.mocked(listLiveWelcomeRewards).mockResolvedValue([...live]);
     vi.mocked(listStreamerRewards).mockResolvedValue([]);
     vi.mocked(hasAuthFailedSubs).mockReturnValue(false);
     await expect(loadWelcomePanel({ id: 7, twitch_name: 's', twitch_user_id: 'a', ...over } as never)).resolves.toMatchObject({ stranded });
@@ -164,7 +164,7 @@ describe('rewards left live', () => {
 
   it('warns, without offering to dismiss, when the connected account has not taken the welcomes over', async () => {
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
-    vi.mocked(listLiveWelcomeRewards).mockResolvedValue([live[1]!]);
+    vi.mocked(listLiveWelcomeRewards).mockResolvedValue([live[1]]);
     vi.mocked(listStreamerRewards).mockResolvedValue([]);
     vi.mocked(hasAuthFailedSubs).mockReturnValue(false);
     await expect(loadWelcomePanel({ id: 7, twitch_name: 's', twitch_user_id: 'b', eventsub_access_token: 'enc' } as never))
@@ -173,7 +173,7 @@ describe('rewards left live', () => {
 
   it('still warns about the current account when the failed lookup cleared its credentials', async () => {
     vi.mocked(getViewerWelcomeSettings).mockResolvedValue(stored);
-    vi.mocked(listLiveWelcomeRewards).mockResolvedValue([live[0]!]);
+    vi.mocked(listLiveWelcomeRewards).mockResolvedValue([live[0]]);
     vi.mocked(listStreamerRewards).mockResolvedValue(null);
     vi.mocked(hasAuthFailedSubs).mockReturnValue(false);
     vi.mocked(getStreamerById).mockResolvedValue({ id: 7, twitch_user_id: null, eventsub_access_token: null } as never);
