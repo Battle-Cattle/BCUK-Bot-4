@@ -24,12 +24,14 @@ import counterHistoryRouter from './counterHistory';
 import loyaltyPointsRouter from './loyaltyPoints';
 import advancedCommandsRouter from './advancedCommands';
 import streamdeckRouter from './streamdeck';
-import streamdeckKeysRouter from './streamdeckKeys';
+import apiKeysRouter from './apiKeys';
+import apiAccessRouter from './apiAccess';
+import apiKeyInfoRouter from './apiKeyInfo';
 import companionAuthRouter from './companionAuth';
+import companionConsentRouter from './companionConsent';
 import companionEventsRouter from './companionEvents';
 import companionRewardsRouter from './companionRewards';
 import companionCommandsRouter from './companionCommands';
-import companionKeysRouter from './companionKeys';
 import userSettingsRouter from './userSettings';
 import overlaySourceRouter from './overlaySource';
 import sharedOverlaySourceRouter from './sharedOverlaySource';
@@ -90,10 +92,13 @@ export function mountRoutes(app: Express, { streamdeckLimiter }: MountRoutesOpti
   // router is mounted at '/', so a blanket limiter here would rate-limit every
   // request on the site, not just the companion app's OAuth routes.
   app.use('/', companionAuthRouter);
+  app.use('/', companionConsentRouter);
   app.use('/api/companion', companionEventsRouter);
   app.use('/api/companion', companionRewardsRouter);
   app.use('/api/companion', companionCommandsRouter);
   app.use('/guild', requireAuth, guildRouter);
+  // Ahead of the session-authenticated '/api' mount below: this one takes an API key.
+  app.use('/api', apiKeyInfoRouter);
   // JSON 401 rather than requireAuth's login redirect: these are fetch()ed by the panel's scripts.
   // The push subscription routes (owner-only, each gated by requireOwnerJson) share the '/api' mount so requireAuthJson runs
   // once; apiRouter has no catch-all, so a '/api/push/*' request falls through it to them.
@@ -123,8 +128,8 @@ export function mountRoutes(app: Express, { streamdeckLimiter }: MountRoutesOpti
   // bypass the Mod check.
   const rootGuildRouter = express.Router();
   rootGuildRouter.use(requireGuildContext);
-  rootGuildRouter.use(streamdeckKeysRouter);
-  rootGuildRouter.use(companionKeysRouter);
+  rootGuildRouter.use(apiKeysRouter);
+  rootGuildRouter.use(apiAccessRouter);
   rootGuildRouter.use(dashboardRouter);
   rootGuildRouter.use(sfxMutationsRouter);
 

@@ -42,8 +42,10 @@ function makeClient(channelGuildId: string | null | 'throw' = 'guild-123') {
   } as any;
 }
 
+const KEY_ID = 7;
+
 function makeReqRes() {
-  const req = { apiKeyOwner: API_KEY_OWNER } as any;
+  const req = { apiKey: { id: KEY_ID, discordId: API_KEY_OWNER } } as any;
   const res = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() } as any;
   return { req, res };
 }
@@ -100,7 +102,7 @@ describe('ensureKeyApprovedAnywhere', () => {
     vi.mocked(getApprovedGuildIdsForKey).mockResolvedValue(['guild-123']);
     const { req, res } = makeReqRes();
     await expect(ensureKeyApprovedAnywhere(req, res)).resolves.toBe(true);
-    expect(getApprovedGuildIdsForKey).toHaveBeenCalledWith(API_KEY_OWNER);
+    expect(getApprovedGuildIdsForKey).toHaveBeenCalledWith(KEY_ID);
     expect(res.status).not.toHaveBeenCalled();
   });
 

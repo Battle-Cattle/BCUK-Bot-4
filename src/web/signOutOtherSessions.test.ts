@@ -13,7 +13,7 @@ vi.mock('../db', () => ({
   getEffectiveAccessLevelForUser: vi.fn(async () => 0),
   bumpSessionGeneration: vi.fn(async () => { row.session_generation += 1; return row.session_generation; }),
   updateDiscordName: vi.fn(),
-  findKeyByHash: vi.fn(),
+  findActiveKeyByHash: vi.fn(),
   findDiscordIdByTokenHash: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));

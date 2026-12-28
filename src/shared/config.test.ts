@@ -209,6 +209,11 @@ describe('config — parsePositiveIntEnv-backed values', () => {
     expect(config.COMPANION_MAX_SSE_PER_TOKEN).toBe(3);
   });
 
+  it('defaults COMPANION_MAX_SSE_PER_USER to 10 when unset', async () => {
+    const config = await loadConfig({ COMPANION_MAX_SSE_PER_USER: undefined });
+    expect(config.COMPANION_MAX_SSE_PER_USER).toBe(10);
+  });
+
   it('defaults OVERLAY_MAX_SSE_PER_CHANNEL to 10 when unset', async () => {
     const config = await loadConfig({ OVERLAY_MAX_SSE_PER_CHANNEL: undefined });
     expect(config.OVERLAY_MAX_SSE_PER_CHANNEL).toBe(10);

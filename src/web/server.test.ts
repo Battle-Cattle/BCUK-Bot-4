@@ -79,6 +79,7 @@ vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 
 vi.mock('./csrf', () => ({
   ensureSessionCsrfToken: vi.fn().mockReturnValue('csrf-token'),
+  csrfProtection: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
 }));
 
 vi.mock('./middleware', () => ({
@@ -160,7 +161,9 @@ vi.mock('./routes/counters', () => ({ default: emptyRouter() }));
 vi.mock('./routes/counterHistory', () => ({ default: emptyRouter() }));
 vi.mock('./routes/loyaltyPoints', () => ({ default: emptyRouter() }));
 vi.mock('./routes/streamdeck', () => ({ default: emptyRouter() }));
-vi.mock('./routes/streamdeckKeys', () => ({ default: emptyRouter() }));
+vi.mock('./routes/apiKeyInfo', () => ({ default: emptyRouter() }));
+vi.mock('./routes/apiKeys', () => ({ default: emptyRouter() }));
+vi.mock('./routes/apiAccess', () => ({ default: emptyRouter() }));
 vi.mock('./routes/userSettings', () => ({ default: emptyRouter() }));
 vi.mock('./routes/overlaySource', () => ({ default: emptyRouter() }));
 vi.mock('./routes/sharedOverlaySource', () => ({ default: emptyRouter() }));
@@ -178,7 +181,6 @@ vi.mock('./routes/companionEvents', () => ({ default: emptyRouter() }));
 vi.mock('./routes/companionRewards', () => ({ default: emptyRouter() }));
 vi.mock('./routes/companionCommands', () => ({ default: emptyRouter() }));
 vi.mock('./routes/advancedCommands', () => ({ default: emptyRouter() }));
-vi.mock('./routes/companionKeys', () => ({ default: emptyRouter() }));
 vi.mock('./routes/serviceWorker', () => ({ default: emptyRouter() }));
 vi.mock('./routes/health', () => ({ default: markerRouter('health') }));
 vi.mock('./routes/healthStatusEvents', () => ({ default: emptyRouter() }));
@@ -362,6 +364,11 @@ describe('CSP header', () => {
     const res = await request(app).get('/__marker_dashboard');
     const csp = res.headers['content-security-policy'];
     expect(csp).toMatch(/media-src 'self' blob:(;|$)/);
+  });
+
+  it('allows forms to post only to itself, the directive the app consent page adds its app\'s origin to', async () => {
+    const res = await request(app).get('/__marker_dashboard');
+    expect(res.headers['content-security-policy']).toMatch(/form-action 'self'(;|$)/);
   });
 
   it('restricts style-src to self, without allowing unsafe-inline', async () => {

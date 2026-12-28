@@ -259,37 +259,50 @@ export {
 } from './db/timerCommandWrites';
 export { getEnabledTimerCommandsForScheduler } from './db/timerCommandCache';
 
-// ─── Streamdeck API keys ─────────────────────────────────────────────────────
+// ─── API keys ────────────────────────────────────────────────────────────────
 
-export type { StreamdeckKeyGuildStatusRow } from './db/streamdeckKeys';
+export type { ActiveApiKey, ApiKeyLookup } from './db/apiKeys';
 export {
-  hasApiKey,
-  createApiKeyAndRequestGuildAccess,
-  requestGuildAccessForExistingKey,
-  rotateApiKey,
-  keyVersionFromHash,
-  getApiKeyVersion,
-  findKeyByHash,
+  findActiveKeyByHash,
+  getApiKeyDetails,
+  countActiveApiKeys,
+  touchApiKeys,
+  deleteDeadApiKeys,
+  API_KEY_LIMIT,
+  ApiKeyLimitError,
+} from './db/apiKeys';
+export type { ManagedApiKey, ManagedApiKeys, ApiKeySettings, NewKeySecret } from './db/apiKeyManagement';
+export {
+  listApiKeys,
+  createApiKey,
+  updateApiKey,
+  regenerateApiKey,
+  isApiKeyVersionCurrent,
+  revokeApiKeyById,
+  revokeAllApiKeys,
+  reactivateApiKey,
+  ApiKeyNotFoundError,
+  StaleKeyFormError,
+} from './db/apiKeyManagement';
+export type { StreamdeckKeyGuildStatusRow, ApiKeyServer } from './db/streamdeckKeys';
+export {
+  requestServerAccess,
   isKeyApprovedForGuild,
   getApprovedGuildIdsForKey,
+  getApiKeyServers,
   getGuildStatusForKey,
   approveApiKey,
   denyApiKey,
   revokeApiKey,
   revokeApiKeyAsAdmin,
+  GrantChangedError,
   getPendingRequests,
   getAllApiKeys,
 } from './db/streamdeckKeys';
 
 // ─── Companion App ───────────────────────────────────────────────────────────
 
-export {
-  issueToken,
-  findDiscordIdByTokenHash,
-  getTokenStatus,
-  revokeToken,
-  revokeTokenByHash,
-} from './db/companionTokens';
+export { findDiscordIdByTokenHash, revokeTokenByHash } from './db/companionTokens';
 export { createCode, exchangeCodeForToken } from './db/companionOAuthCodes';
 
 // ─── Web Push subscriptions ──────────────────────────────────────────────────

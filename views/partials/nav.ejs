@@ -39,13 +39,7 @@
         </div>
       </div>
       <% } %>
-      <div class="nav-group">
-        <button class="nav-group-label" aria-haspopup="true" aria-expanded="false">Devices <span class="nav-caret">▾</span></button>
-        <div class="nav-group-items">
-          <a href="/streamdeck-key" class="nav-item">Streamdeck Key</a>
-          <a href="/companion-key" class="nav-item">Companion App</a>
-        </div>
-      </div>
+      <a href="/api-keys" class="nav-item">API Keys</a>
       <% if (user) { %>
       <a href="/user/settings" class="nav-item">Settings</a>
       <% } %>
@@ -56,7 +50,7 @@
           <a href="/admin/streams" class="nav-item">Streams</a>
           <a href="/admin/users" class="nav-item">Users</a>
           <% if (user.accessLevel >= 3) { %>
-          <a href="/admin/streamdeck-keys" class="nav-item">Streamdeck Keys</a>
+          <a href="/admin/streamdeck-keys" class="nav-item">API Access</a>
           <% } %>
           <% if (user.isOwner) { %>
           <a href="/admin/health" class="nav-item">Health</a>

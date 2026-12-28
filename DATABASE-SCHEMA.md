@@ -717,9 +717,75 @@ Expected constraints:
 
 - `PRIMARY KEY (timer_id, discord_id)` — a user can only be assigned to a given timer once.
 
+## `api_key`
+
+API keys for the Stream Deck plugin and the companion apps. A user can have up to 25 unrevoked keys, made on the API Keys page or by an app login. What a key may do is in `api_key_permission`; which servers its owner may use it in is in `api_guild_approval`.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `INT UNSIGNED` PK AUTO_INCREMENT | Key identifier |
+| `discord_id` | `BIGINT` | Key owner; FK to `user.discord_id` ON DELETE CASCADE |
+| `name` | `VARCHAR(100)` | Name the owner gave it, not unique. For an app login, the app and device names shown on the consent page, such as `Stream Deck (Desk PC)`; `Companion app` when the app names itself nothing |
+| `key_hash` | `CHAR(64)` ASCII | Hex SHA-256 hash of the plaintext key; unique. New keys start `bcuk_`, and the prefix is hashed with the rest |
+| `key_hint` | `VARCHAR(16)` nullable | Last four characters of the plaintext, for telling keys apart; `NULL` for keys copied from the old tables |
+| `origin` | `ENUM('manual','app_login')` | Made on the web panel, or by an app's login |
+| `inactivity_days` | `SMALLINT UNSIGNED` | Days without use before the key expires; default 90, must be above 0 |
+| `created_at` | `DATETIME` | When the key was created |
+| `secret_created_at` | `DATETIME(3)` | When the current secret was made, in UTC (compared with `api_guild_approval.last_revoked_at`) |
+| `last_used_at` | `DATETIME` | Last activity: an authenticated request or an open companion event stream (written at most once an hour), or when the secret was made or the key was turned back on |
+| `revoked_at` | `DATETIME` nullable | When the key was revoked; `NULL` while active |
+
+Expected constraints and behavior:
+
+- `UNIQUE KEY uq_api_key_key_hash (key_hash)` and `idx_api_key_discord_id (discord_id)`.
+- A key is expired once `last_used_at + inactivity_days` has passed (`src/db/apiKeyExpiry.ts`); no column records it. It is refused with `key_expired`, stays listed and counts toward the 25, until its owner turns it back on or regenerates it. It can't be edited while expired.
+- Keys revoked, or expired, for over a year are deleted hourly (`src/web/apiKeyMaintenance.ts`), with their permissions.
+- A lookup (`findActiveKeyByHash` in `src/db/apiKeys.ts`) only matches an unrevoked key whose owner still belongs to a guild or is the bot owner, and re-verifies the hash with a timing-safe comparison.
+- Each route requires one permission: Stream Deck routes one of the six other than `companion.events`, companion routes `companion.events`. `GET /api/key` takes any key.
+- A key is refused in a server when its `secret_created_at` is not later than that server's `api_guild_approval.last_revoked_at` for its owner, even after re-approval, until the secret is replaced.
+- Creating, editing, regenerating and revoking all keys lock the owner's `user` row first, so two requests can't pass the limit together or both replace one secret. Revoking one key is a single `UPDATE`.
+- Each app login makes a new `app_login` key with the permissions allowed on the consent page and revokes nothing. An app logging out revokes the key it calls with.
+- `0024_port_api_keys.sql` copied the keys from `streamdeck_api_keys` and the unrevoked tokens from `companion_app_tokens`.
+
+## `api_key_permission`
+
+One row per permission a key holds.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `api_key_id` | `INT UNSIGNED` | FK to `api_key.id` ON DELETE CASCADE |
+| `permission` | `VARCHAR(50)` ASCII | `sfx.play`, `voice.control`, `commands.trigger`, `commands.manage`, `raffle.start`, `videos.play` or `companion.events` (`src/shared/apiPermissions.ts`); unknown values are ignored |
+
+Expected constraints and behavior:
+
+- `PRIMARY KEY (api_key_id, permission)`.
+
+## `api_guild_approval`
+
+A user's approval to use their keys in a server: pending in one, approved in another and revoked or denied in a third. It is per person, not per key.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `discord_id` | `BIGINT` | FK to `user.discord_id` ON DELETE CASCADE |
+| `guild_id` | `BIGINT` | FK to `guild.guild_id` ON DELETE CASCADE |
+| `status` | `ENUM('pending','approved','revoked','denied')` | Defaults to `pending` |
+| `requested_at` | `DATETIME` | When access to this guild was requested |
+| `approved_at` | `DATETIME` nullable | When approved |
+| `approved_by` | `BIGINT` nullable | Approver's `discord_id`; FK to `user.discord_id` ON DELETE SET NULL |
+| `last_revoked_at` | `DATETIME(3)` nullable | When access was last taken away, in UTC; kept when access is requested again. Approvals already revoked when copied carry the migration time |
+
+Expected constraints and behavior:
+
+- `PRIMARY KEY (discord_id, guild_id)`.
+- A request only changes a missing or `revoked` row: a `denied` user can't re-queue themselves, and asking again never downgrades an approval (`src/db/streamdeckKeys.ts`).
+- Only an `approved` row can be revoked.
+- An `approved` row alone doesn't grant access: lookups also require the owner to still be a `guild_member` of that guild (or `user.is_owner`), because removing a member doesn't revoke their approvals.
+
 ## `streamdeck_api_keys`
 
-Per-user Streamdeck API keys: one key per user, shared across every guild they can access. Per-guild approval state lives in `streamdeck_key_guild_status`.
+**Unused since `0024_port_api_keys.sql`; #1597 drops it.** See `api_key`.
+
+Per-user Streamdeck API keys as they were before `api_key`: one per user.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -729,7 +795,7 @@ Per-user Streamdeck API keys: one key per user, shared across every guild they c
 
 ## `streamdeck_key_guild_status`
 
-Per-guild approval state for a Streamdeck key: the same key can be pending in one guild, approved in another and revoked or denied in a third.
+**Unused since `0024_port_api_keys.sql`; #1597 drops it.** See `api_guild_approval`. On older deployments `discord_id` is `VARCHAR(64)`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -740,12 +806,9 @@ Per-guild approval state for a Streamdeck key: the same key can be pending in on
 | `approved_at` | `DATETIME` nullable | When approved |
 | `approved_by` | `BIGINT` nullable | Approver's `discord_id`; FK to `user.discord_id` ON DELETE SET NULL |
 
-Expected constraints and behavior:
+Expected constraints:
 
 - `PRIMARY KEY (discord_id, guild_id)`.
-- Re-requesting access upserts the row but leaves a `denied` row unchanged, so a denied user can't re-queue themselves (`src/db/streamdeckKeys.ts`).
-- An `approved` row alone doesn't grant access: lookups also require the key owner to still be a `guild_member` of that guild (or `user.is_owner`), because removing a member doesn't revoke their Streamdeck approvals.
-- On older deployments `discord_id` may be `VARCHAR(64)` to match a pre-`BIGINT` `streamdeck_api_keys.discord_id`; see the comment at the top of the migration.
 
 ## `twitch_user_commands`
 
@@ -808,7 +871,7 @@ Behavior:
 
 ## `companion_app_tokens`
 
-Self-service bearer tokens for the companion app: one active token per user, no approval queue, used only for read-only delivery of the user's own Twitch channel-point redemption events.
+**Unused since `0024_port_api_keys.sql`; #1597 drops it.** See `api_key`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -817,15 +880,13 @@ Self-service bearer tokens for the companion app: one active token per user, no 
 | `created_at` | `DATETIME` | When the current token was issued |
 | `revoked_at` | `DATETIME` nullable | When the token was revoked; `NULL` while active |
 
-Expected constraints and behavior:
+Expected constraints:
 
 - `UNIQUE KEY uq_companion_app_tokens_key_hash (key_hash)`.
-- Issuing a new token for a user replaces any existing row (upsert on `discord_id`) and clears `revoked_at` — a user has at most one active token at a time.
-- Lookup by hash (`findDiscordIdByTokenHash` in `src/db/companionTokens.ts`) only matches rows where `revoked_at IS NULL`, then re-verifies with a timing-safe comparison since the table's collation is case-insensitive.
 
 ## `companion_oauth_codes`
 
-Short-lived, single-use authorization codes for the companion app's loopback OAuth login flow (exchanged for a `companion_app_tokens` row).
+Short-lived, single-use authorization codes for the companion app's loopback OAuth login flow (exchanged for an `api_key` row).
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -834,11 +895,13 @@ Short-lived, single-use authorization codes for the companion app's loopback OAu
 | `expires_at` | `DATETIME` | Computed DB-side as `NOW() + 60 seconds` at creation, so it stays consistent with the consuming query even if the app and DB clocks drift |
 | `used_at` | `DATETIME` nullable | Set when the code is consumed; `NULL` while still redeemable |
 | `code_challenge` | `VARCHAR(64)` nullable | PKCE S256 challenge (base64url SHA-256 of the app's `code_verifier`) sent to `/companion/login`; when set, the code only exchanges with the matching verifier. `NULL` only on codes issued before `/companion/login` required PKCE (they expire after 60 seconds) |
+| `key_name` | `VARCHAR(100)` | Name of the key the exchange makes: the app name and device name shown on the consent page (added by `0025_companion_code_grant.sql`) |
+| `permissions` | `VARCHAR(500)` ASCII | Space-separated permissions the user allowed; the key gets exactly these (added by `0025_companion_code_grant.sql`) |
 
 Expected constraints and behavior:
 
 - Consuming a code (`consumeCodeOnConnection` in `src/db/companionOAuthCodes.ts`) is a single `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW()`, so concurrent redemption attempts of the same code cannot both succeed.
-- `exchangeCodeForToken()` marks the code used and issues the companion token in one DB transaction, so a failure issuing the token rolls back the "used" mark instead of permanently burning the code.
+- `exchangeCodeForToken()` marks the code used and creates the key in one DB transaction, so a failure creating the key (including the 25-key limit) rolls back the "used" mark instead of permanently burning the code.
 - The consuming `UPDATE` also requires `(code_challenge IS NULL AND <no verifier presented>) OR code_challenge = <S256 of the presented verifier>`, so a code issued with a PKCE challenge can't be exchanged without its verifier, and one issued without a challenge can't be exchanged with a verifier (added by `0005_companion_oauth_pkce.sql`).
 
 ## `webauthn_credentials`

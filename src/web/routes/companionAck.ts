@@ -18,11 +18,12 @@ interface CompanionAck {
 /**
  * Reads a well-formed `eventId` from a request body.
  * @param body - The parsed JSON body.
- * @returns The event id, or null if missing or malformed.
+ * @returns The event id in lower case, or null if missing or malformed. The database matches ids
+ *   whatever their case, but the in-memory ledgers don't, so they only ever see one spelling.
  */
 function parseEventId(body: unknown): string | null {
   const { eventId } = (body ?? {}) as { eventId?: unknown };
-  return typeof eventId === 'string' && EVENT_ID_PATTERN.test(eventId) ? eventId : null;
+  return typeof eventId === 'string' && EVENT_ID_PATTERN.test(eventId) ? eventId.toLowerCase() : null;
 }
 
 /**
@@ -40,7 +41,7 @@ function parseCompanionAck(body: unknown): CompanionAck | null {
 
 /**
  * Whether an event belongs to the companion app's authenticated streamer.
- * @param req - Express request; `req.companionDiscordId` is set by `requireCompanionKey`.
+ * @param req - Express request; `req.apiKey` is set by `requireApiPermission`.
  * @param eventId - The event id.
  * @param getOwnerStreamerId - Looks up which streamer the event belongs to.
  * @returns True if the event is known and the caller's streamer owns it.
@@ -49,7 +50,7 @@ async function isCallersEvent(
   req: Request, eventId: string, getOwnerStreamerId: (eventId: string) => Promise<number | null>,
 ): Promise<boolean> {
   const [streamer, ownerId] = await Promise.all([
-    getStreamerByDiscordId(req.companionDiscordId!),
+    getStreamerByDiscordId(req.apiKey!.discordId),
     getOwnerStreamerId(eventId),
   ]);
   return ownerId !== null && ownerId === streamer?.id;
@@ -59,8 +60,11 @@ async function isCallersEvent(
 export interface CompanionAckHandler {
   /** Looks up which streamer the event belongs to, or null if it's unknown. */
   getOwnerStreamerId: (eventId: string) => Promise<number | null>;
-  /** Applies the acknowledgement; resolves true if it resolved the event, false if already resolved. */
-  acknowledge: (eventId: string, ack: { ok: boolean; error: string | null }) => Promise<boolean>;
+  /**
+   * Applies the acknowledgement; resolves true if it resolved the event, false if already resolved
+   * or a failure that waits on other companions.
+   */
+  acknowledge: (eventId: string, ack: { ok: boolean; error: string | null; keyId: number }) => Promise<boolean>;
   log: Logger;
   /** Log label for an unexpected failure. */
   failureLabel: string;
@@ -69,10 +73,11 @@ export interface CompanionAckHandler {
 /**
  * Handles a companion acknowledgement request: validates the body, checks the event belongs to
  * the authenticated streamer, then applies it.
- * @param req - Express request; `req.companionDiscordId` is set by `requireCompanionKey`, JSON body
+ * @param req - Express request; `req.apiKey` is set by `requireApiPermission`, JSON body
  *   `{ eventId, ok, error? }`.
- * @param res - `{ ok: true, resolved }` (`resolved` false when the event was already resolved, e.g.
- *   after the acknowledgement timeout), 400 for a malformed body, 404 for an unknown or another
+ * @param res - `{ ok: true, resolved }` (`resolved` false when this call didn't resolve the event:
+ *   it was already resolved, e.g. after the acknowledgement timeout, or it's a failure and another
+ *   companion may still run it), 400 for a malformed body, 404 for an unknown or another
  *   streamer's event, or 500 on an error.
  * @param handler - The route's lookups and acknowledgement.
  * @returns Resolves once the response is sent.
@@ -88,7 +93,7 @@ export async function handleCompanionAck(req: Request, res: Response, handler: C
       res.status(404).json({ ok: false, error: 'event_not_found' });
       return;
     }
-    const resolved = await handler.acknowledge(ack.eventId, { ok: ack.ok, error: ack.error });
+    const resolved = await handler.acknowledge(ack.eventId, { ok: ack.ok, error: ack.error, keyId: req.apiKey!.id });
     res.json({ ok: true, resolved });
   } catch (err) {
     handler.log.error(handler.failureLabel, err);
@@ -111,7 +116,7 @@ export interface CompanionProgressHandler {
  * Handles a companion progress ping, sent while the app is still running an event's actions:
  * validates the body, checks the event belongs to the authenticated streamer, then restarts the
  * event's acknowledgement timeout.
- * @param req - Express request; `req.companionDiscordId` is set by `requireCompanionKey`, JSON body
+ * @param req - Express request; `req.apiKey` is set by `requireApiPermission`, JSON body
  *   `{ eventId }`.
  * @param res - `{ ok: true, extended }` (`extended` false when the event is no longer waiting, or
  *   has been held as long as allowed), 400 for a malformed body, 404 for an unknown or another

@@ -13,7 +13,7 @@ Auth middleware (`src/web/middleware.ts`), applied in this order:
 2. **`requireGuildContext`** — re-derives the user's access level from the DB for the active guild on every request. **Must run before any `requireAccessLevel` check** — skipping it leaves a stale or absent access level that could bypass a mod/manager/admin gate.
 3. **`requireAccessLevel(level)`** factory → `requireMod`/`requireManager`/`requireAdmin`.
 4. **`requireOwner`** — separate global super-admin check via `is_owner`, not part of the `AccessLevel` ladder.
-5. **`authenticateBearerToken()`** factory → `requireApiKey` (Streamdeck) / `requireCompanionKey` (companion app), for API routes that bypass session auth entirely.
+5. **API keys** (`src/web/apiKeyAuth.ts`), for API routes that bypass session auth entirely. Every `/api/streamdeck` route spreads `...requireStreamdeckPermission('<permission>')` (authentication, the per-user limit, then the check) and every `/api/companion` route `...requireApiPermission('companion.events')`; `GET /api/key` and `POST /api/companion/token/revoke` (any key may log itself out) take `authenticateApiKey` alone. A new route goes in `src/web/routes/apiPermissions.test.ts`'s table, which fails without it. Server approval is checked separately, per route, by key id: a key made before the server last revoked its owner stays refused there.
 
 **POST routes redirect to `?error=code`** on failure; GET reads it and passes it to EJS. Never render errors from a POST handler.
 

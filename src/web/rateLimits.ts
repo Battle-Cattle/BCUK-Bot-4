@@ -89,6 +89,17 @@ export const authLimiter = rateLimit({
   handler: limitReachedHandler('auth'),
 });
 
+/** The app consent page: looser than {@link authLimiter}, which the same login also passes through. */
+export const consentLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: ipKey,
+  message: 'Too many requests, please try again shortly.',
+  handler: limitReachedHandler('consent'),
+});
+
 /**
  * Derives a rate-limit key from the request's IP address.
  * Falls back to socket.remoteAddress, then "unknown" if neither is available.
@@ -108,7 +119,7 @@ export function ipKey(req: Request): string {
  * @returns true if the general limiter should be skipped
  */
 export function generalLimiterSkip(req: Request): boolean {
-  return req.path.startsWith('/api/streamdeck') || isOverlayTraffic(req) || !!maybeSession(req)?.user;
+  return hasApiKeyLimiter(req) || isOverlayTraffic(req) || !!maybeSession(req)?.user;
 }
 
 /**
@@ -150,7 +161,7 @@ function hasSessionCookie(req: Request): boolean {
  * @returns true if the pre-session limiter should be skipped
  */
 export function preSessionLimiterSkip(req: Request): boolean {
-  return (req.path.startsWith('/api/streamdeck') || isOverlayTraffic(req)) && !hasSessionCookie(req);
+  return (hasApiKeyLimiter(req) || isOverlayTraffic(req)) && !hasSessionCookie(req);
 }
 
 /** Marks an error as coming from the session store, so the error handler can tell it apart. */
@@ -200,7 +211,7 @@ export function sessionLimiterKey(req: Request): string {
  * @returns true if the session limiter should be skipped
  */
 export function sessionLimiterSkip(req: Request): boolean {
-  return req.path.startsWith('/api/streamdeck') || !maybeSession(req)?.user;
+  return hasApiKeyLimiter(req) || !maybeSession(req)?.user;
 }
 
 /**
@@ -219,14 +230,45 @@ export function streamdeckLimiterKey(req: Request): string {
 }
 
 /**
+ * Whether a request is for an API key route that has its own token-keyed limiter (the Stream Deck
+ * API and `GET /api/key`), so the IP and session limiters leave it alone. `/api/key` is matched
+ * exactly: a prefix would also exempt any `/api/keys…` panel route, and only for the methods its
+ * route handles, as any other method never reaches its limiter.
+ * @param req - Express request object
+ * @returns true for a Stream Deck or key-info request
+ */
+function hasApiKeyLimiter(req: Request): boolean {
+  // Express routes case-insensitively and allows a trailing slash.
+  if (/^\/api\/key\/?$/i.test(req.path)) return req.method === 'GET' || req.method === 'HEAD';
+  return req.path.startsWith('/api/streamdeck');
+}
+
+/**
+ * Per-user limit on the Stream Deck API, on top of the per-key `streamdeckLimiter`, so extra keys
+ * don't multiply an account's allowance. Mounted by `requireStreamdeckPermission` after
+ * authentication, as the owner isn't known before it. One instance, shared by every route.
+ */
+export const streamdeckUserLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  identifier: 'api-user',
+  keyGenerator: (req: Request) => req.apiKey!.discordId,
+  message: 'Too many requests, please try again shortly.',
+  handler: limitReachedHandler('streamdeck-user'),
+});
+
+/**
  * Decides whether a Streamdeck API response should be left uncounted by
- * {@link streamdeckAuthFailureLimiter}: everything except a 401 is "successful" for its purposes.
+ * {@link streamdeckAuthFailureLimiter}: everything except a 401 is "successful" for its purposes, and
+ * so is the 401 for an expired key, which is a real secret rather than a guess.
  * @param _req - Express request (unused).
- * @param res - Express response; reads `statusCode` once the response has finished.
- * @returns false only for a 401 (failed Bearer-token authentication), true otherwise.
+ * @param res - Express response; reads `statusCode` and `locals.apiKeyExpired` once the response has finished.
+ * @returns false only for a 401 other than an expired key's, true otherwise.
  */
 export function streamdeckAuthFailureWasSuccessful(_req: Request, res: Response): boolean {
-  return res.statusCode !== 401;
+  return res.statusCode !== 401 || res.locals.apiKeyExpired === true;
 }
 
 /**
@@ -248,6 +290,33 @@ export const streamdeckAuthFailureLimiter = rateLimit({
   requestWasSuccessful: streamdeckAuthFailureWasSuccessful,
   message: 'Too many failed authentication attempts, please try again later.',
   handler: limitReachedHandler('streamdeck-auth-failure'),
+});
+
+/**
+ * The same IP-keyed limit on failed authentication for `GET /api/key`, counted apart, so an app
+ * retrying a dead key there doesn't lock its IP out of the Stream Deck API.
+ */
+export const keyInfoAuthFailureLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: ipKey,
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: streamdeckAuthFailureWasSuccessful,
+  message: 'Too many failed authentication attempts, please try again later.',
+  handler: limitReachedHandler('key-info-auth-failure'),
+});
+
+/** Token-keyed limit for `GET /api/key`, which apps call now and then to see what their key can do. */
+export const keyInfoLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: streamdeckLimiterKey,
+  message: 'Too many requests, please try again shortly.',
+  handler: limitReachedHandler('key-info'),
 });
 
 /** Most videos one account can add to the public overlay video library per window. */

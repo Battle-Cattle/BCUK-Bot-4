@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mockLogger } from '../../test-utils/loggerMock';
 
-vi.mock('../middleware', () => ({
-  requireCompanionKey: (req: any, _res: any, next: any) => {
-    req.companionDiscordId = 'user-1';
+vi.mock('../apiKeyAuth', () => ({
+  requireApiPermission: () => [(req: any, _res: any, next: any) => {
+    req.apiKey = { id: 7, discordId: 'user-1', permissions: [], hash: 'key-hash' };
     next();
-  },
+  }],
 }));
 vi.mock('../../db', () => ({
   getStreamerByDiscordId: vi.fn(),
@@ -73,11 +73,16 @@ describe('POST /commands/ack', () => {
     expect(ack.error).toHaveLength(255);
   });
 
+  it('lower-cases the event id, so the in-memory ledgers see one spelling', async () => {
+    await supertest(app()).post('/commands/ack').send({ eventId: EVENT_ID.toUpperCase(), ok: true }).expect(200);
+    expect(acknowledgeAdvancedCommandUse).toHaveBeenCalledWith(EVENT_ID, { ok: true, error: null, keyId: 7 });
+  });
+
   it('passes a success acknowledgement on and reports an already-resolved use', async () => {
     vi.mocked(acknowledgeAdvancedCommandUse).mockResolvedValue(false);
     const res = await supertest(app()).post('/commands/ack').send({ eventId: EVENT_ID, ok: true }).expect(200);
     expect(res.body).toEqual({ ok: true, resolved: false });
-    expect(acknowledgeAdvancedCommandUse).toHaveBeenCalledWith(EVENT_ID, { ok: true, error: null });
+    expect(acknowledgeAdvancedCommandUse).toHaveBeenCalledWith(EVENT_ID, { ok: true, error: null, keyId: 7 });
   });
 
   it.each([

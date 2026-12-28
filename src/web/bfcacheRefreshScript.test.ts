@@ -26,27 +26,24 @@ function runPage(pageScript: string, pathname: string) {
 
 describe('registerBfcacheRefresh (public/utils.js)', () => {
   it('navigates to the page path with a replace when the page is restored from the bfcache', () => {
-    const { listeners, replace } = runPage('registerBfcacheRefresh();', '/companion-key');
+    const { listeners, replace } = runPage('registerBfcacheRefresh();', '/api-keys');
     expect(listeners).toHaveLength(1);
     listeners[0]!({ persisted: true });
-    expect(replace).toHaveBeenCalledExactlyOnceWith('/companion-key');
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/api-keys');
   });
 
   it('does nothing on an ordinary page load', () => {
-    const { listeners, replace } = runPage('registerBfcacheRefresh();', '/companion-key');
+    const { listeners, replace } = runPage('registerBfcacheRefresh();', '/api-keys');
     listeners[0]!({ persisted: false });
     expect(replace).not.toHaveBeenCalled();
   });
 });
 
-describe('the key pages refresh themselves after a bfcache restore', () => {
-  it.each([
-    ['companion-keys.js', '/companion-key'],
-    ['streamdeck-keys.js', '/streamdeck-key'],
-  ])('%s registers the pageshow refresh', (script, pathname) => {
-    const { listeners, replace } = runPage(read(script), pathname);
+describe('the API keys page refreshes itself after a bfcache restore', () => {
+  it('registers the pageshow refresh', () => {
+    const { listeners, replace } = runPage(read('api-keys.js'), '/api-keys');
     expect(listeners).toHaveLength(1);
     listeners[0]!({ persisted: true });
-    expect(replace).toHaveBeenCalledWith(pathname);
+    expect(replace).toHaveBeenCalledWith('/api-keys');
   });
 });

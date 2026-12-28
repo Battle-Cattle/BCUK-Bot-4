@@ -64,7 +64,7 @@ beforeEach(() => {
   vi.mocked(getChannelStreamStart).mockReturnValue(START);
   vi.mocked(isChannelLive).mockReturnValue(true);
   vi.mocked(runAdvancedCommandEffects).mockImplementation(async (_use, hooks) => {
-    hooks?.onPushed?.();
+    hooks?.onPushed?.([5]);
     return 'pushed';
   });
 });
@@ -80,7 +80,7 @@ describe('executeAdvancedCommandForTwitch', () => {
     expect(db.recordAdvancedCommandUsage).not.toHaveBeenCalled();
     const use = vi.mocked(runAdvancedCommandEffects).mock.calls[0]![0];
     expect(use).toMatchObject({ channel: 'streamer', discordId: '99', userName: 'Alice', args: 'now', balance: 400 });
-    expect(trackAdvancedCommandAck).toHaveBeenCalledWith(use.eventId, 'streamer');
+    expect(trackAdvancedCommandAck).toHaveBeenCalledWith(use.eventId, 'streamer', { discordId: '99', keyIds: [5] });
   });
 
   it('ignores messages with no command or no matching route', async () => {

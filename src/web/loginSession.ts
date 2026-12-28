@@ -2,6 +2,7 @@
 // by both sign-in methods — Discord OAuth (`routes/auth.ts`) and passkeys
 // (`routes/passkeysLogin.ts`) — so both produce an identical session.
 import type { Request } from 'express';
+import type { SessionData } from 'express-session';
 import { promisify } from 'util';
 import { createLogger } from '../shared/logger';
 import {
@@ -169,6 +170,21 @@ export async function establishDashboardSession(
   await saveSessionUser(req, userData, dbUser.session_generation, options.discordAuthAt);
 }
 
+/**
+ * Moves the session to a new ID, keeping everything in it, and saves it: for a step up in what the
+ * session may do, so a session ID known from before it can't be used.
+ * @param req - Express request whose session is moved.
+ * @param changes - Values to set on the new session.
+ * @returns Resolves once the new session is saved.
+ */
+export async function regenerateKeepingContents(req: Request, changes: Partial<SessionData>): Promise<void> {
+  const { cookie: _cookie, ...carried } = req.session;
+  await promisify(req.session.regenerate.bind(req.session))();
+  // regenerate() replaces req.session, so write to it only after it has finished.
+  Object.assign(req.session, carried, changes);
+  await promisify(req.session.save.bind(req.session))();
+}
+
 /** Thrown by {@link signOutOtherSessions} when the session's user row no longer exists. */
 export class SessionUserGoneError extends Error {
   /** @param discordId - Discord snowflake of the user whose row was missing. */
@@ -197,9 +213,5 @@ export async function signOutOtherSessions(req: Request): Promise<void> {
   // Before the regenerate's awaits, so a dashboard stream from a signed-out session closes now and one still on
   // its way to attaching is refused (#1112). The caller's own old-ID streams close too; their tabs reconnect.
   closeUserStreams(discordId, generation);
-  const { cookie: _cookie, ...carried } = req.session;
-  await promisify(req.session.regenerate.bind(req.session))();
-  // regenerate() replaces req.session, so write to it only after it has finished.
-  Object.assign(req.session, carried, { sessionGeneration: generation });
-  await promisify(req.session.save.bind(req.session))();
+  await regenerateKeepingContents(req, { sessionGeneration: generation });
 }

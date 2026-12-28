@@ -39,7 +39,7 @@ vi.mock('../../db', () => ({
   getGuildsForMember: vi.fn(),
   getAllGuilds: vi.fn(),
   getEffectiveAccessLevelForUser: vi.fn(),
-  findKeyByHash: vi.fn(),
+  findActiveKeyByHash: vi.fn(),
   findDiscordIdByTokenHash: vi.fn(),
 }));
 

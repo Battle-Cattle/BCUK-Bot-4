@@ -102,4 +102,14 @@ describe('views/streamdeck-keys-admin.ejs', () => {
     });
     expect(html).toContain('may still happen');
   });
+
+  it('says approval covers all keys, and ties each revoke form to the grant shown', async () => {
+    const html = await ejs.renderFile(path.join(VIEWS, 'streamdeck-keys-admin.ejs'), {
+      user: USER, csrfToken: 'tok', pending: [], all: [{ ...row('approved'), requested_at_marker: '2026-01-01 10:00:00' }], error: 'grant_changed',
+    });
+
+    expect(html).toContain('lets all of their API keys act in this server');
+    expect(html).toContain('access changed after the page loaded');
+    expect(formsFor(html, '/admin/streamdeck-keys/revoke')[0]).toContain('name="requested_at" value="2026-01-01 10:00:00"');
+  });
 });

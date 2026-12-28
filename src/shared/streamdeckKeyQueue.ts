@@ -1,24 +1,18 @@
 /**
- * Ordering for Stream Deck key changes.
+ * Ordering for grants and revokes of server access for API keys.
  *
- * Requests and rotations serialize per user. Such a change takes the key slot *first* and the
- * user's {@link userMutationQueue} slot inside it. Nothing that holds a user slot may wait for a
- * key slot, or the two queues could deadlock.
- *
- * A revoke takes neither: admin user removal and role changes wait on the user slot, so a stalled
+ * A request for access is queued on the user's mutation queue. A revoke takes no queue: admin user removal and role changes wait on the user slot, so a stalled
  * revoke would make those fail (tried in PR #1539), and a revoke waiting behind other changes
  * would exist only in memory, lost on restart. It is written at once. Changes asked for before it
  * can't undo it, because their grants go through {@link runStreamdeckKeyGrant}, which shares a
  * short per-(user, guild) write slot with revokes and refuses once a revoke has landed.
  */
 import { createMutationQueue } from './mutationQueue';
-import { userMutationQueue } from './userMutationQueue';
 import { withTimeout } from './withTimeout';
 
-const keyQueue = createMutationQueue();
 const writeQueue = createMutationQueue();
 
-const KEY_CHANGE_TIMEOUT_MS = 15_000;
+const REVOKE_TIMEOUT_MS = 15_000;
 
 /** How many revokes have been written since startup, by key owner and guild. */
 const revokeCounts = new Map<string, number>();
@@ -30,19 +24,7 @@ const revokeCounts = new Map<string, number>();
  * @returns `queued`'s result, or a `TimeoutError` rejection if it takes too long.
  */
 function bounded<T>(queued: Promise<T>): Promise<T> {
-  return withTimeout(queued, KEY_CHANGE_TIMEOUT_MS, 'Stream Deck key change');
-}
-
-/**
- * Runs a key request or rotation, serialized against the user's other key changes and against
- * other mutations of the user (so it sees their current access level).
- * @param discordId - Discord snowflake of the key's owner.
- * @param operation - The check-then-write to run once both slots are held.
- * @returns `operation`'s result; rejects with a `TimeoutError` if it is still queued or
- *   running after 15s, in which case it will still run.
- */
-export function runStreamdeckKeyChange<T>(discordId: string, operation: () => Promise<T>): Promise<T> {
-  return bounded(keyQueue.run(discordId, () => userMutationQueue.run(discordId, operation)));
+  return withTimeout(queued, REVOKE_TIMEOUT_MS, 'API access revoke');
 }
 
 /**

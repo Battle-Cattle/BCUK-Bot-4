@@ -268,15 +268,18 @@ describe('streamdeckLimiterKey', () => {
 describe('streamdeckAuthFailureWasSuccessful', () => {
   it('treats only a 401 as a failure', () => {
     const req = {} as Request;
-    expect(streamdeckAuthFailureWasSuccessful(req, { statusCode: 401 } as Response)).toBe(false);
-    expect(streamdeckAuthFailureWasSuccessful(req, { statusCode: 200 } as Response)).toBe(true);
-    expect(streamdeckAuthFailureWasSuccessful(req, { statusCode: 403 } as Response)).toBe(true);
-    expect(streamdeckAuthFailureWasSuccessful(req, { statusCode: 500 } as Response)).toBe(true);
+    const res = (statusCode: number, apiKeyExpired?: boolean) => ({ statusCode, locals: { apiKeyExpired } }) as unknown as Response;
+    expect(streamdeckAuthFailureWasSuccessful(req, res(401))).toBe(false);
+    expect(streamdeckAuthFailureWasSuccessful(req, res(200))).toBe(true);
+    expect(streamdeckAuthFailureWasSuccessful(req, res(403))).toBe(true);
+    expect(streamdeckAuthFailureWasSuccessful(req, res(500))).toBe(true);
+    // An expired key is a real secret, not a guess.
+    expect(streamdeckAuthFailureWasSuccessful(req, res(401, true))).toBe(true);
   });
 });
 
 describe('streamdeckAuthFailureLimiter', () => {
-  // Mirrors requireApiKey: 401 for anything but the one valid token. The limiter's MemoryStore is
+  // Mirrors authenticateApiKey: 401 for anything but the one valid token. The limiter's MemoryStore is
   // module-level, so each test uses its own client IP (via X-Forwarded-For) to get a fresh bucket.
   function buildApp() {
     const app = express();

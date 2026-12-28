@@ -4,27 +4,27 @@ import { mockLogger } from '../../test-utils/loggerMock';
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
 
 // Stub auth: tests drive it via the `x-test-discord-id` header instead of a real token,
-// so SSE route behaviour can be exercised without re-testing requireCompanionKey itself
+// so SSE route behaviour can be exercised without re-testing requireApiPermission itself
 // (that's covered in middleware.test.ts).
 vi.mock('../../shared/config', () => ({
   COMPANION_MAX_SSE_PER_TOKEN: 3,
+  COMPANION_MAX_SSE_PER_USER: 4,
   SSE_MAX_TOTAL_CONNECTIONS: 1000,
   // dashboardEvents.ts (imported here only for its RECENT_EVENTS_LIMIT constant) reads this
   // at module load time too.
   DASHBOARD_EVENTS_MAX_SSE_PER_STREAMER: 5,
 }));
 
-vi.mock('../middleware', () => ({
-  requireCompanionKey: (req: any, res: any, next: any) => {
+vi.mock('../apiKeyAuth', () => ({
+  requireApiPermission: () => [(req: any, res: any, next: any) => {
     const id = req.headers['x-test-discord-id'];
     if (!id) {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    req.companionDiscordId = id;
-    req.companionTokenHash = `hash-${id}`;
+    req.apiKey = { id: Number(req.headers['x-test-key-id'] ?? 7), discordId: id, permissions: [], hash: `hash-${id}` };
     next();
-  },
+  }],
 }));
 
 vi.mock('../../db', () => ({
@@ -35,15 +35,17 @@ vi.mock('../../db', () => ({
 
 import supertest from 'supertest';
 import router, {
-  pushCompanionEvent, disconnectCompanionConnections, MAX_SSE_CONNECTIONS_PER_TOKEN, connections,
-  hasCompanionConnection,
+  pushCompanionEvent, disconnectCompanionConnections, disconnectCompanionKeys, MAX_SSE_CONNECTIONS_PER_TOKEN, MAX_SSE_CONNECTIONS_PER_USER, connections,
+  hasCompanionConnection, connectedCompanionKeyIds,
 } from './companionEvents';
 import type { CompanionEvent } from '../../twitch/eventsub/twitchEventSubRuntime';
 import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
+import { expectCompanionAcks, isFinalCompanionFailure } from '../../shared/companionAckRecipients';
+import { waitFor } from '../../test-utils/waitFor';
 import { getStreamerByDiscordId, getRecentStreamerEvents, findDiscordIdByTokenHash } from '../../db';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 
-/** Builds a supertest-ready app: the companion events router with no body parser or session stub (auth is driven via a test header, see requireCompanionKey mock above). */
+/** Builds a supertest-ready app: the companion events router with no body parser or session stub (auth is driven via a test header, see requireApiPermission mock above). */
 function buildApp() {
   return buildTestApp({ router });
 }
@@ -74,8 +76,8 @@ describe('GET /events — auth', () => {
 });
 
 describe('GET /events — connection limit', () => {
-  it('returns 429 when the per-token slot is full', async () => {
-    const dummies = new Set(Array.from({ length: MAX_SSE_CONNECTIONS_PER_TOKEN }, () => ({}) as any));
+  it('returns 429 when the user\'s slots are full', async () => {
+    const dummies = new Set(Array.from({ length: MAX_SSE_CONNECTIONS_PER_USER }, () => ({}) as any));
     connections.set('user1', dummies);
 
     const res = await supertest(buildApp()).get('/events').set('x-test-discord-id', 'user1');
@@ -183,10 +185,48 @@ describe('GET /events — keepalive ping and connection close cleanup', () => {
   });
 });
 
+describe('several keys on one user', () => {
+  /** Opens a stream for one key; resolves with its status and a function that closes it. */
+  function open(keyId: number) {
+    const req = supertest(buildApp()).get('/events').set('x-test-discord-id', 'multi').set('x-test-key-id', String(keyId));
+    return new Promise<{ status: number; close: () => void }>((resolve) => {
+      req.buffer(false).parse((res: any) => {
+        resolve({ status: res.statusCode ?? 0, close: () => (res as any).req.emit('close') });
+        (res as any).resume();
+      }).end();
+    });
+  }
+
+  it('limits each key on its own, and all of a user\'s keys together', async () => {
+    const streams = [];
+    for (let i = 0; i < MAX_SSE_CONNECTIONS_PER_TOKEN; i++) streams.push(await open(1));
+
+    const overKey = await supertest(buildApp()).get('/events').set('x-test-discord-id', 'multi').set('x-test-key-id', '1');
+    expect(overKey.status).toBe(429);
+    streams.push(await open(2));
+    const overUser = await supertest(buildApp()).get('/events').set('x-test-discord-id', 'multi').set('x-test-key-id', '3');
+    expect(overUser.status).toBe(429);
+    expect(pushCompanionEvent('multi', sampleEvent)).toEqual([1, 2]);
+    streams.forEach((s) => s.close());
+  });
+
+  it('refunds a failed event once the last other recipient disconnects', async () => {
+    await open(1);
+    await open(2);
+    const onAllFailed = vi.fn();
+    expectCompanionAcks('e1', 'multi', pushCompanionEvent('multi', sampleEvent), onAllFailed);
+    isFinalCompanionFailure('e1', 1, 'no lamp');
+
+    disconnectCompanionKeys('multi', [2]);
+    await waitFor(() => expect(onAllFailed).toHaveBeenCalledWith('no lamp'));
+    disconnectCompanionConnections('multi');
+  });
+});
+
 describe('GET /events — post-connect token re-check', () => {
   /**
    * Extracts the `/events` route's actual handler (the last middleware in its stack, after
-   * `requireCompanionKey`) so it can be invoked directly with fully-controlled mock req/res —
+   * `requireApiPermission`) so it can be invoked directly with fully-controlled mock req/res —
    * avoids real-socket timing around the async post-connect `findDiscordIdByTokenHash` re-check.
    */
   function getEventsHandler(): (req: any, res: any) => Promise<void> {
@@ -212,8 +252,7 @@ describe('GET /events — post-connect token re-check', () => {
     let closeCb: (() => void) | undefined;
     return {
       req: {
-        companionDiscordId: discordId,
-        companionTokenHash: tokenHash,
+        apiKey: { id: 7, discordId, permissions: [], hash: tokenHash },
         on: (event: string, cb: () => void) => {
           if (event === 'close') closeCb = cb;
         },
@@ -431,5 +470,75 @@ describe('GET /events/recent', () => {
       ok: true,
       events: [{ type: 'raid', id: 42, displayName: 'raider1', detail: '12 viewers', occurredAt: occurredAt.toISOString() }],
     });
+  });
+});
+
+describe('disconnectCompanionKeys', () => {
+  /** Opens a real stream for a key through the route handler, and returns its response. */
+  async function open(discordId: string, keyId: number) {
+    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue(discordId);
+    const stack = (router as any).stack.find((l: any) => l.route?.path === '/events').route.stack;
+    let close = (): void => {};
+    const res = { setHeader: vi.fn(), flushHeaders: vi.fn(), write: vi.fn(), end: vi.fn(() => close()), status: vi.fn().mockReturnThis(), on: vi.fn() };
+    const req = {
+      apiKey: { id: keyId, discordId, permissions: [], hash: 'h' },
+      on: (event: string, cb: () => void) => { if (event === 'close') close = cb; },
+    };
+    await stack[stack.length - 1].handle(req, res);
+    return res;
+  }
+
+  it('ends only the streams of the keys named, for that owner', async () => {
+    const first = await open('owner', 1);
+    const second = await open('owner', 2);
+    const other = await open('someone-else', 1);
+
+    disconnectCompanionKeys('owner', [1]);
+
+    expect(first.end).toHaveBeenCalled();
+    expect(second.end).not.toHaveBeenCalled();
+    expect(other.end).not.toHaveBeenCalled();
+    second.end();
+    other.end();
+  });
+
+  it('closes nothing for a key id that belongs to another user', async () => {
+    const stream = await open('owner', 3);
+
+    disconnectCompanionKeys('intruder', [3]);
+
+    expect(stream.end).not.toHaveBeenCalled();
+    stream.end();
+  });
+
+  it('carries on when one connection throws on end()', async () => {
+    const throwing = await open('owner', 4);
+    const live = await open('owner', 5);
+    const close = throwing.end.getMockImplementation()!;
+    throwing.end.mockImplementationOnce(() => { throw new Error('already destroyed'); });
+
+    disconnectCompanionKeys('owner', [4, 5]);
+
+    expect(live.end).toHaveBeenCalled();
+    close();
+  });
+});
+
+describe('connectedCompanionKeyIds', () => {
+  it('names each key with an open stream once', async () => {
+    const app = buildApp();
+    const server = app.listen(0);
+    const { port } = server.address() as { port: number };
+    const open = (user: string, keyId: string) => fetch(`http://127.0.0.1:${port}/events`, {
+      headers: { 'x-test-discord-id': user, 'x-test-key-id': keyId },
+    });
+    try {
+      await Promise.all([open('a', '1'), open('a', '1'), open('a', '2'), open('b', '3')]);
+
+      expect(connectedCompanionKeyIds().sort()).toEqual([1, 2, 3]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });
