@@ -24,11 +24,14 @@ const BELOW_WEB_FILES = ['audio', 'commands', 'db', 'discord', 'push', 'shared',
 // `no-restricted-imports` doesn't see `import('…')`, as a type or at runtime, so those forms are matched here.
 // esquery needs the slashes in its regex written as \u002F.
 const WEB_PATH_SELECTOR = String.raw`/^(\.\.?\u002F)+web(\u002F|$)/`;
+// For a template with `${…}` in it, the first part is only a prefix: `./web${x}` may name a sibling such as `./webauthn`.
+const WEB_PREFIX_SELECTOR = String.raw`/^(\.\.?\u002F)+web\u002F/`;
 const RESTRICTED_WEB_SYNTAX = [
   // Direct children only: a generic argument of the imported type is not a module path.
   { selector: `TSImportType > Literal.source[value=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
   { selector: `ImportExpression > Literal.source[value=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
-  { selector: `ImportExpression > TemplateLiteral.source > TemplateElement:first-child[value.cooked=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
+  { selector: `ImportExpression > TemplateLiteral.source > TemplateElement:first-child[tail=true][value.cooked=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
+  { selector: `ImportExpression > TemplateLiteral.source > TemplateElement:first-child[tail=false][value.cooked=${WEB_PREFIX_SELECTOR}]`, message: WEB_IMPORT.message },
 ];
 
 module.exports = tseslint.config(
