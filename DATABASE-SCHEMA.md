@@ -172,6 +172,17 @@ Expected constraints:
 - `FOREIGN KEY (discord_id) REFERENCES user(discord_id) ON DELETE CASCADE` — removing a user automatically removes their streamer row.
 - `FOREIGN KEY (group_id) REFERENCES stream_group(id)` — group must exist.
 
+## `welcome_reward_account`
+
+The welcome message reward of each Twitch account a streamer has had welcomes on. Kept through a disconnect and an account change, so a reward that couldn't be hidden is still known and going back to an account reuses its reward.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `streamer_id` | `INT` PK | FK to `streamer.id` ON DELETE CASCADE |
+| `twitch_user_id` | `VARCHAR(50)` PK | Twitch account the reward is on |
+| `reward_id` | `VARCHAR(255)` | Twitch reward UUID |
+| `maybe_live` | `TINYINT(1)` | 1 from just before the bot shows the reward until hiding it, or its removal from Twitch, is confirmed. The streamer can also dismiss it. Defaults to `0` |
+
 ## `twitch_bot_chat_token`
 
 Single global row (`id` pinned to 1) holding the refreshing OAuth token for the bot's own Twitch chat account — see issue #550. Distinct from `streamer.eventsub_*` above: those are per-streamer broadcaster tokens used for EventSub, one row per streamer; this is one bot-wide credential for the account the chat bot itself logs in as, so it doesn't fit the per-streamer `streamer` table.
@@ -276,6 +287,7 @@ The welcome each viewer set with channel points, one per viewer per streamer, po
 | `updated_by` | `ENUM('viewer','streamer')` | Who last changed the message. Defaults to `viewer` |
 | `updated_at` | `TIMESTAMP` | When the message was last changed |
 | `last_welcomed_stream_started_at` | `DATETIME` nullable | Start time of the last stream the viewer was welcomed on; `NULL` until the first. A claim given back because nothing was sent leaves it one second before that stream's start |
+| `welcome_claim_token` | `CHAR(36)` nullable | Random ID of the claim that last took this viewer's welcome; giving a claim back must match it. `NULL` before the first claim and after one is given back |
 
 ## `redemption_companion_ack`
 

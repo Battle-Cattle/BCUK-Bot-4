@@ -8,6 +8,9 @@ vi.mock('../../db', () => ({
   getViewerWelcomeSettings: vi.fn(),
   enableViewerWelcomes: vi.fn(),
   disableViewerWelcomes: vi.fn(),
+  markWelcomeRewardShown: vi.fn(),
+  markWelcomeRewardHidden: vi.fn(),
+  markWelcomeRewardLive: vi.fn(),
 }));
 
 vi.mock('../twitchUserTokens', () => ({ getValidToken: vi.fn() }));
@@ -22,20 +25,23 @@ vi.mock('../twitchRewardsApi', () => {
   };
 });
 
-import { getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes } from '../../db';
+import {
+  getStreamerById, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes, markWelcomeRewardShown, markWelcomeRewardHidden,
+  markWelcomeRewardLive,
+} from '../../db';
 import { getValidToken } from '../twitchUserTokens';
 import { isHeld } from '../rewardOfflinePauseQueue';
 import {
   createCustomReward, getCustomReward, updateCustomReward, TwitchRewardAuthError, TwitchRewardUnsupportedError,
 } from '../twitchRewardsApi';
 import {
-  enableWelcomeReward, disableWelcomeReward, hideWelcomeReward, WELCOME_REWARD_PROMPT,
+  enableWelcomeReward, disableWelcomeReward, hideWelcomeReward, resyncWelcomeReward, WELCOME_REWARD_PROMPT,
 } from './welcomeReward';
 import { runWelcomeExclusive, WELCOME_REWARD_TITLE } from './welcomeRewardGuard';
 import { deferred } from '../../test-utils/deferredPromise';
 import { waitFor } from '../../test-utils/waitFor';
 
-const SETTINGS = { enabled: false, rewardId: null as string | null, connectedAccountId: 'acct', ownsWelcomes: true };
+const SETTINGS = { enabled: false, rewardId: null as string | null, connectedAccountId: 'acct', ownsWelcomes: true, welcomeAccountId: 'acct' };
 const SHOWN = { cost: 500, is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false };
 
 /**
@@ -53,6 +59,9 @@ beforeEach(() => {
   vi.mocked(createCustomReward).mockResolvedValue({ id: 'new' } as never);
   vi.mocked(getCustomReward).mockResolvedValue({ id: 'old' } as never);
   vi.mocked(enableViewerWelcomes).mockResolvedValue(true);
+  vi.mocked(markWelcomeRewardShown).mockResolvedValue(true);
+  vi.mocked(markWelcomeRewardHidden).mockResolvedValue(undefined);
+  vi.mocked(markWelcomeRewardLive).mockResolvedValue(undefined);
   settings();
 });
 
@@ -96,7 +105,7 @@ describe('enableWelcomeReward', () => {
 
   it('hides the reward again while the credentials are being changed, even if that fails', async () => {
     // Free when the save starts and when it is about to show the reward, held once Twitch has answered.
-    vi.mocked(isHeld).mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValue(true);
+    vi.mocked(isHeld).mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValue(true);
     vi.mocked(updateCustomReward).mockResolvedValueOnce({} as never).mockRejectedValue(new Error('down'));
     await expect(enableWelcomeReward(7, 500)).resolves.toBe('welcome_reconnect');
     expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'new', 'tok', { is_enabled: false });
@@ -234,5 +243,121 @@ describe('disableWelcomeReward', () => {
     vi.mocked(disableViewerWelcomes).mockClear();
     await expect(hideWelcomeReward(7)).resolves.toBeUndefined();
     expect(disableViewerWelcomes).not.toHaveBeenCalled();
+  });
+});
+
+describe('the record of a shown reward', () => {
+  it('is written before the reward is shown', async () => {
+    await enableWelcomeReward(7, 500);
+    expect(markWelcomeRewardShown).toHaveBeenCalledWith(7, 'acct', 'new');
+    expect(vi.mocked(markWelcomeRewardShown).mock.invocationCallOrder[0]!)
+      .toBeLessThan(vi.mocked(updateCustomReward).mock.invocationCallOrder[0]!);
+  });
+
+  it('keeps the reward hidden when the switch or account changed before it could be written', async () => {
+    vi.mocked(markWelcomeRewardShown).mockResolvedValue(false);
+    await expect(enableWelcomeReward(7, 500)).resolves.toBe('welcome_reconnect');
+    expect(updateCustomReward).not.toHaveBeenCalled();
+  });
+
+  it('is cleared once Twitch confirms the reward hidden, and survives a failure', async () => {
+    settings({ enabled: true, rewardId: 'old' });
+    await hideWelcomeReward(7);
+    expect(markWelcomeRewardHidden).toHaveBeenCalledExactlyOnceWith(7, 'acct', 'old');
+    vi.mocked(updateCustomReward).mockRejectedValue(new Error('down'));
+    await hideWelcomeReward(7);
+    expect(markWelcomeRewardHidden).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['records', true, 1], ['does not record', false, 0],
+  ])('%s a reward found on Twitch with enabled %s before disabling it', async (_case, enabled, times) => {
+    settings({ rewardId: 'old' });
+    vi.mocked(getCustomReward).mockResolvedValue({ id: 'old', is_enabled: enabled } as never);
+    vi.mocked(updateCustomReward).mockRejectedValue(new Error('down'));
+    await expect(disableWelcomeReward(7)).resolves.toBe('welcome_hide_failed');
+    expect(markWelcomeRewardLive).toHaveBeenCalledTimes(times);
+  });
+
+  it('still disables a reward it could not record as live', async () => {
+    settings({ rewardId: 'old' });
+    vi.mocked(getCustomReward).mockResolvedValue({ id: 'old', is_enabled: true } as never);
+    vi.mocked(markWelcomeRewardLive).mockRejectedValue(new Error('db down'));
+    await expect(disableWelcomeReward(7)).resolves.toBeNull();
+    expect(updateCustomReward).toHaveBeenCalledWith('acct', 'old', 'tok', { is_enabled: false });
+  });
+
+  it('disables the reward even when recording it as live never finishes', async () => {
+    vi.useFakeTimers();
+    try {
+      settings({ rewardId: 'old' });
+      vi.mocked(getCustomReward).mockResolvedValue({ id: 'old', is_enabled: true } as never);
+      vi.mocked(markWelcomeRewardLive).mockReturnValue(new Promise(() => {}));
+      const hiding = disableWelcomeReward(7);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await expect(hiding).resolves.toBeNull();
+      expect(updateCustomReward).toHaveBeenCalledWith('acct', 'old', 'tok', { is_enabled: false });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still counts the reward as hidden when clearing it fails', async () => {
+    settings({ enabled: true, rewardId: 'old' });
+    vi.mocked(markWelcomeRewardHidden).mockRejectedValue(new Error('db down'));
+    await expect(disableWelcomeReward(7)).resolves.toBeNull();
+  });
+
+  it('never asks another account about the reward, which would call it gone', async () => {
+    settings({ enabled: true, rewardId: 'old' });
+    vi.mocked(getStreamerById).mockResolvedValue({ id: 7, twitch_user_id: 'other' } as never);
+    await expect(disableWelcomeReward(7)).resolves.toBe('welcome_hide_failed');
+    expect(getCustomReward).not.toHaveBeenCalled();
+    expect(markWelcomeRewardHidden).not.toHaveBeenCalled();
+  });
+});
+
+describe('resyncWelcomeReward', () => {
+  it('shows the reward while welcomes are on, leaving its cost alone', async () => {
+    settings({ enabled: true, rewardId: 'old' });
+    await resyncWelcomeReward(7);
+    expect(updateCustomReward).toHaveBeenCalledExactlyOnceWith('acct', 'old', 'tok', {
+      is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false,
+    });
+    expect(markWelcomeRewardShown).toHaveBeenCalledWith(7, 'acct', 'old');
+  });
+
+  it('hides it while welcomes are off', async () => {
+    settings({ rewardId: 'old' });
+    await resyncWelcomeReward(7);
+    expect(updateCustomReward).toHaveBeenCalledExactlyOnceWith('acct', 'old', 'tok', { is_enabled: false });
+  });
+
+  it.each([
+    ['there is no reward', () => settings()],
+    ['another account owns the welcomes', () => settings({ enabled: true, rewardId: 'old', ownsWelcomes: false })],
+    ['the credentials are being changed', () => { settings({ enabled: true, rewardId: 'old' }); vi.mocked(isHeld).mockReturnValue(true); }],
+    ['there is no usable token', () => { settings({ enabled: true, rewardId: 'old' }); vi.mocked(getValidToken).mockResolvedValue(null); }],
+  ])('leaves Twitch alone when %s', async (_case, arrange) => {
+    arrange();
+    await resyncWelcomeReward(7);
+    expect(updateCustomReward).not.toHaveBeenCalled();
+  });
+
+  it('runs after a hide still going, so a late hide is not what the reward is left as', async () => {
+    settings({ enabled: true, rewardId: 'old' });
+    const gate = deferred();
+    vi.mocked(updateCustomReward).mockImplementationOnce(async () => { await gate.promise; return {} as never; });
+    const hiding = hideWelcomeReward(7);
+    const repairing = resyncWelcomeReward(7);
+    await waitFor(() => expect(updateCustomReward).toHaveBeenCalledOnce());
+    gate.resolve();
+    await Promise.all([hiding, repairing]);
+    expect(updateCustomReward).toHaveBeenLastCalledWith('acct', 'old', 'tok', expect.objectContaining({ is_enabled: true }));
+  });
+
+  it('never rejects', async () => {
+    vi.mocked(getViewerWelcomeSettings).mockRejectedValue(new Error('db down'));
+    await expect(resyncWelcomeReward(7)).resolves.toBeUndefined();
   });
 });

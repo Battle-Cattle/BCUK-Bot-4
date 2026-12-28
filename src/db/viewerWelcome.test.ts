@@ -6,7 +6,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 import { getPool, withTransaction } from './pool';
 import {
   saveRedeemedViewerWelcome, listViewerWelcomes, updateViewerWelcomeMessage, deleteViewerWelcome,
-  claimViewerWelcome, isViewerWelcomeUsed, releaseViewerWelcome, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
+  claimViewerWelcome, isViewerWelcomeUsed, releaseViewerWelcome, markWelcomeRewardShown, markWelcomeRewardHidden, markWelcomeRewardLive, listLiveWelcomeRewards, adoptViewerWelcomeAccount, listEnabledViewerWelcomeKeys, getViewerWelcomeSettings, enableViewerWelcomes, disableViewerWelcomes,
 } from './viewerWelcome';
 import { makeMockPool, type MockPool } from '../test-utils/mockMysqlPool';
 
@@ -85,7 +85,7 @@ describe('adoptViewerWelcomeAccount', () => {
    * @returns The result and the statements run.
    */
   async function adopt(stored: string | null | undefined, token: string | null = 'new') {
-    const execute = vi.fn().mockResolvedValue([stored === undefined ? [] : [{ twitch_user_id: token, welcome_twitch_user_id: stored }], []]);
+    const execute = vi.fn().mockResolvedValue([stored === undefined ? [] : [{ twitch_user_id: token, welcome_twitch_user_id: stored, welcome_reward_id: 'rwd', welcome_enabled: 1 }], []]);
     vi.mocked(withTransaction).mockImplementation((work) => work({ execute } as never));
     const retired = await adoptViewerWelcomeAccount(5, 'new');
     return { retired, statements: execute.mock.calls.map((c) => String(c[0]).split(' ').slice(0, 2).join(' ')) };
@@ -93,7 +93,8 @@ describe('adoptViewerWelcomeAccount', () => {
 
   it('deletes another account\'s welcomes and switches them off', async () => {
     await expect(adopt('old')).resolves.toEqual({
-      retired: true, statements: ['SELECT twitch_user_id,', 'DELETE FROM', 'UPDATE streamer', 'UPDATE streamer'],
+      retired: true,
+      statements: ['SELECT twitch_user_id,', 'DELETE FROM', 'INSERT INTO', 'UPDATE streamer', 'UPDATE redemption_handled', 'UPDATE streamer'],
     });
   });
 
@@ -122,10 +123,10 @@ describe('claimViewerWelcome', () => {
 
   it('claims and reads in one transaction, comparing the start time in whole seconds', async () => {
     conn.execute.mockResolvedValueOnce([{ affectedRows: 1 }, []]).mockResolvedValueOnce([[{ message: 'hi' }], []]);
-    await expect(claimViewerWelcome(5, '42', stream, 'acct')).resolves.toBe('hi');
+    await expect(claimViewerWelcome(5, '42', stream, 'acct')).resolves.toEqual({ message: 'hi', token: expect.any(String) });
     const whole = new Date('2026-01-01T10:00:00.000Z');
     expect(conn.execute.mock.calls[0]![0]).toContain('s.welcome_enabled = 1');
-    expect(conn.execute.mock.calls[0]![1]).toEqual([whole, 5, '42', whole, 'acct']);
+    expect(conn.execute.mock.calls[0]![1]).toEqual([whole, expect.any(String), 5, '42', whole, 'acct']);
     expect(pool.execute).not.toHaveBeenCalled();
   });
 
@@ -157,8 +158,8 @@ describe('cache keys and settings', () => {
   });
 
   it.each([
-    [[{ welcome_enabled: 1, welcome_reward_id: 'r', twitch_user_id: 'acct' }], { enabled: true, rewardId: 'r', connectedAccountId: 'acct', ownsWelcomes: false }],
-    [[{ welcome_enabled: 0, welcome_reward_id: null, twitch_user_id: null }], { enabled: false, rewardId: null, connectedAccountId: null, ownsWelcomes: true }],
+    [[{ welcome_enabled: 1, welcome_reward_id: 'r', twitch_user_id: 'acct', welcome_twitch_user_id: null }], { enabled: true, rewardId: 'r', connectedAccountId: 'acct', ownsWelcomes: false, welcomeAccountId: null }],
+    [[{ welcome_enabled: 0, welcome_reward_id: null, twitch_user_id: null, welcome_twitch_user_id: null }], { enabled: false, rewardId: null, connectedAccountId: null, ownsWelcomes: true, welcomeAccountId: null }],
     [[], null],
   ])('reads the settings from %j', async (rows, expected) => {
     pool.execute.mockResolvedValue([rows, []]);
@@ -166,9 +167,13 @@ describe('cache keys and settings', () => {
   });
 
   it.each([[1, true], [0, false]])('switches on only for the account that owns the welcomes (%i row)', async (affectedRows, enabled) => {
-    pool.execute.mockResolvedValue([{ affectedRows }, []]);
+    const execute = vi.fn().mockResolvedValue([{ affectedRows }, []]);
+    vi.mocked(withTransaction).mockImplementation((work) => work({ execute } as never));
     await expect(enableViewerWelcomes(5, 'r', 'acct')).resolves.toBe(enabled);
-    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('AND welcome_twitch_user_id = ?'), ['r', 5, 'acct', 'acct']);
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining('AND welcome_twitch_user_id = ?'), ['r', 5, 'acct', 'acct']);
+    // The reward is remembered only once it is stored on the streamer.
+    const remembered = execute.mock.calls.filter((c) => String(c[0]).includes('INSERT INTO welcome_reward_account'));
+    expect(remembered.map((c) => c[1])).toEqual(enabled ? [[5, 'acct', 'r', 0]] : []);
   });
 
   it('switches off and leaves the reward ID alone', async () => {
@@ -178,11 +183,35 @@ describe('cache keys and settings', () => {
   });
 });
 
+describe('welcome reward records', () => {
+  it.each([[1, true], [0, false]])('marks a reward shown only when the switch and account still match (%i row)', async (affectedRows, marked) => {
+    pool.execute.mockResolvedValue([{ affectedRows }, []]);
+    await expect(markWelcomeRewardShown(5, 'acct', 'r')).resolves.toBe(marked);
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('SET a.maybe_live = 1'), [5, 'acct', 'r']);
+  });
+
+  it('marks one hidden on that streamer\'s account and reward only', async () => {
+    pool.execute.mockResolvedValue([{}, []]);
+    await markWelcomeRewardHidden(5, 'acct', 'r');
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('SET maybe_live = 0'), [5, 'acct', 'r']);
+  });
+
+  it('marks one live on that streamer\'s account and reward only', async () => {
+    pool.execute.mockResolvedValue([{}, []]);
+    await markWelcomeRewardLive(5, 'acct', 'r');
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('SET maybe_live = 1'), [5, 'acct', 'r']);
+  });
+
+  it('lists the rewards that may still be live', async () => {
+    pool.execute.mockResolvedValue([[{ twitch_user_id: 'acct', reward_id: 'r' }], []]);
+    await expect(listLiveWelcomeRewards(5)).resolves.toEqual([{ accountId: 'acct', rewardId: 'r' }]);
+  });
+});
+
 describe('releaseViewerWelcome', () => {
-  it('moves the claim back to just before the stream, only where it still holds this start', async () => {
-    pool.execute.mockResolvedValue([{ affectedRows: 1 }, []]);
-    await releaseViewerWelcome(5, '42', new Date('2026-01-01T10:00:00.750Z'));
-    const whole = new Date('2026-01-01T10:00:00.000Z');
-    expect(pool.execute.mock.calls[0]![1]).toEqual([new Date('2026-01-01T09:59:59.000Z'), 5, '42', whole]);
+  it.each([[1, true], [0, false]])('moves the claim back to just before the stream, only where it still holds this claim (%i row)', async (affectedRows, given) => {
+    pool.execute.mockResolvedValue([{ affectedRows }, []]);
+    await expect(releaseViewerWelcome(5, '42', new Date('2026-01-01T10:00:00.750Z'), 'tok')).resolves.toBe(given);
+    expect(pool.execute.mock.calls[0]![1]).toEqual([new Date('2026-01-01T09:59:59.000Z'), 5, '42', 'tok']);
   });
 });

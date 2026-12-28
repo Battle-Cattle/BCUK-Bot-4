@@ -25,6 +25,7 @@
         confirmation_unsupported: 'Companion confirmation only works for rewards created by the bot — Twitch only lets the app that created a reward refund its redemptions.',
         offline_pause_failed:  'Failed to save the offline pause setting — please try again.',
         welcome_reward_managed: 'That reward belongs to welcome messages — change it on the Welcome Messages page.',
+        welcome_reward_leftover: 'That hidden reward was left over from setting up welcome messages, so it can’t be renamed, enabled or repriced. Delete it, then save welcome messages again.',
       }; %>
       <%= errorMessages[error] ?? `An error occurred (${error}).` %>
     </div>
@@ -137,7 +138,11 @@
       </form>
       <% } %>
 
-      <% if (rewards.length === 0) { %>
+      <% if (locals.rewardsFailed) { %>
+      <p class="hint text-danger mb-075">Couldn't load your rewards from Twitch. Reload the page to try again.</p>
+      <% } %>
+
+      <% if (rewards.length === 0 && !locals.rewardsFailed) { %>
       <div class="card">
         <div class="card-body">
           <p class="hint">No Twitch custom rewards found. Create one above.</p>

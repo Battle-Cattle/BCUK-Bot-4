@@ -37,6 +37,7 @@ vi.mock('../../twitch/eventsub/twitchEventSubCreate', () => ({
 }));
 
 import express from 'express';
+vi.mock('../../twitch/welcome/welcomeReward', () => ({ resyncWelcomeReward: vi.fn(async () => {}) }));
 vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
   withRewardsReleased: vi.fn((_ids: number[], change: (recorded: boolean) => Promise<unknown>) => change(true)),
 }));
@@ -44,6 +45,7 @@ vi.mock('../../twitch/rewardOfflinePauseRelease', () => ({
 import supertest from 'supertest';
 import router, { isExpectedTwitchAccount, validateOAuthCallback } from './eventsubCallback';
 import { getStreamerById, saveStreamerToken, initEventConfig, initAlertConfigs, deleteRewardOfflinePauseRows, adoptViewerWelcomeAccount } from '../../db';
+import { resyncWelcomeReward } from '../../twitch/welcome/welcomeReward';
 import { withRewardsReleased } from '../../twitch/rewardOfflinePauseRelease';
 import { exchangeCode, getUserFromToken } from '../../twitch/twitchUserTokens';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
@@ -195,6 +197,20 @@ describe('GET /twitch/eventsub/callback — connecting a different Twitch accoun
     // Both ran, so each order list has its first entry.
     expect(vi.mocked(saveStreamerToken).mock.invocationCallOrder[0]!)
       .toBeLessThan(vi.mocked(adoptViewerWelcomeAccount).mock.invocationCallOrder[0]!);
+  });
+
+  it('brings the welcome reward in line once the account has taken the welcomes over', async () => {
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(vi.mocked(resyncWelcomeReward)).toHaveBeenCalledExactlyOnceWith(MOCK_STREAMER.id);
+    expect(vi.mocked(adoptViewerWelcomeAccount).mock.invocationCallOrder[0]!)
+      .toBeLessThan(vi.mocked(resyncWelcomeReward).mock.invocationCallOrder[0]!);
+  });
+
+  it('releases the rewards of an account another callback connected after this one began', async () => {
+    vi.mocked(getStreamerById).mockResolvedValueOnce({ ...MOCK_STREAMER, twitch_user_id: null } as any)
+      .mockResolvedValue({ ...MOCK_STREAMER, twitch_user_id: 'other-account' } as any);
+    await supertest(buildApp()).get(CALLBACK_URL);
+    expect(vi.mocked(withRewardsReleased)).toHaveBeenCalledOnce();
   });
 
   it('still sets up EventSub when retiring the welcomes fails', async () => {

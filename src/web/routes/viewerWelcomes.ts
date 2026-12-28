@@ -21,7 +21,7 @@ const KNOWN_ERRORS = new Set([
   'welcome_invalid_cost', 'welcome_reconnect', 'welcome_not_owner', 'welcome_unsupported',
   'welcome_create_refused', 'welcome_reward_pending', 'welcome_hide_failed', 'welcome_switch_failed',
 ]);
-const KNOWN_SUCCESSES = new Set(['welcome_saved', 'welcome_removed', 'welcome_on', 'welcome_off']);
+const KNOWN_SUCCESSES = new Set(['welcome_saved', 'welcome_removed', 'welcome_on', 'welcome_off', 'welcome_dismissed']);
 
 /** Stored messages shown per page. */
 const WELCOMES_PER_PAGE = 50;
@@ -106,7 +106,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
   }
 });
 
-// The switch's `/settings` post goes ahead of `/:twitchUserId`, which would otherwise take it.
+// The switch's `/settings` and `/reward-dismissed` posts go ahead of `/:twitchUserId`, which would otherwise take them.
 router.use(welcomeSettingsRouter);
 
 /**

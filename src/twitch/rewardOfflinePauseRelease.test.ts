@@ -14,6 +14,10 @@ const db = vi.hoisted(() => ({
   getStreamerById: vi.fn(),
   deleteRewardOfflinePauseRow: vi.fn(),
   getViewerWelcomeSettings: vi.fn(),
+  markWelcomeRewardShown: vi.fn(),
+  markWelcomeRewardHidden: vi.fn(),
+  markWelcomeRewardLive: vi.fn(),
+  listLiveWelcomeRewards: vi.fn(),
 }));
 vi.mock('../db', () => db);
 
@@ -35,6 +39,7 @@ vi.mock('./monitor/streamStatsStore', () => ({
 import { getCustomRewards, getCustomReward, updateCustomReward } from './twitchRewardsApi';
 import { processStatsUpdate, startRewardOfflinePause, stopRewardOfflinePause } from './rewardOfflinePause';
 import { withRewardsReleased } from './rewardOfflinePauseRelease';
+import { runWelcomeExclusive } from './welcome/welcomeRewardGuard';
 import { OFFLINE_PAUSE_GRACE_MS } from './rewardOfflinePauseDecision';
 
 const T0 = 1_000_000;
@@ -52,6 +57,10 @@ beforeEach(async () => {
   db.markRewardPausedByBot.mockResolvedValue(undefined);
   db.clearRewardPausedByBot.mockResolvedValue(undefined);
   db.getStreamerById.mockResolvedValue(STREAMER);
+  db.markWelcomeRewardShown.mockResolvedValue(true);
+  db.markWelcomeRewardHidden.mockResolvedValue(undefined);
+  db.markWelcomeRewardLive.mockResolvedValue(undefined);
+  db.listLiveWelcomeRewards.mockResolvedValue([]);
   vi.mocked(getCustomRewards).mockResolvedValue([reward] as never);
   vi.mocked(getCustomReward).mockResolvedValue(reward as never);
   vi.mocked(updateCustomReward).mockResolvedValue({} as never);
@@ -170,7 +179,7 @@ describe('withRewardsReleased', () => {
 
 describe('withRewardsReleased: the welcome reward', () => {
   beforeEach(() => {
-    db.getViewerWelcomeSettings.mockResolvedValue({ enabled: true, rewardId: 'welcome', ownsWelcomes: true });
+    db.getViewerWelcomeSettings.mockResolvedValue({ enabled: true, rewardId: 'welcome', ownsWelcomes: true, welcomeAccountId: 'tw7' });
   });
 
   it('disables it while the old token still works, before the change', async () => {
@@ -180,6 +189,46 @@ describe('withRewardsReleased: the welcome reward', () => {
     });
     await withRewardsReleased([7], change);
     expect(change).toHaveBeenCalledOnce();
+  });
+
+  it('logs the rewards that may still be live before the change can erase them', async () => {
+    db.listLiveWelcomeRewards.mockResolvedValue([{ accountId: 'tw7', rewardId: 'welcome' }]);
+    const change = vi.fn(async () => {
+      expect(testLog.error).toHaveBeenCalledWith('Welcome reward welcome of streamer 7 may still be redeemable on Twitch account tw7');
+      return true;
+    });
+    await withRewardsReleased([7], change);
+    expect(change).toHaveBeenCalledOnce();
+  });
+
+  it('still makes the change when those can\'t be listed', async () => {
+    db.listLiveWelcomeRewards.mockRejectedValue(new Error('db down'));
+    const change = vi.fn(async () => true);
+    await withRewardsReleased([7], change);
+    expect(change).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['refused', () => Promise.resolve(false)],
+    ['failed', () => Promise.reject(new Error('db down'))],
+  ])('shows the reward again after a change that was %s', async (_case, change) => {
+    await withRewardsReleased([7], change).catch(() => {});
+    await waitFor(() => expect(updateCustomReward).toHaveBeenCalledWith('tw7', 'welcome', 'tok', {
+      is_enabled: true, is_user_input_required: true, should_redemptions_skip_request_queue: false,
+    }));
+  });
+
+  it('does not keep the change waiting on the repair afterwards', async () => {
+    const enabling = deferred<Record<string, never>>();
+    vi.mocked(updateCustomReward).mockImplementation(((_b: string, _r: string, _t: string, changes: { is_enabled?: boolean }) =>
+      (changes.is_enabled ? enabling.promise : Promise.resolve({}))) as never);
+    try {
+      await expect(withRewardsReleased([7], async () => 'done')).resolves.toBe('done');
+    } finally {
+      // Or the repair holds the streamer's queue into the next test.
+      enabling.resolve({});
+      await runWelcomeExclusive(7, async () => {});
+    }
   });
 
   it('still makes the change when disabling it stalls', async () => {

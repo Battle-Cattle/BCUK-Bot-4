@@ -237,7 +237,7 @@ describe('POST /rewards/:twitchRewardId/companion-confirmation', () => {
 describe('the welcome reward', () => {
   beforeEach(() => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true });
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true, welcomeAccountId: 'twitch123' });
   });
 
   it.each([VALID_REWARD_ID, VALID_REWARD_ID.toUpperCase()])('cannot be deleted as %s', async (id) => {

@@ -1,0 +1,5 @@
+{
+  "_comment": "Illustrative data for ui-check only. The Channel Points page when Twitch couldn't list the rewards (#1626).",
+  "extends": "channel-points-admin.json",
+  "locals": { "rewards": [], "rewardsFailed": true }
+}

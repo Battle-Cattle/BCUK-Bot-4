@@ -440,7 +440,7 @@ describe('a write that gives up on a locked row', () => {
 describe('pricing on the welcome reward', () => {
   it('is refused: the welcome switch owns its cost', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true });
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true, welcomeAccountId: 'twitch123' });
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing`).type('form').send({ config_create: '1', base_cost: '5' });
     expect(res.headers.location).toBe('/channel-points?error=welcome_reward_managed');
     expect(insertPricingConfig).not.toHaveBeenCalled();
@@ -450,7 +450,7 @@ describe('pricing on the welcome reward', () => {
 describe('turning pricing off on the welcome reward', () => {
   it('leaves its cost alone', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true });
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: true, rewardId: VALID_REWARD_ID, connectedAccountId: 'twitch123', ownsWelcomes: true, welcomeAccountId: 'twitch123' });
     await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}/pricing/delete`).type('form').send({});
     expect(resetAndDeletePricing).toHaveBeenCalledWith(123, VALID_REWARD_ID, undefined, { keepCost: true });
   });

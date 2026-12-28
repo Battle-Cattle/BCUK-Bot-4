@@ -232,6 +232,13 @@ describe('startup — guild registry preload', () => {
     expect(vi.mocked(registerEventSubAlertRuntime)).toHaveBeenCalledWith({ pushAlertEvent });
   });
 
+  it('wires the welcome runtime to the Twitch chat send', async () => {
+    const { registerWelcomeTwitchRuntime } = await import('./twitch/welcome/welcomeOnFirstMessage.js');
+    const { sayInChannel } = await import('./twitch/twitchBot.js');
+    await runMain();
+    expect(vi.mocked(registerWelcomeTwitchRuntime)).toHaveBeenCalledWith({ send: sayInChannel });
+  });
+
   it('registers the reward pricing runtime with pushPricingUpdate on a clean startup', async () => {
     const { registerRewardPricingRuntime } = await import('./twitch/pricing/rewardPricingService.js');
     const { pushPricingUpdate } = await import('./web/routes/channelPointsEvents.js');

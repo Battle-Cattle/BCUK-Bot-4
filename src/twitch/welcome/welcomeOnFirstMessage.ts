@@ -3,6 +3,7 @@
 import {
   claimViewerWelcome, getViewerWelcomeMessage, hasViewerWelcome, isViewerWelcomeUsed, releaseViewerWelcome,
 } from '../../db';
+import type { ViewerWelcomeClaim } from '../../db';
 import { getChannelStreamStart, isChannelInOfflineGrace } from '../monitor/twitchMonitor';
 import { createRuntimeRegistry } from '../../shared/runtimeRegistry';
 import { createLogger } from '../../shared/logger';
@@ -87,6 +88,8 @@ interface ClaimedWelcome {
   message: string;
   /** Start of the stream it was claimed for. */
   startedAt: Date;
+  /** The claim's token, which gives it back. */
+  token: string;
 }
 
 /**
@@ -94,9 +97,11 @@ interface ClaimedWelcome {
  * logged, not thrown, leaving the welcome used.
  * @param welcome - The welcome that was not sent.
  */
-async function giveBack({ streamerId, twitchUserId, startedAt }: ClaimedWelcome): Promise<void> {
+async function giveBack({ streamerId, twitchUserId, startedAt, token }: ClaimedWelcome): Promise<void> {
   try {
-    await releaseViewerWelcome(streamerId, twitchUserId, startedAt);
+    // Forgotten below even when nothing matched: the row may have been deleted, and if another claim holds it
+    // instead, the next message's claim finds that.
+    await releaseViewerWelcome(streamerId, twitchUserId, startedAt, token);
     // Read directly: viewersWelcomed() would start the old stream's set over if a new one has begun.
     const entry = welcomed.get(streamerId);
     if (entry?.stream === startedAt.getTime()) entry.viewers.delete(twitchUserId);
@@ -152,14 +157,14 @@ export async function welcomeOnFirstMessage(
   viewers.add(twitchUserId);
   const reservation = Symbol(twitchUserId);
   latestReservation.set(channel, reservation);
-  let message: string | null;
+  let claim: ViewerWelcomeClaim | null;
   try {
-    message = await claimViewerWelcome(streamerId, twitchUserId, startedAt, channelId);
+    claim = await claimViewerWelcome(streamerId, twitchUserId, startedAt, channelId);
   } catch (err) {
     viewers.delete(twitchUserId);
     throw err;
   }
-  if (message === null) {
+  if (claim === null) {
     // Nothing to post, typically a viewer welcomed before a restart, so the next viewer needn't wait.
     // A later viewer may have reserved the gap while the claim ran, and theirs is left alone.
     if (latestReservation.get(channel) === reservation) channelGate.forget(channel);
@@ -173,5 +178,5 @@ export async function welcomeOnFirstMessage(
     }
     return;
   }
-  await sendClaimed(runtime, { channel, streamerId, twitchUserId, message, startedAt });
+  await sendClaimed(runtime, { channel, streamerId, twitchUserId, startedAt, ...claim });
 }

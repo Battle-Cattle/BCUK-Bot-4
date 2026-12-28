@@ -15,6 +15,7 @@ import { registerWelcomeTwitchRuntime, welcomeOnFirstMessage } from './welcomeOn
 
 const send = vi.fn();
 const stream = new Date('2026-12-23T12:00:00Z');
+const CLAIM = { message: 'Hello there', token: 'claim-1' };
 let streamerId = 0;
 let channel = '';
 
@@ -32,7 +33,8 @@ beforeEach(() => {
   });
   vi.mocked(hasViewerWelcome).mockResolvedValue(true);
   vi.mocked(getChannelStreamStart).mockReturnValue(stream);
-  vi.mocked(claimViewerWelcome).mockResolvedValue('Hello there');
+  vi.mocked(claimViewerWelcome).mockResolvedValue(CLAIM);
+  vi.mocked(releaseViewerWelcome).mockResolvedValue(true);
   vi.mocked(resolveDiscordIdForTwitchChannel).mockResolvedValue('owner');
   vi.mocked(resolveStreamerIdForDiscordId).mockImplementation(() => Promise.resolve(streamerId));
 });
@@ -86,7 +88,7 @@ describe('welcomeOnFirstMessage', () => {
   });
 
   it('leaves a later viewer\'s gap in place when a slow claim comes back empty', async () => {
-    let finish: (message: string | null) => void = () => {};
+    let finish: (claim: null) => void = () => {};
     vi.mocked(claimViewerWelcome).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const slow = chat('v1');
     await vi.advanceTimersByTimeAsync(5_000);
@@ -181,7 +183,7 @@ describe('welcomeOnFirstMessage', () => {
   ])('gives the claim back and tries again when %s', async (_case, arrange) => {
     arrange();
     await chat().catch(() => {});
-    expect(releaseViewerWelcome).toHaveBeenCalledExactlyOnceWith(streamerId, 'v1', stream);
+    expect(releaseViewerWelcome).toHaveBeenCalledExactlyOnceWith(streamerId, 'v1', stream, 'claim-1');
     vi.advanceTimersByTime(5_000);
     await chat().catch(() => {});
     expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
@@ -243,5 +245,14 @@ describe('welcomeOnFirstMessage', () => {
     await chat();
     expect(log.error).toHaveBeenCalledOnce();
     expect(claimViewerWelcome).toHaveBeenCalledOnce();
+  });
+
+  it('tries the viewer again when the release matched nothing, as after their row was deleted', async () => {
+    vi.mocked(getViewerWelcomeMessage).mockResolvedValue('Edited');
+    vi.mocked(releaseViewerWelcome).mockResolvedValue(false);
+    await chat();
+    vi.advanceTimersByTime(5_000);
+    await chat();
+    expect(claimViewerWelcome).toHaveBeenCalledTimes(2);
   });
 });

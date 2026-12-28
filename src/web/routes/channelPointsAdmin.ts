@@ -10,7 +10,7 @@ import {
 } from '../../db';
 import type { RewardPricingRow, StreamerPricingSettings } from '../../db';
 import type { TwitchCustomReward } from '../../twitch/twitchRewardsApi';
-import { fetchStreamerRewards } from './streamerRewards';
+import { listStreamerRewards } from './streamerRewards';
 import { hasAuthFailedSubs } from '../../twitch/eventsub/twitchEventSubCreate';
 import { computePrice } from '../../twitch/pricing/rewardPricingMath';
 import { simulateConstantUsageCycle } from '../../twitch/pricing/rewardPricingSimulation';
@@ -30,7 +30,7 @@ const KNOWN_ERRORS = new Set([
   'not_a_streamer', 'invalid_reward_id', 'invalid_config', 'save_failed',
   'delete_failed', 'invalid_settings', 'invalid_reward_fields', 'create_failed', 'update_failed',
   'confirmation_failed', 'confirmation_unsupported', 'reward_not_found', 'pricing_removed', 'pricing_changed', 'no_twitch_cost', 'offline_pause_failed',
-  'welcome_reward_managed',
+  'welcome_reward_managed', 'welcome_reward_leftover',
 ]);
 const KNOWN_SUCCESSES = new Set([
   'pricing_saved', 'pricing_deleted', 'pricing_settings_saved', 'reward_created', 'reward_updated', 'reward_deleted',
@@ -134,6 +134,15 @@ function previewPriceFor(config: RewardPricingRow): number {
 }
 
 /**
+ * Splits a reward listing into what the page shows.
+ * @param listed - The listed rewards, or null when they couldn't be read.
+ * @returns The rewards, empty on failure, and whether the listing failed.
+ */
+function describeListing(listed: TwitchCustomReward[] | null): { twitchRewards: TwitchCustomReward[]; rewardsFailed: boolean } {
+  return { twitchRewards: listed ?? [], rewardsFailed: listed === null };
+}
+
+/**
  * Finds the reward that is managed from the Welcome Messages page, so its row here offers nothing that page owns.
  * @param streamerId - The streamer's `streamer.id`, or undefined for a non-streamer.
  * @returns The Twitch reward UUID, or null when there is none.
@@ -160,12 +169,13 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
     const isConnected = !!streamer?.eventsub_access_token;
     const needsReconnect = isConnected && !!streamer.twitch_name && hasAuthFailedSubs(streamer.twitch_name);
 
-    const [pricingConfigs, twitchRewards, pricingSettings, confirmationRewardIds] = streamer && isConnected && !needsReconnect
+    const [pricingConfigs, listedRewards, pricingSettings, confirmationRewardIds] = streamer && isConnected && !needsReconnect
       ? await Promise.all([
-        getPricingConfigsForStreamer(streamer.id), fetchStreamerRewards(streamer, log), getPricingSettingsForStreamer(streamer.id),
+        getPricingConfigsForStreamer(streamer.id), listStreamerRewards(streamer, log), getPricingSettingsForStreamer(streamer.id),
         listCompanionConfirmationRewardIds(streamer.id),
       ])
       : [[], [], null, new Set<string>()];
+    const { twitchRewards, rewardsFailed } = describeListing(listedRewards);
 
     // Read for any streamer, connected or not, so the switch can always be turned off.
     const offlinePauseSettings = streamer ? await getOfflinePauseSettings(streamer.id) : null;
@@ -245,6 +255,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
       isConnected,
       needsReconnect,
       rewards,
+      rewardsFailed,
       pricingSettings,
       offlinePause,
       welcomeRewardId,

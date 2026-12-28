@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// An indexed `mock.calls[0]!` read below follows a call the same test has just made.
 vi.mock('./pool', () => ({ getPool: vi.fn() }));
 vi.mock('mysql2/promise', () => ({ default: {} }));
 // Use a mutable variable so individual tests can temporarily clear the secret.

@@ -191,6 +191,16 @@ describe('GET /', () => {
     expect(res.body.rewards).toEqual([]);
   });
 
+  it.each([
+    ['fails', () => vi.mocked(getCustomRewards).mockRejectedValue(new Error('Twitch down')), true],
+    ['succeeds with none', () => {}, false],
+  ])('tells the view when the reward listing %s', async (_case, arrange, rewardsFailed) => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    arrange();
+    const res = await supertest(buildApp()).get('/');
+    expect(res.body.rewardsFailed).toBe(rewardsFailed);
+  });
+
   it('renders with an empty reward list (not a 500) when getValidToken throws', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     vi.mocked(getValidToken).mockRejectedValue(new Error('token refresh failed'));
@@ -420,7 +430,7 @@ describe('GET /', () => {
 describe('welcome messages on the page', () => {
   it('passes the welcome reward\'s ID to the view', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: false, rewardId: 'rwd9', connectedAccountId: 'twitch123', ownsWelcomes: true });
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: false, rewardId: 'rwd9', connectedAccountId: 'twitch123', ownsWelcomes: true, welcomeAccountId: 'twitch123' });
     const res = await supertest(buildApp()).get('/');
     expect(res.body.welcomeRewardId).toBe('rwd9');
   });

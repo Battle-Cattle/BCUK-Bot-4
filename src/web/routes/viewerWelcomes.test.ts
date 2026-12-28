@@ -10,12 +10,14 @@ vi.mock('../../db', () => ({
   updateViewerWelcomeMessage: vi.fn(),
   deleteViewerWelcome: vi.fn(),
   getViewerWelcomeSettings: vi.fn(),
+  listLiveWelcomeRewards: vi.fn(async () => []),
+  markWelcomeRewardHidden: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 
 vi.mock('../../twitch/welcome/welcomeReward', () => ({ enableWelcomeReward: vi.fn(), disableWelcomeReward: vi.fn() }));
 vi.mock('../../twitch/eventsub/twitchEventSubCreate', () => ({ hasAuthFailedSubs: vi.fn() }));
-vi.mock('./streamerRewards', () => ({ fetchStreamerRewards: vi.fn() }));
+vi.mock('./streamerRewards', () => ({ listStreamerRewards: vi.fn() }));
 
 vi.mock('../csrf', () => ({
   csrfProtection: (req: any, res: any, next: any) => {
@@ -115,7 +117,7 @@ describe('GET /', () => {
   });
 
   it('passes the switch\'s state and its result codes to the view', async () => {
-    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: false, rewardId: null, connectedAccountId: 'a', ownsWelcomes: true });
+    vi.mocked(getViewerWelcomeSettings).mockResolvedValue({ enabled: false, rewardId: null, connectedAccountId: 'a', ownsWelcomes: true, welcomeAccountId: 'a' });
     const res = await supertest(buildApp()).get('/?success=welcome_on&error=welcome_unsupported');
     expect(res.body).toMatchObject({ welcome: { enabled: false, cost: 1000 }, success: 'welcome_on', error: 'welcome_unsupported' });
   });
