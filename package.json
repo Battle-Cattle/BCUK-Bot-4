@@ -58,7 +58,7 @@
   "overrides": {
     "ws": ">=8.23.0",
     "undici": "^6.29.2",
-    "mysql2": "^3.26.6",
+    "mysql2": "$mysql2",
     "qs": ">=6.16.0",
     "minimatch": "^11.0.1",
     "madge": {
