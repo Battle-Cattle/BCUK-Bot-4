@@ -32,6 +32,8 @@ const RESTRICTED_WEB_SYNTAX = [
   { selector: `ImportExpression > Literal.source[value=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
   { selector: `ImportExpression > TemplateLiteral.source > TemplateElement:first-child[tail=true][value.cooked=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
   { selector: `ImportExpression > TemplateLiteral.source > TemplateElement:first-child[tail=false][value.cooked=${WEB_PREFIX_SELECTOR}]`, message: WEB_IMPORT.message },
+  // `../web${'/server'}`: a constant interpolation that supplies the slash completes the folder name.
+  { selector: `ImportExpression > TemplateLiteral.source:has(> Literal.expressions:first-child[value=/^\\u002F/]) > TemplateElement:first-child[value.cooked=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
 ];
 
 module.exports = tseslint.config(
