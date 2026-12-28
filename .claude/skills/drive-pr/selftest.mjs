@@ -152,7 +152,9 @@ describe('CodeRabbit review-body findings', () => {
     // Reviewed at head, but the findings it carries still need fixing or the owner's acceptance.
     assert.match(mergeVerdict(summary), /earlier Architecture findings still apply/);
     assert.doesNotMatch(mergeVerdict(summary), /CodeRabbit's review is/);
-    assert.doesNotMatch(mergeVerdict(summary, { acceptedRisk: true }), /Architecture findings/);
+    // Accepting a Merge Risk doesn't accept the carried findings.
+    assert.match(mergeVerdict(summary, { acceptedRisk: true }), /earlier Architecture findings still apply/);
+    assert.doesNotMatch(mergeVerdict(summary, { acceptedCarried: true }), /Architecture findings/);
     // The sentence outside the review status block says nothing about this review.
     const quoted = `${WALKTHROUGH.replace('No actionable comments were generated in the recent review.', '')}\nArchitecture findings still apply to this revision.`;
     assert.deepEqual(parseReviewCoverage(quoted), { sha: HEAD, clean: false });
