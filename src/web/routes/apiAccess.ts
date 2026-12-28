@@ -4,15 +4,15 @@ import { Router } from 'express';
 import { createLogger } from '../../shared/logger';
 import {
   approveApiKey, denyApiKey, getAllApiKeys, getGuildStatusForKey, getPendingRequests, GrantChangedError,
-  requestServerAccess, revokeApiKey, revokeApiKeyAsAdmin,
+  revokeApiKey, revokeApiKeyAsAdmin,
 } from '../../db';
-import { runStreamdeckKeyGrant, runStreamdeckKeyRevoke, streamdeckKeyRevokeCount } from '../../shared/streamdeckKeyQueue';
+import { runStreamdeckKeyRevoke, streamdeckKeyRevokeCount } from '../../shared/streamdeckKeyQueue';
 import { runUserMutation } from '../../shared/userMutationQueue';
 import { TimeoutError } from '../../shared/withTimeout';
 import { csrfProtection } from '../csrf';
 import { requireFormGuild, GUILD_CHANGED_ERROR } from '../formGuild';
-import { readCurrentAccessLevel } from '../guildAccess';
 import { requireAdmin } from '../middleware';
+import { RequestDeniedError, applyAccessRequest } from '../serverAccessRequest';
 import { getCurrentGuildId, getSessionUser } from '../session';
 import { logAndRedirectError } from './errorHandling';
 import { filterQueryParam, normalizeDiscordId } from './validation';
@@ -20,9 +20,6 @@ import { renderError, renderView } from './viewHelpers';
 
 const log = createLogger('Web');
 const router = Router();
-
-/** This server's earlier request was denied by an Admin, so the user can't re-request it. */
-class RequestDeniedError extends Error {}
 
 /**
  * The banner code for a failed change. A timeout isn't a failure: the change may still happen.
@@ -37,20 +34,6 @@ function changeErrorCode(err: unknown, failureCode: string): string {
 // ─── The user's own access (any signed-in user) ──────────────────────────────
 
 const requireApiKeysPageGuild = requireFormGuild('/api-keys');
-
-/**
- * Records a request to use keys in a server. Call only inside the user's mutation queue.
- * @param discordId - Requesting user's Discord snowflake.
- * @param guildId - The server.
- * @param since - `streamdeckKeyRevokeCount` from when the request was made: a revoke since then wins.
- */
-async function applyAccessRequest(discordId: string, guildId: string, since: number): Promise<void> {
-  // Read here, not from the session: a demotion or removal may have committed while this waited.
-  const accessLevel = await readCurrentAccessLevel(discordId, guildId);
-  if (accessLevel === null) throw new Error('API access request rejected: no longer a member of this server');
-  const status = await runStreamdeckKeyGrant(discordId, guildId, since, () => requestServerAccess(discordId, accessLevel, guildId));
-  if (status === 'denied') throw new RequestDeniedError('API access request rejected: previous request was denied');
-}
 
 router.post('/api-keys/access/request', csrfProtection, requireApiKeysPageGuild, async (req, res) => {
   const { discordId } = getSessionUser(req);

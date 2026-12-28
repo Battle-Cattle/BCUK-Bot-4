@@ -5,7 +5,7 @@ vi.mock('mysql2/promise', () => ({ default: {} }));
 
 import { createHash } from 'node:crypto';
 import { getPool } from './pool';
-import { ApiKeyLimitError, findActiveKeyByHash, getApiKeyDetails, insertApiKey, API_KEY_LIMIT } from './apiKeys';
+import { ApiKeyLimitError, countActiveApiKeys, findActiveKeyByHash, getApiKeyDetails, insertApiKey, API_KEY_LIMIT } from './apiKeys';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 
 beforeEach(() => {
@@ -58,6 +58,18 @@ describe('getApiKeyDetails', () => {
     vi.mocked(getPool).mockReturnValue(makeMockPool({ rows: [] }) as any);
 
     await expect(getApiKeyDetails(7, hash)).resolves.toBeNull();
+  });
+});
+
+describe('countActiveApiKeys', () => {
+  it.each([
+    [[{ n: 3 }], 3],
+    [[], 0],
+  ])('reads %j as %i unrevoked keys', async (rows, expected) => {
+    const pool = makeMockPool({ rows });
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    expect(await countActiveApiKeys('42')).toBe(expected);
+    expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('revoked_at IS NULL'), ['42']);
   });
 });
 

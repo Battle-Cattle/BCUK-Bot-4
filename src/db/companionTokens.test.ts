@@ -1,27 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// `withTransaction` is reimplemented here so the test doesn't load pool.ts's config import chain.
-vi.mock('./pool', () => {
-  const getPool = vi.fn();
-  return {
-    getPool,
-    withTransaction: async (work: (conn: unknown) => Promise<unknown>) => {
-      const conn = await getPool().getConnection();
-      try {
-        const result = await work(conn);
-        await conn.commit();
-        return result;
-      } catch (err) {
-        await conn.rollback();
-        throw err;
-      }
-    },
-  };
-});
+vi.mock('./pool', () => ({ getPool: vi.fn() }));
 vi.mock('mysql2/promise', () => ({ default: {} }));
 
 import { getPool } from './pool';
-import { issueTokenOnConnection, findDiscordIdByTokenHash, revokeTokenByHash } from './companionTokens';
+import { findDiscordIdByTokenHash, revokeTokenByHash } from './companionTokens';
 import { createHash } from 'crypto';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 
@@ -37,31 +20,6 @@ function sha256hex(s: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-});
-
-// ─── issueTokenOnConnection ───────────────────────────────────────────────────
-
-describe('issueTokenOnConnection', () => {
-  it('locks the owner, revokes only earlier login keys and inserts a hashed replacement', async () => {
-    const execute = vi.fn((sql: string) => {
-      if (sql.includes('FROM `user`')) return Promise.resolve([[{ discord_id: '123' }], []]);
-      if (sql.startsWith('SELECT k.id')) return Promise.resolve([[{ id: 3 }], []]);
-      if (sql.startsWith('SELECT COUNT')) return Promise.resolve([[{ n: 1 }], []]);
-      return Promise.resolve([{ insertId: 7 }, []]);
-    });
-
-    const issued = await issueTokenOnConnection({ execute } as any, '123');
-
-    expect(issued.token).toMatch(/^bcuk_[0-9a-f]{64}$/);
-    expect(issued.replacedKeyIds).toEqual([3]);
-    const [lock, find, revoke, , insert, permission] = execute.mock.calls as unknown as [string, unknown[]][];
-    expect(lock![0]).toContain('FOR UPDATE');
-    expect(find![0]).toContain("k.origin = 'app_login'");
-    expect(find![1]).toEqual(['companion.events', '123']);
-    expect(revoke![1]).toEqual([3]);
-    expect(insert![1]).toEqual(['123', 'Companion app', sha256hex(issued.token), issued.token.slice(-4), 'app_login', 90]);
-    expect(permission![1]).toEqual([7, 'companion.events']);
-  });
 });
 
 // ─── findDiscordIdByTokenHash ─────────────────────────────────────────────────

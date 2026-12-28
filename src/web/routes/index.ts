@@ -28,6 +28,7 @@ import apiKeysRouter from './apiKeys';
 import apiAccessRouter from './apiAccess';
 import apiKeyInfoRouter from './apiKeyInfo';
 import companionAuthRouter from './companionAuth';
+import companionConsentRouter from './companionConsent';
 import companionEventsRouter from './companionEvents';
 import companionRewardsRouter from './companionRewards';
 import companionCommandsRouter from './companionCommands';
@@ -91,6 +92,7 @@ export function mountRoutes(app: Express, { streamdeckLimiter }: MountRoutesOpti
   // router is mounted at '/', so a blanket limiter here would rate-limit every
   // request on the site, not just the companion app's OAuth routes.
   app.use('/', companionAuthRouter);
+  app.use('/', companionConsentRouter);
   app.use('/api/companion', companionEventsRouter);
   app.use('/api/companion', companionRewardsRouter);
   app.use('/api/companion', companionCommandsRouter);

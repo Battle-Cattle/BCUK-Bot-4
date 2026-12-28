@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 import ejs from 'ejs';
-import { API_PERMISSIONS } from '../shared/apiPermissions';
+import { API_PERMISSIONS, API_PERMISSION_LABELS } from '../shared/apiPermissions';
 
 const viewPath = path.join(__dirname, '../../views/api-keys.ejs');
 const scriptPath = path.join(__dirname, '../../public/api-keys.js');
@@ -16,7 +16,7 @@ function render(locals: Record<string, unknown> = {}): Promise<string> {
     keys: [],
     createMarker: 0,
     access: null,
-    permissions: API_PERMISSIONS,
+    permissions: API_PERMISSIONS, permissionLabels: API_PERMISSION_LABELS,
     inactivityOptions: [30, 90, 180],
     keyLimit: 25,
     newSecret: null,

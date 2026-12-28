@@ -79,6 +79,7 @@ vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 
 vi.mock('./csrf', () => ({
   ensureSessionCsrfToken: vi.fn().mockReturnValue('csrf-token'),
+  csrfProtection: vi.fn((_req: unknown, _res: unknown, next: () => void) => next()),
 }));
 
 vi.mock('./middleware', () => ({
@@ -363,6 +364,11 @@ describe('CSP header', () => {
     const res = await request(app).get('/__marker_dashboard');
     const csp = res.headers['content-security-policy'];
     expect(csp).toMatch(/media-src 'self' blob:(;|$)/);
+  });
+
+  it('allows forms to post only to itself, the directive the app consent page adds its app\'s origin to', async () => {
+    const res = await request(app).get('/__marker_dashboard');
+    expect(res.headers['content-security-policy']).toMatch(/form-action 'self'(;|$)/);
   });
 
   it('restricts style-src to self, without allowing unsafe-inline', async () => {

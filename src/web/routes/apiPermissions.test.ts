@@ -24,8 +24,11 @@ import { mountRoutes } from './index';
 import { ACCEPTED_PERMISSIONS, type PermissionCheck } from '../apiKeyAuth';
 import { streamdeckUserLimiter } from '../rateLimits';
 
-/** The routes that take no key: the code exchange is how an app gets one. */
-const NO_KEY = ['POST /api/companion/oauth/token'];
+/**
+ * The routes with no permission check: the code exchange is how an app gets a key, and any key may
+ * log itself out (authenticated in companionAuth.test.ts).
+ */
+const NO_KEY = ['POST /api/companion/oauth/token', 'POST /api/companion/token/revoke'];
 
 const EXPECTED: Record<string, string[]> = {
   'GET /api/streamdeck/sfx': ['sfx.play'],
@@ -47,7 +50,6 @@ const EXPECTED: Record<string, string[]> = {
   'GET /api/companion/commands': ['companion.events'],
   'POST /api/companion/commands/ack': ['companion.events'],
   'POST /api/companion/commands/progress': ['companion.events'],
-  'POST /api/companion/token/revoke': ['companion.events'],
 };
 
 interface FoundRoute { route: string; handlers: unknown[] }

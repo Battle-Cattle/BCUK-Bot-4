@@ -114,6 +114,8 @@ describe('GET /discord', () => {
 
   it.each([
     ['passkey', '/user/settings?success=passkey_reauthed'],
+    ['companion', '/companion/consent'],
+    ['api-keys', '/api-keys'],
     ['https://evil.example', undefined],
     ['constructor', undefined],
   ])('maps ?return=%s to the allowlisted return path %s', async (key, expected) => {
@@ -415,74 +417,52 @@ describe('GET /discord/callback', () => {
     expect(updateDiscordName).toHaveBeenCalledWith('111', 'NewDisplayName');
   });
 
-  it('redirects to the companion app redirect_uri with a code and state when companionOAuth is pending, without creating a dashboard session', async () => {
+  /** A callback with a pending app login; returns the response and the session as it was left. */
+  async function appCallback(returnTo: string | undefined, expiresIn = 60_000): Promise<{ res: any; session: any }> {
     mockFetch([
       { ok: true, json: () => Promise.resolve({ access_token: 'tok' }) },
       { ok: true, json: () => Promise.resolve({ id: '111', username: 'alice', avatar: null }) },
     ]);
-    vi.mocked(findUser).mockResolvedValue({ discord_id: '111', discord_name: 'alice', is_twitch_bot_enabled: false, twitch_name: null, access_level: AccessLevel.USER, is_owner: false } as any);
+    vi.mocked(findUser).mockResolvedValue({ discord_id: '111', discord_name: ' Alice B ', is_twitch_bot_enabled: false, twitch_name: null, access_level: AccessLevel.USER, is_owner: false } as any);
     vi.mocked(getGuildsForMember).mockResolvedValue([{ guild_id: '555', name: 'Guild', voice_channel_id: null }] as any);
-    vi.mocked(createCode).mockResolvedValue('plain-auth-code');
-
-    let capturedSession: any;
+    const regenerate = vi.fn((cb: (err: null) => void) => cb(null));
+    let session: any;
     const app = express();
     app.use((req: any, _res: any, next: any) => {
       req.session = {
-        oauthState: { value: 'state123', expiresAt: Date.now() + 60_000 },
-        companionOAuth: { redirectUri: 'http://127.0.0.1:9999/callback', appState: 'appstate1', expiresAt: Date.now() + 60_000 },
-        user: undefined,
-        destroy: vi.fn((cb: () => void) => cb()),
-        regenerate: vi.fn((cb: (err: null) => void) => cb(null)),
+        oauthState: { value: 'state123', expiresAt: Date.now() + 60_000, returnTo },
+        companionOAuth: { redirectUri: 'http://127.0.0.1:9999/callback', appState: 'appstate1', expiresAt: Date.now() + expiresIn },
+        regenerate,
         save: vi.fn((cb: (err: null) => void) => cb(null)),
       };
-      capturedSession = req.session;
-      next();
-    });
-    app.use((req: any, res: any, next: any) => {
-      res.render = (view: string, locals: unknown) =>
-        res.status((res as any).statusCode || 200).json({ view, locals });
+      session = req.session;
       next();
     });
     app.use(router);
     const res = await supertest(app).get('/discord/callback?code=code&state=state123');
+    return { res, session: Object.assign(session, { regenerated: regenerate.mock.calls.length }) };
+  }
+
+  it('sends an app login to the consent page, with no code, no dashboard session and a new session id', async () => {
+    const { res, session } = await appCallback('/companion/consent');
 
     expect(res.status).toBe(302);
-    expect(res.headers.location).toBe('http://127.0.0.1:9999/callback?code=plain-auth-code&state=appstate1');
-    expect(createCode).toHaveBeenCalledWith('111', null);
-    expect(capturedSession.user).toBeUndefined();
-    expect(capturedSession.companionOAuth).toBeUndefined();
+    expect(res.headers.location).toBe('/companion/consent');
+    expect(session.companionConsent).toMatchObject({ discordId: '111', displayName: 'Alice B', appState: 'appstate1' });
+    expect(session.companionConsent.requestId).toMatch(/^[0-9a-f]{32}$/);
+    expect(session.companionOAuth).toBeUndefined();
+    expect(session.user).toBeUndefined();
+    expect(session.regenerated).toBe(1);
+    expect(createCode).not.toHaveBeenCalled();
   });
 
-  it('renders error 400 when companionOAuth.redirectUri in session is not a loopback URL (defense-in-depth)', async () => {
-    mockFetch([
-      { ok: true, json: () => Promise.resolve({ access_token: 'tok' }) },
-      { ok: true, json: () => Promise.resolve({ id: '111', username: 'alice', avatar: null }) },
-    ]);
-    vi.mocked(findUser).mockResolvedValue({ discord_id: '111', discord_name: 'alice', is_twitch_bot_enabled: false, twitch_name: null, access_level: AccessLevel.USER, is_owner: false } as any);
-    vi.mocked(getGuildsForMember).mockResolvedValue([{ guild_id: '555', name: 'Guild', voice_channel_id: null }] as any);
+  it.each([
+    ['the login was started from the panel', undefined, 60_000],
+    ['the app login has expired', '/companion/consent', -1],
+  ])('gives no consent when %s', async (_case, returnTo, expiresIn) => {
+    const { session } = await appCallback(returnTo, expiresIn);
 
-    const app = express();
-    app.use((req: any, _res: any, next: any) => {
-      req.session = {
-        oauthState: { value: 'state123', expiresAt: Date.now() + 60_000 },
-        companionOAuth: { redirectUri: 'https://evil.example/steal', appState: 'appstate1', expiresAt: Date.now() + 60_000 },
-        user: undefined,
-        destroy: vi.fn((cb: () => void) => cb()),
-        regenerate: vi.fn((cb: (err: null) => void) => cb(null)),
-        save: vi.fn((cb: (err: null) => void) => cb(null)),
-      };
-      next();
-    });
-    app.use((req: any, res: any, next: any) => {
-      res.render = (view: string, locals: unknown) =>
-        res.status((res as any).statusCode || 200).json({ view, locals });
-      next();
-    });
-    app.use(router);
-    const res = await supertest(app).get('/discord/callback?code=code&state=state123');
-
-    expect(res.status).toBe(400);
-    expect((res.body as any).view).toBe('error');
+    expect(session.companionConsent).toBeUndefined();
     expect(createCode).not.toHaveBeenCalled();
   });
 

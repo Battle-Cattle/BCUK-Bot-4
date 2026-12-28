@@ -3,6 +3,7 @@ import 'express-serve-static-core';
 import { AccessLevel } from '../db';
 import type { UploadedFile } from '../web/uploadedFile';
 import type { ApiPermission } from '../shared/apiPermissions';
+import type { AppLoginRequest } from '../web/companionLoginRequest';
 
 /** A guild the logged-in user may act in, shown in the guild switcher. */
 export interface SessionGuildSummary {
@@ -25,6 +26,14 @@ export interface SessionUser {
   currentGuildId: string | null;
   /** Guilds this user may switch between (their memberships, or all guilds if owner). */
   guilds: SessionGuildSummary[];
+}
+
+/** What `/companion/login` was asked, held until the user answers. */
+export interface PendingAppLogin extends AppLoginRequest {
+  redirectUri: string;
+  appState: string;
+  expiresAt: number;
+  codeChallenge: string;
 }
 
 declare module 'express-session' {
@@ -59,8 +68,14 @@ declare module 'express-session' {
      * independently-completing connect attempts are ordered correctly against each other.
      */
     botOAuthState?: { value: string; expiresAt: number; attemptStartedAt: number };
-    /** Pending companion-app loopback OAuth login, set by /companion/login. */
-    companionOAuth?: { redirectUri: string; appState: string; expiresAt: number; codeChallenge?: string };
+    /** Pending app loopback OAuth login, set by /companion/login. */
+    companionOAuth?: PendingAppLogin;
+    /** An app login waiting on the consent page: set once Discord has proved who is logging in. */
+    companionConsent?: PendingAppLogin & {
+      discordId: string; displayName: string; requestId: string;
+      /** `user.session_generation` when Discord signed the user in; "sign out other sessions" moves it on. */
+      sessionGeneration: number;
+    };
     /** Pending WebAuthn (passkey) challenge, set by the /auth/passkey options routes and consumed by verify. */
     webauthnChallenge?: {
       purpose: 'register' | 'login';

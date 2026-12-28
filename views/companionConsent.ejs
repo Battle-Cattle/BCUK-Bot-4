@@ -1,0 +1,59 @@
+<%- include('partials/head', { pageTitle: 'BCUK Bot — Allow app login' }) %>
+</head>
+<body class="login-page">
+  <main class="login-card consent-card">
+    <h1 class="login-title">Allow this app?</h1>
+    <p class="login-subtitle">Signed in as <strong><%= consent.displayName %></strong></p>
+
+    <% if (error) { %>
+    <% const errorMessages = {
+      no_permissions: 'Tick at least one thing to allow, or cancel.',
+      key_limit: 'You already have the most keys you can have.',
+      stale: 'This page was for an earlier login. Check it and answer again.',
+      failed: 'Something went wrong. Please try again.',
+    }; %>
+    <div class="card card-alert-danger" role="alert"><span class="text-danger">&#9888; <%= errorMessages[error] %></span></div>
+    <% } %>
+
+    <p>An app calling itself <strong class="consent-name"><%= consent.appName %></strong><% if (consent.deviceName) { %> on <strong class="consent-name"><%= consent.deviceName %></strong><% } %> wants to use your account.</p>
+    <p class="muted">The name is only what the app says about itself. Allow this only if you have just started logging in from an app you trust.</p>
+
+    <form method="POST" action="/companion/consent">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <input type="hidden" name="request_id" value="<%= consent.requestId %>">
+
+      <% if (atKeyLimit) { %>
+      <p role="status">You already have <%= keyLimit %> keys, which is the most you can have. Revoke one you no longer use, then start the login again from the app.</p>
+      <p><a href="<%= signedInHere ? '/api-keys' : '/auth/discord?return=api-keys' %>">Manage your keys</a></p>
+      <% } else { %>
+      <fieldset class="key-permissions">
+        <legend>It will be able to:</legend>
+        <% consent.permissions.forEach(function (p) { %>
+        <label class="checkbox-input-label"><input type="checkbox" name="permissions" value="<%= p %>" checked> <%= labels[p] %></label>
+        <% }); %>
+      </fieldset>
+
+      <% if (guilds.length > 0) { %>
+      <fieldset class="key-permissions mt-1">
+        <legend>Server access</legend>
+        <p class="muted">The app can only act in a server that has approved you.</p>
+        <% guilds.forEach(function (g) { %>
+        <% if (g.status === 'none') { %>
+        <label class="checkbox-input-label"><input type="checkbox" name="guild_ids" value="<%= g.guildId %>"> Ask to use my keys in <%= g.name %></label>
+        <% } else { %>
+        <p><%= g.name %>: <%= { approved: 'approved', pending: 'waiting for an Admin to approve you', denied: 'your request was denied' }[g.status] %></p>
+        <% } %>
+        <% }); %>
+      </fieldset>
+      <% } %>
+      <% } %>
+
+      <div class="consent-actions mt-1">
+        <% if (!atKeyLimit) { %><button type="submit" class="btn" name="action" value="allow">Allow</button><% } %>
+        <button type="submit" class="btn btn-ghost" name="action" value="cancel">Cancel</button>
+      </div>
+    </form>
+  </main>
+  <%- include('partials/footer') %>
+</body>
+</html>

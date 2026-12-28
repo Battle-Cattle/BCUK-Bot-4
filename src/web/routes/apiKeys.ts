@@ -6,7 +6,7 @@ import {
   revokeAllApiKeys, revokeApiKeyById, updateApiKey,
   type ApiKeySettings, type ManagedApiKeys, type NewKeySecret, type StreamdeckKeyGuildStatusRow,
 } from '../../db';
-import { API_PERMISSIONS, isApiPermission, type ApiPermission } from '../../shared/apiPermissions';
+import { API_PERMISSIONS, API_PERMISSION_LABELS, isApiPermission, type ApiPermission } from '../../shared/apiPermissions';
 import { runUserMutation } from '../../shared/userMutationQueue';
 import { TimeoutError, withTimeout } from '../../shared/withTimeout';
 import { csrfProtection } from '../csrf';
@@ -111,6 +111,7 @@ function renderPage(req: Request, res: Response, data: PageData, extra: { newSec
     createMarker: data.list?.createMarker ?? null,
     access: data.access,
     permissions: API_PERMISSIONS,
+    permissionLabels: API_PERMISSION_LABELS,
     inactivityOptions: INACTIVITY_DAYS,
     keyLimit: API_KEY_LIMIT,
     ...extra,

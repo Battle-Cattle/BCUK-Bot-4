@@ -725,7 +725,7 @@ API keys for the Stream Deck plugin and the companion apps. A user can have up t
 | --- | --- | --- |
 | `id` | `INT UNSIGNED` PK AUTO_INCREMENT | Key identifier |
 | `discord_id` | `BIGINT` | Key owner; FK to `user.discord_id` ON DELETE CASCADE |
-| `name` | `VARCHAR(100)` | Name the owner gave it, not unique; `Companion app` for an app login |
+| `name` | `VARCHAR(100)` | Name the owner gave it, not unique. For an app login, the app and device names shown on the consent page, such as `Stream Deck (Desk PC)`; `Companion app` when the app names itself nothing |
 | `key_hash` | `CHAR(64)` ASCII | Hex SHA-256 hash of the plaintext key; unique. New keys start `bcuk_`, and the prefix is hashed with the rest |
 | `key_hint` | `VARCHAR(16)` nullable | Last four characters of the plaintext, for telling keys apart; `NULL` for keys copied from the old tables |
 | `origin` | `ENUM('manual','app_login')` | Made on the web panel, or by an app's login |
@@ -742,7 +742,7 @@ Expected constraints and behavior:
 - Each route requires one permission: Stream Deck routes one of the six other than `companion.events`, companion routes `companion.events`. `GET /api/key` takes any key.
 - A key is refused in a server when its `secret_created_at` is not later than that server's `api_guild_approval.last_revoked_at` for its owner, even after re-approval, until the secret is replaced.
 - Creating, editing, regenerating and revoking all keys lock the owner's `user` row first, so two requests can't pass the limit together or both replace one secret. Revoking one key is a single `UPDATE`.
-- An app login revokes only the `app_login` keys holding `companion.events` before making its own; `manual` keys are left alone.
+- Each app login makes a new `app_login` key with the permissions allowed on the consent page and revokes nothing. An app logging out revokes the key it calls with.
 - `0024_port_api_keys.sql` copied the keys from `streamdeck_api_keys` and the unrevoked tokens from `companion_app_tokens`.
 
 ## `api_key_permission`
@@ -893,11 +893,13 @@ Short-lived, single-use authorization codes for the companion app's loopback OAu
 | `expires_at` | `DATETIME` | Computed DB-side as `NOW() + 60 seconds` at creation, so it stays consistent with the consuming query even if the app and DB clocks drift |
 | `used_at` | `DATETIME` nullable | Set when the code is consumed; `NULL` while still redeemable |
 | `code_challenge` | `VARCHAR(64)` nullable | PKCE S256 challenge (base64url SHA-256 of the app's `code_verifier`) sent to `/companion/login`; when set, the code only exchanges with the matching verifier. `NULL` only on codes issued before `/companion/login` required PKCE (they expire after 60 seconds) |
+| `key_name` | `VARCHAR(100)` | Name of the key the exchange makes: the app name and device name shown on the consent page (added by `0025_companion_code_grant.sql`) |
+| `permissions` | `VARCHAR(500)` ASCII | Space-separated permissions the user allowed; the key gets exactly these (added by `0025_companion_code_grant.sql`) |
 
 Expected constraints and behavior:
 
 - Consuming a code (`consumeCodeOnConnection` in `src/db/companionOAuthCodes.ts`) is a single `UPDATE ... WHERE used_at IS NULL AND expires_at > NOW()`, so concurrent redemption attempts of the same code cannot both succeed.
-- `exchangeCodeForToken()` marks the code used and issues the companion token in one DB transaction, so a failure issuing the token rolls back the "used" mark instead of permanently burning the code.
+- `exchangeCodeForToken()` marks the code used and creates the key in one DB transaction, so a failure creating the key (including the 25-key limit) rolls back the "used" mark instead of permanently burning the code.
 - The consuming `UPDATE` also requires `(code_challenge IS NULL AND <no verifier presented>) OR code_challenge = <S256 of the presented verifier>`, so a code issued with a PKCE challenge can't be exchanged without its verifier, and one issued without a challenge can't be exchanged with a verifier (added by `0005_companion_oauth_pkce.sql`).
 
 ## `webauthn_credentials`

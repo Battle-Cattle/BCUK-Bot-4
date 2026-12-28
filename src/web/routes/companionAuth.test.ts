@@ -8,14 +8,14 @@ vi.mock('../../db', () => ({
   revokeTokenByHash: vi.fn(),
 }));
 vi.mock('../apiKeyAuth', () => ({
-  requireApiPermission: () => [(req: any, res: any, next: any) => {
+  authenticateApiKey: (req: any, res: any, next: any) => {
     if (req.headers.authorization !== 'Bearer good-token') {
       res.status(401).json({ ok: false, error: 'Unauthorized' });
       return;
     }
-    req.apiKey = { id: 7, discordId: 'user1', permissions: [], hash: 'hash1' };
+    req.apiKey = { id: 7, discordId: 'user1', permissions: ['sfx.play'], hash: 'hash1' };
     next();
-  }],
+  },
 }));
 /** Mocks the shared logger so route handlers don't write real log output during tests. */
 vi.mock('../../shared/logger', () => ({ createLogger: mockLogger }));
@@ -100,7 +100,7 @@ describe('GET /companion/login', () => {
     const res = await supertest(app)
       .get('/companion/login?redirect_uri=http://127.0.0.1:9999/callback&state=appstate1&' + PKCE_QUERY);
     expect(res.status).toBe(302);
-    expect(res.headers.location).toBe('/auth/discord');
+    expect(res.headers.location).toBe('/auth/discord?return=companion');
     expect(capturedSession.companionOAuth).toMatchObject({
       redirectUri: 'http://127.0.0.1:9999/callback',
       appState: 'appstate1',
@@ -111,8 +111,58 @@ describe('GET /companion/login', () => {
     const res = await supertest(buildApp())
       .get('/companion/login?redirect_uri=http://localhost:9999/callback&state=abc&' + PKCE_QUERY);
     expect(res.status).toBe(302);
-    expect(res.headers.location).toBe('/auth/discord');
+    expect(res.headers.location).toBe('/auth/discord?return=companion');
   });
+});
+
+describe('what /companion/login is asked for', () => {
+  /** Runs a login and returns what it stashed, with the status. */
+  async function stash(extra: string): Promise<{ status: number; pending: any }> {
+    const session: any = {};
+    const app = express();
+    app.use((req: any, res: any, next: any) => {
+      req.session = session;
+      res.render = () => res.end();
+      next();
+    });
+    app.use(router);
+    const res = await supertest(app)
+      .get(`/companion/login?redirect_uri=http://127.0.0.1:9999/callback&state=s&${PKCE_QUERY}${extra}`);
+    return { status: res.status, pending: session.companionOAuth };
+  }
+
+  it('treats an app that sends nothing, as current companions do, as a companion asking for events', async () => {
+    const { pending } = await stash('');
+    expect(pending).toMatchObject({ appName: 'Companion app', deviceName: '', permissions: ['companion.events'] });
+  });
+
+  it('keeps the name, device and known permissions, dropping unknown ones and repeats', async () => {
+    const { pending } = await stash('&app_name=Stream%20Deck&device_name=Desk&permissions=sfx.play%20made.up%20sfx.play,voice.control');
+    expect(pending).toMatchObject({ appName: 'Stream Deck', deviceName: 'Desk', permissions: ['sfx.play', 'voice.control'] });
+  });
+
+  it('strips control and formatting characters, collapses space and caps the lengths', async () => {
+    const { pending } = await stash(`&app_name=%E2%80%AE%00A%0A%09%20B&device_name=${'x'.repeat(60)}`);
+    expect(pending.appName).toBe('A B');
+    expect(pending.deviceName).toBe('x'.repeat(40));
+    expect((await stash(`&app_name=${'y'.repeat(60)}`)).pending.appName).toBe('y'.repeat(50));
+  });
+
+  it('counts an emoji as two towards the cap, without splitting it', async () => {
+    const { pending } = await stash(`&app_name=a${'%F0%9F%8E%A7'.repeat(30)}`);
+    expect(pending.appName).toBe(`a${'🎧'.repeat(24)}`);
+  });
+
+  it('ignores a repeated name parameter', async () => {
+    expect((await stash('&app_name=a&app_name=b')).pending.appName).toBe('Companion app');
+  });
+
+  it.each(['&permissions=made.up', '&permissions=sfx.play&permissions=voice.control'])(
+    'refuses a permission list with nothing it can read (%s)',
+    async (extra) => {
+      expect(await stash(extra)).toEqual({ status: 400, pending: undefined });
+    },
+  );
 });
 
 // ─── POST /api/companion/oauth/token ──────────────────────────────────────────
@@ -131,7 +181,7 @@ describe('POST /api/companion/oauth/token', () => {
   });
 
   it('returns a token when the code is valid', async () => {
-    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 'plain-token-value', discordId: 'user1', replacedKeyIds: [4] });
+    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 'plain-token-value', discordId: 'user1' });
     const res = await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'good', code_verifier: VERIFIER });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ token: 'plain-token-value' });
@@ -144,18 +194,11 @@ describe('POST /api/companion/oauth/token', () => {
     expect(exchangeCodeForToken).not.toHaveBeenCalled();
   });
 
-  it('ends any open companion SSE connections for the user after issuing a new token', async () => {
-    // A new token invalidates any prior one, so a connection still open under the old token
-    // must be disconnected — otherwise it would keep streaming under a now-replaced credential.
-    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 'plain-token-value', discordId: 'user1', replacedKeyIds: [4] });
+  it('leaves other logins and their connections alone', async () => {
+    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 'plain-token-value', discordId: 'user1' });
     await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'good', code_verifier: VERIFIER });
-    expect(disconnectCompanionKeys).toHaveBeenCalledWith('user1', [4]);
-  });
-
-  it('does not disconnect connections when the code is invalid/expired/used', async () => {
-    vi.mocked(exchangeCodeForToken).mockResolvedValue(null);
-    await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'bad', code_verifier: VERIFIER });
     expect(disconnectCompanionKeys).not.toHaveBeenCalled();
+    expect(revokeTokenByHash).not.toHaveBeenCalled();
   });
 
   it('returns 409 key_limit when the user can hold no more keys', async () => {
@@ -202,7 +245,7 @@ describe('PKCE on the companion login', () => {
   });
 
   it('passes the code_verifier through to the exchange', async () => {
-    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 't', discordId: 'user1', replacedKeyIds: [] });
+    vi.mocked(exchangeCodeForToken).mockResolvedValue({ token: 't', discordId: 'user1' });
     const res = await supertest(buildApp()).post('/api/companion/oauth/token').send({ code: 'good', code_verifier: VERIFIER });
     expect(res.status).toBe(200);
     expect(exchangeCodeForToken).toHaveBeenCalledWith('good', VERIFIER);
@@ -221,7 +264,7 @@ describe('PKCE on the companion login', () => {
 // ─── POST /api/companion/token/revoke ─────────────────────────────────────────
 
 describe('POST /api/companion/token/revoke', () => {
-  it('revokes the exact token the caller presented and ends its open SSE connections', async () => {
+  it('revokes the exact key the caller presented, whatever its permissions, and ends its open SSE connections', async () => {
     vi.mocked(revokeTokenByHash).mockResolvedValueOnce(true);
     const res = await supertest(buildApp()).post('/api/companion/token/revoke').set('Authorization', 'Bearer good-token');
     expect(res.status).toBe(200);
