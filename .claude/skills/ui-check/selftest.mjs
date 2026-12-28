@@ -16,7 +16,7 @@ import { auditContrast, auditFocus, contrastRatio, effectiveColours, hasFocusInd
 import { deepMerge, loadFixture } from './fixture.mjs';
 import { formatPages, pickViews, scriptsLoadedBy } from './pages.mjs';
 import { findClippedContent } from './layout.mjs';
-import { renderPage, seedSessionStorage, settle, startServer } from './render.mjs';
+import { blockServiceWorker, renderPage, seedSessionStorage, settle, startServer } from './render.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
@@ -186,6 +186,34 @@ describe('in the browser', () => {
   after(async () => { await browser.close(); });
 
   /**
+   * Opens a page in a fresh context with the service worker blocked, so it loads once (see blockServiceWorker).
+   * @param options - Playwright `browser.newPage` options, such as the viewport.
+   * @returns The page, not yet navigated.
+   */
+  async function openPage(options) {
+    const page = await browser.newPage(options);
+    await blockServiceWorker(page);
+    return page;
+  }
+
+  it('loads the dashboard once: the service worker taking control can\'t reload it mid-check (#1682)', async () => {
+    const fixture = await loadFixture(path.join(FIXTURES, 'dashboard.json'));
+    const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
+    const page = await openPage();
+    try {
+      let loads = 0;
+      page.on('load', () => { loads += 1; });
+      await page.goto(baseUrl);
+      await settle(page, fixture);
+      assert.equal(loads, 1);
+    } finally {
+      await page.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+
+  /**
    * Renders a fixture through the ui-check server and returns some element texts once it has settled.
    * @param name - Fixture file name in fixtures/.
    * @param selectors - CSS selectors whose text to read.
@@ -194,7 +222,7 @@ describe('in the browser', () => {
   async function renderTexts(name, selectors) {
     const fixture = await loadFixture(path.join(FIXTURES, name));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage();
+    const page = await openPage();
     try {
       if (fixture.clock) await page.clock.install();
       await page.goto(baseUrl);
@@ -212,7 +240,7 @@ describe('in the browser', () => {
   it('finds no focus or contrast failures on the base dashboard', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -232,7 +260,7 @@ describe('in the browser', () => {
   it('keeps the widest nav inside the viewport at every width, collapsing it at and below --nav-collapse-max', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-owner-long-names.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -278,7 +306,7 @@ describe('in the browser', () => {
   async function withTwitchList(name, fn) {
     const fixture = await loadFixture(path.join(FIXTURES, name));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -296,7 +324,7 @@ describe('in the browser', () => {
   it('keeps Stream Overview above the feed in the right-hand column without giving the page a scrollbar (#1114)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-stream-busy-feed.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -331,7 +359,7 @@ describe('in the browser', () => {
   it('keeps Stream Overview inside the page and unclipped at every width (#1114)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-stream-own-live.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -358,7 +386,7 @@ describe('in the browser', () => {
   async function readStreamStats(name) {
     const fixture = await loadFixture(path.join(FIXTURES, name));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage();
+    const page = await openPage();
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -401,7 +429,7 @@ describe('in the browser', () => {
   it('keeps the longest own-channel stats inside the panel, unclipped at every width, with readable text (#1184)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-stream-stats-long.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -429,7 +457,7 @@ describe('in the browser', () => {
   it('still fits the page when the right-hand column carries the longest own-channel stats (#1184)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-stream-stats-busy-feed.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -450,7 +478,7 @@ describe('in the browser', () => {
   it('tells the Stream Overview states apart by icon as well as colour, and nothing in it moves (#1114)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-stream-own-live.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -501,7 +529,7 @@ describe('in the browser', () => {
   it('keeps a busy event feed from giving the desktop dashboard a page scrollbar (#1130)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-busy-feed.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -539,7 +567,7 @@ describe('in the browser', () => {
   it('keeps the page free of a scrollbar while the status feed is unreachable, with the note showing (#1134)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-feed-unavailable-busy.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.clock.install();
       await page.goto(baseUrl);
@@ -561,7 +589,7 @@ describe('in the browser', () => {
   it('keeps a Reconnect link in the Twitch service, with the page still fitting and nothing clipped (#1136)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-needs-reconnect.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await seedSessionStorage(page, fixture.sessionStorage);
       assert.deepEqual(fixture.sessionStorage, { twitch_reconnect_dismissed: '1' });
@@ -587,7 +615,7 @@ describe('in the browser', () => {
   it('keeps the health indicator visible and the Quick Links chips inside their links at every width (#1178, #1189)', async () => {
     const fixture = await loadFixture(path.join(FIXTURES, 'dashboard-last-played-long.json'));
     const { server, baseUrl } = await startServer(await renderPage(fixture), fixture);
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await openPage({ viewport: { width: 1440, height: 900 } });
     try {
       await page.goto(baseUrl);
       await settle(page, fixture);
@@ -662,7 +690,7 @@ describe('in the browser', () => {
   });
 
   it('reports a link with outline: none and grey-on-grey text, and passes the good cases', async () => {
-    const page = await browser.newPage();
+    const page = await openPage();
     try {
       await page.setContent(`<!doctype html><html><body style="background:#202020;color:#eee;margin:0">
         <a id="bad-link" href="#a" style="outline:none">no ring</a>
@@ -693,7 +721,7 @@ describe('in the browser', () => {
   });
 
   it('opens a closed nav toggle before tabbing, so the links it hides are visited', async () => {
-    const page = await browser.newPage();
+    const page = await openPage();
     try {
       await page.setContent(`<!doctype html><html><body>
         <button class="navbar-toggle" aria-expanded="false">menu</button>
@@ -711,7 +739,7 @@ describe('in the browser', () => {
   });
 
   it('reports an unbreakable line that runs past its card at mobile width, but not one its own box clips', async () => {
-    const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+    const page = await openPage({ viewport: { width: 390, height: 600 } });
     try {
       const long = 'x'.repeat(150);
       await page.setContent(`<!doctype html><html style="overflow-x:clip"><body style="overflow-x:clip;margin:0">
@@ -726,7 +754,7 @@ describe('in the browser', () => {
   });
 
   it('reports content clipped at the viewport edge, but not content inside its own scroller', async () => {
-    const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
+    const page = await openPage({ viewport: { width: 400, height: 300 } });
     try {
       await page.setContent(`<!doctype html><html style="overflow-x:clip"><body style="overflow-x:clip;margin:0">
         <div style="display:flex;width:600px"><span style="flex:0 0 380px">fits</span><button id="off">Logout</button></div>

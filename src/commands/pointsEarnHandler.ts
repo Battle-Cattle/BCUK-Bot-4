@@ -6,7 +6,9 @@ import { createPerViewerCooldown } from './perViewerCooldown';
 const chatEarnCooldown = createPerViewerCooldown();
 
 /** Test-only: clears every recorded chat-earn cooldown claim, so tests don't bleed state into
- *  each other through this module-level state. */
+ *  each other through this module-level state.
+ * @internal
+ */
 export function clearPointsCooldowns(): void {
   chatEarnCooldown.clear();
 }

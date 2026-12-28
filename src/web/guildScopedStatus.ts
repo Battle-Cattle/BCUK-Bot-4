@@ -82,7 +82,10 @@ function invalidateGuildInfo(guildId: string | null): void {
 
 onGuildInfoChanged(invalidateGuildInfo);
 
-/** Test-only: clears the guild-info cache so DB mocks aren't shadowed across test cases. */
+/**
+ * Test-only: clears the guild-info cache so DB mocks aren't shadowed across test cases.
+ * @internal
+ */
 export function clearGuildScopedStatusCache(): void {
   guildInfoCache.clear();
   guildInfoInFlight.clear();

@@ -13,8 +13,9 @@ Read `CLAUDE.md` first: its Critical Invariants, Startup Sequence and single-ins
 Answer the question you were asked, in this shape:
 
 1. **Recommendation**: what to do, in a few sentences.
-2. **Plan**: numbered steps, each naming the files it touches and the tests that prove it. For an issue split, give the sub-issues as `<topic> n/N: <part>` with each one's scope and dependencies.
-3. **Risks**: what could break, ranked, each with the file/line and how to guard it (a test, an ordering, a migration step).
-4. **Rejected options**: one line each, only for options the caller is likely to try.
+2. **Simplify first**: for a feature, an issue split or a file split, what existing code should be reshaped or deleted before adding to it, or "nothing needs to". Any reshaping is its own first part, with no behaviour change. A file split counts only if a reader then opens fewer files or holds fewer ideas.
+3. **Plan**: numbered steps, each naming the files it touches and the tests that prove it. For an issue split, give the sub-issues as `<topic> n/N: <part>` with each one's scope and dependencies.
+4. **Risks**: what could break, ranked, each with the file/line and how to guard it (a test, an ordering, a migration step).
+5. **Rejected options**: one line each, only for options the caller is likely to try.
 
 Give decisions and the evidence for them, as briefly as the question allows. If the question rests on something false about the code, say so first.

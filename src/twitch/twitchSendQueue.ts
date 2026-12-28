@@ -204,7 +204,10 @@ export async function throttledTwitchSend(
   });
 }
 
-/** Test-only: clears all rate-limit state so each test starts from a clean slate. */
+/**
+ * Test-only: clears all rate-limit state so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetTwitchSendQueueForTests(): void {
   sentTimestamps = [];
   lastNonPrivilegedSendAtByChannel.clear();

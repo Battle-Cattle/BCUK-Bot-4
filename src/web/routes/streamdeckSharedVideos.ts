@@ -96,6 +96,7 @@ router.post('/shared-videos/trigger', ...requireStreamdeckPermission('videos.pla
 
 /**
  * Resets the cooldown. Exported for tests only.
+ * @internal
  */
 export function resetSharedVideoCooldown(): void {
   lastTriggerAt = 0;

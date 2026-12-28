@@ -299,7 +299,10 @@ export async function stopEventSubReconciliation(): Promise<void> {
   await currentTickPromise;
 }
 
-/** Test-only: clears the in-memory cursor, last-seen and ledger-prune state so each test starts from a clean slate. */
+/**
+ * Test-only: clears the in-memory cursor, last-seen and ledger-prune state so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetReconciliationCursorsForTests(): void {
   __resetReconciliationCursorStateForTests();
   ledgerLastPrunedAt = null;

@@ -225,7 +225,10 @@ export async function announceStartup(): Promise<void> {
   await sendOwnerAlert('🟢 Back online.');
 }
 
-/** Test-only: forgets the cached owner Discord ID, so each test starts from a clean slate. */
+/**
+ * Test-only: forgets the cached owner Discord ID, so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetOwnerAlertsForTests(): void {
   cachedOwnerDiscordId = null;
 }

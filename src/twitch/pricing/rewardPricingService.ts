@@ -14,7 +14,7 @@ const log = createLogger('RewardPricing');
 
 /** Runtime hooks injected from index.ts, mirroring the `registerEventSub*Runtime` pattern — avoids a circular import back into `web/routes/channelPointsEvents`. */
 interface RewardPricingRuntime {
-  pushPricingUpdate: (streamerId: number, event: import('../../web/routes/channelPointsEvents').PricingUpdateEvent) => void;
+  pushPricingUpdate: (streamerId: number, event: import('../../shared/panelEvents').PricingUpdateEvent) => void;
 }
 const runtimeRegistry = createRuntimeRegistry<RewardPricingRuntime>();
 

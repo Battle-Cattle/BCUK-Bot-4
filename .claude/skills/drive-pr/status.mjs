@@ -1,6 +1,6 @@
 // status: one-call state of a pull request for drive-pr and pr-triage.
 //
-//   node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk]
+//   node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk] [--accepted-carried]
 //
 // Prints the head sha, each check's state, unresolved review threads, the findings in CodeRabbit's
 // latest review body (Outside diff, Nitpick, Duplicate and Architecture findings have no thread, so
@@ -13,7 +13,7 @@
 // GitHub couldn't serve (a 5xx after retries) prints as unavailable while the rest still prints, and
 // the last line is a one-line `Mergeable: yes` or `Mergeable: no — <reasons>` verdict
 // (`--accepted-risk` records that the owner accepted a Moderate or higher Merge Risk or Security
-// architecture risk). Reads through
+// architecture risk; `--accepted-carried` that they accepted the carried-forward Architecture findings). Reads through
 // `gh api` (REST); `summarize` and `render` are pure so selftest.mjs runs them on recorded fixtures
 // with no network.
 
@@ -58,6 +58,7 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   const archRisk = coderabbit.map((c) => parseArchitectureRisk(c.body)).findLast(Boolean) ?? null;
   const coverage = coderabbit.map((c) => parseReviewCoverage(c.body)).findLast(Boolean) ?? null;
   const cleanAtHead = Boolean(coverage?.clean) && !isStale(coverage.sha, head);
+  const carried = cleanAtHead && Boolean(coverage.carried);
   const at = (t) => Date.parse(t ?? '') || 0;
   const notices = coderabbit.filter((c) => /Review limit reached/i.test(c.body));
   const lastLimit = Math.max(0, ...notices.map((c) => at(c.updated_at ?? c.created_at)));
@@ -79,7 +80,7 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
     review: latest,
     checks: checkRuns.map((r) => ({ name: r.name, state: r.status === 'completed' ? (r.conclusion ?? 'unknown') : r.status })),
     threads: threads.filter((t) => !t.resolved).map((t) => ({ path: t.path, line: t.line, outdated: t.outdated })),
-    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, skipped, next },
+    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, carried, skipped, next },
     qlty: { sha: qltyCommit, stale: isStale(qltyCommit, head) },
   };
 }
@@ -88,8 +89,9 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
  * Fetches a PR's state and prints the report.
  * @param pr the pull request number
  * @param acceptedRisk whether the owner has explicitly accepted a Moderate or higher Merge Risk
+ * @param acceptedCarried whether the owner has explicitly accepted the carried-forward Architecture findings
  */
-function main(pr, acceptedRisk) {
+function main(pr, acceptedRisk, acceptedCarried) {
   const headPart = readPart(() => ghPages(`pulls/${pr}`)[0].head.sha);
   if (headPart.unavailable) {
     process.stderr.write(`Head: unavailable (${headPart.unavailable}); nothing else can be read without it.\n`);
@@ -114,14 +116,14 @@ function main(pr, acceptedRisk) {
     otherOpen: parts.pulls.data ? otherReviewablePrs(parts.pulls.data, pr) : [],
     unavailable,
   });
-  process.stdout.write(`${render(summary)}\n${mergeVerdict(summary, { acceptedRisk })}\n`);
+  process.stdout.write(`${render(summary)}\n${mergeVerdict(summary, { acceptedRisk, acceptedCarried })}\n`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const pr = Number(process.argv[2]);
   if (!Number.isInteger(pr) || pr < 1) {
-    process.stderr.write('usage: node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk]\n');
+    process.stderr.write('usage: node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk] [--accepted-carried]\n');
     process.exit(2);
   }
-  main(pr, process.argv.includes('--accepted-risk'));
+  main(pr, process.argv.includes('--accepted-risk'), process.argv.includes('--accepted-carried'));
 }

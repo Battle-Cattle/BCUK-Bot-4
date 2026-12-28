@@ -79,12 +79,15 @@ jobs:
 
       # The ui-check self-test (part of `test:skills`) drives a real browser. Playwright isn't a
       # project dependency, so it goes in a folder of its own, found through NODE_PATH.
+      # No `--with-deps`: the runner image already has Chromium's libraries, and the apt run it adds
+      # took up to 9 minutes on a slow mirror (#1694). A library missing from a future image fails the
+      # self-test's browser launch.
       - name: Install Playwright for the ui-check self-test
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           npm install --prefix "$RUNNER_TEMP/playwright" playwright@1.63.0
-          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install --with-deps chromium
+          "$RUNNER_TEMP/playwright/node_modules/.bin/playwright" install chromium
           echo "NODE_PATH=$RUNNER_TEMP/playwright/node_modules" >> "$GITHUB_ENV"
 
       # The tests run straight from src/ (Vitest transforms on the fly), so nothing here depends on

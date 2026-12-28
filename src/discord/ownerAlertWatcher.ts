@@ -254,7 +254,10 @@ export function stopOwnerAlertWatcher(): void {
   }
 }
 
-/** Test-only: resets all watcher state so each test starts from a clean slate. */
+/**
+ * Test-only: resets all watcher state so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetOwnerAlertWatcherForTests(): void {
   __resetOwnerAlertStateForTests();
   __resetOwnerAlertReportForTests();

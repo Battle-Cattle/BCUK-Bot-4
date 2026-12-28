@@ -285,7 +285,10 @@ export function stopOwnerPushDatabaseUse(): void {
   closeSubscriptionDatabase();
 }
 
-/** Test-only: forgets the cached subscriptions and queued prunes, so each test starts from a clean slate. */
+/**
+ * Test-only: forgets the cached subscriptions and queued prunes, so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetOwnerPushForTests(): void {
   __resetSubscriptionCacheForTests();
 }

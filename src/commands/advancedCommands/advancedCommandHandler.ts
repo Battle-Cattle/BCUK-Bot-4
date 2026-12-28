@@ -415,7 +415,10 @@ export async function triggerAdvancedCommandFromStreamDeck(
   return 'ok';
 }
 
-/** Forgets every cooldown and notice throttle (tests). */
+/**
+ * Forgets every cooldown and notice throttle (tests).
+ * @internal
+ */
 export function clearAdvancedCommandState(): void {
   cooldowns.clear();
   notices.clear();

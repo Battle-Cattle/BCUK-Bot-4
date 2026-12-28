@@ -94,6 +94,7 @@ export function onConnectionCountChange<K>(
  * Number of {@link onConnectionCountChange} listeners currently subscribed to `connections`. Exported for tests.
  * @param connections - The SSE channel map whose listeners are counted.
  * @returns The number of subscribed listeners (0 when none were ever added).
+ * @internal
  */
 export function getConnectionCountListenerCount<K>(connections: Map<K, Set<Response>>): number {
   return countChangeListeners.get(connections as Map<unknown, Set<Response>>)?.size ?? 0;

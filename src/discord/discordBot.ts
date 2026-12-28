@@ -120,6 +120,7 @@ export function waitForDiscordReady(timeoutMs: number): Promise<void> {
 /**
  * Test-only: how many {@link waitForDiscordReady} callers are still waiting on `clientReady`.
  * @returns The number of pending ready waiters.
+ * @internal
  */
 export function __getReadyWaiterCountForTests(): number {
   return readyWaiters.length;

@@ -25,6 +25,7 @@
     "lint:css": "stylelint \"public/**/*.css\"",
     "check:circular": "node scripts/checkCircularDeps.js",
     "check:unused": "knip",
+    "report:test-only": "knip --config knip.production.json --production --include files,exports --no-exit-code",
     "deploy": "bash deploy.sh",
     "update-node": "bash scripts/update-node.sh"
   },

@@ -271,7 +271,10 @@ export async function sweepPendingRedemptionAcks(): Promise<number> {
   return resolved;
 }
 
-/** Cancels every pending acknowledgement timer and forgets in-process refund attempts (tests); the redemptions stay pending in the DB. */
+/**
+ * Cancels every pending acknowledgement timer and forgets in-process refund attempts (tests); the redemptions stay pending in the DB.
+ * @internal
+ */
 export function clearRedemptionAcks(): void {
   for (const [redemptionId, { timer }] of pendingAcks) {
     clearTimeout(timer);

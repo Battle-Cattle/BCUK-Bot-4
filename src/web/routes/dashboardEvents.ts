@@ -1,6 +1,6 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
-import type { StreamerEventType } from '../../db';
+import type { DashboardEvent } from '../../shared/panelEvents';
 import { getStreamerByDiscordId, getRecentStreamerEvents } from '../../db';
 import { DASHBOARD_EVENTS_MAX_SSE_PER_STREAMER } from '../../shared/config';
 import { getSessionUser } from '../session';
@@ -14,19 +14,6 @@ const router = Router();
 // Dashboard only ever displays the latest ~20 events — shared by dashboard.ts's initial-load
 // query and this file's own reconnect-recovery fallback below, so both stay in sync.
 export const RECENT_EVENTS_LIMIT = 20;
-
-/** A live streamer activity event, pushed to the dashboard's "Recent Events" feed. */
-export interface DashboardEvent {
-  /**
-   * The event's `streamer_event_log` row id, so a page can tell that a live push is an event it already shows from a
-   * snapshot (#1177). Additive: absent when the row couldn't be recorded, and pages ignore a payload without one.
-   */
-  id?: number;
-  eventType: StreamerEventType;
-  displayName: string;
-  detail: string | null;
-  occurredAt: string;
-}
 
 // In-memory map of active SSE connections keyed by streamer DB ID.
 export const connections = new Map<number, Set<import('express').Response>>();

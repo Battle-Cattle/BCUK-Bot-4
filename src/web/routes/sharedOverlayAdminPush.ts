@@ -50,6 +50,7 @@ router.post('/videos/:id/push', csrfProtection, async (req, res) => {
 
 /**
  * Forgets every push time. Exported for tests only.
+ * @internal
  */
 export function resetPushCooldowns(): void {
   lastPushAt.clear();

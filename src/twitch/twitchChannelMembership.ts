@@ -442,6 +442,7 @@ export function clearMembershipState(): void {
  * having already succeeded — since it's no longer driven off the mock client's `currentChannels`
  * (see {@link confirmedJoinedChannels}'s doc for why production code doesn't trust that either).
  * @param channels - Normalized channel names to mark joined, replacing the current set.
+ * @internal
  */
 export function __setConfirmedJoinedChannelsForTests(channels: Iterable<string>): void {
   confirmedJoinedChannels.clear();

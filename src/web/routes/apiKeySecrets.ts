@@ -6,7 +6,10 @@ import { isApiKeyVersionCurrent, type NewKeySecret } from '../../db';
 const RESHOW_WINDOW_MS = 10_000;
 const recentSecrets = new Map<string, NewKeySecret>();
 
-/** Test-only: forgets every just-made secret. */
+/**
+ * Test-only: forgets every just-made secret.
+ * @internal
+ */
 export function __resetRecentSecretsForTests(): void {
   recentSecrets.clear();
 }

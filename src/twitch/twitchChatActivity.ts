@@ -33,7 +33,10 @@ export function forgetChannelChatActivity(channel: string): void {
   messageCounts.delete(channel);
 }
 
-/** Clears all recorded chat activity. Test-only. */
+/**
+ * Clears all recorded chat activity. Test-only.
+ * @internal
+ */
 export function clearChatActivity(): void {
   messageCounts.clear();
 }

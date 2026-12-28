@@ -22,7 +22,10 @@ const POINTS_REPLY_WINDOW_MS = 30_000;
 const balanceReplies = createNoticeThrottle(POINTS_REPLY_WINDOW_MS);
 const leaderboardReplies = createNoticeThrottle(POINTS_REPLY_WINDOW_MS);
 
-/** Test-only: forgets every recorded `!points` reply, so tests don't bleed state. */
+/**
+ * Test-only: forgets every recorded `!points` reply, so tests don't bleed state.
+ * @internal
+ */
 export function clearPointsReplyThrottles(): void {
   balanceReplies.clear();
   leaderboardReplies.clear();

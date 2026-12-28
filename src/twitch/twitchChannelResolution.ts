@@ -69,7 +69,10 @@ export async function resolveStreamerIdForDiscordId(discordId: string | null): P
   return findStreamerIdByDiscordId(discordId);
 }
 
-/** Test-only: clears the Twitch-channel → discord_id cache so each test starts from a clean slate. */
+/**
+ * Test-only: clears the Twitch-channel → discord_id cache so each test starts from a clean slate.
+ * @internal
+ */
 export function __resetTwitchChannelDiscordIdCacheForTests(): void {
   twitchChannelDiscordIdLookupCache.invalidate();
 }

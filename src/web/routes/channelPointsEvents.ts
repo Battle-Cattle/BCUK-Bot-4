@@ -3,17 +3,10 @@ import { Router } from 'express';
 import { CHANNEL_POINTS_MAX_SSE_PER_STREAMER } from '../../shared/config';
 import { broadcastToChannel } from './sseChannel';
 import { createStreamerSseEventsHandler } from './sseEventsHandlers';
+import type { PricingUpdateEvent } from '../../shared/panelEvents';
 
 const log = createLogger('ChannelPointsEvents');
 const router = Router();
-
-/** A live price/demand update for one reward, pushed to the Channel Points admin page. */
-export interface PricingUpdateEvent {
-  rewardId: string;
-  cost: number;
-  demand: number;
-  recordedAt: number;
-}
 
 // In-memory map of active SSE connections keyed by streamer DB ID.
 export const connections = new Map<number, Set<import('express').Response>>();

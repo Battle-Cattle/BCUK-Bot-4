@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/index.ts!",
+    "src/build/stripPublicComments.ts!",
+    "scripts/*.{js,mjs,ts}!"
+  ],
+  "project": [
+    "src/**/*.ts!",
+    "scripts/**/*.{js,mjs,ts}!",
+    "!src/**/*.test.ts!",
+    "!src/test-utils/**!"
+  ],
+  "ignoreExportsUsedInFile": true
+}

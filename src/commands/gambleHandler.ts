@@ -43,7 +43,10 @@ const gambleCooldown = createPerViewerCooldown();
 const GAMBLE_NOTICE_WINDOW_MS = 30_000;
 const gambleNotices = createNoticeThrottle(GAMBLE_NOTICE_WINDOW_MS);
 
-/** Test-only: clears every recorded `!gamble` cooldown claim and notice, so tests don't bleed state. */
+/**
+ * Test-only: clears every recorded `!gamble` cooldown claim and notice, so tests don't bleed state.
+ * @internal
+ */
 export function clearGambleCooldowns(): void {
   gambleCooldown.clear();
   gambleNotices.clear();

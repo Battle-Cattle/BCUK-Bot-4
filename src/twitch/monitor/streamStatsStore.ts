@@ -124,7 +124,10 @@ export function onStreamStatsUpdated(listener: (logins: string[]) => void): void
   listeners.add(listener);
 }
 
-/** Empties the stored stats; listeners are registered once at import by their modules, so they stay. Exported for tests. */
+/**
+ * Empties the stored stats; listeners are registered once at import by their modules, so they stay. Exported for tests.
+ * @internal
+ */
 export function resetStreamStatsForTests(): void {
   stats.clear();
   userIds.clear();

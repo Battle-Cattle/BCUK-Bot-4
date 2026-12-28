@@ -183,7 +183,7 @@ interface EventSubDashboardRuntime {
    * @param streamerId - DB row ID of the streamer whose dashboard to push to.
    * @param event - The dashboard event payload to display.
    */
-  pushDashboardEvent: (streamerId: number, event: import('../../web/routes/dashboardEvents').DashboardEvent) => void;
+  pushDashboardEvent: (streamerId: number, event: import('../../shared/panelEvents').DashboardEvent) => void;
 }
 
 export const dashboardEventRuntimeRegistry = createRuntimeRegistry<EventSubDashboardRuntime>();
