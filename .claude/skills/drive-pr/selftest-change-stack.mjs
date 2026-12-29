@@ -88,6 +88,20 @@ describe('status.mjs with the Change Stack page', () => {
     assert.equal(summary(low).coderabbit.next, '@coderabbitai review');
   });
 
+  it('marks the summary stale when either rating was assessed at an older commit', () => {
+    const olderMerge = changed((s) => { s.mergeRisk.assessedCommitId = 'a'.repeat(40); });
+    assert.match(render(summary(olderMerge), 1712), /Change Stack findings \(aaaaaaa STALE/);
+    assert.match(render(summary(parseChangeStack(SAMPLE), NEWER), 1712), /Change Stack findings \(6cc0a1e STALE/);
+  });
+
+  it('says a page with no security review has none, and asks for a full review when the walkthrough rates one', () => {
+    const page = changed((s) => { delete s.securityArchitectureReview; });
+    assert.match(render(summary(page), 1712), /Security architecture no review on the page;/);
+    assert.equal(summary(page).coderabbit.next, '@coderabbitai review');
+    const rated = { ...walkthrough, body: `${walkthrough.body}\n**Security architecture risk:** **🟡 Moderate** · up to \`${HEAD.slice(0, 5)}\`` };
+    assert.equal(summarize({ head: HEAD, comments: [rated], changeStack: page }).coderabbit.next, '@coderabbitai full review');
+  });
+
   it('counts an unreadable page as above Minor while a rating needs its findings', () => {
     const s = summary({ unreadable: 'timed out after 30s' });
     assert.equal(s.coderabbit.next, '@coderabbitai full review');

@@ -28,8 +28,10 @@ function renderReview(review) {
 function renderStack(stack, pr) {
   if (!stack) return [];
   if (stack.unreadable) return [`CodeRabbit Change Stack findings: could not read the page (${stack.unreadable}). NOT "no findings": open ${pageUrl(pr)}`];
-  const counts = [...new Set(stack.severities)].map((s) => `${stack.severities.filter((x) => x === s).length} ${s}`).join(', ');
-  return [`CodeRabbit Change Stack findings (${stack.sha.slice(0, 7)}${stack.stale ? ' STALE (covers an older commit)' : ''}): Security architecture ${counts || 'none listed'}; Merge Risk drivers ${stack.drivers}. Read them before fixing, accepting or asking to accept: node .claude/skills/drive-pr/changeStack.mjs ${pr}`];
+  const severities = stack.severities ?? [];
+  const counts = [...new Set(severities)].map((s) => `${severities.filter((x) => x === s).length} ${s}`).join(', ');
+  const security = stack.severities ? counts || 'none listed' : 'no review on the page';
+  return [`CodeRabbit Change Stack findings (${stack.sha.slice(0, 7)}${stack.stale ? ' STALE (covers an older commit)' : ''}): Security architecture ${security}; Merge Risk drivers ${stack.drivers}. Read them before fixing, accepting or asking to accept: node .claude/skills/drive-pr/changeStack.mjs ${pr}`];
 }
 
 /**

@@ -61,12 +61,16 @@ function fromChangeStack(page, { risk, archRisk, cleanAtHead, head }) {
   // An unreadable page only matters when a rating needs its findings; then it counts as higher than Minor.
   if (page.unreadable) return { archRisk, stack: { unreadable: page.unreadable }, aboveMinor: [risk, archRisk].some((r) => r && needsAcceptance(r.level)) };
   const { security, merge } = page;
-  const sha = security?.sha ?? merge.sha;
+  // The two ratings can be assessed at different commits: show an older one if either is.
+  const shas = [security?.sha, merge?.sha].filter(Boolean);
+  const sha = shas.find((s) => isStale(s, head)) ?? shas[0];
   const stale = isStale(sha, head);
+  // A rating the walkthrough gives but the page has no review for is as unread as an unreadable page.
+  const unread = !security && Boolean(archRisk && needsAcceptance(archRisk.level));
   return {
     archRisk: archRisk ?? (security && { level: security.level, sha: security.sha.slice(0, 7), partial: false, fromPage: true }),
-    stack: { sha, stale, severities: security?.concerns.map((c) => c.severity) ?? [], drivers: merge?.drivers.length ?? 0 },
-    aboveMinor: !(cleanAtHead && stale) && hasNewConcernAboveMinor(page),
+    stack: { sha, stale, severities: security?.concerns.map((c) => c.severity) ?? null, drivers: merge?.drivers.length ?? 0 },
+    aboveMinor: unread || (!(cleanAtHead && stale) && hasNewConcernAboveMinor(page)),
   };
 }
 
