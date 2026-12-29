@@ -16,6 +16,8 @@ import './selftest-rate-limit.mjs';
 import './selftest-review-layout.mjs';
 // And those for which CodeRabbit request to post next (#1414).
 import './selftest-next-request.mjs';
+// And those for the findings on CodeRabbit's Change Stack page (#1713).
+import './selftest-change-stack.mjs';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const OLD = 'c8356aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

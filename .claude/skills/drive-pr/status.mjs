@@ -6,7 +6,8 @@
 // latest review body (Outside diff, Nitpick, Duplicate and Architecture findings have no thread, so
 // the thread list never shows them; a body in a layout the parser can't read says so and is never
 // "no findings"), CodeRabbit's Merge Risk and Security architecture risk lines and the commit each
-// covers, and the commit
+// covers, a count of the findings behind those ratings from CodeRabbit's Change Stack page
+// (changeStack.mjs), and the commit
 // Qlty's latest report is for, marking any comment that covers an older commit as STALE. A clean
 // re-review posts no review object, only a walkthrough edit, so that is read too. A PR CodeRabbit
 // skipped by path filters is reported as skipped, the CodeRabbit request to post next is named, a part
@@ -19,8 +20,9 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hasNewConcernAboveMinor, readChangeStack } from './changeStack.mjs';
 import { ghPages, readPart } from './ghFetch.mjs';
-import { mergeVerdict, nextCodeRabbitRequest } from './mergeable.mjs';
+import { mergeVerdict, needsAcceptance, nextCodeRabbitRequest } from './mergeable.mjs';
 import { isStale, otherReviewablePrs, parseArchitectureRisk, parseLimitWaitMs, parseMergeRisk, parseQltyCommit, parseReviewCoverage, parseReviewFindings, reportsAboveMinor, reviewBodyUnreadable } from './parsers.mjs';
 import { render } from './render.mjs';
 
@@ -48,14 +50,39 @@ function skipsHead(body, head) {
 }
 
 /**
+ * Takes what the Change Stack page adds to the walkthrough (#1713): its Security architecture rating when
+ * the walkthrough prints none, the finding counts, and whether the findings ask for a full review.
+ * @param page what readChangeStack returns, or undefined when the page wasn't read
+ * @param comments `risk` and `archRisk` from the walkthrough (each may be null), `cleanAtHead`, and the PR's `head` sha
+ * @returns `archRisk` (the walkthrough's, else the page's), `stack` for the report (null when the page wasn't read) and `aboveMinor`
+ */
+function fromChangeStack(page, { risk, archRisk, cleanAtHead, head }) {
+  if (!page) return { archRisk, stack: null, aboveMinor: false };
+  // An unreadable page only matters when a rating needs its findings; then it counts as higher than Minor.
+  if (page.unreadable) return { archRisk, stack: { unreadable: page.unreadable }, aboveMinor: [risk, archRisk].some((r) => r && needsAcceptance(r.level)) };
+  const { security, merge } = page;
+  // The two ratings can be assessed at different commits: show an older one if either is.
+  const shas = [security?.sha, merge?.sha].filter(Boolean);
+  const sha = shas.find((s) => isStale(s, head)) ?? shas[0];
+  const stale = isStale(sha, head);
+  // A rating the walkthrough gives but the page has no review for is as unread as an unreadable page.
+  const unread = !security && Boolean(archRisk && needsAcceptance(archRisk.level));
+  return {
+    archRisk: archRisk ?? (security && { level: security.level, sha: security.sha.slice(0, 7), partial: false, fromPage: true }),
+    stack: { sha, stale, severities: security?.concerns.map((c) => c.severity) ?? null, drivers: merge?.drivers.length ?? 0 },
+    aboveMinor: unread || (!(cleanAtHead && stale) && hasNewConcernAboveMinor(page)),
+  };
+}
+
+/**
  * Condenses the raw API answers into the facts drive-pr needs.
- * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, `otherOpen`: the numbers of the other open non-draft PRs, `unavailable`: the parts that couldn't be read, by name, with why, and `now`: the current time in milliseconds (a parameter so the self-tests can fix the clock)
+ * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, `otherOpen`: the numbers of the other open non-draft PRs, `unavailable`: the parts that couldn't be read, by name, with why, `changeStack`: what readChangeStack returned, if it ran, and `now`: the current time in milliseconds (a parameter so the self-tests can fix the clock)
  * @returns the head sha, check states, unresolved threads, CodeRabbit's review-body findings, Merge Risk, its Security architecture risk, whether CodeRabbit's limit notice is still in force and when its stated wait ends, the next CodeRabbit request, whether CodeRabbit skipped the PR by path filters, Qlty's commit, the other open non-draft PRs and the unavailable parts
  */
-export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], otherOpen = [], unavailable = {}, now = Date.now() }) {
+export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], otherOpen = [], unavailable = {}, changeStack, now = Date.now() }) {
   const coderabbit = comments.filter((c) => c.user?.login === CODERABBIT);
   const risk = coderabbit.map((c) => parseMergeRisk(c.body)).findLast(Boolean) ?? null;
-  const archRisk = coderabbit.map((c) => parseArchitectureRisk(c.body)).findLast(Boolean) ?? null;
+  const walkthroughArchRisk = coderabbit.map((c) => parseArchitectureRisk(c.body)).findLast(Boolean) ?? null;
   const coverage = coderabbit.map((c) => parseReviewCoverage(c.body)).findLast(Boolean) ?? null;
   const cleanAtHead = Boolean(coverage?.clean) && !isStale(coverage.sha, head);
   const carried = cleanAtHead && Boolean(coverage.carried);
@@ -72,7 +99,9 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   const review = reviews.filter((r) => r.user?.login === CODERABBIT && r.body?.trim()).at(-1);
   const skipped = !risk && !review && coderabbit.some((c) => skipsHead(c.body, head));
   const latest = review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? ''), unreadable: reviewBodyUnreadable(review.body ?? ''), aboveMinor: reportsAboveMinor(review.body ?? '') };
-  const next = nextCodeRabbitRequest(latest, { cleanAtHead });
+  const page = fromChangeStack(skipped ? undefined : changeStack, { risk, archRisk: walkthroughArchRisk, cleanAtHead, head });
+  const { archRisk } = page;
+  const next = nextCodeRabbitRequest(latest, { cleanAtHead, pageAboveMinor: page.aboveMinor });
   return {
     head,
     unavailable,
@@ -80,9 +109,21 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
     review: latest,
     checks: checkRuns.map((r) => ({ name: r.name, state: r.status === 'completed' ? (r.conclusion ?? 'unknown') : r.status })),
     threads: threads.filter((t) => !t.resolved).map((t) => ({ path: t.path, line: t.line, outdated: t.outdated })),
-    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, carried, skipped, next },
+    coderabbit: { risk: risk && { ...risk, stale: isStale(risk.sha, head) }, archRisk: archRisk && { ...archRisk, stale: isStale(archRisk.sha, head) }, stack: page.stack, limited, waitEndsAt, waitSpent: limited && waitEndsAt !== null && now >= waitEndsAt, cleanAtHead, carried, skipped, next },
     qlty: { sha: qltyCommit, stale: isStale(qltyCommit, head) },
   };
+}
+
+/**
+ * Reads the Change Stack page once a walkthrough has rated the PR; before that there is nothing behind a rating to read.
+ * @param pr the pull request number
+ * @param comments the PR's issue comments, or undefined when they couldn't be read
+ * @param read function that reads the page
+ * @returns what `read` returns, or undefined when no CodeRabbit comment carries a rating
+ */
+export function readRatedChangeStack(pr, comments, read = readChangeStack) {
+  const rated = comments?.some((c) => c.user?.login === CODERABBIT && (parseMergeRisk(c.body) || parseArchitectureRisk(c.body)));
+  return rated ? read(pr) : undefined;
 }
 
 /**
@@ -109,6 +150,7 @@ function main(pr, acceptedRisk, acceptedCarried) {
   const unavailable = Object.fromEntries(Object.entries(parts).filter(([name, part]) => name !== 'pulls' && part.unavailable).map(([name, part]) => [name, part.unavailable]));
   const summary = summarize({
     head,
+    changeStack: readRatedChangeStack(pr, parts.comments.data),
     checkRuns: parts.checks.data,
     threads: parts.threads.data,
     comments: parts.comments.data,
@@ -116,7 +158,7 @@ function main(pr, acceptedRisk, acceptedCarried) {
     otherOpen: parts.pulls.data ? otherReviewablePrs(parts.pulls.data, pr) : [],
     unavailable,
   });
-  process.stdout.write(`${render(summary)}\n${mergeVerdict(summary, { acceptedRisk, acceptedCarried })}\n`);
+  process.stdout.write(`${render(summary, pr)}\n${mergeVerdict(summary, { acceptedRisk, acceptedCarried })}\n`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

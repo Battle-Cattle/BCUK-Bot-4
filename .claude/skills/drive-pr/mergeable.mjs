@@ -5,17 +5,27 @@
 const NEEDS_ACCEPTANCE = new Set(['Moderate', 'High', 'Critical']);
 
 /**
+ * Says whether a risk level blocks the PR until it is resolved or accepted.
+ * @param level the Merge Risk or Security architecture risk level
+ * @returns true for Moderate or higher
+ */
+export function needsAcceptance(level) {
+  return NEEDS_ACCEPTANCE.has(level);
+}
+
+/**
  * Names the CodeRabbit request to post once a rate limit that stopped a review has passed, from the severity of the findings in its latest review
- * body: a plain review when they are all Minor or lower, a full review when any is higher. Earlier
+ * body or on its Change Stack page: a plain review when they are all Minor or lower, a full review when any is higher. Earlier
  * findings the walkthrough carries forward don't choose it (#1555), nor do the risk levels.
  * @param review the latest review `{ stale, aboveMinor, unreadable }`, or undefined when there is none
- * @param walkthrough `cleanAtHead`: a later review of the head found nothing, so an older review's findings no longer count
+ * @param walkthrough `cleanAtHead`: a later review of the head found nothing, so an older review's findings no longer count;
+ * `pageAboveMinor`: the Change Stack page holds a new finding above Minor, or couldn't be read while a rating needs it
  * @returns the comment to post; a review body that could not be read asks for a full review
  */
-export function nextCodeRabbitRequest(review, { cleanAtHead = false } = {}) {
+export function nextCodeRabbitRequest(review, { cleanAtHead = false, pageAboveMinor = false } = {}) {
   const superseded = cleanAtHead && review?.stale;
   const inReview = !superseded && Boolean(review?.aboveMinor || review?.unreadable);
-  return inReview ? '@coderabbitai full review' : '@coderabbitai review';
+  return inReview || pageAboveMinor ? '@coderabbitai full review' : '@coderabbitai review';
 }
 
 /**
