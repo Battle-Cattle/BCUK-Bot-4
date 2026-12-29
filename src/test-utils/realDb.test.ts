@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 
 const runMigrations = vi.fn();
-vi.mock('../db', () => ({ runMigrations: () => runMigrations(), closePool: async () => {} }));
+const closePool = vi.fn();
+vi.mock('../db', () => ({ runMigrations: () => runMigrations(), closePool: () => closePool() }));
 const openTestServerConnection = vi.fn();
 vi.mock('./realDbServer', () => ({ openTestServerConnection: (...args: unknown[]) => openTestServerConnection(...args) }));
 
@@ -30,17 +31,19 @@ describe('WorkerDatabase.close', () => {
     const conn = { query: vi.fn().mockResolvedValue([[], []]), end: vi.fn().mockResolvedValue(undefined) };
     openTestServerConnection.mockResolvedValue(conn);
     runMigrations.mockResolvedValue(undefined);
+    closePool.mockReset().mockResolvedValue(undefined);
     return { conn, db: await prepareWorkerDatabase(ENV) };
   }
   const DROP = 'DROP DATABASE IF EXISTS `bcuk_test_w1`';
 
-  it('drops a recreated database, so the next file on the worker migrates a fresh one', async () => {
+  it('closes the pools, then drops a recreated database so the next file migrates a fresh one', async () => {
     const { conn, db } = await prepare();
     await db.recreateEmpty();
 
     await db.close();
 
     expect(conn.query).toHaveBeenLastCalledWith(DROP);
+    expect(closePool.mock.invocationCallOrder[0]).toBeLessThan(conn.query.mock.invocationCallOrder.at(-1)!);
     expect(conn.end).toHaveBeenCalled();
   });
 
