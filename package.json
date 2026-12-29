@@ -49,7 +49,7 @@
     "ffmpeg-static": "^5.2.0",
     "helmet": "^9.0.0",
     "mediaplex": "^1.0.0",
-    "mysql2": "^3.26.6",
+    "mysql2": "^3.27.0",
     "openai": "^7.82.1",
     "web-push": "^3.6.7",
     "winston": "^3.19.0",
