@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { parseChangeStack, readChangeStack, renderFindings } from './changeStack.mjs';
 import { mergeVerdict } from './mergeable.mjs';
-import { render, summarize } from './status.mjs';
+import { readRatedChangeStack, render, summarize } from './status.mjs';
 
 const SAMPLE = readFileSync(new URL('./fixtures/change-stack-1712.ndjson', import.meta.url), 'utf8');
 const HEAD = '6cc0a1ec5f018944cb07fa779fcb9b0913fa8f0b';
@@ -100,6 +100,19 @@ describe('status.mjs with the Change Stack page', () => {
     assert.equal(summary(page).coderabbit.next, '@coderabbitai review');
     const rated = { ...walkthrough, body: `${walkthrough.body}\n**Security architecture risk:** **🟡 Moderate** · up to \`${HEAD.slice(0, 5)}\`` };
     assert.equal(summarize({ head: HEAD, comments: [rated], changeStack: page }).coderabbit.next, '@coderabbitai full review');
+  });
+
+  it("drops an older page's findings once a later review of the head is clean", () => {
+    const clean = { ...walkthrough, body: `No actionable comments were generated in the recent review.\n<!-- final_review_risk_coverage:{"sourceCommitId":"${NEWER}","coveredCommitId":"${NEWER}","kind":"reviewed"} -->` };
+    const s = summarize({ head: NEWER, comments: [walkthrough, clean], changeStack: parseChangeStack(SAMPLE) });
+    assert.equal(s.coderabbit.next, '@coderabbitai review');
+  });
+
+  it('reads the page only once a walkthrough has rated the PR', () => {
+    const read = (pr) => ({ read: pr });
+    assert.deepEqual(readRatedChangeStack(1712, [walkthrough], read), { read: 1712 });
+    assert.equal(readRatedChangeStack(1712, [{ ...walkthrough, body: 'Review in progress' }], read), undefined);
+    assert.equal(readRatedChangeStack(1712, undefined, read), undefined);
   });
 
   it('counts an unreadable page as above Minor while a rating needs its findings', () => {

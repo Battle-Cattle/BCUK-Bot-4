@@ -115,6 +115,18 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
 }
 
 /**
+ * Reads the Change Stack page once a walkthrough has rated the PR; before that there is nothing behind a rating to read.
+ * @param pr the pull request number
+ * @param comments the PR's issue comments, or undefined when they couldn't be read
+ * @param read function that reads the page
+ * @returns what `read` returns, or undefined when no CodeRabbit comment carries a rating
+ */
+export function readRatedChangeStack(pr, comments, read = readChangeStack) {
+  const rated = comments?.some((c) => c.user?.login === CODERABBIT && (parseMergeRisk(c.body) || parseArchitectureRisk(c.body)));
+  return rated ? read(pr) : undefined;
+}
+
+/**
  * Fetches a PR's state and prints the report.
  * @param pr the pull request number
  * @param acceptedRisk whether the owner has explicitly accepted a Moderate or higher Merge Risk
@@ -136,10 +148,9 @@ function main(pr, acceptedRisk, acceptedCarried) {
     pulls: readPart(() => ghPages('pulls?state=open').flat()),
   };
   const unavailable = Object.fromEntries(Object.entries(parts).filter(([name, part]) => name !== 'pulls' && part.unavailable).map(([name, part]) => [name, part.unavailable]));
-  const rated = parts.comments.data?.some((c) => c.user?.login === CODERABBIT && (parseMergeRisk(c.body) || parseArchitectureRisk(c.body)));
   const summary = summarize({
     head,
-    changeStack: rated ? readChangeStack(pr) : undefined,
+    changeStack: readRatedChangeStack(pr, parts.comments.data),
     checkRuns: parts.checks.data,
     threads: parts.threads.data,
     comments: parts.comments.data,
