@@ -6,6 +6,8 @@ vi.mock('../db', () => ({ runMigrations: () => runMigrations(), closePool: () =>
 const openTestServerConnection = vi.fn();
 vi.mock('./realDbServer', () => ({ openTestServerConnection: (...args: unknown[]) => openTestServerConnection(...args) }));
 
+import { deferred } from './deferredPromise';
+import { flushMicrotasks } from './flushMicrotasks';
 import { prepareWorkerDatabase, workerDatabase } from './realDb';
 
 // prepareWorkerDatabase's failure path and what close() does to the database, with the server
@@ -39,11 +41,16 @@ describe('WorkerDatabase.close', () => {
   it('closes the pools, then drops a recreated database so the next file migrates a fresh one', async () => {
     const { conn, db } = await prepare();
     await db.recreateEmpty();
+    const pools = deferred();
+    closePool.mockReturnValue(pools.promise);
 
-    await db.close();
+    const closing = db.close();
+    await flushMicrotasks();
+    expect(conn.query).not.toHaveBeenCalledWith(DROP);
 
+    pools.resolve();
+    await closing;
     expect(conn.query).toHaveBeenLastCalledWith(DROP);
-    expect(closePool.mock.invocationCallOrder[0]).toBeLessThan(conn.query.mock.invocationCallOrder.at(-1)!);
     expect(conn.end).toHaveBeenCalled();
   });
 
