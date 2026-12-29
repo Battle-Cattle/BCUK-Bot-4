@@ -8,6 +8,9 @@ import { openTestServerConnection } from './realDbServer';
 // the first time one of its files runs (`prepareWorkerDatabase`, from realDb.setup.ts), and the
 // worker's later files reuse it. Tests use the app's real pool (`getPool()`), and every table is
 // emptied after each test, so the next test — or the next file on the worker — starts clean.
+// Emptying rows doesn't undo schema changes, so a file that recreated the database has it dropped
+// on close, and the worker's next file migrates a fresh one. A test that reshapes tables must
+// therefore call `recreateEmpty` first.
 // Per-test transactions rolled back afterwards can't work here: the code under test opens its
 // own transactions, and in MySQL a nested BEGIN commits the outer one.
 
@@ -20,9 +23,12 @@ export interface WorkerDatabase {
   name: string;
   /** Empties every table but `schema_migrations`, in one round trip. */
   clearTables(): Promise<void>;
-  /** Drops and recreates the database empty, for a test that must start from no schema at all. */
+  /**
+   * Drops and recreates the database empty, for a test that must start from no schema at all or
+   * that goes on to reshape tables. `close` then drops it, so no later file sees that schema.
+   */
   recreateEmpty(): Promise<void>;
-  /** Ends the harness's own connection and the app's pools. */
+  /** Ends the app's pools and the harness's own connection, first dropping a recreated database. */
   close(): Promise<void>;
 }
 
@@ -66,15 +72,23 @@ async function setUpWorkerDatabase(conn: mysql.Connection, name: string): Promis
     if (clearSql) await conn.query(clearSql);
   };
   await clearTables();
+  let recreated = false;
   return {
     name,
     clearTables,
     recreateEmpty: async () => {
+      recreated = true;
       await conn.query(`DROP DATABASE \`${name}\`; CREATE DATABASE \`${name}\`; USE \`${name}\``);
     },
     close: async () => {
       current = undefined;
-      await Promise.allSettled([conn.end(), closePool()]);
+      // The pools go first, so none of their connections can hold up the DROP.
+      await closePool().catch(() => {});
+      try {
+        if (recreated) await conn.query(`DROP DATABASE IF EXISTS \`${name}\``);
+      } finally {
+        await conn.end().catch(() => {});
+      }
     },
   };
 }

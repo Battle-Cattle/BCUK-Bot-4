@@ -110,7 +110,7 @@ TEST_DB_HOST=127.0.0.1 TEST_DB_PORT=3307 TEST_DB_USER=root TEST_DB_PASSWORD=test
 docker compose -f docker-compose.test-db.yml down
 ```
 
-The suite reads only the `TEST_DB_*` variables, never the bot's `DB_*` ones, and fails straight away if they aren't set. Every database it creates is named `bcuk_test_*`, and each run drops those first, so don't point it at a server whose databases you want to keep under that name. Each Vitest worker migrates its own database once through the bot's migration runner and reuses it for its later files, and every table is emptied after each test. Use `getPool()` from `src/db/pool.ts` in these tests: it is the bot's real pool, with BIGINT columns as strings like production.
+The suite reads only the `TEST_DB_*` variables, never the bot's `DB_*` ones, and fails straight away if they aren't set. Every database it creates is named `bcuk_test_*`, and each run drops those first, so don't point it at a server whose databases you want to keep under that name. Each Vitest worker migrates its own database once through the bot's migration runner and reuses it for its later files, and every table is emptied after each test. A file that recreates its database has it dropped when the file ends, so the worker's next file migrates a fresh one. Use `getPool()` from `src/db/pool.ts` in these tests: it is the bot's real pool, with BIGINT columns as strings like production.
 
 ## Deployment
 
