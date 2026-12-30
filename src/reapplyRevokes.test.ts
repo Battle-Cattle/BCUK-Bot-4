@@ -35,9 +35,7 @@ describe.skipIf(notLinux)('reapply-revokes.sh', { timeout: SCRIPT_TEST_TIMEOUT_M
     expect(input).toContain('CREATE TABLE t');
     expect(input).toContain('LEFT JOIN `bcuk_before_restore`.api_key b');
     expect(input).not.toContain('__BEFORE__');
-    // A leftover from a cut-off run is cleared first.
-    expect(calls()[0]).toContain('DROP DATABASE IF EXISTS `bcuk_before_restore`');
-    expect(calls()[1]).toContain('CREATE DATABASE IF NOT EXISTS `bcuk_before_restore`');
+    expect(calls()[0]).toContain('CREATE DATABASE `bcuk_before_restore`');
     expect(calls().at(-2)).toMatch(/-N -B bcuk$/);
     expect(calls().at(-1)).toContain('DROP DATABASE IF EXISTS `bcuk_before_restore`');
   });
@@ -60,6 +58,23 @@ describe.skipIf(notLinux)('reapply-revokes.sh', { timeout: SCRIPT_TEST_TIMEOUT_M
     expect(read(path.join(sandbox.state, 'mysql-input'))).not.toContain('__BEFORE__');
     expect(read(path.join(sandbox.state, 'mysql-input'))).not.toContain('api_key');
     expect(calls().at(-1)).toContain('DROP DATABASE IF EXISTS `bcuk_before_restore`');
+  });
+
+  it('leaves a database that already has the temporary name alone', () => {
+    const result = reapply([dump], { MYSQL_FAIL_ON: 'CREATE DATABASE `' });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('If it already exists');
+    expect(calls().join('\n')).not.toContain('DROP DATABASE');
+    expect(read(path.join(sandbox.state, 'mysql-input'))).not.toContain('CREATE TABLE t');
+  });
+
+  it('fails when the temporary database cannot be dropped', () => {
+    const result = reapply([dump], { MYSQL_FAIL_ON: 'DROP DATABASE' });
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('==> Done');
+    expect(result.stderr).toContain("Couldn't drop 'bcuk_before_restore'");
   });
 
   it('refuses while another run holds the lock', () => {

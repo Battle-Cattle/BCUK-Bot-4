@@ -239,6 +239,19 @@ describe('reapplyRevokes.sql (real MySQL)', () => {
     expect((await column('SELECT last_used_at + INTERVAL inactivity_days DAY > NOW() FROM api_key')).map(Number)).toEqual([1]);
   });
 
+  it('never moves a key expiry later than the restored one', async () => {
+    const { keyId } = await memberWithAccess();
+    await getPool().execute('UPDATE api_key SET inactivity_days = 90, last_used_at = NOW() - INTERVAL 89 DAY');
+    await snapshot();
+    await runIn(beforeName(), `UPDATE api_key SET inactivity_days = 70, last_used_at = NOW() WHERE id = ${keyId}`);
+
+    await reapply();
+
+    const days = await column('SELECT TIMESTAMPDIFF(HOUR, NOW(), last_used_at + INTERVAL inactivity_days DAY) FROM api_key');
+    expect(Number(days[0])).toBeLessThanOrEqual(24);
+    expect(Number(days[0])).toBeGreaterThan(0);
+  });
+
   it('does not revive a key already expired in the restored data', async () => {
     const { keyId } = await memberWithAccess();
     await getPool().execute('UPDATE api_key SET last_used_at = NOW() - INTERVAL 100 DAY');

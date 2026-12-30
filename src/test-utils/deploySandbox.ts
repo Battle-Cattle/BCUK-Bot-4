@@ -166,6 +166,10 @@ case "$*" in
 esac
 printf '%s\\n' "$*" >> "$STATE/mysql-calls"
 cat >> "$STATE/mysql-input"
+# MYSQL_FAIL_ON fails any call whose arguments hold that text.
+if [ -n "\${MYSQL_FAIL_ON:-}" ] && [[ "$*" == *"$MYSQL_FAIL_ON"* ]]; then
+  echo "ERROR 1007: stub failure" >&2; exit 1
+fi
 # MYSQL_IMPORT_EXIT fails the dump's import (the call whose input holds its CREATE TABLE), after the drops ran.
 if [ -n "\${MYSQL_IMPORT_EXIT:-}" ] && grep -q 'CREATE TABLE' "$STATE/mysql-input"; then
   echo "ERROR 1064: You have an error in your SQL syntax" >&2; exit "$MYSQL_IMPORT_EXIT"

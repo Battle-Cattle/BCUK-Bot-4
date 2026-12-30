@@ -194,7 +194,7 @@ A dump holds access as it was when it was taken, so restoring it undoes every re
 - removes deleted passkeys and push notification subscriptions;
 - turns the bot off for channels it was turned off for, and disconnects streamers who disconnected Twitch or connected a different account.
 
-It only takes access away, prints how much it changed, and drops the temporary database. Keys, passkeys and access granted since the restored dump are lost with the restore and have to be made again.
+It only takes access away, prints how much it changed, and drops the temporary database. It refuses to start if a database of that name already exists (one left by a run that was cut off holds a copy of the live database: drop it), and fails if it can't drop its own. Don't restore again while it runs. Keys, passkeys and access granted since the restored dump are lost with the restore and have to be made again.
 
 - It doesn't put back other settings changed since the dump: a removed streamer is monitored again, a changed Twitch name is the old one, chat command restrictions revert, and a replaced bot chat account returns. Check these on the Admin pages.
 - If it stops with an SQL error (a dump from a much older schema, say), nothing was changed: run `mysql ... -e 'DELETE FROM sessions'` and review keys, approvals and access by hand before people use them.

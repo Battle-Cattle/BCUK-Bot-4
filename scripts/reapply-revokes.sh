@@ -40,19 +40,27 @@ fi
 BEFORE="${DB_NAME//[^A-Za-z0-9_]/_}_before_restore"
 
 CREDENTIALS="$(write_mysql_credentials)"
-drop_temporary() {
-    mysql --defaults-extra-file="$CREDENTIALS" -e "DROP DATABASE IF EXISTS \`$BEFORE\`" < /dev/null
-}
-# The temporary database holds every stored token, so it goes however this script ends, a load that
-# fails part way included.
+# The temporary database holds every stored token, so once created it goes however this script ends,
+# a load that fails part way included. A failed drop fails the run.
+CREATED=0
 cleanup() {
-    drop_temporary \
-        || echo "WARNING: Couldn't drop '$BEFORE'. It holds a copy of the database: drop it by hand." >&2
+    local status=$?
+    if [ "$CREATED" = 1 ] \
+        && ! mysql --defaults-extra-file="$CREDENTIALS" -e "DROP DATABASE IF EXISTS \`$BEFORE\`" < /dev/null; then
+        echo "ERROR: Couldn't drop '$BEFORE'. It holds a copy of the database: drop it by hand." >&2
+        [ "$status" -ne 0 ] || status=1
+    fi
     rm -f "$CREDENTIALS"
+    exit "$status"
 }
 trap cleanup EXIT
-# A leftover from a run that was cut off. The name is this script's own.
-drop_temporary
+# Creating it claims the name: a database that was already there is someone's data, not ours to drop.
+if ! mysql --defaults-extra-file="$CREDENTIALS" -e "CREATE DATABASE \`$BEFORE\`" < /dev/null; then
+    echo "ERROR: Couldn't create '$BEFORE'. If it already exists, check what it holds. One left by a run" >&2
+    echo "       that was cut off can be dropped (mysql ... -e 'DROP DATABASE \`$BEFORE\`'), then run this again." >&2
+    exit 1
+fi
+CREATED=1
 
 echo "==> Loading $DUMP into the temporary database '$BEFORE'..."
 bash "$REPO_DIR/scripts/restore-db.sh" "$DUMP" "$BEFORE"
