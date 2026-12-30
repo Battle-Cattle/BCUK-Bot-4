@@ -276,6 +276,26 @@ describe('GET /events — post-connect token re-check', () => {
     triggerClose();
   });
 
+  it('ends an open connection once its key expires', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(findCompanionKeyByHash)
+        .mockResolvedValueOnce({ discordId: 'user1', expiresInSeconds: 60 })
+        .mockResolvedValue(null);
+      const res = makeSseRes();
+      const { req, triggerClose } = makeSseReq('user1', 'hash-a');
+
+      await getEventsHandler()(req, res);
+      expect(res.end).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(61_000);
+
+      expect(res.end).toHaveBeenCalledOnce();
+      triggerClose(); // res.end() is mocked, so it doesn't emit 'close' itself
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ends the connection when the token was revoked in the gap between auth and admission', async () => {
     vi.mocked(findCompanionKeyByHash).mockResolvedValue(null);
     const handler = getEventsHandler();

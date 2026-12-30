@@ -36,7 +36,11 @@ describe('API key expiry (real MySQL)', () => {
 
     await lastUsed(id, `${days * 24 * 60 - 1} MINUTE`, days);
     await expect(findActiveKeyByHash(hash)).resolves.toMatchObject({ expired: false, stale: true });
-    await expect(findCompanionKeyByHash(hash)).resolves.toMatchObject({ discordId });
+    const key = await findCompanionKeyByHash(hash);
+    expect(key).toMatchObject({ discordId });
+    // A minute short of the limit, in seconds.
+    expect(key!.expiresInSeconds).toBeGreaterThan(0);
+    expect(key!.expiresInSeconds).toBeLessThanOrEqual(60);
 
     await lastUsed(id, `${days * 24 * 60 + 1} MINUTE`, days);
     await expect(findActiveKeyByHash(hash)).resolves.toEqual({ expired: true });
