@@ -194,7 +194,7 @@ router.post('/api-keys/:id/edit', csrfProtection, async (req, res) => {
   try {
     await runUserMutation(discordId, async () => {
       // Closed here, not after the wait, so it still happens if the caller has timed out.
-      if ((await updateApiKey(discordId, keyId, settings)).lostEvents) disconnectCompanionKeys(discordId, [keyId]);
+      if ((await updateApiKey(discordId, keyId, settings)).closeStreams) disconnectCompanionKeys(discordId, [keyId]);
     });
     res.redirect('/api-keys');
   } catch (err) {

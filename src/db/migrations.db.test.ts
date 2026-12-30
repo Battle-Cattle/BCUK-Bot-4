@@ -76,6 +76,30 @@ describe('migrations (real MySQL)', () => {
     }
   });
 
+  it('clears outstanding login codes before adding their session generation (0028)', async () => {
+    const before = fs.mkdtempSync(path.join(os.tmpdir(), 'migrations-before-0028-'));
+    try {
+      for (const f of loadMigrationFiles(MIGRATIONS_DIR).filter((m) => m.version < '0028')) {
+        fs.writeFileSync(path.join(before, `${f.version}.sql`), f.sql);
+      }
+      await workerDatabase().recreateEmpty();
+      await runMigrations(before);
+      const user = await insertRow('user');
+      await getPool().execute(
+        `INSERT INTO companion_oauth_codes (code_hash, discord_id, expires_at, used_at, key_name, permissions)
+         VALUES (?, ?, NOW() + INTERVAL 1 MINUTE, NULL, 'App', 'companion.events')`,
+        ['a'.repeat(64), String(user.discord_id)],
+      );
+
+      await runMigrations();
+
+      const [rows] = await getPool().query<mysql.RowDataPacket[]>('SELECT code_hash FROM companion_oauth_codes');
+      expect(rows).toEqual([]);
+    } finally {
+      fs.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
   it('fills the welcome account of already connected streamers only (0021)', async () => {
     const before = fs.mkdtempSync(path.join(os.tmpdir(), 'migrations-before-0021-'));
     try {

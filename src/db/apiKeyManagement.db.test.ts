@@ -70,12 +70,22 @@ describe('changing a key (real MySQL)', () => {
     const discordId = await newUser();
     const key = await makeKey(discordId, ['companion.events', 'sfx.play']);
 
-    await expect(updateApiKey(discordId, key.id, settings)).resolves.toEqual({ lostEvents: true });
-    await expect(updateApiKey(discordId, key.id, settings)).resolves.toEqual({ lostEvents: false });
+    await expect(updateApiKey(discordId, key.id, settings)).resolves.toEqual({ closeStreams: true });
+    await expect(updateApiKey(discordId, key.id, settings)).resolves.toEqual({ closeStreams: false });
 
     expect(await list(discordId)).toMatchObject([
       { name: 'Deck', permissions: ['sfx.play'], inactivityDays: 30, version: key.version },
     ]);
+  });
+
+  it('asks for a key\'s streams to be closed when its limit is shortened, and not when lengthened', async () => {
+    const discordId = await newUser();
+    const key = await makeKey(discordId, ['companion.events']); // made with a 90-day limit
+    const withLimit = (inactivityDays: number) =>
+      updateApiKey(discordId, key.id, { name: 'Deck', permissions: ['companion.events'], inactivityDays });
+
+    await expect(withLimit(30)).resolves.toEqual({ closeStreams: true });
+    await expect(withLimit(180)).resolves.toEqual({ closeStreams: false });
   });
 
   it('regenerates once for one form, and never revives a revoked key', async () => {

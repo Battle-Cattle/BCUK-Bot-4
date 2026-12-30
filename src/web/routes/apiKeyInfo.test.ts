@@ -50,6 +50,8 @@ describe('GET /api/key', () => {
     expect(res.status).toBe(200);
     expect(res.body.expiresAt).toBe('2027-03-28T10:00:00.000Z');
     expect(touchApiKeys).toHaveBeenCalledWith([7]);
+    expect(getApiKeyDetails).toHaveBeenCalledOnce();
+    // Both `!`: each mock has a call, as asserted just above.
     expect(vi.mocked(touchApiKeys).mock.invocationCallOrder[0]!)
       .toBeLessThan(vi.mocked(getApiKeyDetails).mock.invocationCallOrder[0]!);
   });

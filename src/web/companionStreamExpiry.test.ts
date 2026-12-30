@@ -22,8 +22,15 @@ function stream() {
     teardown = extra;
     return true;
   });
-  const res = { end: vi.fn() };
-  return { res, open: () => endStreamWithKey(res as unknown as Response, 'hash'), close: () => teardown() };
+  const listeners = new Map<string, () => void>();
+  const res = { end: vi.fn(), on: vi.fn((event: string, cb: () => void) => { listeners.set(event, cb); }) };
+  return {
+    res,
+    open: () => endStreamWithKey(res as unknown as Response, 'hash'),
+    /** What a failed write runs. */
+    close: () => teardown(),
+    emit: (event: 'close' | 'error') => listeners.get(event)!(), // both are registered by open()
+  };
 }
 
 beforeEach(() => {
@@ -74,7 +81,30 @@ describe('endStreamWithKey', () => {
     expect(res.end).toHaveBeenCalledOnce();
   });
 
-  it('stops checking once the stream closes', async () => {
+  it.each(['close', 'error'] as const)('stops checking on a %s event', async (event) => {
+    vi.mocked(findCompanionKeyByHash).mockResolvedValue(key(60));
+    const { open, emit } = stream();
+    await open();
+
+    emit(event);
+    await vi.advanceTimersByTimeAsync(HOUR);
+
+    expect(findCompanionKeyByHash).toHaveBeenCalledOnce();
+  });
+
+  it('ends the stream when the check at expiry stalls', async () => {
+    vi.mocked(findCompanionKeyByHash).mockResolvedValueOnce(key(60)).mockReturnValue(new Promise(() => {}));
+    const { res, open } = stream();
+    await open();
+
+    await vi.advanceTimersByTimeAsync(61_000 + 9_000);
+    expect(res.end).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(res.end).toHaveBeenCalledOnce();
+  });
+
+  it('stops checking once a failed write tears the stream down', async () => {
     vi.mocked(findCompanionKeyByHash).mockResolvedValue(key(60));
     const { open, close } = stream();
     await open();

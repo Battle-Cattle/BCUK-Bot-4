@@ -4,6 +4,7 @@ import type { Response } from 'express';
 import { findCompanionKeyByHash } from '../db';
 import { createLogger } from '../shared/logger';
 import { chainConnectionCleanup } from './routes/sseChannel';
+import { withTimeout } from '../shared/withTimeout';
 
 const log = createLogger('CompanionEvents');
 
@@ -12,6 +13,9 @@ const RECHECK_MS = 60 * 60 * 1000;
 
 /** How soon a failed check is tried again, while the key is known not to have expired yet. */
 const RETRY_MS = 60 * 1000;
+
+/** A lookup that takes longer than this counts as failed, so a stalled one can't hold a stream open. */
+const LOOKUP_TIMEOUT_MS = 10 * 1000;
 
 /**
  * Checks an open stream's key now, and again when it is due to expire (at least hourly), until the
@@ -32,7 +36,10 @@ export async function endStreamWithKey(res: Response, keyHash: string): Promise<
     closed = true;
     clearTimeout(timer);
   };
-  // Also runs when a failed write tears the stream down without a close event.
+  // Both are needed: close and error events don't run the chained cleanup, and a failed write can
+  // tear the stream down without either.
+  res.on('close', stop);
+  res.on('error', stop);
   if (!chainConnectionCleanup(res, stop)) stop();
 
   /**
@@ -50,7 +57,7 @@ export async function endStreamWithKey(res: Response, keyHash: string): Promise<
    */
   async function check(): Promise<void> {
     try {
-      const key = await findCompanionKeyByHash(keyHash);
+      const key = await withTimeout(findCompanionKeyByHash(keyHash), LOOKUP_TIMEOUT_MS, 'Companion key check');
       if (closed) return;
       if (!key) {
         res.end();
