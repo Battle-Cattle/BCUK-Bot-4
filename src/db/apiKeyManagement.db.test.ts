@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { createHash } from 'node:crypto';
 import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
 import {
@@ -13,7 +12,11 @@ import { findUsableKey, makeKey } from '../test-utils/apiKeyRows';
 
 // The panel's key changes against a real MySQL (npm run test:db).
 
-const sha256 = (secret: string) => createHash('sha256').update(secret).digest('hex');
+/** The hash stored for a key, which is what authentication looks it up by. */
+const storedHash = async (keyId: number): Promise<string> => {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>('SELECT key_hash FROM api_key WHERE id = ?', [keyId]);
+  return String(rows[0]!.key_hash); // every caller has just made this key
+};
 const settings = { name: 'Deck', permissions: ['sfx.play' as const], inactivityDays: 30 };
 const newUser = async () => String((await insertRow('user')).discord_id);
 const list = async (discordId: string) => (await listApiKeys(discordId, '0')).keys;
@@ -104,12 +107,13 @@ describe('changing a key (real MySQL)', () => {
     // A key only authenticates while its owner can still use the panel.
     const discordId = String((await insertRow('user', { is_owner: 1 })).discord_id);
     const [gone, kept] = [await makeKey(discordId), await makeKey(discordId)];
-    expect(await findUsableKey(sha256(gone.secret))).not.toBeNull();
+    const [goneHash, keptHash] = [await storedHash(gone.id), await storedHash(kept.id)];
+    expect(await findUsableKey(goneHash)).not.toBeNull();
 
     await revokeApiKeyById(discordId, gone.id);
 
-    expect(await findUsableKey(sha256(gone.secret))).toBeNull();
-    expect(await findUsableKey(sha256(kept.secret))).toMatchObject({ id: kept.id });
+    expect(await findUsableKey(goneHash)).toBeNull();
+    expect(await findUsableKey(keptHash)).toMatchObject({ id: kept.id });
   });
 
   it('revokes every key at once', async () => {
