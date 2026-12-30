@@ -4,7 +4,7 @@ vi.mock('./pool', () => ({ getPool: vi.fn() }));
 vi.mock('mysql2/promise', () => ({ default: {} }));
 
 import { getPool } from './pool';
-import { findDiscordIdByTokenHash, revokeTokenByHash } from './companionTokens';
+import { findCompanionKeyByHash, revokeTokenByHash } from './companionTokens';
 import { createHash } from 'crypto';
 import { makeMockPool } from '../test-utils/mockMysqlPool';
 
@@ -22,17 +22,17 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-// ─── findDiscordIdByTokenHash ─────────────────────────────────────────────────
+// ─── findCompanionKeyByHash ─────────────────────────────────────────────────
 
 /** The row a key lookup returns for a key holding one permission. */
 function keyRow(discordId: string, hash: string, permission = 'companion.events') {
-  return { id: 7, discord_id: discordId, key_hash: hash, permission };
+  return { id: 7, discord_id: discordId, key_hash: hash, permission, expires_in: '3600' };
 }
 
-describe('findDiscordIdByTokenHash', () => {
+describe('findCompanionKeyByHash', () => {
   it('returns null when no rows found', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([]) as any);
-    const result = await findDiscordIdByTokenHash('a'.repeat(64));
+    const result = await findCompanionKeyByHash('a'.repeat(64));
     expect(result).toBeNull();
   });
 
@@ -40,7 +40,7 @@ describe('findDiscordIdByTokenHash', () => {
     const incoming = 'aa'.repeat(32);
     const stored = 'bb'.repeat(32);
     vi.mocked(getPool).mockReturnValue(makePool([keyRow('1', stored)]) as any);
-    const result = await findDiscordIdByTokenHash(incoming);
+    const result = await findCompanionKeyByHash(incoming);
     expect(result).toBeNull();
   });
 
@@ -48,16 +48,16 @@ describe('findDiscordIdByTokenHash', () => {
     const incoming = 'ab'.repeat(32);
     const stored = 'ab'.repeat(16);
     vi.mocked(getPool).mockReturnValue(makePool([keyRow('1', stored)]) as any);
-    const result = await findDiscordIdByTokenHash(incoming);
+    const result = await findCompanionKeyByHash(incoming);
     expect(result).toBeNull();
   });
 
-  it('returns the discord_id when hash matches', async () => {
+  it('returns the owner and the time left when the hash matches', async () => {
     const hash = sha256hex('mysecrettoken');
     const pool = makePool([keyRow('42', hash)]);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    const result = await findDiscordIdByTokenHash(hash);
-    expect(result).toBe('42');
+    const result = await findCompanionKeyByHash(hash);
+    expect(result).toEqual({ discordId: '42', expiresInSeconds: 3600 });
     const [sql] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toContain('revoked_at IS NULL');
   });
@@ -65,14 +65,14 @@ describe('findDiscordIdByTokenHash', () => {
   it('refuses a Stream Deck key', async () => {
     const hash = sha256hex('mysecretkey');
     vi.mocked(getPool).mockReturnValue(makePool([keyRow('42', hash, 'sfx.play')]) as any);
-    await expect(findDiscordIdByTokenHash(hash)).resolves.toBeNull();
+    await expect(findCompanionKeyByHash(hash)).resolves.toBeNull();
   });
 
   it('only matches a token whose owner still belongs to a guild or is the bot owner (#1004)', async () => {
     const hash = sha256hex('mysecrettoken');
     const pool = makePool([]);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await expect(findDiscordIdByTokenHash(hash)).resolves.toBeNull();
+    await expect(findCompanionKeyByHash(hash)).resolves.toBeNull();
     const [sql, params] = pool.execute.mock.calls[0] as [string, unknown[]];
     expect(sql).toMatch(/EXISTS \(SELECT 1 FROM guild_member gm WHERE gm\.discord_id = k\.discord_id\)/);
     expect(sql).toMatch(/u\.is_owner = 1/);

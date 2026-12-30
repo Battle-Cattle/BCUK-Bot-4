@@ -302,7 +302,7 @@ export {
 
 // ─── Companion App ───────────────────────────────────────────────────────────
 
-export { findDiscordIdByTokenHash, revokeTokenByHash } from './db/companionTokens';
+export { findCompanionKeyByHash, revokeTokenByHash } from './db/companionTokens';
 export { createCode, exchangeCodeForToken } from './db/companionOAuthCodes';
 
 // ─── Web Push subscriptions ──────────────────────────────────────────────────

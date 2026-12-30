@@ -8,10 +8,15 @@ import {
 import { API_KEY_LIMIT, ApiKeyLimitError } from './apiKeys';
 import { createCode, exchangeCodeForToken } from './companionOAuthCodes';
 import { insertRow } from '../test-utils/realDbRows';
-import { makeKey } from '../test-utils/apiKeyRows';
+import { findUsableKey, makeKey } from '../test-utils/apiKeyRows';
 
 // The panel's key changes against a real MySQL (npm run test:db).
 
+/** The hash stored for a key, which is what authentication looks it up by. */
+const storedHash = async (keyId: number): Promise<string> => {
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>('SELECT key_hash FROM api_key WHERE id = ?', [keyId]);
+  return String(rows[0]!.key_hash); // every caller has just made this key
+};
 const settings = { name: 'Deck', permissions: ['sfx.play' as const], inactivityDays: 30 };
 const newUser = async () => String((await insertRow('user')).discord_id);
 const list = async (discordId: string) => (await listApiKeys(discordId, '0')).keys;
@@ -41,7 +46,7 @@ describe('createApiKey (real MySQL)', () => {
 
     const results = await Promise.allSettled([
       createApiKey(discordId, settings, createMarker),
-      createCode({ discordId, codeChallenge: null, keyName: 'App', permissions: ['companion.events'] }).then((code) => exchangeCodeForToken(code)),
+      createCode({ discordId, codeChallenge: null, keyName: 'App', permissions: ['companion.events'], sessionGeneration: 0 }).then((code) => exchangeCodeForToken(code)),
     ]);
 
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
@@ -65,12 +70,22 @@ describe('changing a key (real MySQL)', () => {
     const discordId = await newUser();
     const key = await makeKey(discordId, ['companion.events', 'sfx.play']);
 
-    await expect(updateApiKey(discordId, key.id, settings)).resolves.toEqual({ lostEvents: true });
-    await expect(updateApiKey(discordId, key.id, settings)).resolves.toEqual({ lostEvents: false });
+    await expect(updateApiKey(discordId, key.id, settings)).resolves.toEqual({ closeStreams: true });
+    await expect(updateApiKey(discordId, key.id, settings)).resolves.toEqual({ closeStreams: false });
 
     expect(await list(discordId)).toMatchObject([
       { name: 'Deck', permissions: ['sfx.play'], inactivityDays: 30, version: key.version },
     ]);
+  });
+
+  it('asks for a key\'s streams to be closed when its limit is shortened, and not when lengthened', async () => {
+    const discordId = await newUser();
+    const key = await makeKey(discordId, ['companion.events']); // made with a 90-day limit
+    const withLimit = (inactivityDays: number) =>
+      updateApiKey(discordId, key.id, { name: 'Deck', permissions: ['companion.events'], inactivityDays });
+
+    await expect(withLimit(30)).resolves.toEqual({ closeStreams: true });
+    await expect(withLimit(180)).resolves.toEqual({ closeStreams: false });
   });
 
   it('regenerates once for one form, and never revives a revoked key', async () => {
@@ -96,6 +111,19 @@ describe('changing a key (real MySQL)', () => {
     await expect(revokeAllApiKeys(other)).resolves.toEqual([]);
 
     expect(await list(owner)).toEqual(before);
+  });
+
+  it('stops a revoked key authenticating, and leaves its sibling working', async () => {
+    // A key only authenticates while its owner can still use the panel.
+    const discordId = String((await insertRow('user', { is_owner: 1 })).discord_id);
+    const [gone, kept] = [await makeKey(discordId), await makeKey(discordId)];
+    const [goneHash, keptHash] = [await storedHash(gone.id), await storedHash(kept.id)];
+    expect(await findUsableKey(goneHash)).not.toBeNull();
+
+    await revokeApiKeyById(discordId, gone.id);
+
+    expect(await findUsableKey(goneHash)).toBeNull();
+    expect(await findUsableKey(keptHash)).toMatchObject({ id: kept.id });
   });
 
   it('revokes every key at once', async () => {

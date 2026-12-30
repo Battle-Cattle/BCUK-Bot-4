@@ -149,17 +149,19 @@ export async function createApiKey(discordId: string, settings: ApiKeySettings, 
  * @param discordId Discord snowflake of the key owner.
  * @param keyId Id of the key.
  * @param settings The new name, permissions and inactivity limit.
- * @returns Whether `companion.events` was taken away, so the key's open event streams must be closed.
+ * @returns Whether the key's open event streams must be closed: `companion.events` was taken away,
+ *   or the limit was shortened, which the streams' next check of the key wouldn't see in time.
  * @throws {ApiKeyNotFoundError} when the user has no such active key, or it has expired: changing
  *   the limit must not be a way to bring one back.
  */
-export async function updateApiKey(discordId: string, keyId: number, settings: ApiKeySettings): Promise<{ lostEvents: boolean }> {
+export async function updateApiKey(discordId: string, keyId: number, settings: ApiKeySettings): Promise<{ closeStreams: boolean }> {
   return withTransaction(async (conn) => {
     await lockKeyOwner(conn, discordId);
     const [owned] = await conn.execute<mysql.RowDataPacket[]>(
-      'SELECT id FROM api_key WHERE id = ? AND discord_id = ? AND revoked_at IS NULL', [keyId, discordId],
+      'SELECT inactivity_days FROM api_key WHERE id = ? AND discord_id = ? AND revoked_at IS NULL', [keyId, discordId],
     );
-    if (owned.length === 0) throw new ApiKeyNotFoundError('No such API key');
+    const before = owned[0];
+    if (!before) throw new ApiKeyNotFoundError('No such API key');
     const [result] = await conn.execute<mysql.ResultSetHeader>(
       `UPDATE api_key SET name = ?, inactivity_days = ? WHERE id = ? AND revoked_at IS NULL AND NOT (${IS_EXPIRED})`,
       [settings.name, settings.inactivityDays, keyId],
@@ -175,7 +177,8 @@ export async function updateApiKey(discordId: string, keyId: number, settings: A
     for (const permission of settings.permissions.filter((p) => !held.includes(p))) {
       await conn.execute('INSERT INTO api_key_permission (api_key_id, permission) VALUES (?, ?)', [keyId, permission]);
     }
-    return { lostEvents: removed.includes(COMPANION_PERMISSION) };
+    const shortened = settings.inactivityDays < Number(before.inactivity_days);
+    return { closeStreams: shortened || removed.includes(COMPANION_PERMISSION) };
   });
 }
 

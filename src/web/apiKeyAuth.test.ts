@@ -13,7 +13,8 @@ import { findActiveKeyByHash, touchApiKeys } from '../db';
 import type { ApiPermission } from '../shared/apiPermissions';
 
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
-const keyWith = (discordId: string, permissions: ApiPermission[], stale = false) => ({ expired: false as const, stale, id: 1, discordId, permissions });
+const keyWith = (discordId: string, permissions: ApiPermission[], stale = false) =>
+  ({ expired: false as const, stale, expiresInSeconds: 3600, id: 1, discordId, permissions });
 
 function app() {
   const a = express();
@@ -160,7 +161,7 @@ describe('per-user Stream Deck rate limit', () => {
   it('is shared by two keys of one user across routes, and not by another user', async () => {
     vi.mocked(findActiveKeyByHash).mockImplementation(async (hash) => ({
       expired: false as const,
-      stale: false,
+      stale: false, expiresInSeconds: 3600,
       id: hash === hashOf('second') ? 2 : 1,
       discordId: hash === hashOf('other') ? 'other-user' : 'limited-user',
       permissions: ['sfx.play', 'voice.control'],

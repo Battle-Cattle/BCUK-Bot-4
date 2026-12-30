@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
 import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
-import { findDiscordIdByTokenHash } from './companionTokens';
+import { findCompanionKeyByHash } from './companionTokens';
 import { findUsableKey, makeKey } from '../test-utils/apiKeyRows';
 import { STREAMDECK_PERMISSIONS } from '../shared/apiPermissions';
 import { insertRow } from '../test-utils/realDbRows';
@@ -44,8 +44,8 @@ describe('API keys (real MySQL)', () => {
 
     expect((await findUsableKey(streamdeck))?.permissions.sort()).toEqual([...STREAMDECK_PERMISSIONS].sort());
     expect((await findUsableKey(companion))?.permissions).toEqual(['companion.events']);
-    expect(await findDiscordIdByTokenHash(companion)).toBe(discordId);
-    expect(await findDiscordIdByTokenHash(streamdeck)).toBeNull();
+    expect(await findCompanionKeyByHash(companion)).toMatchObject({ discordId });
+    expect(await findCompanionKeyByHash(streamdeck)).toBeNull();
   });
 
   it('refuses keys once their owner belongs to no guild, unless they own the bot', async () => {
@@ -53,7 +53,7 @@ describe('API keys (real MySQL)', () => {
     await getPool().execute('DELETE FROM guild_member WHERE discord_id = ?', [discordId]);
 
     expect(await ownerOf(streamdeck)).toBeNull();
-    expect(await findDiscordIdByTokenHash(companion)).toBeNull();
+    expect(await findCompanionKeyByHash(companion)).toBeNull();
 
     await getPool().execute('UPDATE `user` SET is_owner = 1 WHERE discord_id = ?', [discordId]);
     expect(await ownerOf(streamdeck)).toBe(discordId);

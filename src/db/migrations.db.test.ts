@@ -4,7 +4,7 @@ import path from 'path';
 import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
 import { createHash } from 'node:crypto';
-import { findDiscordIdByTokenHash } from './companionTokens';
+import { findCompanionKeyByHash } from './companionTokens';
 import { getApprovedGuildIdsForKey, isKeyApprovedForGuild } from './streamdeckKeys';
 import { getPool } from './pool';
 import { runMigrations } from './migrations';
@@ -71,6 +71,30 @@ describe('migrations (real MySQL)', () => {
         { name: 'content_sha256', nullable: 'YES', type: 'char(64)', dflt: null },
         { name: 'size_bytes', nullable: 'YES', type: 'int unsigned', dflt: null },
       ]);
+    } finally {
+      fs.rmSync(before, { recursive: true, force: true });
+    }
+  });
+
+  it('clears outstanding login codes before adding their session generation (0028)', async () => {
+    const before = fs.mkdtempSync(path.join(os.tmpdir(), 'migrations-before-0028-'));
+    try {
+      for (const f of loadMigrationFiles(MIGRATIONS_DIR).filter((m) => m.version < '0028')) {
+        fs.writeFileSync(path.join(before, `${f.version}.sql`), f.sql);
+      }
+      await workerDatabase().recreateEmpty();
+      await runMigrations(before);
+      const user = await insertRow('user');
+      await getPool().execute(
+        `INSERT INTO companion_oauth_codes (code_hash, discord_id, expires_at, used_at, key_name, permissions)
+         VALUES (?, ?, NOW() + INTERVAL 1 MINUTE, NULL, 'App', 'companion.events')`,
+        ['a'.repeat(64), String(user.discord_id)],
+      );
+
+      await runMigrations();
+
+      const [rows] = await getPool().query<mysql.RowDataPacket[]>('SELECT code_hash FROM companion_oauth_codes');
+      expect(rows).toEqual([]);
     } finally {
       fs.rmSync(before, { recursive: true, force: true });
     }
@@ -172,9 +196,9 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
       const deck = await findUsableKey(hashOf('deck-member'));
       expect(deck?.discordId).toBe(MEMBER);
       expect((await findUsableKey(hashOf('deck-neighbour')))?.discordId).toBe(NEIGHBOUR);
-      expect(await findDiscordIdByTokenHash(hashOf('app-member'))).toBe(MEMBER);
-      expect(await findDiscordIdByTokenHash(hashOf('app-neighbour'))).toBeNull();
-      expect(await findDiscordIdByTokenHash(hashOf('deck-member'))).toBeNull();
+      expect(await findCompanionKeyByHash(hashOf('app-member'))).toMatchObject({ discordId: MEMBER });
+      expect(await findCompanionKeyByHash(hashOf('app-neighbour'))).toBeNull();
+      expect(await findCompanionKeyByHash(hashOf('deck-member'))).toBeNull();
       // Their approval was never revoked in this server, so the ported key may act there.
       expect(await isKeyApprovedForGuild(deck!.id, GUILDS[1]!)).toBe(true);
       expect(await getApprovedGuildIdsForKey(deck!.id)).toEqual([GUILDS[1]]);

@@ -3,6 +3,7 @@ import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
 import { createCode, exchangeCodeForToken, pkceS256Challenge } from './companionOAuthCodes';
 import { API_KEY_LIMIT, ApiKeyLimitError } from './apiKeys';
+import { bumpSessionGeneration } from './users';
 import { insertRow } from '../test-utils/realDbRows';
 import { makeKey } from '../test-utils/apiKeyRows';
 
@@ -28,6 +29,7 @@ const issue = (discordId: string, verifier: string | null = VERIFIER) => createC
   codeChallenge: verifier === null ? null : pkceS256Challenge(verifier),
   keyName: 'Deck (Desk PC)',
   permissions: ['sfx.play', 'companion.events'],
+  sessionGeneration: 0,
 });
 
 /**
@@ -120,6 +122,15 @@ describe('exchangeCodeForToken (real MySQL)', () => {
 
     expect(await isUsed(discordId)).toBe(false);
     expect(await exchangeCodeForToken(code, issuedWith)).toMatchObject({ discordId });
+  });
+
+  it('makes no key when other sessions are signed out between the Allow and the exchange', async () => {
+    const { code, discordId } = await setup(VERIFIER);
+
+    await bumpSessionGeneration(discordId);
+
+    expect(await exchangeCodeForToken(code, VERIFIER)).toBeNull();
+    expect(await activeKeys(discordId)).toBe(0);
   });
 
   it('refuses an expired code', async () => {

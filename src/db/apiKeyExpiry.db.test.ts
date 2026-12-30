@@ -4,7 +4,7 @@ import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
 import { deleteDeadApiKeys, findActiveKeyByHash, getApiKeyDetails, touchApiKeys } from './apiKeys';
 import { ApiKeyNotFoundError, listApiKeys, reactivateApiKey, revokeApiKeyById, updateApiKey } from './apiKeyManagement';
-import { findDiscordIdByTokenHash } from './companionTokens';
+import { findCompanionKeyByHash } from './companionTokens';
 import { makeKey } from '../test-utils/apiKeyRows';
 import { insertRow } from '../test-utils/realDbRows';
 
@@ -36,11 +36,15 @@ describe('API key expiry (real MySQL)', () => {
 
     await lastUsed(id, `${days * 24 * 60 - 1} MINUTE`, days);
     await expect(findActiveKeyByHash(hash)).resolves.toMatchObject({ expired: false, stale: true });
-    await expect(findDiscordIdByTokenHash(hash)).resolves.toBe(discordId);
+    const key = await findCompanionKeyByHash(hash);
+    expect(key).toMatchObject({ discordId });
+    // A minute short of the limit, in seconds.
+    expect(key!.expiresInSeconds).toBeGreaterThan(0);
+    expect(key!.expiresInSeconds).toBeLessThanOrEqual(60);
 
     await lastUsed(id, `${days * 24 * 60 + 1} MINUTE`, days);
     await expect(findActiveKeyByHash(hash)).resolves.toEqual({ expired: true });
-    await expect(findDiscordIdByTokenHash(hash)).resolves.toBeNull();
+    await expect(findCompanionKeyByHash(hash)).resolves.toBeNull();
   });
 
   it('writes a key\'s use once an hour, and never brings an expired or revoked key back', async () => {
@@ -98,15 +102,14 @@ describe('API key expiry (real MySQL)', () => {
     expect((await listApiKeys(discordId, guildId)).keys[0]).toMatchObject({ expiresSoon: true, expired: false });
   });
 
-  it('reports expiry as of this request, whether or not its use is written yet', async () => {
+  it('reports the stored expiry, which moves once this use is written', async () => {
     const { id, hash } = await memberKey();
     await lastUsed(id, '80 DAY');
+    const daysLeft = async () => ((await getApiKeyDetails(id, hash))!.expiresAt.getTime() - Date.now()) / 86_400_000;
 
-    const details = await getApiKeyDetails(id, hash);
-
-    const days = (details!.expiresAt.getTime() - Date.now()) / 86_400_000;
-    expect(days).toBeGreaterThan(89.9);
-    expect(days).toBeLessThan(90.1);
+    expect(await daysLeft()).toBeCloseTo(10, 0);
+    await touchApiKeys([id]);
+    expect(await daysLeft()).toBeCloseTo(90, 0);
   });
 
   it('deletes keys revoked or expired for over a year, and no others', async () => {

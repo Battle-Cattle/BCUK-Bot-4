@@ -9,7 +9,7 @@ vi.mock('../../shared/logger', () => ({ createLogger: () => mockLogger() }));
 vi.mock('../../shared/rateLimitLog', () => ({ recordRateLimitedPath: vi.fn() }));
 
 import router from './apiKeyInfo';
-import { findActiveKeyByHash, getApiKeyDetails, getApiKeyServers } from '../../db';
+import { findActiveKeyByHash, getApiKeyDetails, getApiKeyServers, touchApiKeys } from '../../db';
 import { generalLimiterSkip, preSessionLimiterSkip, sessionLimiterSkip } from '../rateLimits';
 
 function app() {
@@ -22,9 +22,10 @@ const get = () => request(app()).get('/api/key').set('Authorization', 'Bearer to
 const server = { guildId: 'g1', name: 'One', status: 'approved' as const, regenerateRequired: false };
 
 beforeEach(() => {
-  vi.mocked(findActiveKeyByHash).mockReset().mockResolvedValue({ expired: false, stale: false, id: 7, discordId: '42', permissions: ['sfx.play'] });
+  vi.mocked(findActiveKeyByHash).mockReset().mockResolvedValue({ expired: false, stale: false, expiresInSeconds: 3600, id: 7, discordId: '42', permissions: ['sfx.play'] });
   vi.mocked(getApiKeyDetails).mockReset().mockResolvedValue({ name: 'Stream Deck', ownerName: 'Sam', expiresAt: new Date('2027-03-28T10:00:00Z') });
   vi.mocked(getApiKeyServers).mockReset().mockResolvedValue([server]);
+  vi.mocked(touchApiKeys).mockReset().mockResolvedValue();
 });
 
 describe('GET /api/key', () => {
@@ -41,8 +42,22 @@ describe('GET /api/key', () => {
     expect(getApiKeyServers).toHaveBeenCalledWith(7);
   });
 
+  it('writes this use before reading the expiry, and reports the stored one when the write fails', async () => {
+    vi.mocked(touchApiKeys).mockRejectedValue(new Error('db down'));
+
+    const res = await get();
+
+    expect(res.status).toBe(200);
+    expect(res.body.expiresAt).toBe('2027-03-28T10:00:00.000Z');
+    expect(touchApiKeys).toHaveBeenCalledWith([7]);
+    expect(getApiKeyDetails).toHaveBeenCalledOnce();
+    // Both `!`: each mock has a call, as asserted just above.
+    expect(vi.mocked(touchApiKeys).mock.invocationCallOrder[0]!)
+      .toBeLessThan(vi.mocked(getApiKeyDetails).mock.invocationCallOrder[0]!);
+  });
+
   it('answers a key with no permissions too', async () => {
-    vi.mocked(findActiveKeyByHash).mockResolvedValue({ expired: false, stale: false, id: 8, discordId: '42', permissions: [] });
+    vi.mocked(findActiveKeyByHash).mockResolvedValue({ expired: false, stale: false, expiresInSeconds: 3600, id: 8, discordId: '42', permissions: [] });
 
     expect((await get()).status).toBe(200);
   });

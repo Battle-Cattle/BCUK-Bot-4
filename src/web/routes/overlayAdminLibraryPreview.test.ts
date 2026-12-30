@@ -27,7 +27,7 @@ vi.mock('../../db', () => ({
   getRewardsForStreamer: vi.fn(),
   getLibraryVideos: vi.fn(),
   findActiveKeyByHash: vi.fn(),
-  findDiscordIdByTokenHash: vi.fn(),
+  findCompanionKeyByHash: vi.fn(),
   findUser: vi.fn(),
 }));
 vi.mock('../guildAccess', () => ({

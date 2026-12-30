@@ -14,7 +14,7 @@ vi.mock('../db', () => ({
   bumpSessionGeneration: vi.fn(async () => { row.session_generation += 1; return row.session_generation; }),
   updateDiscordName: vi.fn(),
   findActiveKeyByHash: vi.fn(),
-  findDiscordIdByTokenHash: vi.fn(),
+  findCompanionKeyByHash: vi.fn(),
   AccessLevel: ACCESS_LEVEL_MOCK,
 }));
 vi.mock('../shared/logger', () => ({ createLogger: mockLogger }));

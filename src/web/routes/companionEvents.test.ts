@@ -30,7 +30,7 @@ vi.mock('../apiKeyAuth', () => ({
 vi.mock('../../db', () => ({
   getStreamerByDiscordId: vi.fn(),
   getRecentStreamerEvents: vi.fn(),
-  findDiscordIdByTokenHash: vi.fn(),
+  findCompanionKeyByHash: vi.fn(),
 }));
 
 import supertest from 'supertest';
@@ -42,7 +42,7 @@ import type { CompanionEvent } from '../../twitch/eventsub/twitchEventSubRuntime
 import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
 import { expectCompanionAcks, isFinalCompanionFailure } from '../../shared/companionAckRecipients';
 import { waitFor } from '../../test-utils/waitFor';
-import { getStreamerByDiscordId, getRecentStreamerEvents, findDiscordIdByTokenHash } from '../../db';
+import { getStreamerByDiscordId, getRecentStreamerEvents, findCompanionKeyByHash } from '../../db';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 
 /** Builds a supertest-ready app: the companion events router with no body parser or session stub (auth is driven via a test header, see requireApiPermission mock above). */
@@ -65,7 +65,7 @@ const sampleEvent: CompanionEvent = {
 beforeEach(() => {
   connections.clear();
   vi.clearAllMocks();
-  vi.mocked(findDiscordIdByTokenHash).mockResolvedValue('some-discord-id');
+  vi.mocked(findCompanionKeyByHash).mockResolvedValue({ discordId: 'some-discord-id', expiresInSeconds: 3600 });
 });
 
 describe('GET /events — auth', () => {
@@ -227,7 +227,7 @@ describe('GET /events — post-connect token re-check', () => {
   /**
    * Extracts the `/events` route's actual handler (the last middleware in its stack, after
    * `requireApiPermission`) so it can be invoked directly with fully-controlled mock req/res —
-   * avoids real-socket timing around the async post-connect `findDiscordIdByTokenHash` re-check.
+   * avoids real-socket timing around the async post-connect `findCompanionKeyByHash` re-check.
    */
   function getEventsHandler(): (req: any, res: any) => Promise<void> {
     const layer = (router as any).stack.find((l: any) => l.route?.path === '/events');
@@ -262,22 +262,42 @@ describe('GET /events — post-connect token re-check', () => {
   }
 
   it('leaves the connection open when the exact presented token is still active', async () => {
-    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue('user1');
+    vi.mocked(findCompanionKeyByHash).mockResolvedValue({ discordId: 'user1', expiresInSeconds: 3600 });
     const handler = getEventsHandler();
     const res = makeSseRes();
     const { req, triggerClose } = makeSseReq('user1', 'hash-a');
 
     await handler(req, res);
 
-    expect(findDiscordIdByTokenHash).toHaveBeenCalledWith('hash-a');
+    expect(findCompanionKeyByHash).toHaveBeenCalledWith('hash-a');
     expect(res.end).not.toHaveBeenCalled();
     expect(connections.get('user1')?.has(res as any)).toBe(true);
 
     triggerClose();
   });
 
+  it('ends an open connection once its key expires', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(findCompanionKeyByHash)
+        .mockResolvedValueOnce({ discordId: 'user1', expiresInSeconds: 60 })
+        .mockResolvedValue(null);
+      const res = makeSseRes();
+      const { req, triggerClose } = makeSseReq('user1', 'hash-a');
+
+      await getEventsHandler()(req, res);
+      expect(res.end).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(61_000);
+
+      expect(res.end).toHaveBeenCalledOnce();
+      triggerClose(); // res.end() is mocked, so it doesn't emit 'close' itself
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ends the connection when the token was revoked in the gap between auth and admission', async () => {
-    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue(null);
+    vi.mocked(findCompanionKeyByHash).mockResolvedValue(null);
     const handler = getEventsHandler();
     const res = makeSseRes();
     const { req, triggerClose } = makeSseReq('user1', 'hash-a');
@@ -291,22 +311,22 @@ describe('GET /events — post-connect token re-check', () => {
   it('ends the connection when the old token was revoked even though the user has since issued a new one', async () => {
     // The connection was authenticated with hash-old. By the time this re-check runs, hash-old
     // has been revoked and a *different* token (hash-new) is now the user's active one —
-    // findDiscordIdByTokenHash('hash-old') correctly returns null rather than "yes, this
+    // findCompanionKeyByHash('hash-old') correctly returns null rather than "yes, this
     // discord ID has some active token."
-    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue(null);
+    vi.mocked(findCompanionKeyByHash).mockResolvedValue(null);
     const handler = getEventsHandler();
     const res = makeSseRes();
     const { req, triggerClose } = makeSseReq('user1', 'hash-old');
 
     await handler(req, res);
 
-    expect(findDiscordIdByTokenHash).toHaveBeenCalledWith('hash-old');
+    expect(findCompanionKeyByHash).toHaveBeenCalledWith('hash-old');
     expect(res.end).toHaveBeenCalled();
     triggerClose();
   });
 
   it('fails closed (ends the connection) when the re-check itself errors', async () => {
-    vi.mocked(findDiscordIdByTokenHash).mockRejectedValue(new Error('db down'));
+    vi.mocked(findCompanionKeyByHash).mockRejectedValue(new Error('db down'));
     const handler = getEventsHandler();
     const res = makeSseRes();
     const { req, triggerClose } = makeSseReq('user1', 'hash-a');
@@ -476,7 +496,7 @@ describe('GET /events/recent', () => {
 describe('disconnectCompanionKeys', () => {
   /** Opens a real stream for a key through the route handler, and returns its response. */
   async function open(discordId: string, keyId: number) {
-    vi.mocked(findDiscordIdByTokenHash).mockResolvedValue(discordId);
+    vi.mocked(findCompanionKeyByHash).mockResolvedValue({ discordId, expiresInSeconds: 3600 });
     const stack = (router as any).stack.find((l: any) => l.route?.path === '/events').route.stack;
     let close = (): void => {};
     const res = { setHeader: vi.fn(), flushHeaders: vi.fn(), write: vi.fn(), end: vi.fn(() => close()), status: vi.fn().mockReturnThis(), on: vi.fn() };

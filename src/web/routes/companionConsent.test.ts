@@ -136,6 +136,7 @@ describe('POST /companion/consent', () => {
     expect(res.headers.location).toBe('http://127.0.0.1:9999/callback?code=the-code&state=st');
     expect(createCode).toHaveBeenCalledWith({
       discordId: '42', codeChallenge: 'ch', keyName: 'Deck (Desk)', permissions: ['sfx.play', 'companion.events'],
+      sessionGeneration: 3,
     });
     expect(session.companionConsent).toBeUndefined();
   });

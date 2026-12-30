@@ -17,17 +17,17 @@ const hash = 'ab'.repeat(32);
 describe('findActiveKeyByHash', () => {
   it('gathers the key\'s permissions, ignoring any this build does not know', async () => {
     const rows = ['sfx.play', 'not.a.permission', 'companion.events']
-      .map((permission) => ({ id: 3, discord_id: '42', key_hash: hash, permission }));
+      .map((permission) => ({ id: 3, discord_id: '42', key_hash: hash, permission, expires_in: '60' }));
     vi.mocked(getPool).mockReturnValue(makeMockPool({ rows }) as any);
 
     await expect(findActiveKeyByHash(hash)).resolves
-      .toEqual({ expired: false, stale: false, id: 3, discordId: '42', permissions: ['sfx.play', 'companion.events'] });
+      .toEqual({ expired: false, stale: false, expiresInSeconds: 60, id: 3, discordId: '42', permissions: ['sfx.play', 'companion.events'] });
   });
 
   // The pool returns comparisons as strings, and '0' is truthy.
   it.each([
     [{ expired: '1', stale: '1' }, { expired: true }],
-    [{ expired: '0', stale: '1' }, { expired: false, stale: true, id: 3, discordId: '42', permissions: ['sfx.play'] }],
+    [{ expired: '0', stale: '1', expires_in: '5' }, { expired: false, stale: true, expiresInSeconds: 5, id: 3, discordId: '42', permissions: ['sfx.play'] }],
   ])('reads the flags %j', async (flags, expected) => {
     const rows = [{ id: 3, discord_id: '42', key_hash: hash, permission: 'sfx.play', ...flags }];
     vi.mocked(getPool).mockReturnValue(makeMockPool({ rows }) as any);

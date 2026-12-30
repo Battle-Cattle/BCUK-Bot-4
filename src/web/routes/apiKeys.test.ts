@@ -33,6 +33,7 @@ import {
   listApiKeys, reactivateApiKey, regenerateApiKey, revokeAllApiKeys, revokeApiKeyById, updateApiKey,
 } from '../../db';
 import { disconnectCompanionKeys } from './companionEvents';
+import { runUserMutation } from '../../shared/userMutationQueue';
 import { buildTestApp } from '../../test-utils/expressTestApp';
 import { TimeoutError } from '../../shared/withTimeout';
 
@@ -57,7 +58,7 @@ beforeEach(() => {
   vi.mocked(isApiKeyVersionCurrent).mockResolvedValue(true);
   vi.mocked(createApiKey).mockResolvedValue(MADE);
   vi.mocked(regenerateApiKey).mockResolvedValue(MADE);
-  vi.mocked(updateApiKey).mockResolvedValue({ lostEvents: false });
+  vi.mocked(updateApiKey).mockResolvedValue({ closeStreams: false });
 });
 
 afterEach(() => {
@@ -185,7 +186,7 @@ describe('POST /api-keys/create', () => {
 describe('POST /api-keys/:id/edit', () => {
   const form = { name: 'Deck', permissions: 'sfx.play', inactivity_days: '90' };
 
-  it('saves the settings, leaving streams open while the key keeps companion events', async () => {
+  it('saves the settings, leaving streams open unless asked to close them', async () => {
     const res = await post('/api-keys/9/edit', form);
 
     expect(res.headers.location).toBe('/api-keys');
@@ -193,8 +194,8 @@ describe('POST /api-keys/:id/edit', () => {
     expect(disconnectCompanionKeys).not.toHaveBeenCalled();
   });
 
-  it('closes the key\'s streams when it loses companion events', async () => {
-    vi.mocked(updateApiKey).mockResolvedValue({ lostEvents: true });
+  it('closes the key\'s streams when the change calls for it', async () => {
+    vi.mocked(updateApiKey).mockResolvedValue({ closeStreams: true });
 
     await post('/api-keys/9/edit', form);
 
@@ -230,6 +231,15 @@ describe('POST /api-keys/:id/regenerate', () => {
     expect(disconnectCompanionKeys).toHaveBeenCalledExactlyOnceWith('111', [9]);
   });
 
+  it('gives two submits that arrive together one new secret', async () => {
+    const both = await Promise.all([
+      post('/api-keys/9/regenerate', { key_version: 'v0' }), post('/api-keys/9/regenerate', { key_version: 'v0' }),
+    ]);
+
+    expect(both.map((res) => res.body.locals.newSecret)).toEqual(['bcuk_secret', 'bcuk_secret']);
+    expect(regenerateApiKey).toHaveBeenCalledOnce();
+  });
+
   it('refuses a stale form', async () => {
     vi.mocked(regenerateApiKey).mockRejectedValue(new StaleKeyFormError());
 
@@ -256,6 +266,20 @@ describe('revoking', () => {
     expect(res.headers.location).toBe('/api-keys');
     expect(revokeApiKeyById).toHaveBeenCalledWith('111', 9);
     expect(disconnectCompanionKeys).toHaveBeenCalledTimes(closes);
+  });
+
+  it.each(['/api-keys/9/revoke', '/api-keys/revoke-all'])('does not queue %s behind the user\'s other changes', async (path) => {
+    let release!: () => void;
+    const busy = runUserMutation(USER.discordId, () => new Promise<void>((resolve) => { release = resolve; }));
+    vi.mocked(revokeApiKeyById).mockResolvedValue(true);
+    vi.mocked(revokeAllApiKeys).mockResolvedValue([9]);
+
+    const res = await post(path);
+    release();
+    await busy;
+
+    expect(res.headers.location).toBe('/api-keys');
+    expect(disconnectCompanionKeys).toHaveBeenCalledWith('111', [9]);
   });
 
   it('revokes every key and closes their streams', async () => {

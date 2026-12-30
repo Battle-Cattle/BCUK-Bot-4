@@ -40,7 +40,7 @@ vi.mock('../../db', () => ({
   getAllGuilds: vi.fn(),
   getEffectiveAccessLevelForUser: vi.fn(),
   findActiveKeyByHash: vi.fn(),
-  findDiscordIdByTokenHash: vi.fn(),
+  findCompanionKeyByHash: vi.fn(),
 }));
 
 import supertest from 'supertest';

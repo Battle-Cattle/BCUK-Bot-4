@@ -909,6 +909,7 @@ Short-lived, single-use authorization codes for the companion app's loopback OAu
 | `code_challenge` | `VARCHAR(64)` nullable | PKCE S256 challenge (base64url SHA-256 of the app's `code_verifier`) sent to `/companion/login`; when set, the code only exchanges with the matching verifier. `NULL` only on codes issued before `/companion/login` required PKCE (they expire after 60 seconds) |
 | `key_name` | `VARCHAR(100)` | Name of the key the exchange makes: the app name and device name shown on the consent page (added by `0025_companion_code_grant.sql`) |
 | `permissions` | `VARCHAR(500)` ASCII | Space-separated permissions the user allowed; the key gets exactly these (added by `0025_companion_code_grant.sql`) |
+| `session_generation` | `INT UNSIGNED` | `user.session_generation` of the session that allowed the login. The exchange makes no key once the user's has moved on ("sign out other sessions"), read under the lock on the user row (added by `0028_companion_code_session_generation.sql`) |
 
 Expected constraints and behavior:
 
