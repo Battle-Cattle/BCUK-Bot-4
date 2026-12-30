@@ -36,6 +36,15 @@ const RESTRICTED_WEB_SYNTAX = [
   { selector: `ImportExpression > TemplateLiteral.source:has(> Literal.expressions:first-child[value=/^\\u002F/]) > TemplateElement:first-child[value.cooked=${WEB_PATH_SELECTOR}]`, message: WEB_IMPORT.message },
 ];
 
+// The inline forms of DB_MODULE_IMPORT, for the same reason as RESTRICTED_WEB_SYNTAX above.
+const DB_PATH_SELECTOR = String.raw`/^(\.\.?\u002F)+db\u002F.+$/`;
+const DB_PREFIX_SELECTOR = String.raw`/^(\.\.?\u002F)+db\u002F/`;
+const RESTRICTED_DB_SYNTAX = [
+  { selector: `TSImportType > Literal.source[value=${DB_PATH_SELECTOR}]`, message: DB_MODULE_IMPORT.message },
+  { selector: `ImportExpression > Literal.source[value=${DB_PATH_SELECTOR}]`, message: DB_MODULE_IMPORT.message },
+  { selector: `ImportExpression > TemplateLiteral.source > TemplateElement:first-child[value.cooked=${DB_PREFIX_SELECTOR}]`, message: DB_MODULE_IMPORT.message },
+];
+
 module.exports = tseslint.config(
   {
     ignores: ['dist/**', 'dist.new/**', 'dist.old/**', 'node_modules/**', 'node_modules.old/**', 'coverage/**', '.vitest-cache/**', 'eslint.config.js', 'public/vendor/**'],
@@ -245,6 +254,7 @@ module.exports = tseslint.config(
     ignores: ['src/db.ts', 'src/db/**', 'src/**/*.test.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [DB_MODULE_IMPORT] }],
+      'no-restricted-syntax': ['error', ...RESTRICTED_DB_SYNTAX],
     },
   },
   {
@@ -254,7 +264,7 @@ module.exports = tseslint.config(
     ignores: ['src/**/*.test.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [DB_MODULE_IMPORT, WEB_IMPORT] }],
-      'no-restricted-syntax': ['error', ...RESTRICTED_WEB_SYNTAX],
+      'no-restricted-syntax': ['error', ...RESTRICTED_WEB_SYNTAX, ...RESTRICTED_DB_SYNTAX],
     },
   },
   {
@@ -263,6 +273,8 @@ module.exports = tseslint.config(
     ignores: ['src/**/*.test.ts'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [WEB_IMPORT] }],
+      // Replaces the block above's options, which also restrict src/db/*.
+      'no-restricted-syntax': ['error', ...RESTRICTED_WEB_SYNTAX],
     },
   },
   {

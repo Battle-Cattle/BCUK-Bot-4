@@ -31,7 +31,7 @@ export function reportDiffCoverage(cwd, base, reportsDirs, scriptsRan) {
   const report = formatReport(uncoveredAdded(added, covered));
   if (report.length) {
     const note = scriptsRan ? '' : ' (the shell-script tests did not run in this pass, so lines only they reach show here too)';
-    process.stdout.write(`\n⚠ Added lines no test ran here (Qlty will flag these unless the MySQL tests cover them)${note}:\n${report.join('\n')}\n`);
+    process.stdout.write(`\n⚠ Added lines no test ran here (for information: they need no test while the file stays at 80% lines or more; behaviour changes still need one)${note}:\n${report.join('\n')}\n`);
   }
 }
 

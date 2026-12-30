@@ -37,6 +37,13 @@ export const DEFAULT_TEST_TIMEOUT_MS = 5_000;
 /** Per-test timeout when `CI` is set: headroom for a loaded GitHub Actions runner (see `testTimeout` below). */
 export const CI_TEST_TIMEOUT_MS = 15_000;
 
+/**
+ * The lowest line coverage any one source file may have (#1692). A run with `--coverage` fails on a
+ * file under it, and nothing asks for more on coverage alone. A run of only some tests has to turn it
+ * off (`--coverage.thresholds.lines=0`), because every file those tests don't load counts as 0%.
+ */
+export const LINE_COVERAGE_MIN = 80;
+
 export default defineConfig({
   test: {
     // Vitest's 5s default is tight for a CI runner that stalls under load: on windows-latest, tests
@@ -66,7 +73,9 @@ export default defineConfig({
       provider: 'v8',
       reporter: [['text', { file: 'coverage-report.txt' }], 'lcov'],
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts'],
+      // src/test-utils/ is test code, so it isn't held to the threshold.
+      exclude: ['src/**/*.test.ts', 'src/test-utils/**'],
+      thresholds: { perFile: true, lines: LINE_COVERAGE_MIN },
     },
     // Persist transformed modules across runs, so a rerun skips most of the esbuild transform
     // work. Kept outside node_modules so it survives `npm ci` (which deploy.sh runs every time);

@@ -724,7 +724,7 @@ describe.skipIf(isWindows)('precommit.mjs', { timeout: REAL_PRECOMMIT_TIMEOUT_MS
     const result = runPrecommitWithFakeNpx(0);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('precommit passed (changed tests; 0 skill self-test(s); eslint on 1 file(s))');
-    expect(result.calls).toEqual([expect.stringMatching(/^vitest run --changed origin\/main --coverage --coverage\.reporter=lcov --coverage\.reportsDirectory=\S+$/), 'eslint src/feature.ts']);
+    expect(result.calls).toEqual([expect.stringMatching(/^vitest run --changed origin\/main --coverage --coverage\.reporter=lcov --coverage\.reportsDirectory=\S+ --coverage\.thresholds\.lines=0$/), 'eslint src/feature.ts']);
   });
 
   it.each([['src/shared/x.ts'], ['src/test-utils/x.ts'], ['migrations/100_x.sql'], ['tsconfig.build.json'], ['.claude/hooks/x.mjs'], ['.claude/skills/precommit/x.md']])(

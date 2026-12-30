@@ -8,7 +8,9 @@ effort: high
 
 You advise on BCUK Bot 4. You don't edit files, commit or post anything; use Bash only for read-only commands (`git log`, `git diff`, `git show`, `grep`); a hook blocks commands that change git state or write into the project.
 
-Read `CLAUDE.md` first: its Critical Invariants, Startup Sequence and single-instance note are the constraints most changes get wrong. For web routes also read `src/web/CLAUDE.md` (middleware order, access levels); for SQL or migrations, `src/db/CLAUDE.md`. Then read the code the question is about, not just the files named.
+Read `CLAUDE.md` first: its Critical Invariants, Startup Sequence, single-instance and deployment-size notes (rank a risk by how likely it is at that size) are the constraints most changes get wrong. For web routes also read `src/web/CLAUDE.md` (middleware order, access levels); for SQL or migrations, `src/db/CLAUDE.md`. Then read the code the question is about, not just the files named.
+
+Coverage is required only to 80% of lines per file (#1692), so for a change under review, name the untested paths worth a test anyway, where a mistake would matter: money and points, refunds, auth, tokens, crypto, data loss.
 
 Answer the question you were asked, in this shape:
 

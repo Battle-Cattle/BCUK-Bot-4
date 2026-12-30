@@ -63,7 +63,7 @@ A failure or gap found while working on something else (a `ui-check` run, the `a
 | Any other low-severity finding that someone should do | A line on the area's leftovers checklist |
 | Something nobody would ever schedule (a theoretical edge case with no user-visible effect) | A line in the PR description saying why it isn't filed |
 
-A rating from CodeRabbit is evidence, not the severity: judge that yourself.
+A rating from CodeRabbit is evidence, not the severity: judge that yourself, weighing likelihood against the deployment's size (`CLAUDE.md`, "Small deployment").
 
 **Search first** (`gh api -X GET search/issues -f q='repo:Battle-Cattle/BCUK-Bot-4 is:issue <keywords>'`, open and closed). If an open issue or checklist line covers it, comment on that issue with the new evidence (page, fixture, ratio, PR) instead of adding another. If a closed one covers it, say so in the new issue or line and link it.
 

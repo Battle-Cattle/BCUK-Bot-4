@@ -10,6 +10,7 @@ import express from 'express';
 import supertest from 'supertest';
 import { srcsetUrls, startTags } from '../../test-utils/htmlTags';
 import router, { buildServiceWorkerBody, computeStaticAssetsVersion, renderServiceWorker } from './serviceWorker';
+import { canSymlinkFiles } from '../../test-utils/symlinks';
 
 describe('computeStaticAssetsVersion', () => {
   let tempDir: string;
@@ -342,7 +343,7 @@ describe('path traversal containment', () => {
     fs.writeFileSync(fullPath, content);
   }
 
-  it('excludes a symlink that points outside the root directory from the hash', () => {
+  it.skipIf(!canSymlinkFiles())('excludes a symlink that points outside the root directory from the hash', () => {
     const outsideFile = path.join(outsideDir, 'secret.txt');
     fs.writeFileSync(outsideFile, 'original content');
     writeFile('app.js', 'console.log(1);');
@@ -379,7 +380,7 @@ describe('path traversal containment', () => {
     fs.writeFileSync(path.join(actualDir, 'app.js'), 'console.log(1);');
 
     const symlinkRoot = path.join(tempDir, 'symlink-root');
-    fs.symlinkSync(actualDir, symlinkRoot);
+    fs.symlinkSync(actualDir, symlinkRoot, 'junction');
 
     const hash = computeStaticAssetsVersion(symlinkRoot);
 
@@ -469,7 +470,7 @@ describe('buildServiceWorkerBody', () => {
     }
   });
 
-  it('serves the unsubstituted template, and logs, when the hash cannot be computed', () => {
+  it.skipIf(!canSymlinkFiles())('serves the unsubstituted template, and logs, when the hash cannot be computed', () => {
     // A symlink whose target is missing makes the directory walk throw
     fs.symlinkSync(path.join(dir, 'missing-target'), path.join(dir, 'broken-link'));
     expect(buildServiceWorkerBody([dir])).toBe("const V = '__CACHE_VERSION__';");

@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { resolveServedPublicDirs } from './publicDirs';
 import { STRIP_MANIFEST_FILE, buildManifest, listAssetFiles } from './publicManifest';
+import { canSymlinkFiles } from '../test-utils/symlinks';
 
 describe('resolveServedPublicDirs', () => {
   let root: string;
@@ -117,7 +118,7 @@ describe('resolveServedPublicDirs', () => {
     expect(warnings[0]).toMatch(/style\.css is missing/);
   });
 
-  it('falls back to the repository public/, with a warning, when checking the manifest fails, instead of crashing startup', () => {
+  it.skipIf(!canSymlinkFiles())('falls back to the repository public/, with a warning, when checking the manifest fails, instead of crashing startup', () => {
     makeBuiltCopy();
     // A tracked source that becomes unreadable after the strip (here a dangling symlink in its place) makes hashing it throw
     fs.rmSync(path.join(repoDir(), 'app.js'));
