@@ -151,7 +151,9 @@ echo "==> Restored $DUMP into '$TARGET'."
 if [ -n "$PRE_RESTORE_FILE" ]; then
     if [[ "$DUMP" == *-pre-restore.sql.gz ]]; then
         echo "==> If this only undoes a restore, and the bot hasn't run since that one, there's nothing more to do."
-        echo "    If the bot has run since $DUMP was saved, run this before starting $SERVICE_NAME:"
+        echo "    If the bot has run since $DUMP was saved, run this before starting $SERVICE_NAME."
+        echo "    After an undo it also removes keys, memberships and passkeys that the undone restore had"
+        echo "    lost; to keep those, check revokes by hand instead."
     else
         echo "==> Before starting $SERVICE_NAME, take back the access removed since that dump was made:"
     fi
