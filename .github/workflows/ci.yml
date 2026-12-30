@@ -221,8 +221,8 @@ jobs:
   # fork and Dependabot pull requests no OIDC token, and qlty-action fails the job when it can't
   # get one, so those runs skip the upload.
   # It also waits for both test jobs to pass: a failed one leaves no report to upload. Qlty merges
-  # the three reports, so code only the real-MySQL tests reach (e.g. their harness), or only the
-  # shell-script tests (src/test-utils/deploySandbox.ts), counts as covered.
+  # the three reports, so code only the real-MySQL or shell-script tests reach counts as covered.
+  # src/test-utils/ is in none of them (COVERAGE_EXCLUDE in vitest.config.mts).
   coverage:
     name: Publish coverage to Qlty
     needs: [ci, db]
