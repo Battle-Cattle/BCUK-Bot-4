@@ -30,8 +30,11 @@ export interface ActiveApiKey {
 /** What a secret's hash leads to. An expired key says so and nothing else, so it can't be used by mistake. */
 export type ApiKeyLookup =
   | { expired: true }
-  /** `stale` marks a key whose `last_used_at` is due to be written again (see {@link touchApiKeys}). */
-  | (ActiveApiKey & { expired: false; stale: boolean });
+  /**
+   * `stale` marks a key whose `last_used_at` is due to be written again (see {@link touchApiKeys});
+   * `expiresInSeconds` is how long it has left if it isn't, by the database's clock.
+   */
+  | (ActiveApiKey & { expired: false; stale: boolean; expiresInSeconds: number });
 
 /**
  * Finds the unrevoked key with this hash. A key only counts while its owner can still use the panel:
@@ -44,7 +47,8 @@ export type ApiKeyLookup =
 export async function findActiveKeyByHash(hash: string): Promise<ApiKeyLookup | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT k.id, k.discord_id, k.key_hash, p.permission,
-       (${IS_EXPIRED}) AS expired, (${IS_STALE}) AS stale
+       (${IS_EXPIRED}) AS expired, (${IS_STALE}) AS stale,
+       TIMESTAMPDIFF(SECOND, NOW(), ${EXPIRES_AT}) AS expires_in
      FROM api_key k
      LEFT JOIN api_key_permission p ON p.api_key_id = k.id
      WHERE k.key_hash = ? AND k.revoked_at IS NULL
@@ -61,6 +65,8 @@ export async function findActiveKeyByHash(hash: string): Promise<ApiKeyLookup | 
   return {
     expired: false,
     stale: Number(row.stale) === 1,
+    // At most 180 days of seconds: far within Number's safe range.
+    expiresInSeconds: Number(row.expires_in),
     id: Number(row.id),
     discordId: String(row.discord_id),
     permissions: rows.map((r) => String(r.permission)).filter(isApiPermission),
@@ -100,16 +106,14 @@ export async function deleteDeadApiKeys(): Promise<number> {
  * What `GET /api/key` says about a key itself.
  * @param keyId Id of the calling key.
  * @param keyHash Hash of the secret the caller authenticated with; replaced since, the key reads as gone.
- * @returns The key's name, its owner's display name and when it expires if not used after this
- *   request, or null when the key is no longer active.
+ * @returns The key's name, its owner's display name and when it expires by its stored last use (write
+ *   this request's use first, with {@link touchApiKeys}), or null when the key is no longer active.
  */
 export async function getApiKeyDetails(
   keyId: number, keyHash: string,
 ): Promise<{ name: string; ownerName: string | null; expiresAt: Date } | null> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    // This request's own use may not be written yet, so a stale date counts as now.
-    `SELECT k.name, u.discord_name,
-       IF(${IS_STALE}, NOW(), last_used_at) + INTERVAL inactivity_days DAY AS expires_at
+    `SELECT k.name, u.discord_name, ${EXPIRES_AT} AS expires_at
      FROM api_key k
      JOIN \`user\` u ON u.discord_id = k.discord_id
      WHERE k.id = ? AND k.key_hash = ? AND k.revoked_at IS NULL`,
@@ -126,14 +130,16 @@ export async function getApiKeyDetails(
  * read of a user with no keys takes a gap lock that deadlocks with another user doing the same.
  * @param conn Connection inside a transaction.
  * @param discordId Discord snowflake of the key owner.
- * @returns Resolves once the lock is held.
+ * @returns The owner's `session_generation`, current while the lock is held.
  */
-export async function lockKeyOwner(conn: mysql.PoolConnection, discordId: string): Promise<void> {
+export async function lockKeyOwner(conn: mysql.PoolConnection, discordId: string): Promise<number> {
   const [rows] = await conn.execute<mysql.RowDataPacket[]>(
-    'SELECT discord_id FROM `user` WHERE discord_id = ? FOR UPDATE',
+    'SELECT session_generation FROM `user` WHERE discord_id = ? FOR UPDATE',
     [discordId],
   );
-  if (rows.length === 0) throw new Error('Cannot change API keys: no such user');
+  const row = rows[0];
+  if (!row) throw new Error('Cannot change API keys: no such user');
+  return Number(row.session_generation);
 }
 
 /**

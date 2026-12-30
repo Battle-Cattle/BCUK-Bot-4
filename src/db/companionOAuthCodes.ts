@@ -16,6 +16,8 @@ export interface CodeGrant {
   keyName: string;
   /** What the user allowed the key to do. */
   permissions: readonly ApiPermission[];
+  /** The user's `session_generation` in the session that allowed the login; the exchange refuses it once it moves on. */
+  sessionGeneration: number;
 }
 
 /**
@@ -23,15 +25,19 @@ export interface CodeGrant {
  * Only the SHA-256 hash is persisted. The expiry is computed by the DB server
  * (`DATE_ADD(NOW(), ...)`) rather than the app clock, so it stays consistent with
  * `consumeCodeOnConnection`'s `expires_at > NOW()` check even if the app and DB clocks drift.
- * @param grant - The user, PKCE challenge, key name and permissions the code carries.
+ * @param grant - The user, PKCE challenge, key name, permissions and session generation the code carries.
  * @returns The plaintext code (only ever returned here — only the hash is stored).
  */
 export async function createCode(grant: CodeGrant): Promise<string> {
   const { secret: plain, hash } = generateSecretAndHash(24);
   await getPool().execute(
-    `INSERT INTO companion_oauth_codes (code_hash, discord_id, expires_at, used_at, code_challenge, key_name, permissions)
-     VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? SECOND), NULL, ?, ?, ?)`,
-    [hash, grant.discordId, CODE_TTL_SECONDS, grant.codeChallenge, grant.keyName, grant.permissions.join(' ')],
+    `INSERT INTO companion_oauth_codes (code_hash, discord_id, expires_at, used_at, code_challenge, key_name, permissions,
+       session_generation)
+     VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? SECOND), NULL, ?, ?, ?, ?)`,
+    [
+      hash, grant.discordId, CODE_TTL_SECONDS, grant.codeChallenge, grant.keyName, grant.permissions.join(' '),
+      grant.sessionGeneration,
+    ],
   );
   return plain;
 }
@@ -58,7 +64,7 @@ export function pkceS256Challenge(codeVerifier: string): string {
  * @param conn - Transaction connection to run the queries on.
  * @param hash - SHA-256 hash of the plaintext code.
  * @param verifierChallenge - S256 challenge of the presented code verifier, or null if none was sent.
- * @returns The code's user, key name and permissions, or null if invalid/expired/already used, or
+ * @returns The code's user, key name, permissions and session generation, or null if invalid/expired/already used, or
  *   its PKCE challenge doesn't match.
  */
 async function consumeCodeOnConnection(
@@ -75,7 +81,7 @@ async function consumeCodeOnConnection(
 
   const [rows] = await conn.execute<mysql.RowDataPacket[]>(
     // A locking read, so no snapshot is taken before the key owner is locked (see lockKeyOwner).
-    `SELECT discord_id, key_name, permissions FROM companion_oauth_codes WHERE code_hash = ? FOR UPDATE`,
+    `SELECT discord_id, key_name, permissions, session_generation FROM companion_oauth_codes WHERE code_hash = ? FOR UPDATE`,
     [hash],
   );
   const row = rows[0];
@@ -84,6 +90,7 @@ async function consumeCodeOnConnection(
     discordId: String(row.discord_id),
     keyName: String(row.key_name),
     permissions: String(row.permissions).split(' ').filter(isApiPermission),
+    sessionGeneration: Number(row.session_generation),
   };
 }
 
@@ -97,13 +104,14 @@ export interface CompanionTokenExchange {
 /**
  * Atomically exchanges a login code for a new key: marks the code used and creates the key the code
  * describes, in one DB transaction, so a failure creating the key rolls back the "used" mark instead
- * of permanently burning the code. The user's other keys are left alone.
+ * of permanently burning the code. The user's other keys are left alone. A code allowed by a session
+ * that has since been signed out ("sign out other sessions") makes no key.
  *
  * @param code - Plaintext code presented by the app.
  * @param codeVerifier - The app's PKCE code verifier, or null if it didn't send one. Required when
  *   the code was issued with a challenge.
  * @returns The plaintext key and its owner's Discord ID, or null if the code is
- *   invalid/expired/already used, or fails its PKCE check.
+ *   invalid/expired/already used, fails its PKCE check, or its session has been signed out.
  * @throws {ApiKeyLimitError} when the user holds as many keys as they can; the code stays unused.
  */
 export async function exchangeCodeForToken(code: string, codeVerifier: string | null = null): Promise<CompanionTokenExchange | null> {
@@ -116,7 +124,8 @@ export async function exchangeCodeForToken(code: string, codeVerifier: string | 
       // Throwing (rather than returning null) rolls back the "used" mark applied above, so a row
       // that vanishes between the UPDATE and the SELECT doesn't burn the code with no key to show.
       if (!grant) throw new CodeNotFoundError();
-      await lockKeyOwner(conn, grant.discordId);
+      // Read under the lock, which a sign-out has to wait for, so none can land between this and the key.
+      if ((await lockKeyOwner(conn, grant.discordId)) !== grant.sessionGeneration) throw new CodeNotFoundError();
       const { secret } = await insertApiKey(conn, {
         discordId: grant.discordId, name: grant.keyName, origin: 'app_login', permissions: grant.permissions,
       });

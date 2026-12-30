@@ -43,10 +43,11 @@ beforeEach(() => {
 const GRANT = {
   discordId: '123', codeChallenge: null as string | null, keyName: 'Deck',
   permissions: ['sfx.play', 'companion.events'] as const,
+  sessionGeneration: 3,
 };
 
 /** The row a consumed code reads back as. */
-const CODE_ROW = { discord_id: '42', key_name: 'Deck', permissions: 'sfx.play made.up companion.events' };
+const CODE_ROW = { discord_id: '42', key_name: 'Deck', permissions: 'sfx.play made.up companion.events', session_generation: 3 };
 
 // ─── createCode ───────────────────────────────────────────────────────────────
 
@@ -62,7 +63,7 @@ describe('createCode', () => {
     expect(params[0]).toBe(sha256hex(plain));
     expect(params[1]).toBe('123');
     expect(params[2]).toBe(60);
-    expect(params.slice(3)).toEqual([null, 'Deck', 'sfx.play companion.events']);
+    expect(params.slice(3)).toEqual([null, 'Deck', 'sfx.play companion.events', 3]);
   });
 
   it('stores the PKCE challenge with the code when one was sent', async () => {
@@ -117,7 +118,7 @@ describe('exchangeCodeForToken', () => {
       .fn()
       .mockResolvedValueOnce([{ affectedRows: 1 }])
       .mockResolvedValueOnce([[CODE_ROW]])
-      .mockResolvedValueOnce([[{ discord_id: '42' }]]) // owner lock
+      .mockResolvedValueOnce([[{ session_generation: 3 }]]) // owner lock
       .mockResolvedValueOnce([[{ n: 0 }]]) // keys held
       .mockResolvedValue([{ insertId: 7 }]);
     const conn = buildConn({ execute });
@@ -137,6 +138,22 @@ describe('exchangeCodeForToken', () => {
     expect(calls[4]![1][4]).toBe('app_login');
     expect(calls.slice(5).map((call) => call[1])).toEqual([[7, 'sfx.play'], [7, 'companion.events']]);
     expect(calls.some((call) => call[0].includes('revoked_at = NOW()'))).toBe(false);
+  });
+
+  it('makes no key when the user signed out other sessions after allowing the login', async () => {
+    const execute = vi
+      .fn()
+      .mockResolvedValueOnce([{ affectedRows: 1 }])
+      .mockResolvedValueOnce([[CODE_ROW]])
+      .mockResolvedValueOnce([[{ session_generation: 4 }]]);
+    const conn = buildConn({ execute });
+    vi.mocked(getPool).mockReturnValue({ getConnection: vi.fn().mockResolvedValue(conn) } as any);
+
+    expect(await exchangeCodeForToken('good-code')).toBeNull();
+
+    expect(execute).toHaveBeenCalledTimes(3);
+    expect(conn.rollback).toHaveBeenCalledTimes(1);
+    expect(conn.commit).not.toHaveBeenCalled();
   });
 
   it('rolls back and rethrows if issuing the token fails, leaving the code unconsumed for retry', async () => {

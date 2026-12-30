@@ -4,7 +4,7 @@ import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
 import { deleteDeadApiKeys, findActiveKeyByHash, getApiKeyDetails, touchApiKeys } from './apiKeys';
 import { ApiKeyNotFoundError, listApiKeys, reactivateApiKey, revokeApiKeyById, updateApiKey } from './apiKeyManagement';
-import { findDiscordIdByTokenHash } from './companionTokens';
+import { findCompanionKeyByHash } from './companionTokens';
 import { makeKey } from '../test-utils/apiKeyRows';
 import { insertRow } from '../test-utils/realDbRows';
 
@@ -36,11 +36,11 @@ describe('API key expiry (real MySQL)', () => {
 
     await lastUsed(id, `${days * 24 * 60 - 1} MINUTE`, days);
     await expect(findActiveKeyByHash(hash)).resolves.toMatchObject({ expired: false, stale: true });
-    await expect(findDiscordIdByTokenHash(hash)).resolves.toBe(discordId);
+    await expect(findCompanionKeyByHash(hash)).resolves.toMatchObject({ discordId });
 
     await lastUsed(id, `${days * 24 * 60 + 1} MINUTE`, days);
     await expect(findActiveKeyByHash(hash)).resolves.toEqual({ expired: true });
-    await expect(findDiscordIdByTokenHash(hash)).resolves.toBeNull();
+    await expect(findCompanionKeyByHash(hash)).resolves.toBeNull();
   });
 
   it('writes a key\'s use once an hour, and never brings an expired or revoked key back', async () => {

@@ -1,9 +1,10 @@
 import { createLogger } from '../../shared/logger';
 import { Router } from 'express';
 import { requireApiPermission } from '../apiKeyAuth';
+import { endStreamWithKey } from '../companionStreamExpiry';
 import { COMPANION_MAX_SSE_PER_TOKEN, COMPANION_MAX_SSE_PER_USER } from '../../shared/config';
 import { recheckCompanionAcks, registerConnectedCompanionKeys } from '../../shared/companionAckRecipients';
-import { getStreamerByDiscordId, getRecentStreamerEvents, findDiscordIdByTokenHash } from '../../db';
+import { getStreamerByDiscordId, getRecentStreamerEvents } from '../../db';
 import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
 import { attachSseConnection, broadcastToChannel, onConnectionCountChange } from './sseChannel';
 import type {
@@ -115,14 +116,15 @@ export function disconnectCompanionKeys(discordId: string, keyIds: readonly numb
  * `requireApiPermission`'s token check and this handler's connection admission aren't atomic —
  * a revoke landing in that gap (e.g. a revoke on the API Keys page, which only closes connections
  * already registered at the moment it runs) would otherwise leave a newly-admitted connection
- * open indefinitely, since nothing re-checks the token afterward. Closes that race by
+ * open. `endStreamWithKey` closes that race by
  * re-verifying immediately after attaching that the *exact* presented token (`req.apiKey!.hash`,
  * not just "some active token for this Discord ID") is still active, and ending the connection if
  * not — binding to the specific credential, rather than the Discord ID alone, also covers the
  * revoke-then-reissue case: a connection authenticated by an old, now-dead token must not be
  * allowed to keep streaming just because the same user has since issued a new one. Fails closed
  * (ends the connection) if the re-check itself errors, since an unconfirmed credential shouldn't
- * default to trusted for a security check.
+ * default to trusted for a security check. It then checks again as the key is due to expire, so a
+ * stream never outlives its key.
  * @param req - Express request; `req.apiKey` is set by
  *   `requireApiPermission`.
  * @param res - Express response; upgraded to a `text/event-stream` connection by
@@ -141,13 +143,7 @@ router.get('/events', ...requireApiPermission('companion.events'), async (req, r
   // In the same tick as the attach, so no key change can see the connection without its key.
   connectionKeys.set(res, keyId);
 
-  try {
-    const stillActive = await findDiscordIdByTokenHash(tokenHash);
-    if (stillActive === null) res.end();
-  } catch (err) {
-    log.error(`Failed to re-verify companion token for discord ${discordId} after connecting:`, err);
-    res.end();
-  }
+  await endStreamWithKey(res, tokenHash);
 });
 
 /**

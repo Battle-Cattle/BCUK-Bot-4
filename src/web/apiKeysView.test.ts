@@ -51,6 +51,12 @@ describe('views/api-keys.ejs', () => {
     expect(ticked(html, '/api-keys/create')).toEqual(API_PERMISSIONS.filter((p) => p !== 'companion.events'));
   });
 
+  it('says a key won\'t need making by hand once apps log in through the browser', async () => {
+    const html = await render();
+
+    expect(html).toContain('logging in through your browser, you won\'t need to create a key by hand');
+  });
+
   it.each([
     ['approved', 'action="/api-keys/access/revoke"', 'action="/api-keys/access/request"'],
     ['pending', 'Waiting for an Admin', 'action="/api-keys/access/'],

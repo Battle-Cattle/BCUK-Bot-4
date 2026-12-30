@@ -13,20 +13,23 @@ vi.hoisted(() => {
 });
 vi.mock('../../db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../db')>()),
-  findActiveKeyByHash: vi.fn(async () => ({ expired: false, stale: false, id: 1, discordId: '42', permissions: [] })),
+  findActiveKeyByHash: vi.fn(async () => ({ expired: false, stale: false, expiresInSeconds: 3600, id: 1, discordId: '42', permissions: [] })),
   getApiKeyDetails: vi.fn(async () => ({ name: 'Stream Deck', ownerName: null, expiresAt: new Date() })),
   getApiKeyServers: vi.fn(async () => []),
+  touchApiKeys: vi.fn(async () => {}),
+  createApiKey: vi.fn(),
 }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => mockLogger() }));
 vi.mock('../../shared/rateLimitLog', () => ({ recordRateLimitedPath: vi.fn() }));
 
 import { mountRoutes } from './index';
+import { createApiKey } from '../../db';
 import { ACCEPTED_PERMISSIONS, type PermissionCheck } from '../apiKeyAuth';
 import { streamdeckUserLimiter } from '../rateLimits';
 
 /**
  * The routes with no permission check: the code exchange is how an app gets a key, and any key may
- * log itself out (authenticated in companionAuth.test.ts).
+ * active one may log itself out (authenticated in companionAuth.test.ts).
  */
 const NO_KEY = ['POST /api/companion/oauth/token', 'POST /api/companion/token/revoke'];
 
@@ -128,5 +131,20 @@ describe('GET /api/key among the other routes', () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, name: 'Stream Deck' });
+  });
+});
+
+describe('the panel\'s key forms', () => {
+  it('make no key for a request carrying only a Bearer key', async () => {
+    const app = express();
+    app.use((req, _res, next) => { req.session = {} as typeof req.session; next(); });
+    mountRoutes(app, { streamdeckLimiter: (_req, _res, next) => next() });
+
+    const res = await request(app).post('/api-keys/create').set('Authorization', 'Bearer tok')
+      .type('form').send({ name: 'Mine', permissions: 'sfx.play', inactivity_days: '30', create_marker: '0' });
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toMatch(/login/);
+    expect(createApiKey).not.toHaveBeenCalled();
   });
 });

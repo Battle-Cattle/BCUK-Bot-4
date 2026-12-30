@@ -5,18 +5,25 @@ import { COMPANION_PERMISSION } from '../shared/apiPermissions';
 
 // A "companion token" is an `api_key` row holding `companion.events`.
 
+/** An active companion key: whose it is and how long it has left unused. */
+export interface CompanionKey {
+  discordId: string;
+  expiresInSeconds: number;
+}
+
 /**
- * Looks up the Discord ID owning an active (non-revoked, unexpired) companion token by its SHA-256 hash. The
- * key must hold `companion.events`, so a Stream Deck key is refused. A member removed from their
- * last guild is refused without their token being revoked (see `findActiveKeyByHash`), so it
- * works again if they are added back.
+ * Looks up an active (non-revoked, unexpired) companion token by its SHA-256 hash. The key must hold
+ * `companion.events`, so a Stream Deck key is refused. A member removed from their last guild is
+ * refused without their token being revoked (see `findActiveKeyByHash`), so it works again if they
+ * are added back.
  *
  * @param hash - SHA-256 hash of the submitted plaintext token.
- * @returns The owning Discord ID, or null if no active token of a member with access matches.
+ * @returns The key's owner and remaining time, or null if no active token of a member with access matches.
  */
-export async function findDiscordIdByTokenHash(hash: string): Promise<string | null> {
+export async function findCompanionKeyByHash(hash: string): Promise<CompanionKey | null> {
   const key = await findActiveKeyByHash(hash);
-  return key && !key.expired && key.permissions.includes(COMPANION_PERMISSION) ? key.discordId : null;
+  if (!key || key.expired || !key.permissions.includes(COMPANION_PERMISSION)) return null;
+  return { discordId: key.discordId, expiresInSeconds: key.expiresInSeconds };
 }
 
 /**

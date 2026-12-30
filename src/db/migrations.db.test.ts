@@ -4,7 +4,7 @@ import path from 'path';
 import { describe, it, expect } from 'vitest';
 import type mysql from 'mysql2/promise';
 import { createHash } from 'node:crypto';
-import { findDiscordIdByTokenHash } from './companionTokens';
+import { findCompanionKeyByHash } from './companionTokens';
 import { getApprovedGuildIdsForKey, isKeyApprovedForGuild } from './streamdeckKeys';
 import { getPool } from './pool';
 import { runMigrations } from './migrations';
@@ -170,11 +170,11 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
       await runMigrations();
 
       const deck = await findUsableKey(hashOf('deck-member'));
-      expect(deck?.discordId).toBe(MEMBER);
+      expect(deck?.discordId).toMatchObject({ discordId: MEMBER });
       expect((await findUsableKey(hashOf('deck-neighbour')))?.discordId).toBe(NEIGHBOUR);
-      expect(await findDiscordIdByTokenHash(hashOf('app-member'))).toBe(MEMBER);
-      expect(await findDiscordIdByTokenHash(hashOf('app-neighbour'))).toBeNull();
-      expect(await findDiscordIdByTokenHash(hashOf('deck-member'))).toBeNull();
+      expect(await findCompanionKeyByHash(hashOf('app-member'))).toMatchObject({ discordId: MEMBER });
+      expect(await findCompanionKeyByHash(hashOf('app-neighbour'))).toBeNull();
+      expect(await findCompanionKeyByHash(hashOf('deck-member'))).toBeNull();
       // Their approval was never revoked in this server, so the ported key may act there.
       expect(await isKeyApprovedForGuild(deck!.id, GUILDS[1]!)).toBe(true);
       expect(await getApprovedGuildIdsForKey(deck!.id)).toEqual([GUILDS[1]]);

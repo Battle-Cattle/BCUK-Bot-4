@@ -418,7 +418,7 @@ describe('GET /discord/callback', () => {
   });
 
   /** A callback with a pending app login; returns the response and the session as it was left. */
-  async function appCallback(returnTo: string | undefined, expiresIn = 60_000): Promise<{ res: any; session: any }> {
+  async function appCallback(returnTo: string | undefined, expiresIn = 60_000, signedIn?: object): Promise<{ res: any; session: any }> {
     mockFetch([
       { ok: true, json: () => Promise.resolve({ access_token: 'tok' }) },
       { ok: true, json: () => Promise.resolve({ id: '111', username: 'alice', avatar: null }) },
@@ -434,6 +434,7 @@ describe('GET /discord/callback', () => {
         companionOAuth: { redirectUri: 'http://127.0.0.1:9999/callback', appState: 'appstate1', expiresAt: Date.now() + expiresIn },
         regenerate,
         save: vi.fn((cb: (err: null) => void) => cb(null)),
+        ...(signedIn && { user: signedIn }),
       };
       session = req.session;
       next();
@@ -453,6 +454,17 @@ describe('GET /discord/callback', () => {
     expect(session.companionOAuth).toBeUndefined();
     expect(session.user).toBeUndefined();
     expect(session.regenerated).toBe(1);
+    expect(createCode).not.toHaveBeenCalled();
+  });
+
+  it('asks a signed-in browser for consent too, leaving its dashboard session alone', async () => {
+    const signedIn = { discordId: '999', discordName: 'Someone else', accessLevel: AccessLevel.USER };
+
+    const { res, session } = await appCallback('/companion/consent', 60_000, signedIn);
+
+    expect(res.headers.location).toBe('/companion/consent');
+    expect(session.companionConsent).toMatchObject({ discordId: '111' });
+    expect(session.user).toEqual(signedIn);
     expect(createCode).not.toHaveBeenCalled();
   });
 

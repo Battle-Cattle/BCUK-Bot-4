@@ -219,6 +219,8 @@ async function allow(req: Request, consent: Consent): Promise<string> {
     codeChallenge: consent.codeChallenge,
     keyName: appKeyName(consent),
     permissions,
+    // A sign-out from here on leaves the code unable to make a key.
+    sessionGeneration: consent.sessionGeneration,
   });
   return appUrl(consent, { code });
 }

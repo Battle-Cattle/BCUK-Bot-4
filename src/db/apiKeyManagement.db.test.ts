@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { createHash } from 'node:crypto';
 import type mysql from 'mysql2/promise';
 import { getPool } from './pool';
 import {
@@ -8,10 +9,11 @@ import {
 import { API_KEY_LIMIT, ApiKeyLimitError } from './apiKeys';
 import { createCode, exchangeCodeForToken } from './companionOAuthCodes';
 import { insertRow } from '../test-utils/realDbRows';
-import { makeKey } from '../test-utils/apiKeyRows';
+import { findUsableKey, makeKey } from '../test-utils/apiKeyRows';
 
 // The panel's key changes against a real MySQL (npm run test:db).
 
+const sha256 = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const settings = { name: 'Deck', permissions: ['sfx.play' as const], inactivityDays: 30 };
 const newUser = async () => String((await insertRow('user')).discord_id);
 const list = async (discordId: string) => (await listApiKeys(discordId, '0')).keys;
@@ -41,7 +43,7 @@ describe('createApiKey (real MySQL)', () => {
 
     const results = await Promise.allSettled([
       createApiKey(discordId, settings, createMarker),
-      createCode({ discordId, codeChallenge: null, keyName: 'App', permissions: ['companion.events'] }).then((code) => exchangeCodeForToken(code)),
+      createCode({ discordId, codeChallenge: null, keyName: 'App', permissions: ['companion.events'], sessionGeneration: 0 }).then((code) => exchangeCodeForToken(code)),
     ]);
 
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
@@ -96,6 +98,16 @@ describe('changing a key (real MySQL)', () => {
     await expect(revokeAllApiKeys(other)).resolves.toEqual([]);
 
     expect(await list(owner)).toEqual(before);
+  });
+
+  it('stops a revoked key authenticating, and leaves its sibling working', async () => {
+    const discordId = await newUser();
+    const [gone, kept] = [await makeKey(discordId), await makeKey(discordId)];
+
+    await revokeApiKeyById(discordId, gone.id);
+
+    expect(await findUsableKey(sha256(gone.secret))).toBeNull();
+    expect(await findUsableKey(sha256(kept.secret))).toMatchObject({ id: kept.id });
   });
 
   it('revokes every key at once', async () => {

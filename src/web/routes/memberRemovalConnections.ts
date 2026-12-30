@@ -14,7 +14,7 @@ const log = createLogger('Web');
 /**
  * Closes a member's open companion app event streams and own-channel stats streams once they have no panel access left: no
  * guild membership and not the bot owner. Their token is already refused from then on (see
- * `findDiscordIdByTokenHash`), but a stream opened before the removal would otherwise stay open.
+ * `findCompanionKeyByHash`), but a stream opened before the removal would otherwise stay open.
  * A failed lookup is logged, never thrown: the removal itself succeeded, and the token is refused
  * on its next use anyway.
  * @param discordId - Discord snowflake of the member just removed from a guild.
