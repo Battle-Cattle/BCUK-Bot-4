@@ -21,7 +21,8 @@ const LOOKUP_TIMEOUT_MS = 10 * 1000;
  * Checks an open stream's key now, and again when it is due to expire (at least hourly), until the
  * stream is torn down. A key that is revoked, replaced, expired or no longer holds `companion.events` ends
  * the stream; one renewed since the last check keeps it. If the first check fails the stream is ended,
- * as nothing vouches for it. A later failure is retried, but never past the expiry last read.
+ * as nothing vouches for it. A later failure is retried until the expiry last read; a lookup
+ * stalling at that point can hold the stream open for up to `LOOKUP_TIMEOUT_MS` more.
  * @param res - The open event stream, already attached with `attachSseConnection`.
  * @param keyHash - Hash of the secret the stream authenticated with.
  * @returns Resolves once the first check has run.
@@ -36,10 +37,6 @@ export async function endStreamWithKey(res: Response, keyHash: string): Promise<
     closed = true;
     clearTimeout(timer);
   };
-  // Both are needed: close and error events don't run the chained cleanup, and a failed write can
-  // tear the stream down without either.
-  res.on('close', stop);
-  res.on('error', stop);
   if (!chainConnectionCleanup(res, stop)) stop();
 
   /**

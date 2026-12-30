@@ -188,16 +188,13 @@ function sendSseHandshake(res: Response): void {
  * {@link SSE_MAX_PENDING_BYTES} queued, runs `cleanup` (and drops a backlogged socket) so nothing
  * is left running or buffering for a dead or stalled connection.
  * @param res - The SSE response to ping.
- * @param cleanup - Idempotent teardown (clears this interval and evicts the client), run on a
- *   failed ping write when no extended teardown is registered for `res` (see {@link chainConnectionCleanup}).
+ * @param teardown - Ends the connection, including anything chained onto it (see {@link chainConnectionCleanup}).
  * @returns The interval handle, so the caller can also clear it on a normal close/error event.
  */
-function startKeepalive(res: Response, cleanup: () => void): NodeJS.Timeout {
+function startKeepalive(res: Response, teardown: () => void): NodeJS.Timeout {
   return setInterval(() => {
     if (writeWithinPendingLimit(res, () => res.write(': ping\n\n'))) return;
-    // The registered cleanup, not the local one: chainConnectionCleanup may have extended it, and a failed ping can
-    // fire no close/error event for those extras to ride on. It is gone once cleanup has run, hence the fallback.
-    (connectionCleanups.get(res) ?? cleanup)();
+    teardown();
     dropBackloggedClient(res);
   }, KEEPALIVE_INTERVAL_MS);
 }
@@ -375,10 +372,13 @@ export function attachSseConnection<K>(
     removeClient(connections, key, res);
   };
   connectionCleanups.set(res, cleanup);
+  // The registered cleanup, not the local one: chainConnectionCleanup may have extended it. It is gone once it
+  // has run, hence the fallback, which does nothing the second time.
+  const teardown = (): void => (connectionCleanups.get(res) ?? cleanup)();
 
-  req.on('close', cleanup);
-  res.on('close', cleanup);
-  res.on('error', cleanup);
+  req.on('close', teardown);
+  res.on('close', teardown);
+  res.on('error', teardown);
 
   try {
     sendSseHandshake(res);
@@ -387,7 +387,7 @@ export function attachSseConnection<K>(
     throw err;
   }
 
-  keepalive = startKeepalive(res, cleanup);
+  keepalive = startKeepalive(res, teardown);
   return true;
 }
 

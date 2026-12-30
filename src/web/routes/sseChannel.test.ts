@@ -1180,6 +1180,29 @@ describe('keepalive — chained cleanup', () => {
 });
 
 describe('chainConnectionCleanup', () => {
+  it.each(['request close', 'response close', 'response error'] as const)(
+    'runs the extra teardown once on a %s event',
+    (event) => {
+      const { req, triggerClose } = makeReq('k');
+      const res = makeRes();
+      attachSseConnection(req as any, res as any, { connections, key: 'k', maxPerChannel: 5 });
+      const extra = vi.fn();
+      expect(chainConnectionCleanup(res as any, extra)).toBe(true);
+      const emit = {
+        'request close': triggerClose, 'response close': res.triggerResClose, 'response error': res.triggerResError,
+      }[event];
+
+      emit();
+      expect(extra).toHaveBeenCalledOnce();
+      expect(connections.has('k')).toBe(false);
+
+      triggerClose();
+      res.triggerResClose();
+      res.triggerResError();
+      expect(extra).toHaveBeenCalledOnce();
+    },
+  );
+
   it('returns false and chains nothing for a response that was never attached', () => {
     const extra = vi.fn();
     expect(chainConnectionCleanup(makeRes() as any, extra)).toBe(false);
