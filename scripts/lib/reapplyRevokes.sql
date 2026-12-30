@@ -19,6 +19,13 @@ DELETE r FROM api_key_permission r
  WHERE b.api_key_id IS NULL;
 SELECT CONCAT('API key permissions removed: ', ROW_COUNT());
 
+-- A shorter expiry closes access too: the longer one could bring an expired key back to life.
+UPDATE api_key r
+  JOIN `__BEFORE__`.api_key b ON b.id = r.id
+   SET r.inactivity_days = b.inactivity_days
+ WHERE b.inactivity_days < r.inactivity_days;
+SELECT CONCAT('API key expiry times shortened: ', ROW_COUNT());
+
 -- A revoke since the dump also retires the secrets made before it, even once approved again.
 UPDATE api_guild_approval r
   JOIN `__BEFORE__`.api_guild_approval b ON b.discord_id = r.discord_id AND b.guild_id = r.guild_id
@@ -30,9 +37,21 @@ UPDATE api_guild_approval r
   LEFT JOIN `__BEFORE__`.api_guild_approval b ON b.discord_id = r.discord_id AND b.guild_id = r.guild_id
    SET r.last_revoked_at = IF(b.discord_id IS NULL, UTC_TIMESTAMP(3), r.last_revoked_at),
        r.status = COALESCE(b.status, 'revoked')
- WHERE r.status IN ('approved', 'pending')
-   AND (b.discord_id IS NULL OR b.status IN ('revoked', 'denied') OR (r.status = 'approved' AND b.status = 'pending'));
+ WHERE (r.status IN ('approved', 'pending')
+        AND (b.discord_id IS NULL OR b.status IN ('revoked', 'denied') OR (r.status = 'approved' AND b.status = 'pending')))
+    OR (r.status = 'revoked' AND b.status = 'denied');
 SELECT CONCAT('API server approvals withdrawn: ', ROW_COUNT());
+
+-- Asked for and refused or revoked since the dump: without the row, the refusal and the retired
+-- secrets are forgotten.
+INSERT INTO api_guild_approval (discord_id, guild_id, status, requested_at, last_revoked_at)
+SELECT b.discord_id, b.guild_id, b.status, b.requested_at, b.last_revoked_at
+  FROM `__BEFORE__`.api_guild_approval b
+  JOIN `user` u ON u.discord_id = b.discord_id
+  JOIN guild g ON g.guild_id = b.guild_id
+  LEFT JOIN api_guild_approval r ON r.discord_id = b.discord_id AND r.guild_id = b.guild_id
+ WHERE r.discord_id IS NULL AND (b.status IN ('revoked', 'denied') OR b.last_revoked_at IS NOT NULL);
+SELECT CONCAT('API server refusals and revokes restored: ', ROW_COUNT());
 
 DELETE r FROM guild_member r
   LEFT JOIN `__BEFORE__`.guild_member b ON b.guild_id = r.guild_id AND b.discord_id = r.discord_id
@@ -61,12 +80,19 @@ DELETE r FROM push_subscription r
  WHERE b.endpoint_hash IS NULL;
 SELECT CONCAT('Push notification subscriptions removed: ', ROW_COUNT());
 
--- A streamer who disconnected Twitch since the dump.
+UPDATE `user` r
+  JOIN `__BEFORE__`.`user` b ON b.discord_id = r.discord_id
+   SET r.is_twitch_bot_enabled = 0
+ WHERE r.is_twitch_bot_enabled = 1 AND b.is_twitch_bot_enabled = 0;
+SELECT CONCAT('Twitch channels the bot was turned off for: ', ROW_COUNT());
+
+-- A streamer who disconnected Twitch, or connected a different account, since the dump.
 UPDATE streamer r
   LEFT JOIN `__BEFORE__`.streamer b ON b.id = r.id AND b.discord_id = r.discord_id
    SET r.twitch_user_id = NULL, r.eventsub_access_token = NULL, r.eventsub_refresh_token = NULL,
        r.eventsub_token_expiry = NULL, r.eventsub_token_scopes = NULL
- WHERE r.eventsub_refresh_token IS NOT NULL AND b.eventsub_refresh_token IS NULL;
+ WHERE r.eventsub_refresh_token IS NOT NULL
+   AND (b.eventsub_refresh_token IS NULL OR NOT (b.twitch_user_id <=> r.twitch_user_id));
 SELECT CONCAT('Twitch connections removed: ', ROW_COUNT());
 
 COMMIT;

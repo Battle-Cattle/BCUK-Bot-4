@@ -35,7 +35,9 @@ describe.skipIf(notLinux)('reapply-revokes.sh', { timeout: SCRIPT_TEST_TIMEOUT_M
     expect(input).toContain('CREATE TABLE t');
     expect(input).toContain('LEFT JOIN `bcuk_before_restore`.api_key b');
     expect(input).not.toContain('__BEFORE__');
-    expect(calls()[0]).toContain('CREATE DATABASE IF NOT EXISTS `bcuk_before_restore`');
+    // A leftover from a cut-off run is cleared first.
+    expect(calls()[0]).toContain('DROP DATABASE IF EXISTS `bcuk_before_restore`');
+    expect(calls()[1]).toContain('CREATE DATABASE IF NOT EXISTS `bcuk_before_restore`');
     expect(calls().at(-2)).toMatch(/-N -B bcuk$/);
     expect(calls().at(-1)).toContain('DROP DATABASE IF EXISTS `bcuk_before_restore`');
   });
@@ -48,6 +50,15 @@ describe.skipIf(notLinux)('reapply-revokes.sh', { timeout: SCRIPT_TEST_TIMEOUT_M
 
     expect(result.status).not.toBe(0);
     expect(result.stdout).not.toContain('==> Done');
+    expect(calls().at(-1)).toContain('DROP DATABASE IF EXISTS `bcuk_before_restore`');
+  });
+
+  it('drops the temporary database when loading the dump fails part way', () => {
+    const result = reapply([dump], { MYSQL_IMPORT_EXIT: '3' });
+
+    expect(result.status).not.toBe(0);
+    expect(read(path.join(sandbox.state, 'mysql-input'))).not.toContain('__BEFORE__');
+    expect(read(path.join(sandbox.state, 'mysql-input'))).not.toContain('api_key');
     expect(calls().at(-1)).toContain('DROP DATABASE IF EXISTS `bcuk_before_restore`');
   });
 

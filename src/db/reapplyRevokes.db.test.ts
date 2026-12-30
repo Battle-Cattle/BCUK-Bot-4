@@ -146,4 +146,61 @@ describe('reapplyRevokes.sql (real MySQL)', () => {
     expect(await column('SELECT discord_id FROM push_subscription')).toEqual([]);
     expect(await column('SELECT is_owner FROM `user`')).toEqual([0]);
   });
+
+  it('shortens a key expiry, turns the bot off and drops a changed Twitch account', async () => {
+    const { discordId, keyId } = await memberWithAccess();
+    await getPool().execute('UPDATE `user` SET is_twitch_bot_enabled = 1 WHERE discord_id = ?', [discordId]);
+    await getPool().execute("UPDATE streamer SET twitch_user_id = 'first'");
+    await snapshot();
+    await runIn(beforeName(), `
+      UPDATE api_key SET inactivity_days = 7 WHERE id = ${keyId};
+      UPDATE \`user\` SET is_twitch_bot_enabled = 0;
+      UPDATE streamer SET twitch_user_id = 'second'`);
+
+    await reapply();
+
+    expect(await column('SELECT inactivity_days FROM api_key')).toEqual([7]);
+    expect((await column('SELECT is_twitch_bot_enabled + 0 FROM `user`')).map(Number)).toEqual([0]);
+    expect(await column('SELECT eventsub_refresh_token FROM streamer')).toEqual([null]);
+  });
+
+  it.each([
+    { restored: 'approved', before: 'denied', expected: 'denied' },
+    { restored: 'approved', before: 'pending', expected: 'pending' },
+    { restored: 'pending', before: 'revoked', expected: 'revoked' },
+    { restored: 'revoked', before: 'denied', expected: 'denied' },
+    { restored: 'pending', before: 'approved', expected: 'pending' },
+  ])('leaves a $restored approval that was $before since as $expected', async ({ restored, before, expected }) => {
+    await insertRow('api_guild_approval', { status: restored });
+    await snapshot();
+    await runIn(beforeName(), `UPDATE api_guild_approval SET status = '${before}'`);
+
+    await reapply();
+
+    expect(await column('SELECT status FROM api_guild_approval')).toEqual([expected]);
+  });
+
+  it('keeps a later revoke of an approval that was given again', async () => {
+    await insertRow('api_guild_approval', { status: 'approved' });
+    await snapshot();
+    await runIn(beforeName(), "UPDATE api_guild_approval SET last_revoked_at = '2030-01-02 03:04:05'");
+
+    await reapply();
+
+    expect(await column('SELECT status FROM api_guild_approval WHERE last_revoked_at IS NOT NULL')).toEqual(['approved']);
+  });
+
+  it('brings across a refusal of an approval asked for since, and withdraws one with no record', async () => {
+    const asked = await insertRow('api_guild_approval', { status: 'approved' });
+    await snapshot();
+    const approvalOf = `discord_id = ${asked.discord_id} AND guild_id = ${asked.guild_id}`;
+    await getPool().query(`DELETE FROM api_guild_approval WHERE ${approvalOf}`);
+    const unrecorded = await insertRow('api_guild_approval', { status: 'approved' });
+    await runIn(beforeName(), `UPDATE api_guild_approval SET status = 'denied' WHERE ${approvalOf}`);
+
+    await reapply();
+
+    expect(await column(`SELECT status FROM api_guild_approval WHERE ${approvalOf}`)).toEqual(['denied']);
+    expect(await column(`SELECT status FROM api_guild_approval WHERE discord_id = ${unrecorded.discord_id}`)).toEqual(['revoked']);
+  });
 });
