@@ -150,4 +150,6 @@ echo "==> Restored $DUMP into '$TARGET'."
 if [ -n "$PRE_RESTORE_FILE" ] && [[ "$DUMP" != *-pre-restore.sql.gz ]]; then
     echo "==> Before starting $SERVICE_NAME, take back the access removed since that dump was made:"
     printf '        bash scripts/reapply-revokes.sh %q\n' "$PRE_RESTORE_FILE"
+    echo "    If you restored more than once without running it, give the FIRST restore's pre-restore"
+    echo "    file instead. Copy that file somewhere safe: later backups can prune it."
 fi

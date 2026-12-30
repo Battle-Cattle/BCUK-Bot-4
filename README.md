@@ -186,7 +186,7 @@ sudo systemctl start bcuk-bot
 
 #### Revokes after a restore
 
-A dump holds access as it was when it was taken, so restoring it undoes every revoke and sign-out made since, including ones made between a deploy's backup and its restart. **Before starting the service**, run `bash scripts/reapply-revokes.sh <file>` with the `pre-restore` dump the restore just saved (it prints the command). It loads that dump into a temporary database, `<DB_NAME>_before_restore` (the bot's MySQL user needs `CREATE` and `DROP` on it: `GRANT ALL ON <DB_NAME>_before_restore.* TO '<user>'@'<host>'` as a MySQL admin), and then, in the restored live database:
+A dump holds access as it was when it was taken, so restoring it undoes every revoke and sign-out made since, including ones made between a deploy's backup and its restart. **Before starting the service**, run `bash scripts/reapply-revokes.sh <file>` with the `pre-restore` dump the restore just saved (it prints the command). It loads that dump into a temporary database, `<DB_NAME>_before_restore` (the bot's MySQL user needs all privileges on it. As a MySQL admin, ``GRANT ALL ON `<DB_NAME>_before_restore`.* TO '<user>'@'<host>'``, writing each `_` in the database name as `\_`, since an unescaped one matches any character), and then, in the restored live database:
 
 - signs every web session out;
 - revokes API keys that were revoked, regenerated or deleted since, and removes permissions taken off a key;
@@ -198,7 +198,7 @@ It only takes access away, prints how much it changed, and drops the temporary d
 
 - It doesn't put back other settings changed since the dump: a removed streamer is monitored again, a changed Twitch name is the old one, chat command restrictions revert, and a replaced bot chat account returns. Check these on the Admin pages.
 - If it stops with an SQL error (a dump from a much older schema, say), nothing was changed: run `mysql ... -e 'DELETE FROM sessions'` and review keys, approvals and access by hand before people use them.
-- Run `restore-db.sh` more than once, and only the **first** `pre-restore` file holds the data from before. Don't delete it until this has run.
+- Run `restore-db.sh` more than once, and only the **first** `pre-restore` file holds the data from before. Copy it out of the backup directory until this has run: later backups, the nightly one included, prune old dumps.
 - **Don't run it** if you restored because rows were lost or damaged (a bad migration emptied a table, say): it would take that access away again. Check revokes by hand instead: ask who revoked a key or signed out recently, and check the Admin pages before reopening access.
 - If there was no `pre-restore` dump (the database was empty or gone), there is nothing to compare with: run `mysql ... -e 'DELETE FROM sessions'`, then review keys, approvals and access on the Admin pages before people use them.
 

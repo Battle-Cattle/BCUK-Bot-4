@@ -30,6 +30,12 @@ fi
 source "$REPO_DIR/scripts/lib/dotenv.sh"
 load_db_settings
 require_bot_stopped
+# Two runs at once would drop and reload each other's temporary database.
+exec 9< "$REPO_DIR/scripts/reapply-revokes.sh"
+if ! flock -n 9; then
+    echo "ERROR: reapply-revokes.sh is already running. Wait for it to finish." >&2
+    exit 1
+fi
 # restore-db.sh only takes letters, digits and _ in a database name.
 BEFORE="${DB_NAME//[^A-Za-z0-9_]/_}_before_restore"
 

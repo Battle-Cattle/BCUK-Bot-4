@@ -124,8 +124,10 @@ describe.skipIf(notLinux)('restore-db.sh', { timeout: SCRIPT_TEST_TIMEOUT_MS }, 
     write(path.join(sandbox.state, 'existing-tables'), 'sessions\n');
     const result = restore([dump], 'bcuk\n');
 
-    const saved = fs.readdirSync(sandbox.backups).find((f) => f.endsWith('-pre-restore.sql.gz'))!;
+    const saved = fs.readdirSync(sandbox.backups).find((f) => f.endsWith('-pre-restore.sql.gz'));
+    if (!saved) throw new Error('no pre-restore dump was saved');
     expect(result.stdout).toContain(`bash scripts/reapply-revokes.sh ${path.join(sandbox.backups, saved)}`);
+    expect(result.stdout).toContain("give the FIRST restore's pre-restore");
   });
 
   it("doesn't offer that for a scratch database, or when undoing a restore", () => {

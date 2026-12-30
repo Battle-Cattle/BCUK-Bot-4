@@ -123,7 +123,11 @@ describe('reapplyRevokes.sql (real MySQL)', () => {
       DELETE FROM api_key WHERE id = ${deleted.keyId};
       DELETE FROM api_key_permission WHERE api_key_id = ${narrowed.keyId} AND permission = 'sfx.play'`);
     const [hashes] = await getPool().query<mysql.RowDataPacket[]>('SELECT id, key_hash FROM api_key');
-    const hashOf = (id: number) => String(hashes.find((r) => r.id === id)!.key_hash);
+    const hashOf = (id: number) => {
+      const row = hashes.find((r) => r.id === id);
+      if (!row) throw new Error(`no key ${id}`);
+      return String(row.key_hash);
+    };
 
     await reapply();
 
@@ -212,5 +216,37 @@ describe('reapplyRevokes.sql (real MySQL)', () => {
     await reapply();
 
     expect(await column('SELECT status FROM api_guild_approval WHERE last_revoked_at IS NOT NULL')).toEqual(['revoked']);
+  });
+
+  it('cancels a pending app login code', async () => {
+    await insertRow('companion_oauth_codes');
+    await snapshot();
+
+    await reapply();
+
+    expect(await column('SELECT code_hash FROM companion_oauth_codes')).toEqual([]);
+  });
+
+  it('keeps a key in use alive when carrying over its shorter expiry', async () => {
+    const { keyId } = await memberWithAccess();
+    await getPool().execute('UPDATE api_key SET last_used_at = NOW() - INTERVAL 30 DAY');
+    await snapshot();
+    await runIn(beforeName(), `UPDATE api_key SET inactivity_days = 7, last_used_at = NOW() WHERE id = ${keyId}`);
+
+    await reapply();
+
+    expect(await column('SELECT inactivity_days FROM api_key')).toEqual([7]);
+    expect((await column('SELECT last_used_at + INTERVAL inactivity_days DAY > NOW() FROM api_key')).map(Number)).toEqual([1]);
+  });
+
+  it('does not revive a key already expired in the restored data', async () => {
+    const { keyId } = await memberWithAccess();
+    await getPool().execute('UPDATE api_key SET last_used_at = NOW() - INTERVAL 100 DAY');
+    await snapshot();
+    await runIn(beforeName(), `UPDATE api_key SET inactivity_days = 7, last_used_at = NOW() WHERE id = ${keyId}`);
+
+    await reapply();
+
+    expect((await column('SELECT last_used_at + INTERVAL inactivity_days DAY > NOW() FROM api_key')).map(Number)).toEqual([0]);
   });
 });

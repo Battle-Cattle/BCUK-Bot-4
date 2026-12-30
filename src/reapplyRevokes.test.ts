@@ -62,6 +62,16 @@ describe.skipIf(notLinux)('reapply-revokes.sh', { timeout: SCRIPT_TEST_TIMEOUT_M
     expect(calls().at(-1)).toContain('DROP DATABASE IF EXISTS `bcuk_before_restore`');
   });
 
+  it('refuses while another run holds the lock', () => {
+    const result = spawnSync('bash', ['-c', 'exec 8< scripts/reapply-revokes.sh; flock -n 8; bash scripts/reapply-revokes.sh "$1"; exit $?', '_', dump], {
+      cwd: sandbox.work, env: sandbox.env, encoding: 'utf8',
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('already running');
+    expect(read(path.join(sandbox.state, 'mysql-calls'))).toBe('');
+  });
+
   it('refuses while the service is running', () => {
     write(path.join(sandbox.state, 'service-state'), 'active');
     const result = reapply([dump]);

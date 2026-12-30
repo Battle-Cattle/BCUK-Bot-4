@@ -7,6 +7,10 @@ START TRANSACTION;
 DELETE FROM sessions;
 SELECT CONCAT('Web sessions ended (everyone signs in again): ', ROW_COUNT());
 
+-- An app login code cancelled by a sign-out would pass again against the older session generation.
+DELETE FROM companion_oauth_codes;
+SELECT CONCAT('Pending app logins cancelled: ', ROW_COUNT());
+
 -- Revoked, regenerated (the old secret is back) or deleted since the dump.
 UPDATE api_key r
   LEFT JOIN `__BEFORE__`.api_key b ON b.id = r.id AND b.key_hash = r.key_hash AND b.revoked_at IS NULL
@@ -19,7 +23,14 @@ DELETE r FROM api_key_permission r
  WHERE b.api_key_id IS NULL;
 SELECT CONCAT('API key permissions removed: ', ROW_COUNT());
 
--- A shorter expiry closes access too: the longer one could bring an expired key back to life.
+-- A shorter expiry closes access too: the longer one could bring an expired key back to life. It
+-- counts from the last use, so a key still live takes the newer last use with it, or the shorter
+-- limit would expire a key that is in use.
+UPDATE api_key r
+  JOIN `__BEFORE__`.api_key b ON b.id = r.id AND b.key_hash = r.key_hash
+   SET r.last_used_at = b.last_used_at
+ WHERE b.inactivity_days < r.inactivity_days AND b.last_used_at > r.last_used_at
+   AND r.last_used_at + INTERVAL r.inactivity_days DAY > NOW();
 UPDATE api_key r
   JOIN `__BEFORE__`.api_key b ON b.id = r.id
    SET r.inactivity_days = b.inactivity_days
