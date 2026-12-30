@@ -130,16 +130,22 @@ describe.skipIf(notLinux)('restore-db.sh', { timeout: SCRIPT_TEST_TIMEOUT_MS }, 
     expect(result.stdout).toContain("give the FIRST restore's pre-restore");
   });
 
-  it("doesn't offer that for a scratch database, or when undoing a restore", () => {
+  it("doesn't offer that for a scratch database", () => {
     write(path.join(sandbox.state, 'existing-tables'), 'sessions\n');
-    expect(restore([dump, 'bcuk_restore_test'], 'bcuk_restore_test\n').stdout).not.toContain('reapply-revokes');
 
+    expect(restore([dump, 'bcuk_restore_test'], 'bcuk_restore_test\n').stdout).not.toContain('reapply-revokes');
+  });
+
+  it('says when to take revokes back after restoring a pre-restore dump', () => {
+    write(path.join(sandbox.state, 'existing-tables'), 'sessions\n');
     const earlier = path.join(sandbox.root, 'bcuk-20200101T000000Z-1-pre-restore.sql.gz');
     fs.copyFileSync(dump, earlier);
     const undo = restore([earlier], 'bcuk\n');
 
     expect(undo.status).toBe(0);
-    expect(undo.stdout).not.toContain('reapply-revokes');
+    expect(undo.stdout).toContain("there's nothing more to do");
+    expect(undo.stdout).toContain('If the bot has run since');
+    expect(undo.stdout).toContain('bash scripts/reapply-revokes.sh');
   });
 
   it('changes nothing when the live database cannot be saved first', () => {

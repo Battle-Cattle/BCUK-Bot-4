@@ -145,10 +145,16 @@ fi
 echo "==> Restoring into '$TARGET'..."
 gzip -dc "$RESTORE_SOURCE" | mysql --defaults-extra-file="$CREDENTIALS" "$TARGET"
 echo "==> Restored $DUMP into '$TARGET'."
-# The older data brings back what was revoked since it was dumped. Not offered after restoring a
-# "pre-restore" dump, which undoes an earlier restore: the saved data is then the older of the two.
-if [ -n "$PRE_RESTORE_FILE" ] && [[ "$DUMP" != *-pre-restore.sql.gz ]]; then
-    echo "==> Before starting $SERVICE_NAME, take back the access removed since that dump was made:"
+# The older data brings back what was revoked since it was dumped. A "pre-restore" dump is restored
+# either to undo a restore straight away, when the saved data is the older of the two, or later on,
+# when it isn't: only the operator knows which, so say both.
+if [ -n "$PRE_RESTORE_FILE" ]; then
+    if [[ "$DUMP" == *-pre-restore.sql.gz ]]; then
+        echo "==> If this only undoes a restore, and the bot hasn't run since that one, there's nothing more to do."
+        echo "    If the bot has run since $DUMP was saved, run this before starting $SERVICE_NAME:"
+    else
+        echo "==> Before starting $SERVICE_NAME, take back the access removed since that dump was made:"
+    fi
     printf '        bash scripts/reapply-revokes.sh %q\n' "$PRE_RESTORE_FILE"
     echo "    If you restored more than once without running it, give the FIRST restore's pre-restore"
     echo "    file instead. Copy that file somewhere safe: later backups can prune it."

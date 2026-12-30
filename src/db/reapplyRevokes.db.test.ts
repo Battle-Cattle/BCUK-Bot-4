@@ -85,7 +85,7 @@ describe('reapplyRevokes.sql (real MySQL)', () => {
     expect(await column('SELECT access_level FROM guild_member')).toEqual([2]);
     expect(await column('SELECT discord_id FROM webauthn_credentials')).toEqual([discordId]);
     expect(await column('SELECT eventsub_refresh_token FROM streamer')).toEqual(['stored']);
-    expect(await column('SELECT COUNT(*) FROM api_key_permission')).not.toEqual([0]);
+    expect(await column('SELECT COUNT(*) FROM api_key_permission')).toEqual(['6']);
   });
 
   it('takes away what was revoked since the restored data, and leaves the rest', async () => {
