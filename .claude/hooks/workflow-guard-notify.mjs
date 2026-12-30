@@ -1,7 +1,7 @@
 // workflow-guard-notify: decides whether PR activity returned by ReadNotifications gets the reminder to dispatch
 // pr-triage. Split from workflow-guard.mjs, which calls `triageReminder` in its notify mode. It skips echoes of the
 // session's own comments, bots' in-place comment edits, CodeRabbit's skip notices, Qlty's no-coverage-change comment,
-// check_suite.completed, CodeRabbit marking a finding addressed, a Qlty comment at 100% diff coverage, a PR turned back into a draft and a ready_for_review that follows an acceptance check recorded
+// check_suite.completed, CodeRabbit marking a finding addressed, Qlty's coverage-increase comment (its diff percentage doesn't matter: CI enforces 80% per file), a PR turned back into a draft and a ready_for_review that follows an acceptance check recorded
 // on HEAD, and never blocks anything.
 
 import { execFileSync } from 'node:child_process';
@@ -20,9 +20,6 @@ const PASSING_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
 const REVIEW_CONTENT = /actionable comment|Prompt to fix|Merge Risk|Review limit reached|Outside diff|Nitpick/i;
 /** Phrases of a Qlty comment that reports a coverage loss. */
 const COVERAGE_LOSS = /\b(?:decreas|reduc|lower|drop|declin)\w*/i;
-
-/** A Qlty coverage table whose total diff coverage is 100%, with the tags between the cells written out or JSON-escaped. */
-const FULL_DIFF_COVERAGE = /Total(?:<[^>]*>|\\u003c.{0,12}?\\u003e|\\n|\s)*100\.0%/;
 /**
  * CodeRabbit's marks that a finding is fixed, each at the start of a line of the JSON-escaped body, so a finding that
  * only quotes one doesn't match. The first is added by editing the finding; the second sits in its closing reply.
@@ -32,13 +29,15 @@ const ADDRESSED_REPLY = /(?:^|\\n)<!-- <review_comment_addressed> -->/;
 
 /**
  * Bot comments that report nothing to fix: CodeRabbit saying it skipped the PR (a draft, or only
- * path-filtered files changed) and Qlty saying the PR leaves total coverage unchanged. Each is
+ * path-filtered files changed) and Qlty saying the PR leaves total coverage unchanged or raises it, whatever
+ * its diff coverage (the requirement is 80% lines per file, which CI's test run enforces, #1692). Each is
  * matched on the bot's login and a phrase from its body; anything else from those bots (a review,
  * a rate limit, a coverage drop) still gets the reminder.
  */
 const NO_FINDING_COMMENTS = [
   { author: 'coderabbitai[bot]', marker: 'skip review by coderabbit.ai', finding: REVIEW_CONTENT },
   { author: 'qltysh[bot]', marker: 'will not change total coverage', finding: COVERAGE_LOSS },
+  { author: 'qltysh[bot]', marker: 'will increase total coverage', finding: COVERAGE_LOSS },
 ];
 
 /** Events a bot's review-thread comment comes in as when it marks the finding fixed. */
@@ -97,24 +96,14 @@ function isAddressedThread(event, body) {
 }
 
 /**
- * Whether a Qlty coverage comment reports every changed line as covered and no coverage loss.
- * @param event the parsed event
- * @param body the comment text
- * @returns true when total diff coverage is 100%
- */
-function isFullCoverage(event, body) {
-  return event.author === 'qltysh[bot]' && FULL_DIFF_COVERAGE.test(body) && !COVERAGE_LOSS.test(body);
-}
-
-/**
  * Whether a bot comment is one of the no-finding notices: it carries its marker phrase in the comment body itself
  * (not in the event's surrounding text) and none of the phrases a finding, a rate limit or a coverage loss would add.
  * @param event the parsed event
- * @returns true for a CodeRabbit skip notice or a Qlty no-change comment
+ * @returns true for a CodeRabbit skip notice or addressed mark, or a Qlty comment with no coverage loss
  */
 function isNoFindingComment(event) {
   const body = commentBody(event.chunk);
-  if (isAddressedThread(event, body) || isFullCoverage(event, body)) return true;
+  if (isAddressedThread(event, body)) return true;
   return NO_FINDING_COMMENTS.some((c) => c.author === event.author && body.includes(c.marker) && !c.finding.test(body));
 }
 

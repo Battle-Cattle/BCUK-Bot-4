@@ -21,7 +21,7 @@
 // against the session's folder, whatever `cd` the line holds, since the call names its repository itself.
 // notify adds a reminder to dispatch pr-triage when PR activity arrives; it never blocks (the rules are in workflow-guard-notify.mjs). It skips echoes of the
 // session's own comments (author = CLAUDE_GITHUB_USER or the `gh` user), bots' in-place comment edits, CodeRabbit's
-// skip notices and addressed marks, Qlty's 100% diff coverage comment (a batch of only rate limits asks for a wake-up), Qlty's no-coverage-change comment, check_suite.completed (sent only when nothing failed), a PR going back to
+// skip notices and addressed marks, Qlty's coverage-increase and no-coverage-change comments (a batch of only rate limits asks for a wake-up), check_suite.completed (sent only when nothing failed), a PR going back to
 // draft and a ready_for_review that follows a recorded acceptance check on HEAD. A skip or
 // no-change phrase counts only in the comment body and only when the body holds no review section, rate limit or coverage
 // loss; a check_suite.completed whose payload carries a failing conclusion still gets the reminder.
