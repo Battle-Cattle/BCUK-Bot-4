@@ -24,6 +24,7 @@ export const SCRIPT_TESTS = [
   'src/workflowGuard.test.ts',
   'src/deploy.*.test.ts',
   'src/restoreDb.test.ts',
+  'src/reapplyRevokes.test.ts',
   'src/backupDb.test.ts',
   'src/systemdInstaller.test.ts',
   'src/updateNode.test.ts',

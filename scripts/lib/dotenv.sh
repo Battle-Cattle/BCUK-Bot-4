@@ -41,6 +41,25 @@ check_dotenv_reader() {
     "$node" "$DOTENV_SETTING_JS" --check
 }
 
+# Exits unless the bot's service ($SERVICE_NAME) is stopped, before the live database is changed
+# under it. Only a definite "not running" passes: an error asking systemd counts as "can't tell",
+# which refuses too. A host without systemd at all has no service to check.
+require_bot_stopped() {
+    command -v systemctl > /dev/null || return 0
+    local state
+    state="$(systemctl is-active "$SERVICE_NAME" 2>/dev/null || true)"
+    case "$state" in
+        inactive|failed) ;;
+        active|activating|reloading|deactivating|refreshing)
+            echo "ERROR: $SERVICE_NAME is running. Stop it first: sudo systemctl stop $SERVICE_NAME" >&2
+            exit 1 ;;
+        *)
+            echo "ERROR: Couldn't tell whether $SERVICE_NAME is running (systemctl said '${state:-nothing}')." >&2
+            echo "       Stop it (sudo systemctl stop $SERVICE_NAME) and check: systemctl is-active $SERVICE_NAME" >&2
+            exit 1 ;;
+    esac
+}
+
 # Strips leading and trailing whitespace from $1, as config.ts's trim() does.
 trim() {
     local value="$1"

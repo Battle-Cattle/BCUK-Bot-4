@@ -273,6 +273,9 @@ stop_without_rollback() {
     else
         report "  # restore the newest backup from before this deploy (see README \"Backups\")"
     fi
+    report "  # The restore brings back what was revoked since the backup. Take it away again with the"
+    report "  # \"pre-restore\" file the restore saves and names (see README \"Backups\"):"
+    report "  bash scripts/reapply-revokes.sh <the pre-restore file>"
     report "  git reset --hard $PREVIOUS_SHA"
     if [ "$SWAPPED" -eq 1 ] && [ -d dist.old ]; then report "  rm -rf dist && mv dist.old dist"; fi
     if [ "$MOVED_NODE_MODULES" -eq 1 ] && [ -d node_modules.old ]; then

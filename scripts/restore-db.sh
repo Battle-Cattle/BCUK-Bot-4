@@ -69,21 +69,7 @@ if [ "$TARGET" != "$DB_NAME" ]; then
 fi
 
 if [ "$TARGET" = "$DB_NAME" ]; then
-    # Only a definite "not running" lets the restore go ahead: an error asking systemd counts as
-    # "can't tell", which refuses too. A host without systemd at all has no service to check.
-    if command -v systemctl > /dev/null; then
-        SERVICE_STATE="$(systemctl is-active "$SERVICE_NAME" 2>/dev/null || true)"
-        case "$SERVICE_STATE" in
-            inactive|failed) ;;
-            active|activating|reloading|deactivating|refreshing)
-                echo "ERROR: $SERVICE_NAME is running. Stop it first: sudo systemctl stop $SERVICE_NAME" >&2
-                exit 1 ;;
-            *)
-                echo "ERROR: Couldn't tell whether $SERVICE_NAME is running (systemctl said '${SERVICE_STATE:-nothing}')." >&2
-                echo "       Stop it (sudo systemctl stop $SERVICE_NAME) and check: systemctl is-active $SERVICE_NAME" >&2
-                exit 1 ;;
-        esac
-    fi
+    require_bot_stopped
     echo "This replaces everything in the live database '$TARGET' with the contents of:"
     echo "    $DUMP"
     confirm_target
@@ -106,6 +92,7 @@ count_target_objects() {
 
 # Assigned on its own line so a failed check stops the script (set -e) rather than reading as "not 0".
 LIVE_OBJECTS=""
+PRE_RESTORE_FILE=""
 if [ "$TARGET" = "$DB_NAME" ]; then LIVE_OBJECTS="$(count_target_objects)"; fi
 if [ "$LIVE_OBJECTS" = 0 ]; then
     # A rebuilt server has no database yet, and mysqldump would fail on it, blocking the restore
@@ -124,7 +111,8 @@ elif [ "$TARGET" = "$DB_NAME" ]; then
         echo "ERROR: Couldn't back up '$TARGET' before restoring; nothing was changed." >&2
         exit 1
     fi
-    echo "==> Saved the current data to $(printf '%s\n' "$PRE_RESTORE_OUTPUT" | tail -n 1)"
+    PRE_RESTORE_FILE="$(printf '%s\n' "$PRE_RESTORE_OUTPUT" | tail -n 1)"
+    echo "==> Saved the current data to $PRE_RESTORE_FILE"
     echo "    (restore that file the same way to undo this restore)."
 fi
 
@@ -157,3 +145,19 @@ fi
 echo "==> Restoring into '$TARGET'..."
 gzip -dc "$RESTORE_SOURCE" | mysql --defaults-extra-file="$CREDENTIALS" "$TARGET"
 echo "==> Restored $DUMP into '$TARGET'."
+# The older data brings back what was revoked since it was dumped. A "pre-restore" dump is restored
+# either to undo a restore straight away, when the saved data is the older of the two, or later on,
+# when it isn't: only the operator knows which, so say both.
+if [ -n "$PRE_RESTORE_FILE" ]; then
+    if [[ "$DUMP" == *-pre-restore.sql.gz ]]; then
+        echo "==> If this only undoes a restore, and the bot hasn't run since that one, there's nothing more to do."
+        echo "    If the bot has run since $DUMP was saved, run this before starting $SERVICE_NAME."
+        echo "    After an undo it also removes keys, memberships and passkeys that the undone restore had"
+        echo "    lost; to keep those, check revokes by hand instead."
+    else
+        echo "==> Before starting $SERVICE_NAME, take back the access removed since that dump was made:"
+    fi
+    printf '        bash scripts/reapply-revokes.sh %q\n' "$PRE_RESTORE_FILE"
+    echo "    If you restored more than once without running it, give the FIRST restore's pre-restore"
+    echo "    file instead. Copy that file somewhere safe: later backups can prune it."
+fi

@@ -20,6 +20,9 @@ describe.skipIf(notLinux)('deploy.sh (migrations)', { timeout: SCRIPT_TEST_TIMEO
     expect(report).toContain('NOT rolling back automatically');
     expect(report).toContain('The database records these as applied: 0002_add_thing.');
     expect(report).toMatch(/bash scripts\/restore-db\.sh ".*-pre-deploy\.sql\.gz"/);
+    // Taking back revokes comes before the reset, which may remove the script that does it.
+    expect(report).toContain('bash scripts/reapply-revokes.sh <the pre-restore file>');
+    expect(report.indexOf('reapply-revokes.sh')).toBeLessThan(report.indexOf('git reset --hard'));
     expect(report).toContain('mv dist.old dist');
     expect(report).toContain('mv node_modules.old node_modules');
   });
