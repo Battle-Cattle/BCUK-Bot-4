@@ -63,7 +63,7 @@ If any step fails, the deploy rolls back: the previous code, build and dependenc
 
 A deploy cut off outright (a power cut, or `kill -9`) gets no rollback, and can leave the previous build or dependencies only in `dist.old/` or `node_modules.old/`. The next deploy checks for that before deleting anything: it moves a `.old` copy back when the folder it came from is missing, or incomplete while the copy is complete (no `dist/index.js`, or no `node_modules/.package-lock.json`, which npm writes once an install finishes).
 
-One case doesn't roll back automatically: a failed restart in a deploy that brings new database migrations (or whose migration state the deploy can't read). By then the new build has usually run them. The previous build refuses to start against a database that records migrations it doesn't know, and a migration that failed part way leaves its earlier statements applied without recording it, which the deploy can't detect. So the deploy leaves the new build in place and prints the commands to go back by hand, starting with restoring the backup it took just before the restart, along with what `schema_migrations` records and whether a migration is still running. Fixing forward is usually quicker.
+One case doesn't roll back automatically: a failed restart in a deploy that brings new database migrations (or whose migration state the deploy can't read). By then the new build has usually run them. The previous build refuses to start against a database that records migrations it doesn't know, and a migration that failed part way leaves its earlier statements applied without recording it, which the deploy can't detect. So the deploy leaves the new build in place and prints the commands to go back by hand, starting with restoring the backup it took just before the restart and then [taking back what was revoked since](#revokes-after-a-restore), along with what `schema_migrations` records and whether a migration is still running. Fixing forward is usually quicker.
 
 The backup is required when a deploy adds migrations; otherwise a failed backup only warns. The health check needs `curl` and `ss` (from iproute2); the backup needs `mysqldump`, and the migration check `mysql` (both from `mysql-client`).
 
@@ -98,7 +98,20 @@ To change the schema:
 2. Update `DATABASE-SCHEMA.md` to match. A test replays the migrations and checks the doc lists the same tables and columns; spell column changes as `ADD COLUMN`/`DROP COLUMN`/`RENAME COLUMN`/`CHANGE COLUMN` so it can follow them.
 3. Never edit or rename a migration once it has been applied anywhere: startup fails if an applied file's checksum changes. Fix mistakes with a new migration.
 
-MySQL commits each DDL statement on its own, so a migration that fails part-way can't be rolled back, and systemd will keep retrying it on restart. Prefer one change per file, and make statements safe to re-run where you can: `CREATE TABLE IF NOT EXISTS` works, but MySQL has no `ADD COLUMN IF NOT EXISTS`, so check `information_schema` in a prepared statement when it matters. To recover, stop the service, finish or undo the failed file's changes by hand, fix the file (it isn't recorded until it succeeds), and start again.
+MySQL commits each DDL statement on its own, so a migration that fails part-way can't be rolled back, and systemd will keep retrying it on restart. Prefer one change per file, and make statements safe to re-run where you can: `CREATE TABLE IF NOT EXISTS` works, but MySQL has no `ADD COLUMN IF NOT EXISTS`, so check `information_schema` in a prepared statement when it matters. To recover a migration that failed, stop the service, finish or undo the failed file's changes by hand, fix the file (it isn't recorded until it succeeds), and start again.
+
+**A migration that ran but wasn't recorded.** If the process stops (a crash, `kill -9`, a power cut) after a migration's `ALTER TABLE` but before it is recorded, the next start runs the file again and fails on what already exists, such as `Migration <version> failed: Duplicate column name '...'`. Nothing needs restoring:
+
+1. `sudo systemctl stop bcuk-bot`
+2. Compare `migrations/<version>.sql` with the database (`SHOW CREATE TABLE <table>`), and run by hand each statement that hasn't taken effect. A statement already applied stays as it is.
+3. Record the file as applied, with its checksum (SHA-256 of the file with LF line endings), from the checkout:
+
+   ```bash
+   sed 's/\r$//' migrations/<version>.sql | sha256sum
+   mysql -h <DB_HOST> -P <DB_PORT> -u <DB_USER> -p <DB_NAME> -e "INSERT INTO schema_migrations (version, checksum) VALUES ('<version>', '<checksum>')"
+   ```
+
+4. `sudo systemctl start bcuk-bot`. Don't edit the file: the recorded checksum has to match it.
 
 ### Database tests
 
@@ -167,8 +180,24 @@ If rows stay (a streamer who is disconnected or whose connection Twitch revoked 
 ```bash
 sudo systemctl stop bcuk-bot
 bash scripts/restore-db.sh ~/bcuk-bot-backups/<file>.sql.gz
+bash scripts/reapply-revokes.sh ~/bcuk-bot-backups/<file>-pre-restore.sql.gz   # see below
 sudo systemctl start bcuk-bot
 ```
+
+#### Revokes after a restore
+
+A dump holds access as it was when it was taken, so restoring it undoes every revoke and sign-out made since, including ones made between a deploy's backup and its restart. **Before starting the service**, run `bash scripts/reapply-revokes.sh <file>` with the `pre-restore` dump the restore just saved (it prints the command). It loads that dump into a temporary database, `<DB_NAME>_before_restore` (the bot's MySQL user needs `CREATE` and `DROP` on it: `GRANT ALL ON <DB_NAME>_before_restore.* TO '<user>'@'<host>'` as a MySQL admin), and then, in the restored live database:
+
+- signs every web session out;
+- revokes API keys that were revoked, regenerated or deleted since, and removes permissions taken off a key;
+- withdraws server approvals for keys, and removes server memberships, higher access levels and the bot owner flag;
+- removes deleted passkeys and push notification subscriptions, and disconnects streamers who disconnected Twitch.
+
+It only takes access away, prints how much it changed, and drops the temporary database. Keys, passkeys and access granted since the restored dump are lost with the restore and have to be made again.
+
+- Run `restore-db.sh` more than once, and only the **first** `pre-restore` file holds the data from before. Don't delete it until this has run.
+- **Don't run it** if you restored because rows were lost or damaged (a bad migration emptied a table, say): it would take that access away again. Check revokes by hand instead: ask who revoked a key or signed out recently, and check the Admin pages before reopening access.
+- If there was no `pre-restore` dump (the database was empty or gone), there is nothing to compare with: run `mysql ... -e 'DELETE FROM sessions'`, then review keys, approvals and access on the Admin pages before people use them.
 
 Restore the upload folders from the same point in time as the dump. Once the bot starts, it removes any overlay video file that the restored database has no row for, such as one uploaded after the dump was taken, so copy aside anything you want to keep before starting it.
 

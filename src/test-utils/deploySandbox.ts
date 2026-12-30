@@ -321,7 +321,7 @@ function buildSandbox(): Sandbox {
   for (const [name, body] of Object.entries(STUBS)) write(path.join(root, 'stubs', name), fillStub(body, NODE_BIN, DOTENV_DIR), 0o755);
   run('git', ['init', '-q', '--bare', sandbox.origin], root);
   run('git', ['clone', '-q', sandbox.origin, sandbox.dev], root);
-  for (const script of ['deploy.sh', 'scripts/backup-db.sh', 'scripts/restore-db.sh', 'scripts/lib/dotenv.sh', 'scripts/envSetting.js']) copyScript(script);
+  for (const script of ['deploy.sh', 'scripts/backup-db.sh', 'scripts/restore-db.sh', 'scripts/reapply-revokes.sh', 'scripts/lib/dotenv.sh', 'scripts/lib/reapplyRevokes.sql', 'scripts/envSetting.js']) copyScript(script);
   commitVersion('v1', (dev) => {
     write(path.join(dev, 'package.json'), JSON.stringify({ name: 'stub', engines: { node: '>=1.0.0' } }));
     write(path.join(dev, 'package-lock.json'), '{"lockfileVersion":3,"rev":1}\n');

@@ -1,0 +1,149 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type mysql from 'mysql2/promise';
+import { getPool } from './pool';
+import { bumpSessionGeneration } from './users';
+import { workerDatabase } from '../test-utils/realDb';
+import { openTestServerConnection } from '../test-utils/realDbServer';
+import { readTestDbSettings } from '../test-utils/realDbSettings';
+import { insertRow } from '../test-utils/realDbRows';
+import { makeKey, findUsableKey } from '../test-utils/apiKeyRows';
+
+// scripts/lib/reapplyRevokes.sql against a real MySQL (npm run test:db). The worker database plays
+// the restored (older) data, and a copy of it, changed afterwards, the data from before the restore.
+
+const SQL_FILE = path.join(__dirname, '../../scripts/lib/reapplyRevokes.sql');
+
+/** The name of the copy holding the data from before the restore. */
+const beforeName = (): string => `${workerDatabase().name}_before`;
+
+/**
+ * Runs `sql` on a connection of its own, in the database `database`.
+ * @param database Database to select.
+ * @param sql One or more statements.
+ */
+async function runIn(database: string, sql: string): Promise<void> {
+  const conn = await openTestServerConnection(readTestDbSettings(process.env));
+  try {
+    await conn.query(`USE \`${database}\`; ${sql}`);
+  } finally {
+    await conn.end();
+  }
+}
+
+/** Copies every table of the worker database into {@link beforeName}. */
+async function snapshot(): Promise<void> {
+  const [rows] = await getPool().query<mysql.RowDataPacket[]>(
+    'SELECT TABLE_NAME AS name FROM information_schema.tables WHERE table_schema = DATABASE()',
+  );
+  const source = workerDatabase().name;
+  const copies = rows.map((r) => `CREATE TABLE \`${r.name}\` LIKE \`${source}\`.\`${r.name}\`;
+    INSERT INTO \`${r.name}\` SELECT * FROM \`${source}\`.\`${r.name}\``);
+  await getPool().query(`CREATE DATABASE \`${beforeName()}\``);
+  await runIn(beforeName(), `SET FOREIGN_KEY_CHECKS = 0; ${copies.join('; ')}`);
+}
+
+/** Runs the script's SQL against the worker database, as reapply-revokes.sh does. */
+async function reapply(): Promise<void> {
+  await runIn(workerDatabase().name, fs.readFileSync(SQL_FILE, 'utf8').replaceAll('__BEFORE__', beforeName()));
+}
+
+/** The first column of every row `sql` returns from the worker database. */
+async function column(sql: string): Promise<unknown[]> {
+  const [rows] = await getPool().query<mysql.RowDataPacket[]>(sql);
+  return rows.map((r) => Object.values(r)[0]);
+}
+
+/** A member of a new server with one key approved there, a passkey, a session and a Twitch connection. */
+async function memberWithAccess() {
+  const discordId = String((await insertRow('user', { is_owner: 0 })).discord_id);
+  const guildId = String((await insertRow('guild')).guild_id);
+  await insertRow('guild_member', { guild_id: guildId, discord_id: discordId, access_level: 2 });
+  await insertRow('api_guild_approval', { discord_id: discordId, guild_id: guildId, status: 'approved' });
+  await insertRow('webauthn_credentials', { discord_id: discordId });
+  await insertRow('sessions', { session_id: `s${discordId}`, expires: 4_000_000_000 });
+  await insertRow('streamer', { discord_id: discordId, eventsub_refresh_token: 'stored' });
+  const key = await makeKey(discordId);
+  return { discordId, guildId, keyId: key.id };
+}
+
+describe('reapplyRevokes.sql (real MySQL)', () => {
+  afterEach(async () => {
+    await getPool().query(`DROP DATABASE IF EXISTS \`${beforeName()}\``);
+  });
+
+  it('changes nothing but the sessions when nothing was revoked', async () => {
+    const { discordId, keyId } = await memberWithAccess();
+    await snapshot();
+
+    await reapply();
+
+    expect(await column('SELECT session_id FROM sessions')).toEqual([]);
+    expect(await column('SELECT id FROM api_key WHERE revoked_at IS NULL')).toEqual([keyId]);
+    expect(await column('SELECT status FROM api_guild_approval')).toEqual(['approved']);
+    expect(await column('SELECT access_level FROM guild_member')).toEqual([2]);
+    expect(await column('SELECT discord_id FROM webauthn_credentials')).toEqual([discordId]);
+    expect(await column('SELECT eventsub_refresh_token FROM streamer')).toEqual(['stored']);
+    expect(await column('SELECT COUNT(*) FROM api_key_permission')).not.toEqual([0]);
+  });
+
+  it('takes away what was revoked since the restored data, and leaves the rest', async () => {
+    const gone = await memberWithAccess();
+    const kept = await memberWithAccess();
+    await snapshot();
+    await bumpSessionGeneration(gone.discordId);
+    await runIn(beforeName(), `
+      UPDATE api_key SET revoked_at = NOW() WHERE id = ${gone.keyId};
+      UPDATE api_guild_approval SET status = 'revoked', last_revoked_at = UTC_TIMESTAMP(3) WHERE discord_id = ${gone.discordId};
+      UPDATE guild_member SET access_level = 0 WHERE discord_id = ${gone.discordId};
+      DELETE FROM webauthn_credentials WHERE discord_id = ${gone.discordId};
+      UPDATE streamer SET eventsub_refresh_token = NULL WHERE discord_id = ${gone.discordId}`);
+
+    await reapply();
+
+    expect(await column('SELECT id FROM api_key WHERE revoked_at IS NULL')).toEqual([kept.keyId]);
+    const of = (id: string) => `WHERE discord_id = ${id}`;
+    expect(await column(`SELECT status FROM api_guild_approval ${of(gone.discordId)}`)).toEqual(['revoked']);
+    expect(await column(`SELECT last_revoked_at IS NOT NULL FROM api_guild_approval ${of(gone.discordId)}`)).toEqual(['1']);
+    expect(await column(`SELECT status FROM api_guild_approval ${of(kept.discordId)}`)).toEqual(['approved']);
+    expect(await column(`SELECT access_level FROM guild_member ${of(gone.discordId)}`)).toEqual([0]);
+    expect(await column('SELECT discord_id FROM webauthn_credentials')).toEqual([kept.discordId]);
+    expect(await column(`SELECT eventsub_refresh_token FROM streamer ${of(gone.discordId)}`)).toEqual([null]);
+    expect(await column(`SELECT eventsub_refresh_token FROM streamer ${of(kept.discordId)}`)).toEqual(['stored']);
+  });
+
+  it('refuses a restored key that was regenerated, deleted or lost a permission since', async () => {
+    const regenerated = await memberWithAccess();
+    const deleted = await memberWithAccess();
+    const narrowed = await memberWithAccess();
+    await snapshot();
+    await runIn(beforeName(), `
+      UPDATE api_key SET key_hash = REPEAT('0', 64) WHERE id = ${regenerated.keyId};
+      DELETE FROM api_key WHERE id = ${deleted.keyId};
+      DELETE FROM api_key_permission WHERE api_key_id = ${narrowed.keyId} AND permission = 'sfx.play'`);
+    const [hashes] = await getPool().query<mysql.RowDataPacket[]>('SELECT id, key_hash FROM api_key');
+    const hashOf = (id: number) => String(hashes.find((r) => r.id === id)!.key_hash);
+
+    await reapply();
+
+    expect(await findUsableKey(hashOf(regenerated.keyId))).toBeNull();
+    expect(await findUsableKey(hashOf(deleted.keyId))).toBeNull();
+    expect((await findUsableKey(hashOf(narrowed.keyId)))?.permissions).not.toContain('sfx.play');
+  });
+
+  it('removes a membership, owner flag and push subscription that were taken away', async () => {
+    const { discordId } = await memberWithAccess();
+    await getPool().execute('UPDATE `user` SET is_owner = 1 WHERE discord_id = ?', [discordId]);
+    await insertRow('push_subscription', { discord_id: discordId });
+    await snapshot();
+    await runIn(beforeName(), `
+      DELETE FROM guild_member; DELETE FROM push_subscription; UPDATE \`user\` SET is_owner = 0`);
+
+    await reapply();
+
+    expect(await column('SELECT discord_id FROM guild_member')).toEqual([]);
+    expect(await column('SELECT discord_id FROM push_subscription')).toEqual([]);
+    expect(await column('SELECT is_owner FROM `user`')).toEqual([0]);
+  });
+});

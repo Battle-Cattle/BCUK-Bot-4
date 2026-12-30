@@ -120,6 +120,26 @@ describe.skipIf(notLinux)('restore-db.sh', { timeout: SCRIPT_TEST_TIMEOUT_MS }, 
     expect(read(path.join(sandbox.state, 'mysql-input'))).toContain('CREATE TABLE t');
   });
 
+  it('says how to take back revokes after replacing the live database, naming the saved dump', () => {
+    write(path.join(sandbox.state, 'existing-tables'), 'sessions\n');
+    const result = restore([dump], 'bcuk\n');
+
+    const saved = fs.readdirSync(sandbox.backups).find((f) => f.endsWith('-pre-restore.sql.gz'))!;
+    expect(result.stdout).toContain(`bash scripts/reapply-revokes.sh ${path.join(sandbox.backups, saved)}`);
+  });
+
+  it("doesn't offer that for a scratch database, or when undoing a restore", () => {
+    write(path.join(sandbox.state, 'existing-tables'), 'sessions\n');
+    expect(restore([dump, 'bcuk_restore_test'], 'bcuk_restore_test\n').stdout).not.toContain('reapply-revokes');
+
+    const earlier = path.join(sandbox.root, 'bcuk-20200101T000000Z-1-pre-restore.sql.gz');
+    fs.copyFileSync(dump, earlier);
+    const undo = restore([earlier], 'bcuk\n');
+
+    expect(undo.status).toBe(0);
+    expect(undo.stdout).not.toContain('reapply-revokes');
+  });
+
   it('changes nothing when the live database cannot be saved first', () => {
     write(path.join(sandbox.state, 'existing-tables'), 'sessions\n');
     const result = spawnSync('bash', ['scripts/restore-db.sh', dump], {
