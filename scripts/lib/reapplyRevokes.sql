@@ -45,7 +45,7 @@ SELECT CONCAT('API server approvals withdrawn: ', ROW_COUNT());
 -- Asked for and refused or revoked since the dump: without the row, the refusal and the retired
 -- secrets are forgotten.
 INSERT INTO api_guild_approval (discord_id, guild_id, status, requested_at, last_revoked_at)
-SELECT b.discord_id, b.guild_id, b.status, b.requested_at, b.last_revoked_at
+SELECT b.discord_id, b.guild_id, IF(b.status = 'denied', 'denied', 'revoked'), b.requested_at, b.last_revoked_at
   FROM `__BEFORE__`.api_guild_approval b
   JOIN `user` u ON u.discord_id = b.discord_id
   JOIN guild g ON g.guild_id = b.guild_id

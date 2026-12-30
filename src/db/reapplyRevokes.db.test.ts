@@ -203,4 +203,14 @@ describe('reapplyRevokes.sql (real MySQL)', () => {
     expect(await column(`SELECT status FROM api_guild_approval WHERE ${approvalOf}`)).toEqual(['denied']);
     expect(await column(`SELECT status FROM api_guild_approval WHERE discord_id = ${unrecorded.discord_id}`)).toEqual(['revoked']);
   });
+
+  it('never brings back as approved an approval given again since', async () => {
+    const asked = await insertRow('api_guild_approval', { status: 'approved', last_revoked_at: '2030-01-02 03:04:05' });
+    await snapshot();
+    await getPool().query('DELETE FROM api_guild_approval WHERE discord_id = ?', [asked.discord_id]);
+
+    await reapply();
+
+    expect(await column('SELECT status FROM api_guild_approval WHERE last_revoked_at IS NOT NULL')).toEqual(['revoked']);
+  });
 });
