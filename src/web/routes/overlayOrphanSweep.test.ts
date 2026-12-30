@@ -33,6 +33,7 @@ import {
 } from './overlayOrphanSweep';
 import { STALE_TEMP_FILE_MS } from './overlayFiles';
 import { waitFor } from '../../test-utils/waitFor';
+import { canSymlinkFiles } from '../../test-utils/symlinks';
 
 /** A `now` far enough ahead that every file written by the test counts as old. ctime can't be backdated. */
 const later = () => Date.now() + ORPHAN_MIN_AGE_MS + 60_000;
@@ -123,7 +124,7 @@ describe('sweepOrphanedOverlayVideos', () => {
     expect(getRecordedLibraryFilenames).toHaveBeenCalledWith(expect.arrayContaining(['lib-kept.webm', 'lib-orphan.webm']));
   });
 
-  it('never touches .incoming, MOV conversion files, other names, odd folders or symlinks', async () => {
+  it.skipIf(!canSymlinkFiles())('never touches .incoming, MOV conversion files, other names, odd folders or symlinks', async () => {
     write('.incoming', 'x.webm');
     write('007', 'x.webm');
     write('notes', 'x.webm');
@@ -309,7 +310,7 @@ describe('sweepOrphanedOverlayVideos in the shared folder', () => {
     expect(getRecordedLibraryFilenames).not.toHaveBeenCalled();
   });
 
-  it('only considers WebM names there, leaving conversion files, MP4s, other names and symlinks alone', async () => {
+  it.skipIf(!canSymlinkFiles())('only considers WebM names there, leaving conversion files, MP4s, other names and symlinks alone', async () => {
     write('shared', 'a1b2.mov.upload');
     write('shared', 'a1b2.webm.part');
     write('shared', 'clip.mp4');
@@ -328,7 +329,7 @@ describe('sweepOrphanedOverlayVideos in the shared folder', () => {
 
   it('leaves a symlinked shared folder alone', async () => {
     fs.writeFileSync(path.join(outside, 'x.webm'), 'outside');
-    fs.symlinkSync(outside, path.join(overlayFolder, 'shared'));
+    fs.symlinkSync(outside, path.join(overlayFolder, 'shared'), 'junction');
 
     await expect(sweepOrphanedOverlayVideos(later())).resolves.toBe(0);
     expect(fs.existsSync(path.join(outside, 'x.webm'))).toBe(true);

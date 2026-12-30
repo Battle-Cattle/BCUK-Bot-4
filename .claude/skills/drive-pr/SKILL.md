@@ -18,7 +18,7 @@ Subscribe to its activity (`subscribe_pr_activity`) and end the turn. Never poll
    - CI failure: reproduce the failing check locally first, then fix.
    - CI failure that isn't this PR's (red on `main` too, or a flaky test in code the diff doesn't touch): re-run the job once, then file it under "Out-of-scope findings" in `issue-management` (search first) instead of fixing it here, and say which issue or checklist line covers it in the PR.
    - Lint/JSDoc findings in several files: `lint-docs-fixer`.
-   - Uncovered lines: `coverage-filler`, with the file and line ranges.
+   - A file under 80% line coverage: `coverage-filler`, with the file and line ranges.
    - "High total complexity" without a file name: find it with the Qlty CLI ("File complexity" below). Once known, ask `advisor` how to split it along the code's own seams before restructuring.
    - The same CI failure surviving two attempts: ask `advisor` before a third.
    - A fix that changes `migrations/`, `src/index.ts`, `src/web/middleware.ts`, `src/web/server.ts` or `src/shared/crypto.ts`: ask `advisor` about it, then run `node .claude/hooks/workflow-state.mjs record advisor`. The push hook blocks until you do.
@@ -30,18 +30,20 @@ Subscribe to its activity (`subscribe_pr_activity`) and end the turn. Never poll
 
 A PR is done when CI is green, Qlty lists none of the PR's findings, and the latest Merge Risk and Security architecture risk are resolved or explicitly accepted. Then tell the user; don't merge. **Merge authorisation is per PR**: merge only when the owner says so for that specific PR, and only when `status.mjs` ends `Mergeable: yes` or the owner explicitly accepts the gap. An earlier "merge" for another PR doesn't carry over.
 
+**Likelihood:** before fixing a race or edge case, weigh it against the deployment's size (`CLAUDE.md`, "Small deployment"); an unlikely one is a candidate to accept or file.
+
 **Deferred CodeRabbit findings:** a finding you move out of the PR's scope into an issue or a leftovers checklist line (an architecture or Security architecture finding, or anything that would widen the PR) means that issue or checklist gets the `coderabbit:deferred` label; one that came from the Security architecture risk or Architecture Findings also gets `coderabbit:security-architecture`, in addition. Don't let CodeRabbit widen the PR: fix the in-scope inline findings (and trivial ones in code the PR already changes) and file the rest (`issue-management`, Out-of-scope findings).
 
 ## Rules: Qlty
 
-Qlty's PR comments (code smells such as file/function complexity, too many returns, duplication, plus diff-coverage gaps) are this repo's standards, not optional suggestions. **Never dismiss or resolve a Qlty finding without fixing it**, and never reply that it "stays as is". This applies to inline review comments and to rows in the "new issues" or coverage summary alike. Where the fix goes depends on its scope:
+Qlty's PR comments (code smells such as file/function complexity, too many returns and duplication) are this repo's standards, not optional suggestions. **Never dismiss or resolve a Qlty finding without fixing it**, and never reply that it "stays as is". This applies to inline review comments and to rows in the "new issues" summary alike. Its diff-coverage numbers are not a finding: see **Uncovered new lines** below. Where the fix goes depends on its scope:
 - **In the same PR** when the fix stays within what the PR changes: code it adds (a new file, function or test) or the code it rewrites.
 - **Later** when the fix means restructuring existing code beyond the PR's change, typically a file-complexity finding on a file that already existed. Leave the finding on the PR, file it as `issue-management` says (Out-of-scope findings), and name the issue or checklist line in the PR description. Don't open a PR for it until the user prioritises it or asks. If you're unsure which applies, ask the user.
 
 How to fix each kind:
 - **Complexity, returns or structure:** refactor (extract helpers or a module) until the metric is under the threshold, keeping behaviour unchanged and tests green.
 - **File complexity ("High total complexity"):** the summary row doesn't name the file and Qlty's issue page needs a login. With the PR's head checked out, run `node .claude/skills/precommit/qlty.mjs`, which lists every smell by file; the finding is the one in a file the PR changes. Never guess: only if the CLI can't run, or its output doesn't settle which file, ask the user. A file the PR creates is fixed in the PR; an existing file is filed for later, as above. Either way, read the whole file and choose the split that follows the code's own seams over moving out whatever lifts out most easily: parsing or validation into the module that already owns it, repeated branching folded into a shared helper, or routes split by domain. Say which option you chose and why, and leave headroom under the threshold so the next small change doesn't trip it again.
-- **Uncovered new lines:** add tests that cover them, in the same PR.
+- **Uncovered new lines:** nothing to do by themselves. The requirement is 80% line coverage in each file, enforced by CI's test run (#1692). Add tests when that fails, or when a changed behaviour has none (`CLAUDE.md` "Tests").
 
 After pushing a fix, check that Qlty's next analysis of that PR no longer lists the finding.
 

@@ -15,8 +15,9 @@
 // exactly that content.
 //
 // A full pass also records the tree as verified, which the push hook requires: a --quick pass lets
-// the commit through but not the push. The test run measures coverage, and the lines the branch
-// adds that no test ran are listed (Qlty's diff-coverage gap), counting the shell-script tests' own
+// the commit through but not the push. The test run measures coverage (a full run fails on a file
+// under 80% lines, vitest.config.mts), and the lines the branch adds that no test ran are listed
+// for information, counting the shell-script tests' own
 // report when they ran; that list is advice, not a failure, because lines only the real-MySQL tests
 // reach (`npm run test:db`) show as uncovered here.
 
@@ -180,7 +181,9 @@ function runChecks(plan) {
     const flags = coverageArgs(reportsDir);
     const tests = full
       ? ['tests (full)', 'npm', ['test', ...(npmTestTakesFlags(cwd) ? ['--', ...flags] : [])]]
-      : ['tests (changed)', 'npx', ['vitest', 'run', '--changed', 'origin/main', ...flags]];
+      // Only the changed files' tests run, so the per-file coverage threshold is off: a file they
+      // don't load would count as 0%. CI's full run enforces it.
+      : ['tests (changed)', 'npx', ['vitest', 'run', '--changed', 'origin/main', ...flags, '--coverage.thresholds.lines=0']];
     const failed = [
       runCheck(cwd, 'typecheck', 'npm', ['run', 'typecheck']),
       quick ? null : runCheck(cwd, ...tests),

@@ -1,3 +1,7 @@
 # Shell scripts must keep LF endings, even on a Windows checkout (CI runs scripts/ci-parallel.sh
 # under Git Bash on windows-latest, where CRLF breaks bash with "$'\r': command not found").
 *.sh text eol=lf
+
+# The systemd unit template is filled in by a shell script and compared by its tests, so a CRLF
+# checkout breaks both.
+deploy/** text eol=lf

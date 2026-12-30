@@ -602,20 +602,19 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     }
   });
 
-  it('says nothing for a finding marked addressed or a comment at 100% diff coverage (#1501)', () => {
+  it('says nothing for a finding marked addressed or a coverage comment with no loss, whatever its diff coverage (#1501, #1692)', () => {
     const addressed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Prompt to fix\\n\\n✅ Addressed in commit abc123');
     const closing = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Thanks.\\n\\u003c!-- \\u003creview_comment_addressed\\u003e --\\u003e');
     const confirmed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Bug.\\n\\n✅ Confirmed as addressed by someone');
-    const covered = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will increase total coverage. \\u003ctd\\u003eTotal\\u003c/td\\u003e\\u003ctd\\u003e100.0%');
+    const covered = withBody('issue_comment.created', 'qltysh[bot]', 'Merging this pull request will \\u003cstrong\\u003eincrease\\u003c/strong\\u003e total coverage. \\u003ctd\\u003eTotal\\u003c/td\\u003e\\u003ctd\\u003e91.0%');
     expect(asSession(`${addressed}\n${closing}\n${confirmed}\n${covered}`)).toMatchObject({ status: 0, stdout: '', stderr: '' });
     const disputed = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'This is not addressed yet.');
-    const short = withBody('issue_comment.created', 'qltysh[bot]', 'Total\\u003c/td\\u003e\\u003ctd\\u003e91.0%');
     const quoted = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Bug: `includes(\'✅ Addressed in commit \')` matches');
     const fresh = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Finding\\n✅ Addressed in commit abc');
     const premature = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'The \\u003creview_comment_addressed\\u003e mark was premature.');
     const reply = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'The review limit reached state is not handled.');
     const dropped = withBody('issue_comment.created', 'qltysh[bot]', 'Total coverage decreased. Total\\u003c/td\\u003e\\u003ctd\\u003e100.0%');
-    for (const batch of [disputed, short, quoted, fresh, premature, reply, dropped]) {
+    for (const batch of [disputed, quoted, fresh, premature, reply, dropped]) {
       expect(asSession(batch).stdout, batch).toContain('dispatch the pr-triage');
     }
   });
@@ -724,7 +723,7 @@ describe.skipIf(isWindows)('precommit.mjs', { timeout: REAL_PRECOMMIT_TIMEOUT_MS
     const result = runPrecommitWithFakeNpx(0);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('precommit passed (changed tests; 0 skill self-test(s); eslint on 1 file(s))');
-    expect(result.calls).toEqual([expect.stringMatching(/^vitest run --changed origin\/main --coverage --coverage\.reporter=lcov --coverage\.reportsDirectory=\S+$/), 'eslint src/feature.ts']);
+    expect(result.calls).toEqual([expect.stringMatching(/^vitest run --changed origin\/main --coverage --coverage\.reporter=lcov --coverage\.reportsDirectory=\S+ --coverage\.thresholds\.lines=0$/), 'eslint src/feature.ts']);
   });
 
   it.each([['src/shared/x.ts'], ['src/test-utils/x.ts'], ['migrations/100_x.sql'], ['tsconfig.build.json'], ['.claude/hooks/x.mjs'], ['.claude/skills/precommit/x.md']])(

@@ -5,6 +5,21 @@ reviews:
   auto_review:
     base_branches:
       - "^feature/"
+  path_instructions:
+    # Coverage is only required to 80% of lines per file (vitest.config.mts, #1692), so tests are asked
+    # for by what a missed path could cost.
+    - path: "src/**/*.ts"
+      instructions: >-
+        Ask for a test only where a missed path would matter: money and channel points, refunds, auth,
+        tokens, crypto or data loss. Don't ask for tests for coverage alone. A behaviour change still
+        needs a test.
+    - path: "**"
+      instructions: >-
+        Weigh how likely a race or edge case is against the size of this deployment, counted
+        2026-12-27: 1 admin, 6 streamers (including the admin), 11 users in the database. That lowers
+        the weight of rare races and load concerns. It does not lower the weight of security
+        weaknesses reachable by someone outside those users (such as anonymous requests to the web
+        panel), or of data loss.
   path_filters:
     - "!.claude/**"
     - "!CLAUDE.md"

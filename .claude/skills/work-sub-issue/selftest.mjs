@@ -84,6 +84,10 @@ describe('formatLine', () => {
   });
 });
 
+// The stub `gh` below is a shebang script, which Windows can't run as `gh`: there the real CLI
+// would be called instead, so those tests are skipped rather than reach the network.
+const NO_STUB_GH = process.platform === 'win32' && 'the stub gh needs a shebang';
+
 describe('the command', () => {
   it('lists a saved get_sub_issues result, wrapped or not, in part order', async () => {
     await withTempDir(async (dir) => {
@@ -102,7 +106,7 @@ describe('the command', () => {
     });
   });
 
-  it('looks up dependencies outside the parent, so closed ones read as ready (#1608)', async () => {
+  it('looks up dependencies outside the parent, so closed ones read as ready (#1608)', { skip: NO_STUB_GH }, async () => {
     await withTempDir(async (dir) => {
       const file = path.join(dir, 'issues.json');
       await writeFile(file, JSON.stringify([
@@ -126,7 +130,7 @@ console.log(n === 502 ? 'open' : 'closed');
     });
   });
 
-  it('finds sub-issues and their closing PRs through gh search, keeping only the parent\'s children', async () => {
+  it('finds sub-issues and their closing PRs through gh search, keeping only the parent\'s children', { skip: NO_STUB_GH }, async () => {
     await withTempDir(async (dir) => {
       const parent = 'https://api.github.com/repos/o/r/issues/9';
       const issues = [

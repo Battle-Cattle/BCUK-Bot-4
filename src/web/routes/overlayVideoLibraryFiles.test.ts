@@ -17,6 +17,7 @@ import {
 } from './overlayVideoLibraryFiles';
 import { OVERLAY_FOLDER as overlayFolder } from '../../shared/config';
 import { isVideoFileInFlight } from './overlayInFlightFiles';
+import { canSymlinkFiles } from '../../test-utils/symlinks';
 
 const UUID_WEBM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webm$/;
 
@@ -189,7 +190,7 @@ describe('removeVideoFile', () => {
     expect(exists('5', 'clip.webm')).toBe(true);
   });
 
-  it('removes a filename that is a symlink, leaving the file it points to', async () => {
+  it.skipIf(!canSymlinkFiles())('removes a filename that is a symlink, leaving the file it points to', async () => {
     await writeVideo('5', 'clip.webm');
     await fs.promises.mkdir(path.join(overlayFolder, LIBRARY_FOLDER), { recursive: true });
     const link = path.join(overlayFolder, LIBRARY_FOLDER, 'link.webm');
@@ -319,7 +320,7 @@ describe('videoFileSize', () => {
     expect(await videoFileSize({ folder: streamerFolder(6), filename: '../5/a.webm' })).toBeNull();
   });
 
-  it('is null for a file linked to somewhere outside the overlay folder', async () => {
+  it.skipIf(!canSymlinkFiles())('is null for a file linked to somewhere outside the overlay folder', async () => {
     const outside = path.join(os.tmpdir(), `overlay-size-outside-${process.pid}-${Date.now()}.webm`);
     await fs.promises.writeFile(outside, 'outside');
     try {
