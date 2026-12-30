@@ -24,9 +24,9 @@ DELETE r FROM api_key_permission r
 SELECT CONCAT('API key permissions removed: ', ROW_COUNT());
 
 -- A shorter expiry closes access too: the longer one could bring an expired key back to life. It
--- counts from the last use, so first move that to where the new limit ends at the earlier of the two
--- expiry dates: never later than the restored one, and not sooner than the key had before. Its own
--- statement, because a joined UPDATE doesn't promise the order of its assignments.
+-- counts from the last use, so first move that to where the new limit ends at the earlier of the
+-- restored and the previous expiry. Its own statement, because a joined UPDATE doesn't promise the
+-- order of its assignments.
 UPDATE api_key r
   JOIN `__BEFORE__`.api_key b ON b.id = r.id
    SET r.last_used_at = LEAST(r.last_used_at + INTERVAL r.inactivity_days DAY,
