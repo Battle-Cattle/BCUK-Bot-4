@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Response } from 'express';
 
 vi.mock('../db', () => ({ findCompanionKeyByHash: vi.fn() }));
+vi.mock('./routes/sseChannel', () => ({ chainConnectionCleanup: vi.fn() }));
 vi.mock('../shared/logger', () => ({ createLogger: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() }) }));
 
 import { endStreamWithKey } from './companionStreamExpiry';
 import { findCompanionKeyByHash } from '../db';
+import { chainConnectionCleanup } from './routes/sseChannel';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -13,11 +15,15 @@ const HOUR = 60 * MINUTE;
 /** A key with this long left. */
 const key = (expiresInSeconds: number) => ({ discordId: '42', expiresInSeconds });
 
-/** A stream whose `close()` runs what was registered for it. */
+/** An attached stream whose `close()` runs the teardown chained onto it. */
 function stream() {
-  let onClose = () => {};
-  const res = { end: vi.fn(), on: vi.fn((_event: string, cb: () => void) => { onClose = cb; }) };
-  return { res, open: () => endStreamWithKey(res as unknown as Response, 'hash'), close: () => onClose() };
+  let teardown = () => {};
+  vi.mocked(chainConnectionCleanup).mockImplementation((_res, extra) => {
+    teardown = extra;
+    return true;
+  });
+  const res = { end: vi.fn() };
+  return { res, open: () => endStreamWithKey(res as unknown as Response, 'hash'), close: () => teardown() };
 }
 
 beforeEach(() => {
@@ -74,6 +80,17 @@ describe('endStreamWithKey', () => {
     await open();
 
     close();
+    await vi.advanceTimersByTimeAsync(HOUR);
+
+    expect(findCompanionKeyByHash).toHaveBeenCalledOnce();
+  });
+
+  it('does not keep checking a stream that was torn down before it began', async () => {
+    vi.mocked(findCompanionKeyByHash).mockResolvedValue(key(60));
+    const { open } = stream();
+    vi.mocked(chainConnectionCleanup).mockReturnValue(false);
+
+    await open();
     await vi.advanceTimersByTimeAsync(HOUR);
 
     expect(findCompanionKeyByHash).toHaveBeenCalledOnce();

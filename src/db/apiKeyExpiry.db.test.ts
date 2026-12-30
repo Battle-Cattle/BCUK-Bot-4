@@ -98,15 +98,14 @@ describe('API key expiry (real MySQL)', () => {
     expect((await listApiKeys(discordId, guildId)).keys[0]).toMatchObject({ expiresSoon: true, expired: false });
   });
 
-  it('reports expiry as of this request, whether or not its use is written yet', async () => {
+  it('reports the stored expiry, which moves once this use is written', async () => {
     const { id, hash } = await memberKey();
     await lastUsed(id, '80 DAY');
+    const daysLeft = async () => ((await getApiKeyDetails(id, hash))!.expiresAt.getTime() - Date.now()) / 86_400_000;
 
-    const details = await getApiKeyDetails(id, hash);
-
-    const days = (details!.expiresAt.getTime() - Date.now()) / 86_400_000;
-    expect(days).toBeGreaterThan(89.9);
-    expect(days).toBeLessThan(90.1);
+    expect(await daysLeft()).toBeCloseTo(10, 0);
+    await touchApiKeys([id]);
+    expect(await daysLeft()).toBeCloseTo(90, 0);
   });
 
   it('deletes keys revoked or expired for over a year, and no others', async () => {

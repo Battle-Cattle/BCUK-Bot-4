@@ -28,8 +28,8 @@ import { ACCEPTED_PERMISSIONS, type PermissionCheck } from '../apiKeyAuth';
 import { streamdeckUserLimiter } from '../rateLimits';
 
 /**
- * The routes with no permission check: the code exchange is how an app gets a key, and any key may
- * active one may log itself out (authenticated in companionAuth.test.ts).
+ * The routes with no permission check: the code exchange is how an app gets a key, and any
+ * active key may log itself out (authenticated in companionAuth.test.ts).
  */
 const NO_KEY = ['POST /api/companion/oauth/token', 'POST /api/companion/token/revoke'];
 

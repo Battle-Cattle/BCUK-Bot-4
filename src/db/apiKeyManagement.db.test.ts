@@ -101,8 +101,10 @@ describe('changing a key (real MySQL)', () => {
   });
 
   it('stops a revoked key authenticating, and leaves its sibling working', async () => {
-    const discordId = await newUser();
+    // A key only authenticates while its owner can still use the panel.
+    const discordId = String((await insertRow('user', { is_owner: 1 })).discord_id);
     const [gone, kept] = [await makeKey(discordId), await makeKey(discordId)];
+    expect(await findUsableKey(sha256(gone.secret))).not.toBeNull();
 
     await revokeApiKeyById(discordId, gone.id);
 

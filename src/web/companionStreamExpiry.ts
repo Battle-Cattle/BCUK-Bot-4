@@ -3,6 +3,7 @@
 import type { Response } from 'express';
 import { findCompanionKeyByHash } from '../db';
 import { createLogger } from '../shared/logger';
+import { chainConnectionCleanup } from './routes/sseChannel';
 
 const log = createLogger('CompanionEvents');
 
@@ -14,10 +15,10 @@ const RETRY_MS = 60 * 1000;
 
 /**
  * Checks an open stream's key now, and again when it is due to expire (at least hourly), until the
- * stream closes. A key that is revoked, replaced, expired or no longer holds `companion.events` ends
+ * stream is torn down. A key that is revoked, replaced, expired or no longer holds `companion.events` ends
  * the stream; one renewed since the last check keeps it. If the first check fails the stream is ended,
  * as nothing vouches for it. A later failure is retried, but never past the expiry last read.
- * @param res - The open event stream.
+ * @param res - The open event stream, already attached with `attachSseConnection`.
  * @param keyHash - Hash of the secret the stream authenticated with.
  * @returns Resolves once the first check has run.
  */
@@ -26,10 +27,13 @@ export async function endStreamWithKey(res: Response, keyHash: string): Promise<
   let closed = false;
   /** When the key expires unless renewed, by this process's clock. */
   let expiresAt = 0;
-  res.on('close', () => {
+  /** Stops checking: the stream is gone. */
+  const stop = (): void => {
     closed = true;
     clearTimeout(timer);
-  });
+  };
+  // Also runs when a failed write tears the stream down without a close event.
+  if (!chainConnectionCleanup(res, stop)) stop();
 
   /**
    * Sets the next check.
@@ -52,7 +56,7 @@ export async function endStreamWithKey(res: Response, keyHash: string): Promise<
         res.end();
         return;
       }
-      // One second over: the seconds left are rounded down.
+      // One second over, so a check never lands just ahead of the expiry.
       const leftMs = (key.expiresInSeconds + 1) * 1000;
       expiresAt = Date.now() + leftMs;
       schedule(Math.min(leftMs, RECHECK_MS));

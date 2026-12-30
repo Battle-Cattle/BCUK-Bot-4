@@ -170,7 +170,7 @@ describe('API key port (0023, 0024) (real MySQL)', () => {
       await runMigrations();
 
       const deck = await findUsableKey(hashOf('deck-member'));
-      expect(deck?.discordId).toMatchObject({ discordId: MEMBER });
+      expect(deck?.discordId).toBe(MEMBER);
       expect((await findUsableKey(hashOf('deck-neighbour')))?.discordId).toBe(NEIGHBOUR);
       expect(await findCompanionKeyByHash(hashOf('app-member'))).toMatchObject({ discordId: MEMBER });
       expect(await findCompanionKeyByHash(hashOf('app-neighbour'))).toBeNull();

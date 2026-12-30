@@ -56,7 +56,7 @@ describe('API keys (real MySQL)', () => {
     expect(await findCompanionKeyByHash(companion)).toBeNull();
 
     await getPool().execute('UPDATE `user` SET is_owner = 1 WHERE discord_id = ?', [discordId]);
-    expect(await ownerOf(streamdeck)).toMatchObject({ discordId });
+    expect(await ownerOf(streamdeck)).toBe(discordId);
   });
 
   it('removes a deleted user\'s keys, permissions and approvals', async () => {
