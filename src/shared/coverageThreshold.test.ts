@@ -13,4 +13,10 @@ describe('coverage threshold (#1692)', () => {
     expect(config.test.coverage.thresholds).toEqual({ perFile: true, lines: 80 });
     expect(config.test.coverage.exclude).toContain('src/test-utils/**');
   });
+
+  it.each(['vitest.db.config.mts', 'vitest.scripts.config.mts'])('keeps test helpers out of the %s report too', async (file) => {
+    const url = pathToFileURL(path.join(__dirname, '../..', file)).href;
+    const { default: config } = (await import(/* @vite-ignore */ url)) as { default: { test: { coverage: { exclude: string[] } } } };
+    expect(config.test.coverage.exclude).toContain('src/test-utils/**');
+  });
 });

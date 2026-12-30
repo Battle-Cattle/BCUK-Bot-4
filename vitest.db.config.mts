@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { DB_TESTS } from './vitest.config.mts';
+import { COVERAGE_EXCLUDE, DB_TESTS } from './vitest.config.mts';
 
 /**
  * Runs the real-MySQL tests (`*.db.test.ts`) that the main config excludes: `npm run test:db`.
@@ -21,7 +21,7 @@ export default defineConfig({
       reporter: ['lcov'],
       reportsDirectory: 'coverage-db',
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts'],
+      exclude: COVERAGE_EXCLUDE,
     },
     fsModuleCache: true,
     fsModuleCachePath: '.vitest-cache',

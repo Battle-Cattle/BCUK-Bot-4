@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { CI_TEST_TIMEOUT_MS, DEFAULT_TEST_TIMEOUT_MS, SCRIPT_TESTS } from './vitest.config.mts';
+import { CI_TEST_TIMEOUT_MS, COVERAGE_EXCLUDE, DEFAULT_TEST_TIMEOUT_MS, SCRIPT_TESTS } from './vitest.config.mts';
 
 /**
  * Runs only the shell-script, `git` and hook-process tests that the main config excludes
@@ -20,15 +20,14 @@ export default defineConfig({
     // spawns real processes against a 30s timeout; two workers leave them room. A local run keeps one
     // per core.
     maxWorkers: process.env.CI ? 2 : '100%',
-    // `npm run test:scripts:coverage` (CI, Ubuntu): src/test-utils/deploySandbox.ts and the other src/
-    // files only these tests reach. Qlty merges this report with the main and real-MySQL ones, so
+    // `npm run test:scripts:coverage` (CI, Ubuntu): the src/ files only these tests reach. Qlty merges this report with the main and real-MySQL ones, so
     // moving the tests out of `npm test` doesn't count that code as uncovered.
     coverage: {
       provider: 'v8',
       reporter: ['lcov'],
       reportsDirectory: 'coverage-scripts',
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts'],
+      exclude: COVERAGE_EXCLUDE,
     },
     fsModuleCache: true,
     fsModuleCachePath: '.vitest-cache',

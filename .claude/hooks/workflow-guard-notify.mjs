@@ -18,6 +18,8 @@ const NO_TRIAGE_KINDS = new Set(['subscription.created', 'pull_request.closed', 
 const PASSING_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
 /** Phrases of a CodeRabbit review (findings, a rate limit, a Merge Risk) that a skip notice never holds. */
 const REVIEW_CONTENT = /actionable comment|Prompt to fix|Merge Risk|Review limit reached|Outside diff|Nitpick/i;
+/** A bold tag, written out or JSON-escaped. */
+const INLINE_TAG = /(?:<|\\u003c)\/?strong(?:>|\\u003e)/g;
 /** Phrases of a Qlty comment that reports a coverage loss. */
 const COVERAGE_LOSS = /\b(?:decreas|reduc|lower|drop|declin)\w*/i;
 /**
@@ -104,7 +106,9 @@ function isAddressedThread(event, body) {
 function isNoFindingComment(event) {
   const body = commentBody(event.chunk);
   if (isAddressedThread(event, body)) return true;
-  return NO_FINDING_COMMENTS.some((c) => c.author === event.author && body.includes(c.marker) && !c.finding.test(body));
+  // Qlty bolds the verb ("will <strong>increase</strong> total coverage"), so tags don't count.
+  const text = body.replace(INLINE_TAG, '');
+  return NO_FINDING_COMMENTS.some((c) => c.author === event.author && text.includes(c.marker) && !c.finding.test(text));
 }
 
 /**

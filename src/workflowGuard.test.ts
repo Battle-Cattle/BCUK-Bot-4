@@ -606,7 +606,7 @@ describe.skipIf(isWindows)('workflow-guard notify', () => {
     const addressed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Prompt to fix\\n\\n✅ Addressed in commit abc123');
     const closing = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Thanks.\\n\\u003c!-- \\u003creview_comment_addressed\\u003e --\\u003e');
     const confirmed = withBody('pull_request_review_comment.edited', 'coderabbitai[bot]', 'Bug.\\n\\n✅ Confirmed as addressed by someone');
-    const covered = withBody('issue_comment.created', 'qltysh[bot]', 'This PR will increase total coverage. \\u003ctd\\u003eTotal\\u003c/td\\u003e\\u003ctd\\u003e91.0%');
+    const covered = withBody('issue_comment.created', 'qltysh[bot]', 'Merging this pull request will \\u003cstrong\\u003eincrease\\u003c/strong\\u003e total coverage. \\u003ctd\\u003eTotal\\u003c/td\\u003e\\u003ctd\\u003e91.0%');
     expect(asSession(`${addressed}\n${closing}\n${confirmed}\n${covered}`)).toMatchObject({ status: 0, stdout: '', stderr: '' });
     const disputed = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'This is not addressed yet.');
     const quoted = withBody('pull_request_review_comment.created', 'coderabbitai[bot]', 'Bug: `includes(\'✅ Addressed in commit \')` matches');
