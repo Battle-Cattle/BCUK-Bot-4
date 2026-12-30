@@ -102,10 +102,21 @@ describe('updateApiKey', () => {
       ['SELECT permission', [{ permission: 'companion.events' }, { permission: 'from.the.future' }]],
     ]);
 
-    await expect(updateApiKey('1', 9, settings)).resolves.toEqual({ closeStreams: true });
+    // The limit stays at 90 days, so only the lost permission can ask for the close.
+    await expect(updateApiKey('1', 9, { ...settings, inactivityDays: 90 })).resolves.toEqual({ closeStreams: true });
 
     expect(writes(execute, 'DELETE')).toEqual([[9, 'companion.events']]);
     expect(writes(execute, 'INSERT INTO api_key_permission')).toEqual([[9, 'sfx.play']]);
+  });
+
+  it('asks for the streams to be closed for a shortened limit alone', async () => {
+    answering([
+      owner,
+      ['SELECT inactivity_days', [{ inactivity_days: 180 }]],
+      ['SELECT permission', [{ permission: 'sfx.play' }]],
+    ]);
+
+    await expect(updateApiKey('1', 9, { ...settings, inactivityDays: 90 })).resolves.toEqual({ closeStreams: true });
   });
 
   it('rejects, changing no permission, when a revoke wins the race', async () => {

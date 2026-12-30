@@ -90,7 +90,7 @@ export function disconnectCompanionConnections(discordId: string): void {
 
 /**
  * Ends the open companion SSE connections of some of a user's keys, after those keys were revoked,
- * regenerated or lost `companion.events`. The user's other keys stay connected.
+ * regenerated, lost `companion.events` or had their limit shortened. The user's other keys stay connected.
  * @param discordId - Discord snowflake of the keys' owner: only their connections are looked at.
  * @param keyIds - Ids of the keys whose connections to close.
  */

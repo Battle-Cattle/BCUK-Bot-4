@@ -8,7 +8,7 @@ import { withTimeout } from '../shared/withTimeout';
 
 const log = createLogger('CompanionEvents');
 
-/** Longest gap between two checks, so a limit shortened on a connected key is noticed. */
+/** Longest gap between two checks, so a key that stopped working without its streams being closed is noticed. */
 const RECHECK_MS = 60 * 60 * 1000;
 
 /** How soon a failed check is tried again, while the key is known not to have expired yet. */
