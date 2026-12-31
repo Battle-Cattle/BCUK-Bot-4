@@ -508,14 +508,14 @@ describe('round_to_nearest', () => {
 });
 
 describe('resetAndDeletePricing', () => {
-  it('deletes the config, then resets the Twitch cost to its base_cost', async () => {
+  it('resets the Twitch cost to base_cost, then deletes the config', async () => {
     vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ id: 42, base_cost: 200 }));
     await resetAndDeletePricing(1, 'rwd1');
     expect(updateRewardCost).toHaveBeenCalledWith('bc1', 'rwd1', 200, 'user-token');
     expect(deletePricingConfig).toHaveBeenCalledWith(42, 1);
     const [resetOrder] = vi.mocked(updateRewardCost).mock.invocationCallOrder;
     const [deleteOrder] = vi.mocked(deletePricingConfig).mock.invocationCallOrder;
-    expect(deleteOrder).toBeLessThan(resetOrder!);
+    expect(resetOrder).toBeLessThan(deleteOrder!);
   });
 
   it('deletes the config without touching the cost when asked to keep it', async () => {
@@ -552,13 +552,6 @@ describe('resetAndDeletePricing', () => {
   it('succeeds when a named config is already gone', async () => {
     vi.mocked(getPricingForReward).mockResolvedValue(null);
     await expect(resetAndDeletePricing(1, 'rwd1', 42)).resolves.toBe(true);
-  });
-
-  it('leaves the Twitch cost alone when the config cannot be deleted', async () => {
-    vi.mocked(getPricingForReward).mockResolvedValue(makeRow({ id: 42 }));
-    vi.mocked(deletePricingConfig).mockRejectedValueOnce(new Error('lock wait'));
-    await expect(resetAndDeletePricing(1, 'rwd1')).rejects.toThrow('lock wait');
-    expect(updateRewardCost).not.toHaveBeenCalled();
   });
 
   it('still deletes when the Twitch reset fails', async () => {
