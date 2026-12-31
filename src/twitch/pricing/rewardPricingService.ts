@@ -283,11 +283,11 @@ export async function applyDecayTick(streamerId: number, twitchRewardId: string,
 }
 
 /**
- * Resets a reward's Twitch-side cost to its base_cost, then deletes its pricing config —
+ * Deletes a reward's pricing config, then resets its Twitch-side cost to the config's base_cost —
  * both inside the same queued operation as `applyRedemptionPricing`/`applyDecayTick` for this
  * reward, so a concurrent redemption or decay tick can never push a new price into the gap
- * between the reset and the delete (which would otherwise leave Twitch at a stale cost with
- * no config left to ever reconcile it). Skips the reset (but still deletes) when the reward
+ * between the delete and the reset (which would otherwise leave Twitch at a stale cost with
+ * no config left to ever reconcile it). A failed reset is only logged. Skips the reset (but still deletes) when the reward
  * was marked unsupported, since Twitch would just reject the reset too. No-ops entirely if
  * no pricing config exists for this reward. Use this to turn dynamic pricing off while
  * keeping the reward itself on Twitch — see `deleteRewardAndPricing` to delete the reward too.
@@ -305,6 +305,8 @@ export async function resetAndDeletePricing(
     const row = await getPricingForReward(streamerId, twitchRewardId);
     if (!row) return true;
     if (configId !== undefined && row.id !== configId) return false;
+    // Row first: if the delete fails, the price on Twitch is left as it is and pricing carries on unchanged.
+    await deletePricingConfig(row.id, streamerId);
     if (!row.twitch_unsupported && !options.keepCost) {
       try {
         const resolved = await resolveBroadcasterToken(streamerId);
@@ -312,10 +314,9 @@ export async function resetAndDeletePricing(
           await updateRewardCost(resolved.streamer.twitch_user_id, twitchRewardId, row.base_cost, resolved.token);
         }
       } catch (err) {
-        log.warn(`Failed to reset Twitch reward cost before deleting pricing config for reward ${twitchRewardId}:`, err);
+        log.warn(`Failed to reset Twitch reward cost after deleting pricing config for reward ${twitchRewardId}:`, err);
       }
     }
-    await deletePricingConfig(row.id, streamerId);
     clearRewardPushRecord(streamerId, twitchRewardId);
     return true;
   });

@@ -72,6 +72,19 @@ describe('reward_companion_confirmation', () => {
     expect(off![0]).toContain('DELETE FROM reward_companion_confirmation WHERE streamer_id = ? AND twitch_reward_id = ?');
     expect(off![1]).toEqual([3, 'a']);
   });
+
+  it('runs the change again after a lock wait timeout', async () => {
+    const pool = makeMockPool();
+    let failed = false;
+    pool._conn.execute.mockImplementation(async (sql: string) => {
+      if (failed || sql.startsWith('SET SESSION')) return [[], []];
+      failed = true;
+      throw Object.assign(new Error('lock wait'), { code: 'ER_LOCK_WAIT_TIMEOUT' });
+    });
+    vi.mocked(getPool).mockReturnValue(pool as any);
+    await expect(setCompanionConfirmationRequired(3, 'a', true)).resolves.toBeUndefined();
+    expect(pool._conn.execute.mock.calls.filter(([sql]) => (sql as string).includes('reward_companion_confirmation'))).toHaveLength(2);
+  });
 });
 
 describe('redemption_companion_ack', () => {

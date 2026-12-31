@@ -52,13 +52,14 @@ async function prepareRewardEdit(
 
 /**
  * Reads, updates and mirrors one reward edit: sends only the changed fields to Twitch (none when nothing changed) and then
- * syncs the pricing cooldown best-effort, also when nothing changed, so an identical retry repairs a sync that failed after
+ * syncs the pricing cooldown, also when nothing changed, so an identical retry repairs a sync that failed after
  * Twitch accepted the first edit.
  * @param streamer - The streamer's database ID and Twitch user ID.
  * @param twitchRewardId - Twitch UUID of the reward being edited.
  * @param token - The broadcaster's valid user token.
  * @param body - Parsed edit form body.
- * @returns The redirect error code when the edit was refused (see `prepareRewardEdit`), or null once it was applied.
+ * @returns The redirect error code when the edit was refused (see `prepareRewardEdit`) or was applied without the pricing
+ *   cooldown being synced (`pricing_cooldown_not_synced`), or null once both were done.
  */
 async function applyRewardEdit(
   streamer: { id: number; twitchUserId: string }, twitchRewardId: string, token: string, body: Record<string, string | string[] | undefined>,
@@ -67,12 +68,13 @@ async function applyRewardEdit(
   if ('error' in prepared) return prepared.error;
   const { changes, current } = prepared;
   const updated = Object.keys(changes).length === 0 ? current : await updateCustomReward(streamer.twitchUserId, twitchRewardId, token, changes);
-  // Best-effort: keep any existing pricing config's cooldown_seconds mirroring the reward's Twitch
+  // Keep any existing pricing config's cooldown_seconds mirroring the reward's Twitch
   // cooldown (no-ops if no pricing config exists for this reward).
   try {
     await updatePricingCooldownForReward(streamer.id, twitchRewardId, effectiveCooldownSeconds(updated));
   } catch (err) {
     log.warn('Failed to sync pricing cooldown after reward edit:', err);
+    return 'pricing_cooldown_not_synced';
   }
   return null;
 }
@@ -91,7 +93,8 @@ async function applyRewardEdit(
  *   (`invalid_reward_id`), a supplied field is invalid (`invalid_reward_fields`), it is a welcome setup leftover being
  *   renamed, enabled or repriced (`welcome_reward_leftover`), Twitch has no such
  *   reward, or none this app created (`reward_not_found`), or reading or updating it fails (`update_failed`, including a 403
- *   for a reward this app didn't create, or a 401 needing reconnection).
+ *   for a reward this app didn't create, or a 401 needing reconnection), or the reward was saved but the pricing cooldown
+ *   wasn't (`pricing_cooldown_not_synced`; saving again repairs it).
  */
 router.post('/rewards/:twitchRewardId', requireAuth, csrfProtection, async (req, res) => {
   try {

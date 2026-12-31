@@ -6,6 +6,27 @@ import { createLogger } from '../shared/logger';
 
 const log = createLogger('DB');
 
+/** How many times {@link retryOnLockTimeout} runs a write before giving up. */
+const LOCK_WAIT_ATTEMPTS = 3;
+
+/**
+ * Runs a write again when it gave up waiting for a row lock, up to three attempts in all. Only for a single
+ * statement that is safe to repeat: the server has rolled it back by the time it reports the timeout.
+ * @param write Performs one attempt, normally through {@link withShortLockTimeout}.
+ * @returns The value returned by the attempt that succeeded.
+ * @throws The last lock wait timeout when every attempt hits one, or any other error straight away.
+ */
+export async function retryOnLockTimeout<T>(write: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await write();
+    } catch (err) {
+      if (attempt >= LOCK_WAIT_ATTEMPTS || (err as { code?: string }).code !== 'ER_LOCK_WAIT_TIMEOUT') throw err;
+      log.warn(`Lock wait timed out; retrying (attempt ${attempt + 1} of ${LOCK_WAIT_ATTEMPTS}):`, err);
+    }
+  }
+}
+
 /**
  * Runs `fn` on a dedicated connection with a short (5s) `innodb_lock_wait_timeout`, so callers
  * fail fast instead of hanging up to the default 50s under lock contention. The timeout is reset

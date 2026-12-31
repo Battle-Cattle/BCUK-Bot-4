@@ -1,6 +1,6 @@
 import mysql from 'mysql2/promise';
 import { getPool, runInTransaction } from './pool';
-import { withShortLockTimeout } from './shortLockTimeout';
+import { retryOnLockTimeout, withShortLockTimeout } from './shortLockTimeout';
 import { markRedemptionEffect } from './redemptionLedger';
 import { fromBit, buildInClausePlaceholders } from './utils';
 
@@ -302,7 +302,8 @@ export async function recordPricingUpdate(
   const params = [fields.demand, fields.demandUpdatedAtMs, fields.lastPushedCost, fields.lastRedemptionId, streamerId, twitchRewardId];
   const redemptionId = fields.pricingAppliedRedemptionId;
   if (!redemptionId) {
-    await writeFailingFast(sql, params);
+    // Retried: a refund's price revert has no replay.
+    await retryOnLockTimeout(() => writeFailingFast(sql, params));
     return;
   }
   await withShortLockTimeout((conn) => runInTransaction(conn, async () => {
@@ -318,10 +319,11 @@ export async function recordPricingUpdate(
  * @param streamerId - DB row ID of the owning streamer.
  */
 export async function deletePricingConfig(id: number, streamerId: number): Promise<void> {
-  await writeFailingFast(
+  // Retried: after a reward is deleted on Twitch, nothing else would remove its row.
+  await retryOnLockTimeout(() => writeFailingFast(
     `DELETE FROM reward_pricing WHERE id = ? AND streamer_id = ?`,
     [id, streamerId],
-  );
+  ));
 }
 
 /**
@@ -335,10 +337,10 @@ export async function deletePricingConfig(id: number, streamerId: number): Promi
  * @param cooldownSeconds - The reward's current effective cooldown, in seconds.
  */
 export async function updatePricingCooldownForReward(streamerId: number, twitchRewardId: string, cooldownSeconds: number): Promise<void> {
-  await writeFailingFast(
+  await retryOnLockTimeout(() => writeFailingFast(
     `UPDATE reward_pricing SET cooldown_seconds = ? WHERE streamer_id = ? AND twitch_reward_id = ?`,
     [cooldownSeconds, streamerId, twitchRewardId],
-  );
+  ));
 }
 
 /**

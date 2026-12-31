@@ -6,7 +6,7 @@ vi.mock('../shared/logger', () => ({ createLogger: () => ({ warn: logWarnSpy }) 
 
 import { makeMockConnection, makeMockPool } from '../test-utils/mockMysqlPool';
 import { getPool } from './pool';
-import { withShortLockTimeout } from './shortLockTimeout';
+import { retryOnLockTimeout, withShortLockTimeout } from './shortLockTimeout';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -42,5 +42,27 @@ describe('withShortLockTimeout', () => {
     expect(conn.destroy).toHaveBeenCalledOnce();
     expect(conn.release).not.toHaveBeenCalled();
     expect(logWarnSpy).toHaveBeenCalledWith(expect.stringContaining('destroying connection'), expect.any(Error));
+  });
+});
+
+describe('retryOnLockTimeout', () => {
+  const lockWait = Object.assign(new Error('lock wait'), { code: 'ER_LOCK_WAIT_TIMEOUT' });
+
+  it('runs the write again after a lock wait timeout', async () => {
+    const write = vi.fn().mockRejectedValueOnce(lockWait).mockResolvedValue('done');
+    await expect(retryOnLockTimeout(write)).resolves.toBe('done');
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after three attempts', async () => {
+    const write = vi.fn().mockRejectedValue(lockWait);
+    await expect(retryOnLockTimeout(write)).rejects.toBe(lockWait);
+    expect(write).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not repeat a write that failed for another reason', async () => {
+    const write = vi.fn().mockRejectedValue(new Error('gone'));
+    await expect(retryOnLockTimeout(write)).rejects.toThrow('gone');
+    expect(write).toHaveBeenCalledOnce();
   });
 });

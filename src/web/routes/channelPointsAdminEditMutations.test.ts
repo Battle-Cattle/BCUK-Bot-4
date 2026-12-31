@@ -141,11 +141,11 @@ describe('POST /rewards/:twitchRewardId', () => {
     expect(updatePricingCooldownForReward).toHaveBeenCalledWith(MOCK_STREAMER.id, VALID_REWARD_ID, 300);
   });
 
-  it('still redirects with success when the pricing cooldown sync fails (best-effort)', async () => {
+  it('says the pricing cooldown was not synced when that write fails after the reward was saved', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     vi.mocked(updatePricingCooldownForReward).mockRejectedValueOnce(new Error('db down'));
     const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send(UNCHANGED_EDIT_FORM);
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
+    expect(res.headers.location).toBe('/channel-points?error=pricing_cooldown_not_synced');
   });
 
   it('keeps redemptions in the request queue when the reward requires companion confirmation', async () => {
@@ -195,13 +195,6 @@ describe('POST /rewards/:twitchRewardId', () => {
       await Promise.allSettled(started);
     }
     expect(events.indexOf('sync-end')).toBeLessThan(events.lastIndexOf('read'));
-  });
-
-  it('still redirects to success when the best-effort cooldown sync throws', async () => {
-    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
-    vi.mocked(updatePricingCooldownForReward).mockRejectedValueOnce(new Error('DB down'));
-    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form').send({ ...UNCHANGED_EDIT_FORM, cost: '150' });
-    expect(res.headers.location).toBe('/channel-points?success=reward_updated');
   });
 
   it('redirects with reward_not_found when Twitch has no such reward, sending nothing', async () => {
