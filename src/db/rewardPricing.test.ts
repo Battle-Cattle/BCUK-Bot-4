@@ -293,7 +293,6 @@ describe('writes that nothing else would repair', () => {
   const lockWait = Object.assign(new Error('lock wait'), { code: 'ER_LOCK_WAIT_TIMEOUT' });
 
   it.each([
-    ['the cooldown mirror', () => updatePricingCooldownForReward(7, 'rwd-abc', 90)],
     ['a config delete', () => deletePricingConfig(9, 7)],
     ['a demand update with no redemption to replay it', () => recordPricingUpdate(7, 'rwd-abc', {
       demand: 0.5, demandUpdatedAtMs: 1, lastPushedCost: null, lastRedemptionId: null,

@@ -337,10 +337,10 @@ export async function deletePricingConfig(id: number, streamerId: number): Promi
  * @param cooldownSeconds - The reward's current effective cooldown, in seconds.
  */
 export async function updatePricingCooldownForReward(streamerId: number, twitchRewardId: string, cooldownSeconds: number): Promise<void> {
-  await retryOnLockTimeout(() => writeFailingFast(
+  await writeFailingFast(
     `UPDATE reward_pricing SET cooldown_seconds = ? WHERE streamer_id = ? AND twitch_reward_id = ?`,
     [cooldownSeconds, streamerId, twitchRewardId],
-  ));
+  );
 }
 
 /**
