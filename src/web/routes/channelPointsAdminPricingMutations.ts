@@ -195,7 +195,7 @@ function disablePricing(streamerId: number, twitchRewardId: string, configId: nu
 /**
  * POST /channel-points/rewards/:twitchRewardId/pricing/delete — turns off dynamic pricing for
  * a reward while keeping the reward itself on Twitch (see `resetAndDeletePricing`, which
- * best-effort resets the Twitch-side cost back to `base_cost` first).
+ * then best-effort resets the Twitch-side cost back to `base_cost`).
  * @param req - Express request; reads the `twitchRewardId` route param and the `config_id` the form showed.
  * @param res - Express response; redirects to `/channel-points?success=pricing_deleted` on success (also when pricing
  *   was already off), or to `/channel-points?error=<code>` if the requester isn't a streamer (`not_a_streamer`),

@@ -202,3 +202,10 @@ describe('channelPointsAdmin view: welcome messages', () => {
   });
 });
 
+
+describe('channelPointsAdmin view: error messages', () => {
+  it('says the reward was saved when only the pricing cooldown was not', async () => {
+    const html = await renderPage(null, {}, { error: 'pricing_cooldown_not_synced' });
+    expect(html).toContain('Reward saved, but dynamic pricing still has the old cooldown');
+  });
+});
