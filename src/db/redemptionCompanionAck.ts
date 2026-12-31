@@ -4,7 +4,7 @@
 // acknowledgement and a timeout can't both act on the same redemption.
 import mysql from 'mysql2/promise';
 import { getPool, withTransactionOrNotFound } from './pool';
-import { withShortLockTimeout } from './shortLockTimeout';
+import { retryOnLockTimeout, withShortLockTimeout } from './shortLockTimeout';
 
 /**
  * `refunding` is a refund claimed but not yet finished on Twitch: the row stays in it while the
@@ -72,7 +72,8 @@ export async function setCompanionConfirmationRequired(streamerId: number, twitc
        ON DUPLICATE KEY UPDATE twitch_reward_id = new_row.twitch_reward_id`
     : 'DELETE FROM reward_companion_confirmation WHERE streamer_id = ? AND twitch_reward_id = ?';
   // A short lock wait: this runs inside the reward's slot, which a held row must not keep for the server's default 50s.
-  await withShortLockTimeout((conn) => conn.execute(sql, [streamerId, twitchRewardId]));
+  // Retried: when turning it on, Twitch's queue is already switched on and must not be left without this row.
+  await retryOnLockTimeout(() => withShortLockTimeout((conn) => conn.execute(sql, [streamerId, twitchRewardId])));
 }
 
 /**

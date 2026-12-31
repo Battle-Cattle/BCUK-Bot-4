@@ -277,7 +277,8 @@ export async function updateCustomReward(
 /**
  * Deletes a custom reward from Twitch via Helix. Requires a broadcaster user token with the
  * channel:manage:redemptions scope. Only rewards created by this app's client_id can be
- * deleted — Twitch returns 403 otherwise.
+ * deleted — Twitch returns 403 otherwise. A 404 counts as deleted, so a delete whose local
+ * clean-up failed can be sent again.
  *
  * @param broadcasterId - Twitch user ID of the reward's broadcaster.
  * @param rewardId - Twitch reward UUID to delete.
@@ -289,6 +290,7 @@ export async function updateCustomReward(
  */
 export async function deleteCustomReward(broadcasterId: string, rewardId: string, userToken: string): Promise<void> {
   const res = await twitchFetch(customRewardUrl(broadcasterId, rewardId), { method: 'DELETE', headers: authHeaders(userToken) });
+  if (res.status === 404) return;
   throwForRewardManagementFailure(res, 'deleteCustomReward', rewardId);
 }
 

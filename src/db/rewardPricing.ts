@@ -1,6 +1,6 @@
 import mysql from 'mysql2/promise';
 import { getPool, runInTransaction } from './pool';
-import { withShortLockTimeout } from './shortLockTimeout';
+import { retryOnLockTimeout, withShortLockTimeout } from './shortLockTimeout';
 import { markRedemptionEffect } from './redemptionLedger';
 import { fromBit, buildInClausePlaceholders } from './utils';
 
@@ -278,6 +278,11 @@ export interface PricingUpdateFields {
    * Omitted/null on a decay-only tick.
    */
   pricingAppliedRedemptionId?: string | null;
+  /**
+   * Run the write again if it gives up on a lock wait. For a refund's price revert, which nothing replays; a decay
+   * tick is redone by the next one, so it fails fast rather than hold up the sweep.
+   */
+  retryOnLockWait?: boolean;
 }
 
 /**
@@ -302,7 +307,8 @@ export async function recordPricingUpdate(
   const params = [fields.demand, fields.demandUpdatedAtMs, fields.lastPushedCost, fields.lastRedemptionId, streamerId, twitchRewardId];
   const redemptionId = fields.pricingAppliedRedemptionId;
   if (!redemptionId) {
-    await writeFailingFast(sql, params);
+    const write = () => writeFailingFast(sql, params);
+    await (fields.retryOnLockWait ? retryOnLockTimeout(write) : write());
     return;
   }
   await withShortLockTimeout((conn) => runInTransaction(conn, async () => {
@@ -318,10 +324,11 @@ export async function recordPricingUpdate(
  * @param streamerId - DB row ID of the owning streamer.
  */
 export async function deletePricingConfig(id: number, streamerId: number): Promise<void> {
-  await writeFailingFast(
+  // Retried: after a reward is deleted on Twitch, nothing else would remove its row.
+  await retryOnLockTimeout(() => writeFailingFast(
     `DELETE FROM reward_pricing WHERE id = ? AND streamer_id = ?`,
     [id, streamerId],
-  );
+  ));
 }
 
 /**

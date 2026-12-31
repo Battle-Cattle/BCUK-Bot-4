@@ -236,6 +236,7 @@ describe('GET /', () => {
     // pricing_removed is what the pricing save redirects with when Disable Pricing removed the form's config first.
     expect((await supertest(buildApp()).get('/?error=pricing_removed')).body.error).toBe('pricing_removed');
     expect((await supertest(buildApp()).get('/?error=pricing_changed')).body.error).toBe('pricing_changed');
+    expect((await supertest(buildApp()).get('/?error=pricing_cooldown_not_synced')).body.error).toBe('pricing_cooldown_not_synced');
     expect((await supertest(buildApp()).get('/?error=made_up_code')).body.error).toBeNull();
   });
 

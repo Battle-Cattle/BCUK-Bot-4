@@ -353,6 +353,11 @@ describe('deleteCustomReward', () => {
     expect(init?.method).toBe('DELETE');
   });
 
+  it('treats a reward Twitch no longer has (404) as deleted', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(404, {}));
+    await expect(deleteCustomReward('bc1', 'rwd1', 'user-token')).resolves.toBeUndefined();
+  });
+
   it('throws TwitchRewardUnsupportedError on a 403 response', async () => {
     vi.mocked(globalThis.fetch).mockResolvedValueOnce(mockResponse(403, {}));
     await expect(deleteCustomReward('bc1', 'rwd1', 'user-token')).rejects.toBeInstanceOf(TwitchRewardUnsupportedError);

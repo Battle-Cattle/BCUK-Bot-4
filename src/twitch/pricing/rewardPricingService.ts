@@ -164,6 +164,7 @@ async function syncRewardPrice(
     lastPushedCost,
     lastRedemptionId: redemptionId ?? row.last_redemption_id,
     pricingAppliedRedemptionId: redemptionId,
+    retryOnLockWait: change.kind === 'revert',
   });
 
   await publishPricingSideEffects(streamerId, row.id, { rewardId: twitchRewardId, cost: newCost, demand: newDemand, recordedAt: now });
@@ -347,7 +348,7 @@ export async function deleteRewardAndPricing(streamerId: number, twitchRewardId:
     if (row) await deletePricingConfig(row.id, streamerId);
     clearRewardPushRecord(streamerId, twitchRewardId);
     // The reward is gone, so its offline-pause ledger row (opt-out or bot pause) has nothing left to refer to. A failure here
-    // must not report the delete as failed (a retry would only get a 404): the row is dropped by the next unpause instead.
+    // must not report the delete as failed (the reward is already deleted): the row is dropped by the next unpause instead.
     try {
       await deleteRewardOfflinePauseRow(streamerId, twitchRewardId);
     } catch (err) {

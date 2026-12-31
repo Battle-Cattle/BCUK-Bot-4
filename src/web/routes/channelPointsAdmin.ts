@@ -29,7 +29,7 @@ const router = Router();
 const KNOWN_ERRORS = new Set([
   'not_a_streamer', 'invalid_reward_id', 'invalid_config', 'save_failed',
   'delete_failed', 'invalid_settings', 'invalid_reward_fields', 'create_failed', 'update_failed',
-  'confirmation_failed', 'confirmation_unsupported', 'reward_not_found', 'pricing_removed', 'pricing_changed', 'no_twitch_cost', 'offline_pause_failed',
+  'confirmation_failed', 'confirmation_unsupported', 'reward_not_found', 'pricing_cooldown_not_synced', 'pricing_removed', 'pricing_changed', 'no_twitch_cost', 'offline_pause_failed',
   'welcome_reward_managed', 'welcome_reward_leftover',
 ]);
 const KNOWN_SUCCESSES = new Set([
