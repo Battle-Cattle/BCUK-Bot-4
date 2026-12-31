@@ -25,6 +25,7 @@
   ],
   "ignoreDependencies": [
     "@simplewebauthn/browser",
+    "playwright",
     "express-serve-static-core"
   ]
 }
