@@ -57,7 +57,7 @@
     "winston-transport": "^4.9.0"
   },
   "overrides": {
-    "ws": ">=8.23.0",
+    "ws": ">=8.23.4",
     "undici": "^6.29.2",
     "mysql2": "$mysql2",
     "qs": ">=6.16.0",
