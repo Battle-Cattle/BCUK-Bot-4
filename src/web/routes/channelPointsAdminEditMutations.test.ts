@@ -148,6 +148,15 @@ describe('POST /rewards/:twitchRewardId', () => {
     expect(res.headers.location).toBe('/channel-points?error=pricing_cooldown_not_synced');
   });
 
+  it('says so too when the failed sync follows a change Twitch accepted', async () => {
+    vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
+    vi.mocked(updatePricingCooldownForReward).mockRejectedValueOnce(new Error('db down'));
+    const res = await supertest(buildApp()).post(`/rewards/${VALID_REWARD_ID}`).type('form')
+      .send({ ...UNCHANGED_EDIT_FORM, global_cooldown_seconds: '600' });
+    expect(updateCustomReward).toHaveBeenCalledOnce();
+    expect(res.headers.location).toBe('/channel-points?error=pricing_cooldown_not_synced');
+  });
+
   it('keeps redemptions in the request queue when the reward requires companion confirmation', async () => {
     vi.mocked(getStreamerByDiscordId).mockResolvedValue(MOCK_STREAMER as any);
     vi.mocked(isCompanionConfirmationRequired).mockResolvedValue(true);

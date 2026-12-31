@@ -102,6 +102,7 @@ describe('revertRedemptionPricing', () => {
     expect(fields.demand).toBeCloseTo(0.25, 3);
     // The revert isn't a redemption: it leaves the idempotency key alone and writes no ledger flag.
     expect(fields.lastRedemptionId).toBe('redemption-1');
+    expect(fields.retryOnLockWait).toBe(true);
     expect(fields.pricingAppliedRedemptionId).toBeNull();
     expect(getRedemptionProgress).not.toHaveBeenCalled();
   });
@@ -131,7 +132,7 @@ describe('applyRedemptionPricing', () => {
       // last_pushed_cost stays as it was until the deferred push actually lands.
       expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
         demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-        lastPushedCost: null, lastRedemptionId: 'redemption-1', pricingAppliedRedemptionId: 'redemption-1',
+        lastPushedCost: null, lastRedemptionId: 'redemption-1', pricingAppliedRedemptionId: 'redemption-1', retryOnLockWait: false,
       });
 
       await vi.advanceTimersByTimeAsync(4_999);
@@ -139,7 +140,7 @@ describe('applyRedemptionPricing', () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(updateRewardCost).toHaveBeenCalledWith('bc1', 'rwd1', expect.any(Number), 'user-token');
       expect(recordPricingUpdate).toHaveBeenLastCalledWith(1, 'rwd1', expect.objectContaining({
-        lastPushedCost: expect.any(Number), pricingAppliedRedemptionId: null,
+        lastPushedCost: expect.any(Number), pricingAppliedRedemptionId: null, retryOnLockWait: false,
       }));
     } finally {
       vi.useRealTimers();
@@ -249,7 +250,7 @@ describe('applyRedemptionPricing', () => {
     expect(markPricingUnsupported).not.toHaveBeenCalled();
     expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
       demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-      lastPushedCost: null, lastRedemptionId: null, pricingAppliedRedemptionId: null,
+      lastPushedCost: null, lastRedemptionId: null, pricingAppliedRedemptionId: null, retryOnLockWait: false,
     });
   });
 
@@ -262,7 +263,7 @@ describe('applyRedemptionPricing', () => {
     expect(updateRewardCost).not.toHaveBeenCalled();
     expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
       demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-      lastPushedCost: maxPrice, lastRedemptionId: 'redemption-1', pricingAppliedRedemptionId: 'redemption-1',
+      lastPushedCost: maxPrice, lastRedemptionId: 'redemption-1', pricingAppliedRedemptionId: 'redemption-1', retryOnLockWait: false,
     });
   });
 
@@ -272,7 +273,7 @@ describe('applyRedemptionPricing', () => {
     await expect(applyDecayTick(1, 'rwd1')).resolves.toBeUndefined();
     expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
       demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-      lastPushedCost: null, lastRedemptionId: null, pricingAppliedRedemptionId: null,
+      lastPushedCost: null, lastRedemptionId: null, pricingAppliedRedemptionId: null, retryOnLockWait: false,
     });
   });
 
@@ -283,7 +284,7 @@ describe('applyRedemptionPricing', () => {
     expect(updateRewardCost).not.toHaveBeenCalled();
     expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
       demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-      lastPushedCost: null, lastRedemptionId: null, pricingAppliedRedemptionId: null,
+      lastPushedCost: null, lastRedemptionId: null, pricingAppliedRedemptionId: null, retryOnLockWait: false,
     });
   });
 
@@ -348,7 +349,7 @@ describe('redemption idempotency', () => {
 
     expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
       demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-      lastPushedCost: null, lastRedemptionId: 'redemption-2', pricingAppliedRedemptionId: 'redemption-2',
+      lastPushedCost: null, lastRedemptionId: 'redemption-2', pricingAppliedRedemptionId: 'redemption-2', retryOnLockWait: false,
     });
   });
 
@@ -433,7 +434,7 @@ describe('redemption idempotency', () => {
 
     expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
       demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-      lastPushedCost: expect.any(Number), lastRedemptionId: 'redemption-1', pricingAppliedRedemptionId: null,
+      lastPushedCost: expect.any(Number), lastRedemptionId: 'redemption-1', pricingAppliedRedemptionId: null, retryOnLockWait: false,
     });
   });
 });
@@ -488,7 +489,7 @@ describe('round_to_nearest', () => {
     expect(updateRewardCost).toHaveBeenCalledWith('bc1', 'rwd1', 480, 'user-token');
     expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
       demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-      lastPushedCost: 480, lastRedemptionId: null, pricingAppliedRedemptionId: null,
+      lastPushedCost: 480, lastRedemptionId: null, pricingAppliedRedemptionId: null, retryOnLockWait: false,
     });
   });
 
@@ -502,7 +503,7 @@ describe('round_to_nearest', () => {
     expect(updateRewardCost).not.toHaveBeenCalled();
     expect(recordPricingUpdate).toHaveBeenCalledWith(1, 'rwd1', {
       demand: expect.any(Number), demandUpdatedAtMs: expect.any(Number),
-      lastPushedCost: 500, lastRedemptionId: null, pricingAppliedRedemptionId: null,
+      lastPushedCost: 500, lastRedemptionId: null, pricingAppliedRedemptionId: null, retryOnLockWait: false,
     });
   });
 });

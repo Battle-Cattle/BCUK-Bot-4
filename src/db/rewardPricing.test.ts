@@ -294,14 +294,25 @@ describe('writes that nothing else would repair', () => {
 
   it.each([
     ['a config delete', () => deletePricingConfig(9, 7)],
-    ['a demand update with no redemption to replay it', () => recordPricingUpdate(7, 'rwd-abc', {
-      demand: 0.5, demandUpdatedAtMs: 1, lastPushedCost: null, lastRedemptionId: null,
+    ['a refund\'s demand reversal', () => recordPricingUpdate(7, 'rwd-abc', {
+      demand: 0.5, demandUpdatedAtMs: 1, lastPushedCost: null, lastRedemptionId: null, retryOnLockWait: true,
     })],
   ])('runs %s again after a lock wait timeout', async (_name, run) => {
     const pool = makeWritePool();
     failNextWrite(pool, lockWait);
     await expect(run()).resolves.toBeUndefined();
     expect(writes(pool)).toHaveLength(2);
+  });
+});
+
+describe('recordPricingUpdate on a locked row', () => {
+  it('fails fast for a decay tick, which the next tick redoes', async () => {
+    const pool = makeWritePool();
+    failNextWrite(pool, Object.assign(new Error('lock wait'), { code: 'ER_LOCK_WAIT_TIMEOUT' }));
+    await expect(recordPricingUpdate(7, 'rwd-abc', {
+      demand: 0.5, demandUpdatedAtMs: 1, lastPushedCost: null, lastRedemptionId: null,
+    })).rejects.toThrow('lock wait');
+    expect(writes(pool)).toHaveLength(1);
   });
 });
 

@@ -278,6 +278,11 @@ export interface PricingUpdateFields {
    * Omitted/null on a decay-only tick.
    */
   pricingAppliedRedemptionId?: string | null;
+  /**
+   * Run the write again if it gives up on a lock wait. For a refund's price revert, which nothing replays; a decay
+   * tick is redone by the next one, so it fails fast rather than hold up the sweep.
+   */
+  retryOnLockWait?: boolean;
 }
 
 /**
@@ -302,8 +307,8 @@ export async function recordPricingUpdate(
   const params = [fields.demand, fields.demandUpdatedAtMs, fields.lastPushedCost, fields.lastRedemptionId, streamerId, twitchRewardId];
   const redemptionId = fields.pricingAppliedRedemptionId;
   if (!redemptionId) {
-    // Retried: a refund's price revert has no replay.
-    await retryOnLockTimeout(() => writeFailingFast(sql, params));
+    const write = () => writeFailingFast(sql, params);
+    await (fields.retryOnLockWait ? retryOnLockTimeout(write) : write());
     return;
   }
   await withShortLockTimeout((conn) => runInTransaction(conn, async () => {

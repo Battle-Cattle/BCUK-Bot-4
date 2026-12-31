@@ -164,6 +164,7 @@ async function syncRewardPrice(
     lastPushedCost,
     lastRedemptionId: redemptionId ?? row.last_redemption_id,
     pricingAppliedRedemptionId: redemptionId,
+    retryOnLockWait: change.kind === 'revert',
   });
 
   await publishPricingSideEffects(streamerId, row.id, { rewardId: twitchRewardId, cost: newCost, demand: newDemand, recordedAt: now });
