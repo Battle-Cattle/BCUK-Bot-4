@@ -67,7 +67,7 @@ router.get('/', csrfProtection, async (req, res) => {
       connectedCount: getSharedOverlayConnectionCount(),
       pushedCount: parsePushedCount(req.query.pushed),
       baseUrl: PUBLIC_URL,
-      streamer: streamer ?? null,
+      streamer,
       maxFileMb: OVERLAY_MAX_FILE_MB,
       error: filterQueryParam(req.query.error, KNOWN_ERRORS),
       success: filterQueryParam(req.query.success, KNOWN_SUCCESSES),

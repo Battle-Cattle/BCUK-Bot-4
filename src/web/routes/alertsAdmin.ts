@@ -48,7 +48,7 @@ router.get('/settings', requireAuth, csrfProtection, async (req, res) => {
     renderView(res, 'alertsAdmin', {
       user: req.session.user,
       csrfToken: req.csrfToken(),
-      streamer: streamer ?? null,
+      streamer,
       eventTypes: ALERT_EVENT_TYPES,
       textAnimations: ALERT_TEXT_ANIMATIONS,
       configByType,

@@ -87,7 +87,7 @@ router.get('/settings', requireAuth, csrfProtection, async (req, res) => {
     renderView(res, 'overlayAdmin', {
       user: req.session.user,
       csrfToken: req.csrfToken(),
-      streamer: streamer ?? null,
+      streamer,
       videos,
       rewards,
       twitchRewards,

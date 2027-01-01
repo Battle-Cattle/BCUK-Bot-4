@@ -70,7 +70,7 @@ async function handleClearTwitchChannel(
     }
   } catch (err) {
     try {
-      await upsertUser(discordId, discordName, previousChannel ?? null);
+      await upsertUser(discordId, discordName, previousChannel);
       await updateTwitchBotEnabled(discordId, wasBotEnabled);
     } catch (rollbackErr) {
       log.error('Add user clear Twitch rollback failed:', rollbackErr);
@@ -108,7 +108,7 @@ async function rollbackUserRow({
     }
     log.warn(`Add user rollback: new user ${discordId} is already referenced elsewhere; clearing Twitch fields instead of deleting`);
   }
-  await upsertUser(discordId, discordName, previousChannel ?? null);
+  await upsertUser(discordId, discordName, previousChannel);
   // As soon as the channel is back, before the flag restore below can reject: a stats stream opened for the committed
   // channel while the change ran no longer matches the user's channel.
   closeStreamStatsForUser(discordId);
