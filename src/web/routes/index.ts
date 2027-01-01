@@ -21,6 +21,7 @@ import streamsRouter from './streams';
 import commandsRouter from './commands';
 import countersRouter from './counters';
 import counterHistoryRouter from './counterHistory';
+import countersPublicRouter from './countersPublic';
 import loyaltyPointsRouter from './loyaltyPoints';
 import advancedCommandsRouter from './advancedCommands';
 import streamdeckRouter from './streamdeck';
@@ -83,6 +84,7 @@ export function mountRoutes(app: Express, { streamdeckLimiter }: MountRoutesOpti
   // streamdeckLimiter alone gives every random unverified token its own fresh bucket.
   app.use('/api/streamdeck', streamdeckAuthFailureLimiter, streamdeckLimiter, streamdeckRouter);
   app.use('/', sfxPublicRouter);
+  app.use('/', countersPublicRouter);
   app.use('/', privacyRouter);
   app.use('/', tosRouter);
   app.use('/overlay/shared', sharedOverlaySourceRouter);

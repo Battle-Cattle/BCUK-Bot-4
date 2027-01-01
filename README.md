@@ -192,16 +192,17 @@ A dump holds access as it was when it was taken, so restoring it undoes every re
 - revokes API keys that were revoked, regenerated or deleted since, and removes permissions taken off a key;
 - withdraws server approvals for keys, and removes server memberships, higher access levels and the bot owner flag;
 - removes deleted passkeys and push notification subscriptions;
+- takes every counter off the public counters page (tick the ones to publish again afterwards);
 - turns the bot off for channels it was turned off for, and disconnects streamers who disconnected Twitch or connected a different account.
 
 It only takes access away, prints how much it changed, and drops the temporary database. It refuses to start if a database of that name already exists (one left by a run that was cut off holds a copy of the live database: drop it), and fails if it can't drop its own. Don't restore again while it runs. Keys, passkeys and access granted since the restored dump are lost with the restore and have to be made again.
 
 - It doesn't put back other settings changed since the dump: a removed streamer is monitored again, a changed Twitch name is the old one, chat command restrictions revert, and a replaced bot chat account returns. Check these on the Admin pages.
 - A "Couldn't drop" error after `==> Done` means the access was removed and only the temporary copy is left: drop it by hand.
-- If it stops with an SQL error before that (a dump from a much older schema, say), nothing was changed: run `mysql ... -e 'DELETE FROM sessions; DELETE FROM companion_oauth_codes'` and review keys, approvals and access by hand before people use them.
+- If it stops with an SQL error before that (a dump from a much older schema, say), nothing was changed: run `mysql ... -e 'DELETE FROM sessions; DELETE FROM companion_oauth_codes; UPDATE counter SET is_public = 0'` (the last statement fails harmlessly on a dump from before counters could be public) and review keys, approvals and access by hand before people use them.
 - Run `restore-db.sh` more than once, and only the **first** `pre-restore` file holds the data from before. Copy it out of the backup directory until this has run: later backups, the nightly one included, prune old dumps.
-- **Don't run it** if you restored because rows were lost or damaged (a bad migration emptied a table, say): it would take that access away again. Check revokes by hand instead: ask who revoked a key or signed out recently, and check the Admin pages before reopening access.
-- If there was no `pre-restore` dump (the database was empty or gone), there is nothing to compare with: run `mysql ... -e 'DELETE FROM sessions; DELETE FROM companion_oauth_codes'`, then review keys, approvals and access on the Admin pages before people use them.
+- **Don't run it** if you restored because rows were lost or damaged (a bad migration emptied a table, say): it would take that access away again. Check revokes by hand instead: make every counter private (`UPDATE counter SET is_public = 0`), ask who revoked a key or signed out recently, and check the Admin pages before reopening access.
+- If there was no `pre-restore` dump (the database was empty or gone), there is nothing to compare with: run `mysql ... -e 'DELETE FROM sessions; DELETE FROM companion_oauth_codes; UPDATE counter SET is_public = 0'`, then review keys, approvals and access on the Admin pages before people use them.
 
 Restore the upload folders from the same point in time as the dump. Once the bot starts, it removes any overlay video file that the restored database has no row for, such as one uploaded after the dump was taken, so copy aside anything you want to keep before starting it.
 

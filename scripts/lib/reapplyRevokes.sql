@@ -107,4 +107,17 @@ UPDATE streamer r
    AND (b.eventsub_refresh_token IS NULL OR NOT (b.twitch_user_id <=> r.twitch_user_id));
 SELECT CONCAT('Twitch connections removed: ', ROW_COUNT());
 
+-- A counter made private since is published again, and nothing reliably tells which: a restore can
+-- hand a deleted counter's id to another one. So every counter is unpublished. A dump from before
+-- the column existed has nothing to take away (the migration adds it as private).
+SET @unpublish = IF(
+  EXISTS (SELECT 1 FROM information_schema.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'counter' AND COLUMN_NAME = 'is_public'),
+  'UPDATE counter SET is_public = 0 WHERE is_public = 1',
+  'DO 0');
+PREPARE unpublish FROM @unpublish;
+EXECUTE unpublish;
+SELECT CONCAT('Counters taken off the public page: ', ROW_COUNT());
+DEALLOCATE PREPARE unpublish;
+
 COMMIT;

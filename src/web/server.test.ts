@@ -159,6 +159,7 @@ vi.mock('./routes/streams', () => ({ default: markerRouter('streams') }));
 vi.mock('./routes/commands', () => ({ default: emptyRouter() }));
 vi.mock('./routes/counters', () => ({ default: emptyRouter() }));
 vi.mock('./routes/counterHistory', () => ({ default: emptyRouter() }));
+vi.mock('./routes/countersPublic', () => ({ default: markerRouter('countersPublic') }));
 vi.mock('./routes/loyaltyPoints', () => ({ default: emptyRouter() }));
 vi.mock('./routes/streamdeck', () => ({ default: emptyRouter() }));
 vi.mock('./routes/apiKeyInfo', () => ({ default: emptyRouter() }));
@@ -266,6 +267,13 @@ describe('server route wiring', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ label: 'botAuth' });
     expect(requireAuth).toHaveBeenCalled();
+    expect(requireGuildContext).not.toHaveBeenCalled();
+  });
+
+  it('mounts the public counters page ahead of every sign-in gate', async () => {
+    const res = await request(app).get('/__marker_countersPublic');
+    expect(res.body).toEqual({ label: 'countersPublic' });
+    expect(requireAuth).not.toHaveBeenCalled();
     expect(requireGuildContext).not.toHaveBeenCalled();
   });
 
