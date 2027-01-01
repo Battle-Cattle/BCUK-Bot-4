@@ -251,7 +251,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
     renderView(res, 'channelPointsAdmin', {
       user: req.session.user,
       csrfToken: req.csrfToken(),
-      streamer: streamer ?? null,
+      streamer,
       isConnected,
       needsReconnect,
       rewards,

@@ -91,7 +91,7 @@ router.get('/', requireAuth, csrfProtection, async (req, res) => {
     renderView(res, 'viewerWelcomes', {
       user: req.session.user,
       csrfToken: req.csrfToken(),
-      streamer: streamer ?? null,
+      streamer,
       welcome: welcome ?? null,
       welcomeFailed: welcome === undefined,
       welcomes: rows.slice(0, WELCOMES_PER_PAGE),
