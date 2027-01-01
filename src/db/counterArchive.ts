@@ -90,6 +90,29 @@ async function getExistingArchiveColumns(): Promise<string[]> {
 }
 
 /**
+ * Builds the SELECT-list fragment for the archive columns, to append after a query's own columns.
+ * @param columns - Existing archive column names, from `getExistingArchiveColumns`.
+ * @returns The quoted names with a leading comma, or an empty string when there are none.
+ */
+function archiveSelectFragment(columns: string[]): string {
+  return columns.map((col) => `, \`${col}\``).join('');
+}
+
+/**
+ * Reads the archived years out of a row selected with {@link archiveSelectFragment}.
+ * @param row - Row selected from `counter`.
+ * @param columns - The archive columns the row was selected with.
+ * @returns One entry per year with a non-null value (0 included), newest first.
+ */
+function rowToHistory(row: mysql.RowDataPacket, columns: string[]): CounterHistoryEntry[] {
+  const selected = new Set(columns);
+  return Array.from(ARCHIVE_YEAR_COLUMNS.entries())
+    .filter(([, columnName]) => selected.has(columnName) && row[columnName] !== null && row[columnName] !== undefined)
+    .map(([year, columnName]) => ({ year, value: row[columnName] as number }))
+    .sort((a, b) => b.year - a.year);
+}
+
+/**
  * Fetches a counter along with its archived yearly-reset history (the
  * `value<year>` columns populated by `archiveAndResetYearlyCounters`). Only reads
  * columns that actually exist on the `counter` table right now (see
@@ -105,10 +128,8 @@ export async function getCounterHistory(
   id: number,
 ): Promise<{ counter: DbCounter; history: CounterHistoryEntry[] } | null> {
   const existingColumns = await getExistingArchiveColumns();
-  const quotedColumns = existingColumns.map((col) => `\`${col}\``).join(', ');
-  const selectColumns = existingColumns.length > 0 ? `, ${quotedColumns}` : '';
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
-    `SELECT ${COUNTER_COLUMNS}${selectColumns}
+    `SELECT ${COUNTER_COLUMNS}${archiveSelectFragment(existingColumns)}
      FROM counter
      WHERE id = ? AND guild_id = ?
      LIMIT 1`,
@@ -118,13 +139,7 @@ export async function getCounterHistory(
   if (!row) return null;
 
   const counter = mapCounter(row);
-  const existingColumnSet = new Set(existingColumns);
-  const history: CounterHistoryEntry[] = Array.from(ARCHIVE_YEAR_COLUMNS.entries())
-    .filter(([, columnName]) => existingColumnSet.has(columnName) && row[columnName] !== null && row[columnName] !== undefined)
-    .map(([year, columnName]) => ({ year, value: row[columnName] as number }))
-    .sort((a, b) => b.year - a.year);
-
-  return { counter, history };
+  return { counter, history: rowToHistory(row, existingColumns) };
 }
 
 /**
