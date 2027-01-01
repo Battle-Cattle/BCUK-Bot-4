@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getPool } from './pool';
+import { addCounter, getCountersForGuild } from './counters';
 import { archiveAndResetYearlyCounters, getPublicCounters } from './counterArchive';
 import { insertRow } from '../test-utils/realDbRows';
 
@@ -21,6 +22,15 @@ describe('getPublicCounters (real MySQL)', () => {
     expect(await getPublicCounters()).toEqual([
       { guildId, name: '!shown', currentValue: 0, resetYearly: true, history: [{ year: lastYear, value: 7 }] },
     ]);
+  });
+
+  it('reads back the public flag a counter was saved with', async () => {
+    const guildId = String((await insertRow('guild')).guild_id);
+    await addCounter(guildId, {
+      triggerCommand: '!kept', checkCommand: '!keptcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: true,
+    });
+
+    expect((await getCountersForGuild(guildId)).map((c) => c.is_public)).toEqual([true]);
   });
 
   it('leaves out the counters of a guild with no members left', async () => {

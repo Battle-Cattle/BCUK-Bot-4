@@ -33,6 +33,17 @@ describe('views/counters.ejs public settings', () => {
     expect(html).not.toContain('/counters-list/');
   });
 
+  it.each([
+    [true, 'Yes'],
+    [false, 'No'],
+  ])('shows a Public column reading %s as %s', async (isPublic, label) => {
+    const html = await render({ counters: [{ ...counter, reset_yearly: !isPublic, is_public: isPublic }] });
+
+    expect(html).toContain('<th scope="col">Public</th>');
+    const badges = [...html.matchAll(/<span class="badge [a-z-]+">(Yes|No)<\/span>/g)].map((match) => match[1]);
+    expect(badges).toEqual([label === 'Yes' ? 'No' : 'Yes', label]); // Reset Yearly, then Public
+  });
+
   it('ticks the edit box of a public counter and links to the page', async () => {
     const html = await render({
       counters: [{ ...counter, is_public: true }],
