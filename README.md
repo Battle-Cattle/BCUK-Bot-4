@@ -192,6 +192,7 @@ A dump holds access as it was when it was taken, so restoring it undoes every re
 - revokes API keys that were revoked, regenerated or deleted since, and removes permissions taken off a key;
 - withdraws server approvals for keys, and removes server memberships, higher access levels and the bot owner flag;
 - removes deleted passkeys and push notification subscriptions;
+- takes counters made private since off the public counters page;
 - turns the bot off for channels it was turned off for, and disconnects streamers who disconnected Twitch or connected a different account.
 
 It only takes access away, prints how much it changed, and drops the temporary database. It refuses to start if a database of that name already exists (one left by a run that was cut off holds a copy of the live database: drop it), and fails if it can't drop its own. Don't restore again while it runs. Keys, passkeys and access granted since the restored dump are lost with the restore and have to be made again.

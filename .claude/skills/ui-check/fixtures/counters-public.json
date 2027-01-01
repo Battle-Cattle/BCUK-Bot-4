@@ -1,0 +1,75 @@
+{
+  "_comment": "Illustrative data for ui-check only. The public counters page with every year column and an unbroken long command: the counter column stays pinned and the table scrolls inside its card.",
+  "view": "counters-public",
+  "locals": {
+    "guildName": "Illustrative Server With A Rather Long Name",
+    "years": [
+      2026,
+      2025,
+      2024,
+      2023,
+      2022,
+      2021,
+      2020
+    ],
+    "counters": [
+      {
+        "name": "!deaths",
+        "currentValue": 14,
+        "resetYearly": true,
+        "history": [
+          {
+            "year": 2026,
+            "value": 1204
+          },
+          {
+            "year": 2025,
+            "value": 987
+          },
+          {
+            "year": 2024,
+            "value": 1432
+          },
+          {
+            "year": 2023,
+            "value": 800
+          },
+          {
+            "year": 2022,
+            "value": 12
+          },
+          {
+            "year": 2021,
+            "value": 1
+          },
+          {
+            "year": 2020,
+            "value": 0
+          }
+        ]
+      },
+      {
+        "name": "!a_very_long_counter_command_with_no_spaces_at_all",
+        "currentValue": 3,
+        "resetYearly": true,
+        "history": [
+          {
+            "year": 2026,
+            "value": 211
+          },
+          {
+            "year": 2025,
+            "value": 0
+          }
+        ]
+      },
+      {
+        "name": "!hugs",
+        "currentValue": 5821,
+        "resetYearly": false,
+        "history": []
+      }
+    ]
+  },
+  "waitMs": 300
+}

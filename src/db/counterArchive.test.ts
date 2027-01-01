@@ -62,7 +62,7 @@ vi.mock('./utils', () => ({
 }));
 
 import { getPool } from './pool';
-import { getCounterHistory, archiveAndResetYearlyCounters, invalidateArchiveColumnsCache } from './counterArchive';
+import { getCounterHistory, getPublicCounters, archiveAndResetYearlyCounters, invalidateArchiveColumnsCache } from './counterArchive';
 import { makeMockPool, makeMockConnection } from '../test-utils/mockMysqlPool';
 
 // Shared mock connection used by the mocked runSerializedCommandWrite (counters.ts is imported for mapCounter).
@@ -362,5 +362,40 @@ describe('archiveAndResetYearlyCounters', () => {
       await getCounterHistory('guild-1', 1);
       expect(pool.query.mock.calls.filter(([sql]) => isColumnListQuery(sql))).toHaveLength(2);
     });
+  });
+});
+
+describe('getPublicCounters', () => {
+  /** A pool whose column lookup finds `columns` and whose counter query returns `rows`. */
+  function poolWith(columns: string[], rows: unknown[]) {
+    const pool = makePool();
+    pool.query.mockResolvedValue([columns.map((name) => ({ COLUMN_NAME: name })), []]);
+    pool.execute.mockResolvedValue([rows, []]);
+    vi.mocked(getPool).mockReturnValue(pool as never);
+    return pool;
+  }
+
+  it('maps only the public fields, keeping a 0 and dropping missing years', async () => {
+    const pool = poolWith(['value2024', 'value2025'], [
+      { guild_id: '123456789012345678', trigger_command: '!deaths', current_value: 4, reset_yearly: 1, value2024: null, value2025: 0 },
+    ]);
+
+    await expect(getPublicCounters()).resolves.toEqual([
+      { guildId: '123456789012345678', name: '!deaths', currentValue: 4, resetYearly: true, history: [{ year: 2025, value: 0 }] },
+    ]);
+    const sql = String(pool.execute.mock.calls[0]![0]);
+    expect(sql).toContain('WHERE is_public = 1 AND guild_id IS NOT NULL');
+    expect(sql).not.toMatch(/message|check_command|\*/);
+  });
+
+  it('selects no year columns when none exist yet', async () => {
+    const pool = poolWith([], [
+      { guild_id: '1', trigger_command: '!hugs', current_value: 2, reset_yearly: 0 },
+    ]);
+
+    const [counter] = await getPublicCounters();
+
+    expect(counter).toMatchObject({ resetYearly: false, history: [] });
+    expect(String(pool.execute.mock.calls[0]![0])).not.toContain('value2');
   });
 });

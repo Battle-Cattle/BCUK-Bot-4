@@ -852,6 +852,7 @@ Stores counter command definitions and values managed through the admin panel.
 | `increment_message` | `TEXT` | Increment reply template; `%d` placeholder is used for incremented value |
 | `reset_yearly` | `BIT(1)` or `TINYINT(1)` | Whether yearly archival should reset `current_value` |
 | `current_value` | `INT` | Current live value |
+| `is_public` | `TINYINT(1)` | Default `0`. When `1`, the counter's name, value and yearly history are shown to anyone on `/counters-list/<guild id>`. It grants access, so `scripts/lib/reapplyRevokes.sql` takes it away again after a restore |
 | `value2020`-`value2025` | `INT` nullable | Existing yearly archive columns; the counter scheduler adds each later `valueYYYY` column (`INT NULL`) itself before archiving that year, so the bot's DB user needs `ALTER` on `counter` |
 
 Expected constraints and behavior:
@@ -866,7 +867,7 @@ Per-guild uniqueness: `0001_baseline.sql` creates `uq_counter_guild_trigger UNIQ
 
 ## `counter_archive_run`
 
-Persistent marker for the yearly counter archive/reset (`archiveAndResetYearlyCounters` in `src/db/counters.ts`, driven hourly by `src/commands/counterScheduler.ts`).
+Persistent marker for the yearly counter archive/reset (`archiveAndResetYearlyCounters` in `src/db/counterArchive.ts`, driven hourly by `src/commands/counterScheduler.ts`).
 
 | Column | Type | Notes |
 | --- | --- | --- |

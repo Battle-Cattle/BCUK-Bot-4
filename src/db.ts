@@ -68,7 +68,8 @@ export { ReservedCommandError } from './db/reservedCommands';
 // ─── Counter commands ───────────────────────────────────────────────────────
 
 export { CounterNotFoundError, getCountersForGuild, getCounterCount, isCounterCommandTaken } from './db/counters';
-export { getCounterHistory } from './db/counterArchive';
+export { getCounterHistory, getPublicCounters } from './db/counterArchive';
+export type { PublicCounter } from './db/counterArchive';
 export { findCounterByCommand } from './db/counterCache';
 export {
   addCounter, updateCounter, removeCounter, resetCounterCurrentValue, incrementCounter,

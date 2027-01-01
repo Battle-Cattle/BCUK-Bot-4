@@ -604,6 +604,9 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
   border: 1px solid rgba(147, 197, 253, .22);
   box-shadow: 0 0 0 1px rgba(255,255,255,.03) inset;
 }
+.counters-public tbody th { position: sticky; left: 0; background: var(--bg-card); color: var(--text); text-align: left; font-size: inherit; text-transform: none; letter-spacing: 0; padding: .6rem 1rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.counters-public tbody tr:last-child th { border-bottom: none; }
+.counters-public-kind { display: block; font-size: .78rem; font-weight: 400; }
 .command-edit-panel { padding: .75rem 1rem; background: var(--bg); border-radius: 6px; }
 .edit-panel { padding: .75rem 1rem; background: var(--bg); border-radius: 6px; }
 .stack-gap-md { margin-bottom: 1rem; }
@@ -681,6 +684,7 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
   .table-scroll .table td.command-output-cell {
     white-space: normal; overflow-wrap: anywhere; max-width: 180px;
   }
+  .table-scroll .table.counters-public tbody th { white-space: normal; min-width: 8rem; max-width: 11rem; }
   .table-scroll .table td.assigned-users-cell {
     white-space: normal; max-width: 160px;
   }

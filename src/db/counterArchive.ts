@@ -1,5 +1,5 @@
 // Yearly counter archiving: the `value<year>` columns that `archiveAndResetYearlyCounters` fills
-// each 1 January, and `getCounterHistory`, which reads them back. Split from `counters.ts`, which
+// each 1 January, and `getCounterHistory` and `getPublicCounters`, which read them back. Split from `counters.ts`, which
 // keeps the counter CRUD; the cache invalidation wrapper for the archive run lives in `counterWrites.ts`.
 import mysql from 'mysql2/promise';
 import { getPool, withTransaction } from './pool';
@@ -11,6 +11,7 @@ import {
   DEFAULT_REFRESH_FAILURE_BACKOFF_MS,
   DEFAULT_REFRESH_FAILURE_MAX_BACKOFF_MS,
 } from './lookupCache';
+import { fromBit } from './utils';
 
 // ─── Archive column allowlist ─────────────────────────────────────────────────
 // MySQL does not support parameterised column names. Rather than building the
@@ -140,6 +141,38 @@ export async function getCounterHistory(
 
   const counter = mapCounter(row);
   return { counter, history: rowToHistory(row, existingColumns) };
+}
+
+/** A counter as the public counters page shows it: never its messages or check command. */
+export interface PublicCounter {
+  guildId: string;
+  name: string;
+  currentValue: number;
+  resetYearly: boolean;
+  history: CounterHistoryEntry[];
+}
+
+/**
+ * Fetches every guild's counters that are marked public, with their archived history, ordered by
+ * trigger command. Value and history come from one SELECT, so a yearly archive running at the same
+ * time can't show a total in both places.
+ * @returns The public counters, across every guild.
+ */
+export async function getPublicCounters(): Promise<PublicCounter[]> {
+  const existingColumns = await getExistingArchiveColumns();
+  const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
+    `SELECT guild_id, trigger_command, current_value, reset_yearly${archiveSelectFragment(existingColumns)}
+     FROM counter
+     WHERE is_public = 1 AND guild_id IS NOT NULL
+     ORDER BY trigger_command`,
+  );
+  return rows.map((row) => ({
+    guildId: String(row.guild_id),
+    name: row.trigger_command as string,
+    currentValue: row.current_value as number,
+    resetYearly: fromBit(row.reset_yearly),
+    history: rowToHistory(row, existingColumns),
+  }));
 }
 
 /**
