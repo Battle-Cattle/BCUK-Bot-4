@@ -278,8 +278,15 @@ describe('updateCounter', () => {
     mockLockedCounterRow('!old', '!oldcheck');
     await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: true });
     const [sql, params] = mockConnection.execute.mock.calls[1]!; // [0] is the under-lock re-read
-    expect(sql).toContain('is_public = ?');
+    expect(sql).toContain('is_public = COALESCE(?, is_public)');
     expect(params).toEqual(['!new', '!newcheck', 'm', 'i', 0, 1, 1, 'guild-1']);
+  });
+
+  it('passes a null public flag through, which keeps the stored one', async () => {
+    vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
+    mockLockedCounterRow('!old', '!oldcheck');
+    await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: null });
+    expect(mockConnection.execute.mock.calls[1]![1]).toEqual(['!new', '!newcheck', 'm', 'i', 0, null, 1, 'guild-1']);
   });
 
   it('locks old and new commands but disables the built-in collision check', async () => {

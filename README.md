@@ -173,6 +173,8 @@ Treat dumps as secrets: they hold every stored OAuth token, encrypted with `EVEN
 
 If rows stay (a streamer who is disconnected or whose connection Twitch revoked can't be unpaused) or the bot can't run, list the rows with the second query and ask those streamers to unpause the rewards in their Twitch dashboard. If the database is down and the query can't run, a restored dump may miss newer pauses, so ask every streamer who had the switch on to check their rewards there.
 
+**Before rolling back to a build without the "Show on public page" box**, take the public counters down (`UPDATE counter SET is_public = 0;`): the flag stays in the database, and that build may still publish it with no way to turn it off in the panel.
+
 **Also check welcome rewards** before a restore over the live database or a rollback. An older build or dump loses track of which channel point rewards for welcome messages are still redeemable. List them with `SELECT streamer_id, twitch_user_id, reward_id FROM welcome_reward_account WHERE maybe_live = 1;` and ask those streamers to disable “Set your welcome message” in their Twitch dashboard and to review any pending redemptions of it.
 
 **Restoring.** `bash scripts/restore-db.sh <dump.sql.gz>` replaces the live database. On a rebuilt server, run `npm ci` in the checkout first: the script reads `.env` with the checkout's own dotenv. It refuses while the service is running and asks you to type the database name to confirm. Before it changes anything it saves the current data as a `pre-restore` dump (and stops if that fails; a database that is empty or doesn't exist yet, as on a rebuilt server, has nothing to save and skips this); it prints the file's path, which you can restore the same way to undo it:

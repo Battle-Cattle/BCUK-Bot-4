@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getPool } from './pool';
-import { addCounter, getCountersForGuild } from './counters';
+import { addCounter, getCountersForGuild, updateCounter } from './counters';
 import { archiveAndResetYearlyCounters, getPublicCounters } from './counterArchive';
 import { insertRow } from '../test-utils/realDbRows';
 
@@ -30,7 +30,14 @@ describe('getPublicCounters (real MySQL)', () => {
       triggerCommand: '!kept', checkCommand: '!keptcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: true,
     });
 
-    expect((await getCountersForGuild(guildId)).map((c) => c.is_public)).toEqual([true]);
+    const [saved] = await getCountersForGuild(guildId);
+    expect(saved?.is_public).toBe(true);
+
+    await updateCounter(guildId, {
+      id: saved!.id, // asserted above
+      triggerCommand: '!kept', checkCommand: '!keptcheck', message: 'new', incrementMessage: 'i', resetYearly: false, isPublic: null,
+    });
+    expect((await getCountersForGuild(guildId))[0]).toMatchObject({ message: 'new', is_public: true });
   });
 
   it('leaves out the counters of a guild with no members left', async () => {

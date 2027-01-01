@@ -28,6 +28,8 @@ describe('views/counters.ejs public settings', () => {
     const html = await render({});
 
     expect(html.match(/name="is_public"/g)).toHaveLength(2);
+    expect(html).toContain('name="guild_id" value="900000000000000001"');
+    expect(html).toContain('name="was_public" value=""');
     expect(html).not.toMatch(/name="is_public"[^>]*checked/);
     expect(html).toContain('current value and past years to anyone, without logging in');
     expect(html).not.toContain('/counters-list/');
@@ -52,5 +54,6 @@ describe('views/counters.ejs public settings', () => {
 
     expect(html).toMatch(/name="is_public" aria-describedby="is_public_hint_7" checked/);
     expect(html).toContain('<a href="/counters-list/900000000000000001">');
+    expect(html).toContain('name="was_public" value="on"');
   });
 });

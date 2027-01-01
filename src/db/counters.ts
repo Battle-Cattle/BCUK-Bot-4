@@ -37,8 +37,10 @@ export interface CounterFieldsInput {
   isPublic: boolean;
 }
 
-export interface UpdateCounterInput extends CounterFieldsInput {
+export interface UpdateCounterInput extends Omit<CounterFieldsInput, 'isPublic'> {
   id: number;
+  /** The new public flag, or null to leave the stored one as it is. */
+  isPublic: boolean | null;
 }
 
 /** Thrown when a counter lookup/mutation matches no row. */
@@ -310,11 +312,11 @@ export async function updateCounter(guildId: string, input: UpdateCounterInput):
              message = ?,
              increment_message = ?,
              reset_yearly = ?,
-             is_public = ?
+             is_public = COALESCE(?, is_public)
          WHERE id = ? AND guild_id = ?`,
         [
           fields.triggerCommand, fields.checkCommand, fields.message, fields.incrementMessage,
-          resetYearly ? 1 : 0, isPublic ? 1 : 0, id, guildId,
+          resetYearly ? 1 : 0, isPublic === null ? null : Number(isPublic), id, guildId,
         ],
       );
 

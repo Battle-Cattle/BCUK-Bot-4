@@ -12,6 +12,7 @@
       <% const errorMessages = {
         missing_fields: 'Please provide both a trigger and check command (each a single word starting with ! or #), and all required fields.',
         same_commands: 'Trigger and check command must be different.',
+        guild_changed: 'Nothing was changed: you switched server in another tab after this page loaded. Check the server and try again.',
         duplicate_command: 'That command is already in use by another custom command or counter command.',
         counter_not_found: 'Counter not found.',
         invalid_id: 'The selected counter record is invalid.',
@@ -40,6 +41,7 @@
         <div class="card-body">
           <form method="POST" action="/counters/add">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="guild_id" value="<%= user.currentGuildId %>">
             <div class="form-row-wrap form-section-gap">
               <div class="form-col-grow">
                 <label for="trigger_command" class="form-label">Trigger Command</label>
@@ -119,6 +121,7 @@
                     <form method="POST" action="/counters/update" class="stack-gap-md">
                       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                       <input type="hidden" name="id" value="<%= counter.id %>">
+                      <input type="hidden" name="was_public" value="<%= counter.is_public ? 'on' : '' %>">
                       <div class="form-row-wrap form-section-gap">
                         <div class="form-col-grow">
                           <label for="trigger_command_<%= counter.id %>" class="form-label">Trigger Command</label>

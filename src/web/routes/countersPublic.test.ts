@@ -82,6 +82,30 @@ describe('GET /counters-list/:guildId', () => {
     expect(getPublicCounters).toHaveBeenCalledTimes(2);
   });
 
+  it('stops serving counters that are gone from the database once the cache expires', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.mocked(getPublicCounters).mockResolvedValueOnce([counter(GUILD, '!a')]);
+    expect((await get(GUILD)).status).toBe(200);
+
+    vi.setSystemTime(Date.now() + 30_000);
+
+    expect((await get(GUILD)).status).toBe(404); // the guild is still in the registry
+  });
+
+  it('counts the 30 seconds from the start of a slow load', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.mocked(getPublicCounters).mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + 20_000);
+      return [counter(GUILD, '!a')];
+    });
+    await get(GUILD);
+
+    vi.setSystemTime(Date.now() + 10_000);
+    await get(GUILD);
+
+    expect(getPublicCounters).toHaveBeenCalledTimes(2);
+  });
+
   it('shares one load between concurrent requests', async () => {
     let resolveLoad!: (counters: PublicCounter[]) => void;
     vi.mocked(getPublicCounters).mockReturnValue(new Promise((resolve) => { resolveLoad = resolve; }));
