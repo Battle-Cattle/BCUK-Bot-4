@@ -17,6 +17,7 @@ export interface DbCounter {
   increment_message: string;
   reset_yearly: boolean;
   current_value: number;
+  is_public: boolean;
 }
 
 export type CounterMatchType = 'trigger' | 'check';
@@ -32,6 +33,8 @@ export interface CounterFieldsInput {
   message: string;
   incrementMessage: string;
   resetYearly: boolean;
+  /** Whether the counter appears on the public counters page. Required, so an edit can't drop it. */
+  isPublic: boolean;
 }
 
 export interface UpdateCounterInput extends CounterFieldsInput {
@@ -63,6 +66,7 @@ export function mapCounter(row: mysql.RowDataPacket): DbCounter {
     increment_message: row.increment_message,
     reset_yearly: fromBit(row.reset_yearly),
     current_value: row.current_value,
+    is_public: fromBit(row.is_public),
   };
 }
 
@@ -101,7 +105,7 @@ function normalizeCounterFields(
 
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
-export const COUNTER_COLUMNS = 'id, guild_id, trigger_command, check_command, message, increment_message, reset_yearly, current_value';
+export const COUNTER_COLUMNS = 'id, guild_id, trigger_command, check_command, message, increment_message, reset_yearly, current_value, is_public';
 
 /**
  * Fetches every counter across every guild, ordered by trigger command. Used by the runtime
@@ -184,7 +188,7 @@ export async function isCounterCommandTaken(guildId: string, commandOrCommands: 
  *   already taken by another command.
  */
 export async function addCounter(guildId: string, input: CounterFieldsInput): Promise<void> {
-  const { triggerCommand, checkCommand, message, incrementMessage, resetYearly } = input;
+  const { triggerCommand, checkCommand, message, incrementMessage, resetYearly, isPublic } = input;
   const fields = normalizeCounterFields(triggerCommand, checkCommand, message, incrementMessage);
   if (fields.triggerCommand === fields.checkCommand) {
     throw new Error('Counter trigger_command and check_command must be different');
@@ -198,9 +202,12 @@ export async function addCounter(guildId: string, input: CounterFieldsInput): Pr
     { guildId },
     async (connection) => {
       await connection.execute(
-        `INSERT INTO counter (guild_id, trigger_command, check_command, message, increment_message, reset_yearly, current_value)
-         VALUES (?, ?, ?, ?, ?, ?, 0)`,
-        [guildId, fields.triggerCommand, fields.checkCommand, fields.message, fields.incrementMessage, resetYearly ? 1 : 0],
+        `INSERT INTO counter (guild_id, trigger_command, check_command, message, increment_message, reset_yearly, is_public, current_value)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+        [
+          guildId, fields.triggerCommand, fields.checkCommand, fields.message, fields.incrementMessage,
+          resetYearly ? 1 : 0, isPublic ? 1 : 0,
+        ],
       );
     },
   );
@@ -258,7 +265,7 @@ const LOCK_ONLY_CHECKS = { includeCustomCommandTable: false, includeCounterTable
  *   already taken by another command.
  */
 export async function updateCounter(guildId: string, input: UpdateCounterInput): Promise<void> {
-  const { id, triggerCommand, checkCommand, message, incrementMessage, resetYearly } = input;
+  const { id, triggerCommand, checkCommand, message, incrementMessage, resetYearly, isPublic } = input;
 
   const fields = normalizeCounterFields(triggerCommand, checkCommand, message, incrementMessage);
   if (fields.triggerCommand === fields.checkCommand) {
@@ -302,9 +309,13 @@ export async function updateCounter(guildId: string, input: UpdateCounterInput):
              check_command = ?,
              message = ?,
              increment_message = ?,
-             reset_yearly = ?
+             reset_yearly = ?,
+             is_public = ?
          WHERE id = ? AND guild_id = ?`,
-        [fields.triggerCommand, fields.checkCommand, fields.message, fields.incrementMessage, resetYearly ? 1 : 0, id, guildId],
+        [
+          fields.triggerCommand, fields.checkCommand, fields.message, fields.incrementMessage,
+          resetYearly ? 1 : 0, isPublic ? 1 : 0, id, guildId,
+        ],
       );
 
       if (!(await affectedOrExists(result.affectedRows, () => counterExists(guildId, id, connection)))) {

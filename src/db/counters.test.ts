@@ -139,7 +139,7 @@ describe('getAllCounters', () => {
 
   it('maps rows via fromBit for reset_yearly', async () => {
     const rows = [
-      { id: 1, trigger_command: '!hits', check_command: '!checkhits', message: 'msg', increment_message: 'inc', reset_yearly: 1, current_value: 5 },
+      { id: 1, trigger_command: '!hits', check_command: '!checkhits', message: 'msg', increment_message: 'inc', reset_yearly: 1, current_value: 5, is_public: 1 },
       { id: 2, trigger_command: '!deaths', check_command: '!checkdeaths', message: 'm2', increment_message: 'i2', reset_yearly: 0, current_value: 0 },
     ];
     vi.mocked(getPool).mockReturnValue(makePool(rows) as any);
@@ -147,6 +147,8 @@ describe('getAllCounters', () => {
     expect(result).toHaveLength(2);
     expect(result[0]!.reset_yearly).toBe(true);
     expect(result[1]!.reset_yearly).toBe(false);
+    expect(result[0]!.is_public).toBe(true);
+    expect(result[1]!.is_public).toBe(false);
     expect(result[0]!.current_value).toBe(5);
   });
 });
@@ -176,8 +178,8 @@ describe('getCountersForGuild', () => {
 // ─── addCounter ──────────────────────────────────────────────────────────────
 
 describe('addCounter', () => {
-  function newCounter(overrides: Partial<{ triggerCommand: string; checkCommand: string; message: string; incrementMessage: string; resetYearly: boolean }> = {}) {
-    return { triggerCommand: '!hits', checkCommand: '!checkhits', message: 'msg', incrementMessage: 'inc', resetYearly: false, ...overrides };
+  function newCounter(overrides: Partial<{ triggerCommand: string; checkCommand: string; message: string; incrementMessage: string; resetYearly: boolean; isPublic: boolean }> = {}) {
+    return { triggerCommand: '!hits', checkCommand: '!checkhits', message: 'msg', incrementMessage: 'inc', resetYearly: false, isPublic: false, ...overrides };
   }
 
   it('throws when trigger and check command are the same', async () => {
@@ -196,7 +198,7 @@ describe('addCounter', () => {
   it('calls runSerializedCommandWrite with both commands, scoped to the given guild', async () => {
     vi.mocked(getPool).mockReturnValue(makePool() as any);
     mockConnection.execute.mockResolvedValue([{}, []]);
-    await addCounter('guild-1', newCounter({ resetYearly: true }));
+    await addCounter('guild-1', newCounter({ resetYearly: true, isPublic: false }));
     expect(runSerializedCommandWrite).toHaveBeenCalledWith(
       ['!hits', '!checkhits'],
       { guildId: 'guild-1' },
@@ -207,10 +209,10 @@ describe('addCounter', () => {
   it('inserts the counter with the given guild id', async () => {
     vi.mocked(getPool).mockReturnValue(makePool() as any);
     mockConnection.execute.mockResolvedValue([{}, []]);
-    await addCounter('guild-1', newCounter({ resetYearly: true }));
+    await addCounter('guild-1', newCounter({ resetYearly: true, isPublic: false }));
     const [sql, params] = mockConnection.execute.mock.calls[0]!;
     expect(sql).toContain('INSERT INTO counter (guild_id,');
-    expect(params).toEqual(['guild-1', '!hits', '!checkhits', 'msg', 'inc', 1]);
+    expect(params).toEqual(['guild-1', '!hits', '!checkhits', 'msg', 'inc', 1, 0]);
   });
 
   it('throws when trigger and check differ only by case (normalized to same value)', async () => {
@@ -231,20 +233,20 @@ function mockLockedCounterRow(trigger: string, check: string) {
 describe('updateCounter', () => {
   it('throws when trigger and check are the same', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
-    await expect(updateCounter('guild-1', { id: 1, triggerCommand: '!hits', checkCommand: '!hits', message: 'm', incrementMessage: 'i', resetYearly: false }))
+    await expect(updateCounter('guild-1', { id: 1, triggerCommand: '!hits', checkCommand: '!hits', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false }))
       .rejects.toThrow('must be different');
   });
 
   it('throws CounterNotFoundError when getCounterCommandsById returns null', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([]) as any);
-    await expect(updateCounter('guild-1', { id: 99, triggerCommand: '!hits', checkCommand: '!check', message: 'm', incrementMessage: 'i', resetYearly: false }))
+    await expect(updateCounter('guild-1', { id: 99, triggerCommand: '!hits', checkCommand: '!check', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false }))
       .rejects.toBeInstanceOf(CounterNotFoundError);
   });
 
   it('calls assertNotReservedCommand for both commands', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
     mockLockedCounterRow('!old', '!oldcheck');
-    await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false });
+    await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false });
     expect(assertNotReservedCommand).toHaveBeenCalledWith('!new');
     expect(assertNotReservedCommand).toHaveBeenCalledWith('!newcheck');
   });
@@ -255,7 +257,7 @@ describe('updateCounter', () => {
     // current trigger/check commands to a caller in the wrong guild.
     const pool = makePool([]);
     vi.mocked(getPool).mockReturnValue(pool as any);
-    await expect(updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false }))
+    await expect(updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false }))
       .rejects.toBeInstanceOf(CounterNotFoundError);
     const [sql, params] = pool.execute.mock.calls[0]!;
     expect(sql).toContain('AND guild_id = ?');
@@ -265,16 +267,25 @@ describe('updateCounter', () => {
   it('scopes the UPDATE statement to the given guild id', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
     mockLockedCounterRow('!old', '!oldcheck');
-    await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false });
+    await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false });
     const [sql, params] = mockConnection.execute.mock.calls[1]!; // [0] is the under-lock re-read
     expect(sql).toContain('WHERE id = ? AND guild_id = ?');
-    expect(params).toEqual(['!new', '!newcheck', 'm', 'i', 0, 1, 'guild-1']);
+    expect(params).toEqual(['!new', '!newcheck', 'm', 'i', 0, 0, 1, 'guild-1']);
+  });
+
+  it('writes the public flag', async () => {
+    vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
+    mockLockedCounterRow('!old', '!oldcheck');
+    await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: true });
+    const [sql, params] = mockConnection.execute.mock.calls[1]!; // [0] is the under-lock re-read
+    expect(sql).toContain('is_public = ?');
+    expect(params).toEqual(['!new', '!newcheck', 'm', 'i', 0, 1, 1, 'guild-1']);
   });
 
   it('locks old and new commands but disables the built-in collision check', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
     mockLockedCounterRow('!old', '!oldcheck');
-    await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false });
+    await updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false });
     expect(runSerializedCommandWrite).toHaveBeenCalledWith(
       ['!old', '!oldcheck', '!new', '!newcheck'],
       { guildId: 'guild-1' },
@@ -286,7 +297,7 @@ describe('updateCounter', () => {
   it('collision-checks only the commands the counter is gaining', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
     mockLockedCounterRow('!old', '!oldcheck');
-    await updateCounter('guild-1', { id: 1, triggerCommand: '!old', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false });
+    await updateCounter('guild-1', { id: 1, triggerCommand: '!old', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false });
     expect(isAnyCommandTakenAcrossTables).toHaveBeenCalledWith(['!newcheck'], { excludeCounterId: 1, guildId: 'guild-1' }, mockConnection);
   });
 
@@ -294,7 +305,7 @@ describe('updateCounter', () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!clash', check_command: '!check' }]) as any);
     mockLockedCounterRow('!clash', '!check');
     vi.mocked(isAnyCommandTakenAcrossTables).mockResolvedValue(true); // would collide if checked
-    await updateCounter('guild-1', { id: 1, triggerCommand: '!clash', checkCommand: '!check', message: 'new msg', incrementMessage: 'i', resetYearly: true });
+    await updateCounter('guild-1', { id: 1, triggerCommand: '!clash', checkCommand: '!check', message: 'new msg', incrementMessage: 'i', resetYearly: true, isPublic: false });
     expect(isAnyCommandTakenAcrossTables).not.toHaveBeenCalled();
     expect(mockConnection.execute).toHaveBeenCalledTimes(2);
   });
@@ -302,16 +313,16 @@ describe('updateCounter', () => {
   it('allows renaming a colliding command away from the collision', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!clash', check_command: '!check' }]) as any);
     mockLockedCounterRow('!clash', '!check');
-    await updateCounter('guild-1', { id: 1, triggerCommand: '!fresh', checkCommand: '!check', message: 'm', incrementMessage: 'i', resetYearly: false });
+    await updateCounter('guild-1', { id: 1, triggerCommand: '!fresh', checkCommand: '!check', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false });
     expect(isAnyCommandTakenAcrossTables).toHaveBeenCalledWith(['!fresh'], { excludeCounterId: 1, guildId: 'guild-1' }, mockConnection);
-    expect(mockConnection.execute.mock.calls[1]![1]).toEqual(['!fresh', '!check', 'm', 'i', 0, 1, 'guild-1']);
+    expect(mockConnection.execute.mock.calls[1]![1]).toEqual(['!fresh', '!check', 'm', 'i', 0, 0, 1, 'guild-1']);
   });
 
   it('throws CommandConflictError (without updating) when a newly gained command is taken', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
     mockLockedCounterRow('!old', '!oldcheck');
     vi.mocked(isAnyCommandTakenAcrossTables).mockResolvedValueOnce(true);
-    await expect(updateCounter('guild-1', { id: 1, triggerCommand: '!taken', checkCommand: '!oldcheck', message: 'm', incrementMessage: 'i', resetYearly: false }))
+    await expect(updateCounter('guild-1', { id: 1, triggerCommand: '!taken', checkCommand: '!oldcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false }))
       .rejects.toThrow('!taken');
     expect(mockConnection.execute).toHaveBeenCalledTimes(1); // only the re-read
   });
@@ -319,7 +330,7 @@ describe('updateCounter', () => {
   it('throws CounterNotFoundError when the counter vanished before the locks were taken', async () => {
     vi.mocked(getPool).mockReturnValue(makePool([{ trigger_command: '!old', check_command: '!oldcheck' }]) as any);
     mockConnection.execute.mockResolvedValueOnce([[], []]);
-    await expect(updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false }))
+    await expect(updateCounter('guild-1', { id: 1, triggerCommand: '!new', checkCommand: '!newcheck', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false }))
       .rejects.toBeInstanceOf(CounterNotFoundError);
   });
 });
