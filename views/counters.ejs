@@ -12,6 +12,7 @@
       <% const errorMessages = {
         missing_fields: 'Please provide both a trigger and check command (each a single word starting with ! or #), and all required fields.',
         same_commands: 'Trigger and check command must be different.',
+        guild_changed: 'Nothing was changed: you switched server in another tab after this page loaded. Check the server and try again.',
         duplicate_command: 'That command is already in use by another custom command or counter command.',
         counter_not_found: 'Counter not found.',
         invalid_id: 'The selected counter record is invalid.',
@@ -31,11 +32,16 @@
       </div>
       <% } %>
 
+      <% if (publicPagePath) { %>
+      <p class="hint"><a href="<%= publicPagePath %>">View the public counters page</a></p>
+      <% } %>
+
       <div class="card card-spaced">
         <div class="card-header"><span class="card-icon">➕</span><span class="card-label">Add Counter</span></div>
         <div class="card-body">
           <form method="POST" action="/counters/add">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+            <input type="hidden" name="guild_id" value="<%= user.currentGuildId %>">
             <div class="form-row-wrap form-section-gap">
               <div class="form-col-grow">
                 <label for="trigger_command" class="form-label">Trigger Command</label>
@@ -48,7 +54,11 @@
               <label class="input checkbox-input-label">
                 <input type="checkbox" name="reset_yearly"> Reset yearly at Jan 1
               </label>
+              <label class="input checkbox-input-label">
+                <input type="checkbox" name="is_public" aria-describedby="is_public_hint"> Show on public page
+              </label>
             </div>
+            <p id="is_public_hint" class="hint hint-compact">A public counter shows this server's name, its trigger command, current value and past years to anyone, without logging in.</p>
             <div class="form-section-gap">
               <label for="message" class="form-label">Check Message</label>
               <p class="hint hint-compact">Shown when check command is used. Use <strong>%d</strong> for current value.</p>
@@ -73,6 +83,7 @@
                 <th scope="col">Check</th>
                 <th scope="col" class="counter-value-cell">Current</th>
                 <th scope="col">Reset Yearly</th>
+                <th scope="col">Public</th>
                 <th scope="col">Check Message</th>
                 <th scope="col">Increment Message</th>
                 <th scope="col">Actions</th>
@@ -85,6 +96,7 @@
                 <td class="mono"><%= counter.check_command %></td>
                 <td class="counter-value-cell"><span class="counter-value-badge"><%= counter.current_value %></span></td>
                 <td><span class="badge <%= counter.reset_yearly ? 'badge-active' : 'badge-offline' %>"><%= counter.reset_yearly ? 'Yes' : 'No' %></span></td>
+                <td><span class="badge <%= counter.is_public ? 'badge-active' : 'badge-offline' %>"><%= counter.is_public ? 'Yes' : 'No' %></span></td>
                 <td class="command-output-cell"><%= counter.message %></td>
                 <td class="command-output-cell"><%= counter.increment_message %></td>
                 <td>
@@ -104,11 +116,12 @@
                 </td>
               </tr>
               <tr class="files-row is-hidden" id="counter-edit-<%= counter.id %>">
-                <td colspan="7">
+                <td colspan="8">
                   <div class="command-edit-panel">
                     <form method="POST" action="/counters/update" class="stack-gap-md">
                       <input type="hidden" name="_csrf" value="<%= csrfToken %>">
                       <input type="hidden" name="id" value="<%= counter.id %>">
+                      <input type="hidden" name="was_public" value="<%= counter.is_public ? 'on' : '' %>">
                       <div class="form-row-wrap form-section-gap">
                         <div class="form-col-grow">
                           <label for="trigger_command_<%= counter.id %>" class="form-label">Trigger Command</label>
@@ -121,7 +134,11 @@
                         <label class="input checkbox-input-label">
                           <input type="checkbox" name="reset_yearly" <%= counter.reset_yearly ? 'checked' : '' %>> Reset yearly at Jan 1
                         </label>
+                        <label class="input checkbox-input-label">
+                          <input type="checkbox" name="is_public" aria-describedby="is_public_hint_<%= counter.id %>" <%= counter.is_public ? 'checked' : '' %>> Show on public page
+                        </label>
                       </div>
+                      <p id="is_public_hint_<%= counter.id %>" class="hint hint-compact">A public counter shows this server's name, its trigger command, current value and past years to anyone, without logging in.</p>
                       <div class="form-section-gap">
                         <label for="message_<%= counter.id %>" class="form-label">Check Message</label>
                         <textarea id="message_<%= counter.id %>" class="input stream-textarea" name="message" rows="2" required><%= counter.message %></textarea>
@@ -141,7 +158,7 @@
               <% }) %>
               <% if (counters.length === 0) { %>
               <tr>
-                <td colspan="7" class="empty-msg">No counters configured yet.</td>
+                <td colspan="8" class="empty-msg">No counters configured yet.</td>
               </tr>
               <% } %>
             </tbody>

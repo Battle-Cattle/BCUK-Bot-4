@@ -22,9 +22,11 @@ let inFlight: Promise<PublicCounter[]> | null = null;
 async function getCachedCounters(): Promise<PublicCounter[]> {
   if (cache && Date.now() < cache.expiresAt) return cache.data;
   if (inFlight) return inFlight;
+  // Timed from before the read, so a load that raced an un-publish still expires 30s after it.
+  const startedAt = Date.now();
   inFlight = getPublicCounters()
     .then((data) => {
-      cache = { data, expiresAt: Date.now() + CACHE_TTL_MS };
+      cache = { data, expiresAt: startedAt + CACHE_TTL_MS };
       return data;
     })
     .finally(() => { inFlight = null; });

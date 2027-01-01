@@ -42,6 +42,7 @@ function makeCounter(id: number, trigger: string, check: string, guildId = 'guil
     increment_message: '',
     reset_yearly: false,
     current_value: 0,
+    is_public: false,
   };
 }
 

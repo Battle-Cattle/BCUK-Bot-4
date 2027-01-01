@@ -10,6 +10,7 @@ import {
   updateCounter,
 } from '../../db';
 import { csrfProtection } from '../csrf';
+import { requireFormGuild, GUILD_CHANGED_ERROR } from '../formGuild';
 import { requireGuildContext, requireMod, requireManager } from '../middleware';
 import { getCurrentGuildId } from '../session';
 import { normalizeRequiredText, normalizeSingleTokenRequiredText, parsePositiveIntId, parseCheckboxField, filterQueryParam } from './validation';
@@ -69,6 +70,7 @@ const KNOWN_ERRORS = new Set([
   'update_failed',
   'remove_failed',
   'reset_failed',
+  GUILD_CHANGED_ERROR,
 ]);
 
 type CounterFormValidationResult =
@@ -79,6 +81,7 @@ type CounterFormValidationResult =
       message: string;
       incrementMessage: string;
       resetYearly: boolean;
+      isPublic: boolean;
     }
   | {
       error: 'missing_fields' | 'same_commands';
@@ -98,6 +101,7 @@ function validateAndNormalizeCounterForm(
   const normalizedMessage = normalizeRequiredText(rawForm.message);
   const normalizedIncrementMessage = normalizeRequiredText(rawForm.increment_message);
   const resetYearly = parseCheckboxField(rawForm.reset_yearly);
+  const isPublic = parseCheckboxField(rawForm.is_public);
 
   if (!normalizedTriggerCommand || !normalizedCheckCommand || !normalizedMessage || !normalizedIncrementMessage) {
     return { error: 'missing_fields' };
@@ -114,6 +118,7 @@ function validateAndNormalizeCounterForm(
     message: normalizedMessage,
     incrementMessage: normalizedIncrementMessage,
     resetYearly,
+    isPublic,
   };
 }
 
@@ -126,11 +131,13 @@ function validateAndNormalizeCounterForm(
  */
 router.get('/counters', requireGuildContext, csrfProtection, async (req, res) => {
   await renderOrError({ res, log, logLabel: 'Counters page error:', sessionUser: req.session.user, errorMessage: 'Failed to load counters page.' }, async () => {
-    const counters = await getCountersForGuild(getCurrentGuildId(req));
+    const guildId = getCurrentGuildId(req);
+    const counters = await getCountersForGuild(guildId);
 
     renderView(res, 'counters', {
       user: req.session.user,
       counters,
+      publicPagePath: counters.some((counter) => counter.is_public) ? `/counters-list/${guildId}` : null,
       csrfToken: req.csrfToken(),
       error: filterQueryParam(req.query.error, KNOWN_ERRORS),
       reset: req.query.reset === '1',
@@ -140,15 +147,16 @@ router.get('/counters', requireGuildContext, csrfProtection, async (req, res) =>
 
 /**
  * POST /counters/add — creates a new counter with a trigger command, check command,
- * increment/check messages, and yearly-reset flag, in the current guild.
+ * increment/check messages, yearly-reset flag and public flag, in the current guild.
  * @param req - Express request; reads `trigger_command`, `check_command`, `message`,
- *   `increment_message`, and `reset_yearly` from `req.body`.
+ *   `increment_message`, `reset_yearly`, `is_public`, and `guild_id` (the guild the form was
+ *   rendered for; a mismatch redirects with `guild_changed`) from `req.body`.
  * @param res - Express response; redirects to `/counters` on success, or to
  *   `/counters?error=<code>` for validation failures (`missing_fields`,
  *   `same_commands`, `duplicate_command`, `reserved_command`) or a DB failure
  *   (`add_failed`).
  */
-router.post('/counters/add', requireGuildContext, requireMod, csrfProtection, async (req, res) => {
+router.post('/counters/add', requireGuildContext, requireMod, csrfProtection, requireFormGuild('/counters'), async (req, res) => {
   const guildId = getCurrentGuildId(req);
   const form = validateAndNormalizeCounterForm(req.body as Record<string, string | undefined>);
   if (form.error) {
@@ -163,6 +171,7 @@ router.post('/counters/add', requireGuildContext, requireMod, csrfProtection, as
       message: form.message,
       incrementMessage: form.incrementMessage,
       resetYearly: form.resetYearly,
+      isPublic: form.isPublic,
     });
     return undefined;
   });
@@ -170,9 +179,10 @@ router.post('/counters/add', requireGuildContext, requireMod, csrfProtection, as
 
 /**
  * POST /counters/update — updates an existing counter's commands, messages, and
- * yearly-reset flag. The counter must belong to the current guild.
+ * yearly-reset and public flags. The counter must belong to the current guild.
  * @param req - Express request; reads `id`, `trigger_command`, `check_command`,
- *   `message`, `increment_message`, and `reset_yearly` from `req.body`.
+ *   `message`, `increment_message`, `reset_yearly`, `is_public`, and `was_public` (the box as the
+ *   form was rendered: an unchanged box leaves the stored flag alone) from `req.body`.
  * @param res - Express response; redirects to `/counters` on success, or to
  *   `/counters?error=<code>` for validation failures (`missing_fields`,
  *   `same_commands`, `invalid_id`, `duplicate_command`, `reserved_command`), if the
@@ -185,6 +195,7 @@ router.post('/counters/update', requireGuildContext, requireMod, csrfProtection,
 
   const parsedId = parsePositiveIntId(id);
   const form = validateAndNormalizeCounterForm(req.body as Record<string, string | undefined>);
+  const wasPublic = parseCheckboxField((req.body as Record<string, string | undefined>).was_public);
   if (form.error) {
     return redirectWithError(res, '/counters', form.error);
   }
@@ -202,6 +213,8 @@ router.post('/counters/update', requireGuildContext, requireMod, csrfProtection,
       message: form.message,
       incrementMessage: form.incrementMessage,
       resetYearly: form.resetYearly,
+      // Only a box the user changed is written, so a stale form can't undo someone else's change.
+      isPublic: form.isPublic === wasPublic ? null : form.isPublic,
     });
     return undefined;
   });

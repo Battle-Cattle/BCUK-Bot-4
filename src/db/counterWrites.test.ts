@@ -39,7 +39,7 @@ beforeEach(() => {
 // these wrappers invalidate the counter lookup cache after each write.
 
 describe('addCounter', () => {
-  const NEW_COUNTER = { triggerCommand: '!hits', checkCommand: '!checkhits', message: 'msg', incrementMessage: 'inc', resetYearly: false };
+  const NEW_COUNTER = { triggerCommand: '!hits', checkCommand: '!checkhits', message: 'msg', incrementMessage: 'inc', resetYearly: false, isPublic: false };
 
   it('calls the record function and invalidates the cache on success', async () => {
     await addCounter('guild-1', NEW_COUNTER);
@@ -56,7 +56,7 @@ describe('addCounter', () => {
 
 describe('updateCounter', () => {
   it('calls the record function and invalidates the cache on success', async () => {
-    const input = { id: 1, triggerCommand: '!hits', checkCommand: '!checkhits', message: 'm', incrementMessage: 'i', resetYearly: false };
+    const input = { id: 1, triggerCommand: '!hits', checkCommand: '!checkhits', message: 'm', incrementMessage: 'i', resetYearly: false, isPublic: false };
     await updateCounter('guild-1', input);
     expect(updateCounterRecord).toHaveBeenCalledWith('guild-1', input);
     expect(invalidateCounterLookupCache).toHaveBeenCalledOnce();

@@ -72,6 +72,7 @@ function buildApp() {
 }
 
 const VALID_ADD = {
+  guild_id: '900000000000000001',
   trigger_command: '!hits',
   check_command: '!count',
   message: 'Count: %d',
@@ -134,7 +135,7 @@ describe('POST /counters/add', () => {
     const res = await supertest(buildApp())
       .post('/counters/add')
       .type('form')
-      .send({ check_command: '!count', message: 'Count: %d', increment_message: 'Now %d!' });
+      .send({ guild_id: GUILD_ID, check_command: '!count', message: 'Count: %d', increment_message: 'Now %d!' });
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/counters?error=missing_fields');
   });
@@ -143,7 +144,7 @@ describe('POST /counters/add', () => {
     const res = await supertest(buildApp())
       .post('/counters/add')
       .type('form')
-      .send({ trigger_command: '!hits', message: 'Count: %d', increment_message: 'Now %d!' });
+      .send({ guild_id: GUILD_ID, trigger_command: '!hits', message: 'Count: %d', increment_message: 'Now %d!' });
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/counters?error=missing_fields');
   });
@@ -152,7 +153,7 @@ describe('POST /counters/add', () => {
     const res = await supertest(buildApp())
       .post('/counters/add')
       .type('form')
-      .send({ trigger_command: '!hits', check_command: '!hits', message: 'Count: %d', increment_message: 'Now %d!' });
+      .send({ guild_id: GUILD_ID, trigger_command: '!hits', check_command: '!hits', message: 'Count: %d', increment_message: 'Now %d!' });
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/counters?error=same_commands');
   });
@@ -230,8 +231,54 @@ describe('POST /counters/add', () => {
     await supertest(buildApp()).post('/counters/add').type('form').send(VALID_ADD);
     expect(isCounterCommandTaken).toHaveBeenCalledWith(GUILD_ID, ['!hits', '!count']);
     expect(addCounter).toHaveBeenCalledWith(GUILD_ID, {
-      triggerCommand: '!hits', checkCommand: '!count', message: 'Count: %d', incrementMessage: 'Now %d!', resetYearly: false,
+      triggerCommand: '!hits', checkCommand: '!count', message: 'Count: %d', incrementMessage: 'Now %d!', resetYearly: false, isPublic: false,
     });
+  });
+});
+
+describe('the public counters flag', () => {
+  it.each([
+    ['/counters/add', VALID_ADD, addCounter],
+    ['/counters/update', VALID_UPDATE, updateCounter],
+  ] as const)('%s passes a ticked box through as isPublic', async (url, form, write) => {
+    await supertest(buildApp()).post(url).type('form').send({ ...form, is_public: 'on' });
+
+    expect(write).toHaveBeenCalledWith(GUILD_ID, expect.objectContaining({ isPublic: true }));
+  });
+
+  it.each([
+    ['ticking the box', { is_public: 'on', was_public: '' }, true],
+    ['unticking the box', { was_public: 'on' }, false],
+    ['leaving it ticked', { is_public: 'on', was_public: 'on' }, null],
+    ['leaving it unticked', { was_public: '' }, null],
+  ])('an update %s sends isPublic %s', async (_name, fields, isPublic) => {
+    await supertest(buildApp()).post('/counters/update').type('form').send({ ...VALID_UPDATE, ...fields });
+
+    expect(updateCounter).toHaveBeenCalledWith(GUILD_ID, expect.objectContaining({ isPublic }));
+  });
+
+  it('refuses an add from a form rendered for another server', async () => {
+    const res = await supertest(buildApp()).post('/counters/add').type('form').send({ ...VALID_ADD, guild_id: '2' });
+
+    expect(res.headers.location).toBe('/counters?error=guild_changed');
+    expect(addCounter).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['links to the public page', true, `/counters-list/${GUILD_ID}`],
+    ['has no link when every counter is private', false, null],
+  ])('%s', async (_name, isPublic, publicPagePath) => {
+    vi.mocked(getCountersForGuild).mockResolvedValue([{ id: 1, is_public: isPublic }] as never);
+    const app = buildTestApp({
+      router,
+      bodyParser: 'urlencoded',
+      sessionUser: { discord_id: '1', discord_name: 'TestUser', access_level: AccessLevel.MANAGER },
+      mockRender: 'nested',
+    });
+
+    const res = await supertest(app).get('/counters');
+
+    expect(res.body.locals.publicPagePath).toBe(publicPagePath);
   });
 });
 
@@ -324,7 +371,7 @@ describe('POST /counters/update', () => {
     await supertest(buildApp()).post('/counters/update').type('form').send(VALID_UPDATE);
     expect(isCounterCommandTaken).toHaveBeenCalledWith(GUILD_ID, ['!hits', '!count'], 42);
     expect(updateCounter).toHaveBeenCalledWith(GUILD_ID, {
-      id: 42, triggerCommand: '!hits', checkCommand: '!count', message: 'Count: %d', incrementMessage: 'Now %d!', resetYearly: false,
+      id: 42, triggerCommand: '!hits', checkCommand: '!count', message: 'Count: %d', incrementMessage: 'Now %d!', resetYearly: false, isPublic: null,
     });
   });
 });
