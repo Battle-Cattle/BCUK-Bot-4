@@ -385,6 +385,7 @@ describe('getPublicCounters', () => {
     ]);
     const sql = String(pool.execute.mock.calls[0]![0]);
     expect(sql).toContain('WHERE is_public = 1 AND guild_id IS NOT NULL');
+    expect(sql).toContain('ORDER BY trigger_command');
     expect(sql).not.toMatch(/message|check_command|\*/);
   });
 

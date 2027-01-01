@@ -605,6 +605,7 @@ textarea.input, .stream-textarea { width: 100%; resize: vertical; font-family: v
   box-shadow: 0 0 0 1px rgba(255,255,255,.03) inset;
 }
 .counters-public tbody th { position: sticky; left: 0; background: var(--bg-card); color: var(--text); text-align: left; font-size: inherit; text-transform: none; letter-spacing: 0; padding: .6rem 1rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.counters-public thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--bg-card); }
 .counters-public tbody tr:last-child th { border-bottom: none; }
 .counters-public-kind { display: block; font-size: .78rem; font-weight: 400; }
 .command-edit-panel { padding: .75rem 1rem; background: var(--bg); border-radius: 6px; }

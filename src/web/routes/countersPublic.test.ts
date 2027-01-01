@@ -9,6 +9,7 @@ import supertest from 'supertest';
 import { getPublicCounters, type PublicCounter } from '../../db';
 import { getRegisteredGuild } from '../../discord/guildRegistry';
 import { buildTestApp } from '../../test-utils/expressTestApp';
+import { waitFor } from '../../test-utils/waitFor';
 
 const GUILD = '123456789012345678';
 const OTHER = '223456789012345678';
@@ -79,6 +80,19 @@ describe('GET /counters-list/:guildId', () => {
     vi.setSystemTime(Date.now() + 30_000);
     await get(GUILD);
     expect(getPublicCounters).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares one load between concurrent requests', async () => {
+    let resolveLoad!: (counters: PublicCounter[]) => void;
+    vi.mocked(getPublicCounters).mockReturnValue(new Promise((resolve) => { resolveLoad = resolve; }));
+    const app = buildTestApp({ router, sessionUser: undefined, mockRender: 'nested' });
+    const requests = Promise.all([GUILD, OTHER].map((id) => supertest(app).get(`/counters-list/${id}`).then((res) => res.status)));
+    await waitFor(() => expect(getRegisteredGuild).toHaveBeenCalledTimes(2));
+
+    resolveLoad([counter(GUILD, '!a'), counter(OTHER, '!b')]);
+
+    await expect(requests).resolves.toEqual([200, 200]);
+    expect(getPublicCounters).toHaveBeenCalledTimes(1);
   });
 
   it('answers 500 for a failed load and retries on the next request', async () => {
