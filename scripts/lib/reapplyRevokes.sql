@@ -107,20 +107,14 @@ UPDATE streamer r
    AND (b.eventsub_refresh_token IS NULL OR NOT (b.twitch_user_id <=> r.twitch_user_id));
 SELECT CONCAT('Twitch connections removed: ', ROW_COUNT());
 
--- A counter made private since is published again. A restored dump from before the column existed
--- has nothing to take away (the migration adds it as private). If only the data from before the
--- restore lacks it, nothing says which were private, so every counter is unpublished.
-SET @unpublish = (
-  SELECT CASE
-    WHEN COALESCE(SUM(TABLE_SCHEMA = DATABASE()), 0) = 0 THEN 'DO 0'
-    WHEN SUM(TABLE_SCHEMA = '__BEFORE__') = 0 THEN 'UPDATE counter SET is_public = 0 WHERE is_public = 1'
-    ELSE 'UPDATE counter r
-            LEFT JOIN `__BEFORE__`.counter b ON b.id = r.id AND b.guild_id <=> r.guild_id AND b.is_public = 1
-             SET r.is_public = 0
-           WHERE r.is_public = 1 AND b.id IS NULL'
-    END
-    FROM information_schema.COLUMNS
-   WHERE TABLE_SCHEMA IN (DATABASE(), '__BEFORE__') AND TABLE_NAME = 'counter' AND COLUMN_NAME = 'is_public');
+-- A counter made private since is published again, and nothing reliably tells which: a restore can
+-- hand a deleted counter's id to another one. So every counter is unpublished. A dump from before
+-- the column existed has nothing to take away (the migration adds it as private).
+SET @unpublish = IF(
+  EXISTS (SELECT 1 FROM information_schema.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'counter' AND COLUMN_NAME = 'is_public'),
+  'UPDATE counter SET is_public = 0 WHERE is_public = 1',
+  'DO 0');
 PREPARE unpublish FROM @unpublish;
 EXECUTE unpublish;
 SELECT CONCAT('Counters taken off the public page: ', ROW_COUNT());

@@ -383,7 +383,8 @@ describe('getPublicCounters', () => {
     await expect(getPublicCounters()).resolves.toEqual([
       { guildId: '123456789012345678', name: '!deaths', currentValue: 4, resetYearly: true, history: [{ year: 2025, value: 0 }] },
     ]);
-    const sql = String(pool.execute.mock.calls[0]![0]);
+    expect(pool.execute).toHaveBeenCalledOnce();
+    const sql = String(pool.execute.mock.calls[0]![0]); // called once, checked above
     expect(sql).toContain('WHERE is_public = 1 AND guild_id IS NOT NULL');
     expect(sql).toContain('ORDER BY trigger_command');
     expect(sql).not.toMatch(/message|check_command|\*/);
@@ -397,6 +398,7 @@ describe('getPublicCounters', () => {
     const [counter] = await getPublicCounters();
 
     expect(counter).toMatchObject({ resetYearly: false, history: [] });
-    expect(String(pool.execute.mock.calls[0]![0])).not.toContain('value2');
+    expect(pool.execute).toHaveBeenCalledOnce();
+    expect(String(pool.execute.mock.calls[0]![0])).not.toContain('value2'); // called once, checked above
   });
 });

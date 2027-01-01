@@ -263,16 +263,13 @@ describe('reapplyRevokes.sql (real MySQL)', () => {
     expect((await column('SELECT last_used_at + INTERVAL inactivity_days DAY > NOW() FROM api_key')).map(Number)).toEqual([0]);
   });
 
-  it('takes a counter made private since off the public page, and leaves a public one', async () => {
-    const guildId = String((await insertRow('guild')).guild_id);
-    await insertRow('counter', { guild_id: guildId, trigger_command: '!hidden', check_command: '!hiddencheck', is_public: 1 });
-    await insertRow('counter', { guild_id: guildId, trigger_command: '!shown', check_command: '!showncheck', is_public: 1 });
+  it('takes every counter off the public page, as a sign-out ends every session', async () => {
+    await insertRow('counter', { is_public: 1 });
     await snapshot();
-    await runIn(beforeName(), "UPDATE counter SET is_public = 0 WHERE trigger_command = '!hidden'");
 
     await reapply();
 
-    expect(await column('SELECT trigger_command FROM counter WHERE is_public = 1')).toEqual(['!shown']);
+    expect(await column('SELECT COUNT(*) FROM counter WHERE is_public = 1')).toEqual(['0']);
   });
 
   it('still applies to a restored dump from before counters could be public', async () => {
@@ -289,15 +286,5 @@ describe('reapplyRevokes.sql (real MySQL)', () => {
     } finally {
       await getPool().query('ALTER TABLE counter ADD COLUMN is_public TINYINT(1) NOT NULL DEFAULT 0');
     }
-  });
-
-  it('unpublishes every counter when the data from before the restore has no public column', async () => {
-    await insertRow('counter', { is_public: 1 });
-    await snapshot();
-    await runIn(beforeName(), 'ALTER TABLE counter DROP COLUMN is_public');
-
-    await reapply();
-
-    expect(await column('SELECT COUNT(*) FROM counter WHERE is_public = 1')).toEqual(['0']);
   });
 });
