@@ -385,7 +385,8 @@ describe('getPublicCounters', () => {
     ]);
     expect(pool.execute).toHaveBeenCalledOnce();
     const sql = String(pool.execute.mock.calls[0]![0]); // called once, checked above
-    expect(sql).toContain('WHERE is_public = 1 AND guild_id IS NOT NULL');
+    expect(sql).toContain('WHERE is_public = 1');
+    expect(sql).toContain('EXISTS (SELECT 1 FROM guild_member gm WHERE gm.guild_id = counter.guild_id)');
     expect(sql).toContain('ORDER BY trigger_command');
     expect(sql).not.toMatch(/message|check_command|\*/);
   });

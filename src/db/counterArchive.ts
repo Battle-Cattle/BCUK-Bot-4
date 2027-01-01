@@ -154,8 +154,10 @@ export interface PublicCounter {
 
 /**
  * Fetches every guild's counters that are marked public, with their archived history, ordered by
- * trigger command. Value and history come from one SELECT, so a yearly archive running at the same
- * time can't show a total in both places.
+ * trigger command. A guild with no members is no longer served, so its counters are left out here
+ * too: the in-memory guild registry can be stale if its reload failed after the last removal. Value
+ * and history come from one SELECT, so a yearly archive running at the same time can't show a total
+ * in both places.
  * @returns The public counters, across every guild.
  */
 export async function getPublicCounters(): Promise<PublicCounter[]> {
@@ -163,7 +165,8 @@ export async function getPublicCounters(): Promise<PublicCounter[]> {
   const [rows] = await getPool().execute<mysql.RowDataPacket[]>(
     `SELECT guild_id, trigger_command, current_value, reset_yearly${archiveSelectFragment(existingColumns)}
      FROM counter
-     WHERE is_public = 1 AND guild_id IS NOT NULL
+     WHERE is_public = 1
+       AND EXISTS (SELECT 1 FROM guild_member gm WHERE gm.guild_id = counter.guild_id)
      ORDER BY trigger_command`,
   );
   return rows.map((row) => ({
