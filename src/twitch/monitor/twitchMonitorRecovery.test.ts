@@ -70,6 +70,8 @@ describe('a monitor start that fails (#1730)', () => {
 
     await vi.advanceTimersByTimeAsync(5_000);
     expect(getStreams).toHaveBeenCalledTimes(1); // the startup live-check
+    // Healthy before the first interval poll, which comes after the owner alert's grace period.
+    expect(monitorHealth()).toEqual({ ok: true, error: null });
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(getStreams).toHaveBeenCalledTimes(2);
@@ -154,6 +156,15 @@ describe('a monitor start that fails (#1730)', () => {
 
     expect(tryEditDiscordMessage).toHaveBeenCalledWith(expect.anything(), '111', 'old-msg', expect.anything());
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it('stays unhealthy after a retried start that resolves no configured streamer', async () => {
+    vi.mocked(getUsers).mockRejectedValueOnce(new Error('Helix down')).mockResolvedValue([]);
+    await expect(startTwitchMonitor()).rejects.toThrow('Helix down');
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(monitorHealth()?.ok).toBe(false);
   });
 
   it('counts a tick with no streamers configured as a successful poll', async () => {

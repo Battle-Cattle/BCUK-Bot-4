@@ -236,6 +236,9 @@ async function loadAndPoll(stopped: () => boolean): Promise<void> {
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));
   }, POLL_INTERVAL_MS);
   loadRetry.reset();
+  // Clears a failed start now: the first interval poll comes after the owner alert's grace period has run out.
+  // With streamers configured but none resolved, that poll decides.
+  if (userIds.size > 0 || streamersData.length === 0) recordMonitorPoll(true);
   log.info(`Polling ${loginToUserId.size} streamer(s) every ${POLL_INTERVAL_MS / 1000}s`);
 }
 
