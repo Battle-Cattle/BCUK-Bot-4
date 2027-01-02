@@ -112,6 +112,13 @@ describe('a review with only inline findings (#1753)', () => {
     assert.equal(verdict([cr(merge)], [review(body)]), 'Mergeable: yes');
   });
 
+  it('counts a Major inline comment even when the body lists only Minor findings', () => {
+    const reviewComments = [{ user: { login: 'coderabbitai[bot]' }, pull_request_review_id: 7, body: inlineBadge('Major') }];
+    const minorBody = '<!-- severity:minor -->';
+    const { coderabbit } = summarize({ ...base, comments: [cr(merge), qlty], reviews: [{ ...review(minorBody), id: 7 }], reviewComments });
+    assert.equal(coderabbit.next, '@coderabbitai full review');
+  });
+
   it('takes the severity from the inline comments, and counts one it cannot read as above Minor', () => {
     const comment = (level, extra = {}) => ({ user: { login: 'coderabbitai[bot]' }, pull_request_review_id: 7, body: inlineBadge(level), ...extra });
     const next = (reviewComments) => summarize({ ...base, comments: [cr(merge), qlty], reviews: [{ ...review(body), id: 7 }], reviewComments }).coderabbit.next;

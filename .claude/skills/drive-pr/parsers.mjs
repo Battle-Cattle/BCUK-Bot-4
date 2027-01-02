@@ -156,7 +156,8 @@ export function reviewBodyUnreadable(body) {
 // line.
 const ABOVE_MINOR = /alt="(?:Critical|Major|High)"|<!-- severity:(?:critical|major|high) -->|· <strong>(?:Critical|Major|High)<\/strong>/i;
 
-// An inline comment's header badge when it is Minor or lower: `</picture> Minor** · …`.
+// An inline comment's header badge above Minor, and one at Minor or lower: `</picture> Minor** · …`.
+const INLINE_ABOVE_MINOR = /<\/picture>\s*(?:Critical|Major|High)\*\*/;
 const INLINE_MINOR_OR_LOWER = /<\/picture>\s*(?:Minor|Trivial|Info)\*\*/;
 
 /**
@@ -167,7 +168,7 @@ const INLINE_MINOR_OR_LOWER = /<\/picture>\s*(?:Minor|Trivial|Info)\*\*/;
  * @returns true when any finding is Major or higher, or its severity can't be read
  */
 export function reportsAboveMinor(body, inline = []) {
-  if (ABOVE_MINOR.test(body)) return true;
+  if (ABOVE_MINOR.test(body) || inline.some((c) => INLINE_ABOVE_MINOR.test(c))) return true;
   if (!isInlineOnly(body)) return false;
   return inline.length < postedCount(body) || !inline.every((c) => INLINE_MINOR_OR_LOWER.test(c));
 }
