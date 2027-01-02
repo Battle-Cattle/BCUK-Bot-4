@@ -39,9 +39,21 @@ export function registerEventSubOverlayRuntime(runtime: EventSubOverlayRuntime):
  */
 // Payload types for the companion-app SSE stream. They live here, with the runtime that carries
 // them, so the EventSub handler that builds them doesn't import the web route that serves them.
-/** Streamer activity types forwarded to the companion app: everything but redemptions (sent
- *  separately) and raffle payout failures (a dashboard-only notice). */
-export type CompanionActivityEventType = Exclude<StreamerEventType, 'redemption' | 'raffle_payout_failed'>;
+/** Streamer activity types never sent to the companion app as activity: redemptions are sent
+ *  separately, and a raffle payout failure is a dashboard-only notice. */
+const NON_COMPANION_EVENT_TYPES = ['redemption', 'raffle_payout_failed'] as const;
+
+/** Streamer activity types forwarded to the companion app. */
+export type CompanionActivityEventType = Exclude<StreamerEventType, typeof NON_COMPANION_EVENT_TYPES[number]>;
+
+/**
+ * Says whether a recorded activity type is one the companion app is sent.
+ * @param type - A `streamer_event_log` event type.
+ * @returns True unless the type is excluded from companion activity.
+ */
+export function isCompanionActivityEventType(type: StreamerEventType): type is CompanionActivityEventType {
+  return !(NON_COMPANION_EVENT_TYPES as readonly StreamerEventType[]).includes(type);
+}
 
 /**
  * A channel-point reward redemption forwarded to a user's companion app. When `ackRequired` is

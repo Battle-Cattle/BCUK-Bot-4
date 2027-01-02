@@ -3,7 +3,8 @@
 // thrown), so one failing effect can't stop the others or undo the points already spent.
 import type { DbAdvancedCommand } from '../../db';
 import { createLogger } from '../../shared/logger';
-import { fillChatTemplate, fillTemplate } from '../../shared/textTemplate';
+import { fillChatTemplate } from '../../shared/textTemplate';
+import { buildAlertPayload } from '../../twitch/eventsub/alertPayload';
 import { pickWeightedRandom } from '../../audio/soundSelector';
 import {
   alertRuntimeRegistry,
@@ -88,16 +89,7 @@ function pushVideo(use: AdvancedCommandUse): void {
 function pushAlert(use: AdvancedCommandUse, vars: Record<string, string>): void {
   const { alert, streamerId } = use.command;
   if (!alert) return;
-  // Same URLs `alertAssetUrl` builds for the event alerts (served by GET /alerts/assets/...).
-  const assetUrl = (f: string | null): string | null => (f ? `/alerts/assets/${streamerId}/${f}` : null);
-  alertRuntimeRegistry.get()?.pushAlertEvent(use.channel, {
-    type: 'advanced_command',
-    message: fillTemplate(alert.messageTemplate, vars),
-    imageUrl: assetUrl(alert.imageFilename),
-    soundUrl: assetUrl(alert.soundFilename),
-    durationMs: alert.durationMs,
-    textAnimation: alert.textAnimation,
-  });
+  alertRuntimeRegistry.get()?.pushAlertEvent(use.channel, buildAlertPayload('advanced_command', streamerId, alert, vars, 'empty'));
 }
 
 /**

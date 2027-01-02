@@ -2,12 +2,10 @@ import mysql from 'mysql2/promise';
 import { getPool, withTransaction } from './pool';
 import { fromBit } from './utils';
 import { getOrCreate } from '../shared/mapUtils';
+import { ALERT_EVENT_TYPES, ALERT_TYPES, type AlertEventType } from '../shared/alertTypes';
 
-/** Twitch event types the alerts overlay can react to. */
-export type AlertEventType = 'follow' | 'sub' | 'resub' | 'giftsub' | 'raid';
-
-/** All alert event types, in the fixed display order used by the settings page. */
-export const ALERT_EVENT_TYPES: readonly AlertEventType[] = ['follow', 'sub', 'resub', 'giftsub', 'raid'];
+export { ALERT_EVENT_TYPES };
+export type { AlertEventType };
 
 /** On-screen text animation styles the alerts overlay can apply to an alert's message. */
 export type TextAnimation =
@@ -29,15 +27,6 @@ export interface AlertConfig {
   duration_ms: number;
   text_animation: TextAnimation;
 }
-
-/** Default message templates seeded for a new streamer, mirroring the tone of `DEFAULT_EVENT_CONFIG` in `eventSub.ts`. */
-const DEFAULT_MESSAGE_TEMPLATES: Record<AlertEventType, string> = {
-  follow: 'Thanks {display_name} for the follow!',
-  sub: 'Thanks {display_name} for subscribing! ({tier_name})',
-  resub: 'Thanks {display_name} for {months} months! ({tier_name})',
-  giftsub: '{gifter_display} gifted {count} sub(s) to the community!',
-  raid: 'Welcome raiders from {from_display}! Thank you for the {viewers} person raid!',
-};
 
 /**
  * Maps a raw `alert_config` row to an {@link AlertConfig}.
@@ -134,7 +123,7 @@ export async function getAllAlertConfigs(): Promise<AlertConfig[]> {
  */
 export async function initAlertConfigs(streamerId: number): Promise<void> {
   const placeholders = ALERT_EVENT_TYPES.map(() => '(?, ?, 0, ?)').join(', ');
-  const params = ALERT_EVENT_TYPES.flatMap((eventType) => [streamerId, eventType, DEFAULT_MESSAGE_TEMPLATES[eventType]]);
+  const params = ALERT_EVENT_TYPES.flatMap((eventType) => [streamerId, eventType, ALERT_TYPES[eventType].defaultMessage]);
   await getPool().execute(
     `INSERT IGNORE INTO alert_config (streamer_id, event_type, enabled, message_template)
      VALUES ${placeholders}`,
@@ -205,7 +194,7 @@ async function setAlertAssetColumn(
       `INSERT INTO alert_config (streamer_id, event_type, enabled, message_template)
        VALUES (?, ?, 0, ?) AS new_row
        ON DUPLICATE KEY UPDATE streamer_id = alert_config.streamer_id`,
-      [streamerId, eventType, DEFAULT_MESSAGE_TEMPLATES[eventType]],
+      [streamerId, eventType, ALERT_TYPES[eventType].defaultMessage],
     );
     const [rows] = await conn.execute<mysql.RowDataPacket[]>(
       `SELECT ${column} FROM alert_config WHERE streamer_id = ? AND event_type = ? FOR UPDATE`,

@@ -7,6 +7,7 @@ import type { CompanionActivityEvent, CompanionActivityEventType } from './twitc
 import { getStreamerById, findCachedAlertConfig, recordStreamerEvent, fitStreamerEventText } from '../../db';
 import { createLogger } from '../../shared/logger';
 import { fillTemplate } from '../../shared/textTemplate';
+import { alertConfigAppearance, buildAlertPayload } from './alertPayload';
 import {
   companionRuntimeRegistry,
   alertRuntimeRegistry,
@@ -57,7 +58,7 @@ export async function maybeSendChatMessage(login: string, enabled: boolean, temp
 
 /**
  * Looks up a streamer's alerts-overlay config for one event type and, if enabled, pushes a
- * filled {@link AlertPayload} via the injected alert runtime. Independent of the chat-message
+ * filled alert payload via the injected alert runtime. Independent of the chat-message
  * `*_enabled` flags on `EventSubConfig` — a streamer may enable the browser-source alert for an
  * event type without enabling its chat message, or vice versa. No-ops silently if no config row
  * exists, the alert is disabled, or no alert runtime has been registered. A failed config lookup
@@ -67,7 +68,7 @@ export async function maybeSendChatMessage(login: string, enabled: boolean, temp
  * (a TTL cache invalidated on every alert-config/asset save), not a live query, since this runs
  * on every single follow/sub/resub/giftsub/raid notification.
  *
- * Fills the template with `fillTemplate`'s `'keep'` fallback (an unrecognised `{placeholder}` is
+ * Builds the payload with the `'keep'` fallback (an unrecognised `{placeholder}` is
  * left in place rather than blanked) — the same fallback the "Send Test Alert" preview route
  * uses (`alertsAdminMutations.ts`), so a streamer's test preview matches what actually ships live
  * for a typo'd placeholder instead of the preview showing the typo while the live alert silently
@@ -89,14 +90,7 @@ export async function maybePushAlert(
   try {
     const alert = await findCachedAlertConfig(streamerId, eventType);
     if (!alert?.enabled) return;
-    runtime.pushAlertEvent(login, {
-      type: eventType,
-      message: fillTemplate(alert.message_template, vars, 'keep'),
-      imageUrl: alert.image_filename ? `/alerts/assets/${streamerId}/${alert.image_filename}` : null,
-      soundUrl: alert.sound_filename ? `/alerts/assets/${streamerId}/${alert.sound_filename}` : null,
-      durationMs: alert.duration_ms,
-      textAnimation: alert.text_animation,
-    });
+    runtime.pushAlertEvent(login, buildAlertPayload(eventType, streamerId, alertConfigAppearance(alert), vars, 'keep'));
   } catch (err) {
     log.error(`Failed to push ${eventType} alert for ${login}:`, err);
   }

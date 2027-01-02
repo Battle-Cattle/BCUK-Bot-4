@@ -7,8 +7,8 @@ import { recheckCompanionAcks, registerConnectedCompanionKeys } from '../../shar
 import { getStreamerByDiscordId, getRecentStreamerEvents } from '../../db';
 import { RECENT_EVENTS_LIMIT } from './dashboardEvents';
 import { attachSseConnection, broadcastToChannel, onConnectionCountChange } from './sseChannel';
-import type {
-  CompanionActivityEvent, CompanionActivityEventType, CompanionEvent,
+import {
+  type CompanionActivityEvent, type CompanionEvent, isCompanionActivityEventType,
 } from '../../twitch/eventsub/twitchEventSubRuntime';
 
 const log = createLogger('CompanionEvents');
@@ -180,11 +180,10 @@ router.get('/events/recent', ...requireApiPermission('companion.events'), async 
 
   try {
     const events = await getRecentStreamerEvents(streamer.id, RECENT_EVENTS_LIMIT);
-    const companionEvents: CompanionActivityEvent[] = events
-      .filter((e) => e.eventType !== 'redemption' && e.eventType !== 'raffle_payout_failed')
-      .map((e) => ({
-        type: e.eventType as CompanionActivityEventType, id: e.id, displayName: e.displayName, detail: e.detail, occurredAt: e.occurredAt.toISOString(),
-      }));
+    const companionEvents: CompanionActivityEvent[] = events.flatMap(({ eventType, id, displayName, detail, occurredAt }) =>
+      isCompanionActivityEventType(eventType)
+        ? [{ type: eventType, id, displayName, detail, occurredAt: occurredAt.toISOString() }]
+        : []);
     res.json({ ok: true, events: companionEvents });
   } catch (err) {
     log.error('Failed to load recent companion events:', err);
