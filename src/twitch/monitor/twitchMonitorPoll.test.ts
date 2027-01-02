@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 const mockLog = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => mockLog }));
 vi.mock('../../shared/statusStore', () => ({ setTwitchChannelLive: vi.fn() }));
+vi.mock('./twitchMonitorPersist', () => ({ saveAnnouncement: vi.fn() }));
 vi.mock('./twitchMonitorAnnouncements', () => ({
   postAnnouncement: vi.fn().mockResolvedValue(undefined),
   editAnnouncement: vi.fn().mockResolvedValue(undefined),

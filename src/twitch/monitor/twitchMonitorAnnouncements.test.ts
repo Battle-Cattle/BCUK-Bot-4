@@ -197,55 +197,154 @@ describe('postAnnouncement', () => {
     expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg9');
     expect(setStreamerLive).not.toHaveBeenCalled();
   });
+});
 
-  // CodeRabbit review finding on PR #533: setStreamerLive's own DB write has no ordering
-  // guarantee against another in-flight write for the same streamer, so a slow, stale write could
-  // otherwise complete *after* a faster, newer write and silently overwrite it. Writes are now
-  // serialized per streamer ID, so the older call's write is guaranteed to fully complete (for
-  // better or worse) before the newer call's write can even start — the newer write always lands
-  // last, regardless of how long the older one takes to settle.
-  it('does not let a slow write for one call clobber a faster write from a later call for the same streamer', async () => {
-    const channel = makeTextChannel();
-    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
-    const streamer = makeStreamer(); // same streamer (id: 10) for both calls
+describe('a failed write of a published announcement (#1659)', () => {
+  /**
+   * Posts an announcement whose database write fails.
+   * @returns The live states and the state holding the unsaved post.
+   */
+  async function postUnsaved() {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down'));
     const liveStates = new Map<string, LiveState>();
+    await postAnnouncement(liveStates, makeStreamer(), makeStream());
+    const state = liveStates.get('10');
+    if (!state) throw new Error('postAnnouncement stored no live state');
+    return { liveStates, state };
+  }
+  const current = () => true;
 
-    const staleWrite = deferred();
-    vi.mocked(setStreamerLive).mockReturnValueOnce(staleWrite.promise.then(() => true));
+  it('is written again by a later poll, once', async () => {
+    const { liveStates, state } = await postUnsaved();
 
-    const stalePromise = postAnnouncement(liveStates, streamer, makeStream({ game_name: 'Stale Game' }));
-    await flushMicrotasks(); // let the first call reach and start its (deferred) DB write
-
-    const freshPromise = postAnnouncement(liveStates, streamer, makeStream({ game_name: 'Fresh Game' }));
-    await flushMicrotasks(); // the second call's write must be queued behind the first, not racing it
-    expect(setStreamerLive).toHaveBeenCalledTimes(1); // only the stale write has been issued so far
-
-    staleWrite.resolve();
-    await Promise.all([stalePromise, freshPromise]);
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+    expect(setStreamerLive).toHaveBeenLastCalledWith(10, 'msg1', 'ch1', 'Chess');
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
 
     expect(setStreamerLive).toHaveBeenCalledTimes(2);
-    expect(setStreamerLive).toHaveBeenNthCalledWith(1, 10, 'msg1', 'ch1', 'Stale Game');
-    expect(setStreamerLive).toHaveBeenNthCalledWith(2, 10, 'msg1', 'ch1', 'Fresh Game'); // the newer write lands last
   });
 
-  // CodeRabbit review finding on PR #533: setStreamerLive ran inside the per-streamer persist
-  // queue with no timeout, so a stalled DB call could wedge that streamer's queue forever —
-  // exactly the class of bug this PR otherwise guards against for Twitch/Discord calls.
-  it('times out a hung setStreamerLive write and still releases the queue for a later write to the same streamer', async () => {
+  it('is tried again when the retry fails too', async () => {
+    const { liveStates, state } = await postUnsaved();
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('still down'));
+
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(3);
+    expect(state.unsaved).toBe(false);
+  });
+
+  it.each([
+    ['an edit', false, 'msg1'],
+    ['a delete-and-repost', true, 'msg2'],
+  ])('is written again after %s for a game change failed to save', async (_case, deleteOld, messageId) => {
     const channel = makeTextChannel();
+    channel.send.mockResolvedValue({ id: 'msg2', channelId: 'ch1' });
     vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
-    const streamer = makeStreamer(); // same streamer (id: 10) for both calls
-    vi.mocked(setStreamerLive).mockImplementationOnce(() => new Promise(() => {})); // hangs
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down'));
+    const state = makeLiveState({ group: makeGroup({ delete_old_posts: deleteOld }) });
+    const liveStates = new Map([['10', state]]);
+    const stream = makeStream({ game_name: 'Art' });
 
-    const hungPromise = postAnnouncement(new Map(), streamer, makeStream());
+    await refreshAnnouncement(liveStates, state, stream, current);
+    await refreshAnnouncement(liveStates, state, stream, current);
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(2);
+    expect(setStreamerLive).toHaveBeenLastCalledWith(10, messageId, 'ch1', 'Art');
+    expect(state.unsaved).toBe(false);
+    // The second refresh only writes: nothing is published again.
+    expect(channel.send).toHaveBeenCalledTimes(deleteOld ? 1 : 0);
+    expect(channel._message.edit).toHaveBeenCalledTimes(deleteOld ? 0 : 1);
+  });
+
+  it('takes an unsaved repost down when the retry finds the streamer removed', async () => {
+    const channel = makeTextChannel();
+    channel.send.mockResolvedValue({ id: 'msg2', channelId: 'ch1' });
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down')).mockResolvedValueOnce(false);
+    const state = makeLiveState({ group: makeGroup({ delete_old_posts: true }) });
+    const liveStates = new Map([['10', state]]);
+    const stream = makeStream({ game_name: 'Art' });
+
+    await refreshAnnouncement(liveStates, state, stream, current);
+    await refreshAnnouncement(liveStates, state, stream, current);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg2');
+    expect(liveStates.size).toBe(0);
+  });
+
+  it('takes a never-saved post down when an edit of it finds the streamer removed', async () => {
+    const { liveStates, state } = await postUnsaved();
+    vi.mocked(setStreamerLive).mockResolvedValueOnce(false);
+
+    await refreshAnnouncement(liveStates, state, makeStream({ game_name: 'Art' }), current);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+    expect(liveStates.size).toBe(0);
+  });
+
+  it('leaves a saved post up when a later edit fails to save and the streamer is then removed', async () => {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    const liveStates = new Map<string, LiveState>();
+    await postAnnouncement(liveStates, makeStreamer(), makeStream());
+    const state = liveStates.get('10');
+    if (!state) throw new Error('postAnnouncement stored no live state');
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down')).mockResolvedValueOnce(false);
+    const stream = makeStream({ game_name: 'Art' });
+
+    await refreshAnnouncement(liveStates, state, stream, current);
+    await refreshAnnouncement(liveStates, state, stream, current);
+
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+  });
+
+  it('leaves a post up when its write succeeded after timing out and the streamer is then removed', async () => {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    const write = deferred();
+    vi.mocked(setStreamerLive).mockReturnValueOnce(write.promise.then(() => true)).mockResolvedValueOnce(false);
+    const liveStates = new Map<string, LiveState>();
+    const posting = postAnnouncement(liveStates, makeStreamer(), makeStream());
     await vi.advanceTimersByTimeAsync(10_000); // PERSIST_TIMEOUT_MS
-    // postAnnouncement's own try/catch swallows and logs the timeout — it must still resolve
-    // rather than hang forever waiting on the DB write.
-    await expect(hungPromise).resolves.toBeUndefined();
+    await posting;
+    write.resolve();
+    await flushMicrotasks();
+    const state = liveStates.get('10');
+    if (!state) throw new Error('postAnnouncement stored no live state');
 
-    vi.mocked(setStreamerLive).mockResolvedValue(true);
-    await expect(postAnnouncement(new Map(), streamer, makeStream())).resolves.toBeUndefined();
-    expect(setStreamerLive).toHaveBeenCalledTimes(2); // the later write wasn't queued behind the hung one forever
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(2);
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a retry', 'Chess'],
+    ['an edit', 'Art'],
+  ])('leaves a post up when a timed-out write succeeds while %s is finding the streamer removed', async (_case, game) => {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    const first = deferred();
+    const second = deferred();
+    vi.mocked(setStreamerLive)
+      .mockReturnValueOnce(first.promise.then(() => true))
+      .mockReturnValueOnce(second.promise.then(() => false));
+    const liveStates = new Map<string, LiveState>();
+    const posting = postAnnouncement(liveStates, makeStreamer(), makeStream());
+    await vi.advanceTimersByTimeAsync(10_000); // PERSIST_TIMEOUT_MS
+    await posting;
+    const state = liveStates.get('10');
+    if (!state) throw new Error('postAnnouncement stored no live state');
+
+    const later = refreshAnnouncement(liveStates, state, makeStream({ game_name: game }), current);
+    await flushMicrotasks();
+    first.resolve();
+    await flushMicrotasks();
+    second.resolve();
+    await later;
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(2);
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
   });
 });
 

@@ -5,6 +5,7 @@ const { logMock } = vi.hoisted(() => ({
 }));
 vi.mock('../../shared/logger', () => ({ createLogger: () => logMock }));
 vi.mock('../twitchApi', () => ({ getStreams: vi.fn() }));
+vi.mock('./twitchMonitorPersist', () => ({ saveAnnouncement: vi.fn() }));
 vi.mock('./twitchMonitorAnnouncements', () => ({
   deleteAnnouncement: vi.fn(), editAnnouncement: vi.fn(), postAnnouncement: vi.fn(),
 }));

@@ -5,56 +5,13 @@ import type { TextChannel } from 'discord.js';
 const log = createLogger('TwitchMonitor');
 import { getDiscordClient } from '../../discord/discordClientStore';
 import { getTextChannel, tryDeleteDiscordMessage, tryEditDiscordMessage } from '../../discord/discordUtils';
-import { setStreamerLive, clearStreamerLive, DbStreamerFull } from '../../db';
+import { clearStreamerLive, DbStreamerFull } from '../../db';
 import { TwitchStream } from '../twitchApi';
 import { LiveState, makeLiveState } from './twitchMonitorTypes';
 import { buildEmbed, renderAnnouncementContent, templateVars, type AnnouncementContent } from './twitchMonitorEmbed';
 import { updateMultitwitch } from './twitchMonitorMultitwitch';
-import { createMutationQueue } from '../../shared/mutationQueue';
-import { withTimeout } from '../twitchSendQueue';
 import { rememberUndeleted } from './twitchMonitorStaleMessages';
-
-// `setStreamerLive` performs an unconditional row UPDATE with no ordering guarantee against
-// another in-flight call for the same streamer — a stale, timed-out withLoginLock operation's
-// write could otherwise land after a newer operation's, silently overwriting fresher message/game
-// state with stale data. Serializing writes per streamer ID guarantees a write can't start until
-// any earlier one has fully completed, and re-checking `isCurrent` immediately before writing
-// (inside the queued operation, not just before enqueueing) catches a stale write that reaches its
-// turn only after a newer operation has since taken over.
-const persistQueue = createMutationQueue();
-
-/** Bounds each queued {@link persistStreamerLive} write so a stalled DB call can't wedge {@link persistQueue} for that streamer forever. */
-const PERSIST_TIMEOUT_MS = 10_000;
-
-/**
- * Writes `streamerId`'s live status to the DB, serialized per streamer ID via {@link persistQueue}
- * so overlapping writes for the same streamer can't complete out of order. No-ops if `isCurrent`
- * reports superseded by the time this write reaches the front of the queue.
- * @param streamerId - DB row id of the streamer being written.
- * @param message - Discord message and channel ids of the live announcement.
- * @param gameName - Current game name to record.
- * @param isCurrent - False once the write is out of date.
- * @param onLateGone - Called when the write timed out and later finds that the row no longer exists.
- * @returns Resolves to false when the streamer's row no longer exists, and true once the write has completed or been
- *   skipped as stale. Rejects if the write fails or times out.
- */
-async function persistStreamerLive(
-  streamerId: number, message: { id: string; channelId: string }, gameName: string, isCurrent: () => boolean,
-  onLateGone?: () => Promise<void>,
-): Promise<boolean> {
-  return persistQueue.run(String(streamerId), async () => {
-    if (!isCurrent()) return true;
-    const write = setStreamerLive(streamerId, message.id, message.channelId, gameName);
-    try {
-      return await withTimeout(write, PERSIST_TIMEOUT_MS, 'Persist streamer live status');
-    } catch (err) {
-      // A write that outlasts the wait can still find the row gone, and its post then has to come down.
-      void write.then((stored) => (stored ? undefined : onLateGone?.()))
-        .catch((lateErr: unknown) => log.debug(`Late live-status write failed for streamer ${streamerId}:`, lateErr));
-      throw err;
-    }
-  });
-}
+import { storeNewPost, storeEditedPost } from './twitchMonitorPersist';
 
 /**
  * Deletes a message that a superseded caller sent after a newer same-login operation took over
@@ -72,33 +29,6 @@ async function discardSupersededMessage(msg: { id: string; channelId: string }, 
     await tryDeleteDiscordMessage(msg.channelId, msg.id);
   } catch (err) {
     log.error(`Failed to delete superseded announcement ${msg.id} for ${login}:`, err);
-  }
-}
-
-/**
- * Takes down a post made for a streamer whose row was removed while it was being sent: nothing stored refers to it, and
- * the restart that follows the removal drops the in-memory reference.
- * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
- * @param key - The removed streamer's key in `liveStates`.
- * @param msg - The sent message's location.
- * @param login - Streamer login, for logging.
- * @returns Resolves once the delete has been attempted.
- */
-async function discardRemovedStreamerPost(
-  liveStates: Map<string, LiveState>, key: string, msg: { id: string; channelId: string }, login: string,
-): Promise<void> {
-  log.warn(`${login} was removed while its announcement was sending — deleting message ${msg.id}`);
-  liveStates.delete(key);
-  // Without a client the delete does nothing and reports success.
-  if (!getDiscordClient()) {
-    rememberUndeleted(msg.channelId, msg.id);
-    return;
-  }
-  try {
-    await tryDeleteDiscordMessage(msg.channelId, msg.id);
-  } catch {
-    // Already logged by tryDeleteDiscordMessage.
-    rememberUndeleted(msg.channelId, msg.id);
   }
 }
 
@@ -149,11 +79,10 @@ export async function postAnnouncement(
       return;
     }
 
-    liveStates.set(key, makeLiveState(streamerData, stream, msg.id, msg.channelId));
+    const state: LiveState = { ...makeLiveState(streamerData, stream, msg.id, msg.channelId), unstored: true };
+    liveStates.set(key, state);
 
-    if (!await persistStreamerLive(streamerData.id, msg, stream.game_name, isCurrent)) {
-      await discardRemovedStreamerPost(liveStates, key, msg, stream.user_login);
-    }
+    await storeNewPost(liveStates, state, isCurrent);
     if (!isCurrent()) return;
     await updateMultitwitch(group.id, liveStates);
   } catch (err) {
@@ -179,6 +108,7 @@ async function repost(ctx: PublishContext): Promise<boolean> {
   }
   state.messageId = msg.id;
   state.channelId = msg.channelId;
+  state.unstored = true;
   onPublished();
   return true;
 }
@@ -326,25 +256,13 @@ export async function editAnnouncement(
   );
   const embed = buildEmbed(stream);
 
-  const previousMessageId = state.messageId;
   const onPublished = () => {
     state.currentGame = stream.game_name;
     state.title = stream.title;
     state.embedAhead = false;
     state.textStale = false;
   };
-  const persist = async () => {
-    const stored = { id: state.messageId!, channelId: state.channelId! };
-    if (stored.id === previousMessageId) {
-      // An edited message is the streamer's existing post, so it stays up even when the row has gone.
-      await persistStreamerLive(state.streamerId, stored, stream.game_name, isCurrent);
-      return;
-    }
-    const discard = () => discardRemovedStreamerPost(liveStates, String(state.streamerId), stored, state.login);
-    // A message just sent is stored even if the caller has since been superseded, as long as it is still the post.
-    const stillThePost = () => state.messageId === stored.id;
-    if (!await persistStreamerLive(state.streamerId, stored, stream.game_name, stillThePost, discard)) await discard();
-  };
+  const persist = () => storeEditedPost(liveStates, state, stream.game_name, isCurrent);
   try {
     const published = await publishEditedAnnouncement({ discordClient, state, message, embed, templateKey, isCurrent, onPublished, persist });
     if (!published) return;

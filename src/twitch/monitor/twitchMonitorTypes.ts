@@ -35,6 +35,10 @@ export interface LiveState {
    * wasn't ready), so the next poll edits it even though the stream matches currentGame and title.
    */
   textStale?: boolean;
+  /** Set when writing this announcement to the streamer's row failed, so a later poll writes it again. */
+  unsaved?: boolean;
+  /** Set while the streamer's row has never held this newly sent message, so it comes down if the row has gone. */
+  unstored?: boolean;
 }
 
 /**

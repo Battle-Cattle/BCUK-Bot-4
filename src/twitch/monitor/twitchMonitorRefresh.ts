@@ -2,12 +2,13 @@ import { createLogger } from '../../shared/logger';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
 import { editAnnouncement } from './twitchMonitorAnnouncements';
+import { saveAnnouncement } from './twitchMonitorPersist';
 
 const log = createLogger('TwitchMonitor');
 
 /**
  * Brings an already posted announcement up to date with the stream just seen: a game change is announced, a title change
- * refreshes the post, and anything else only replaces the stored stream.
+ * refreshes the post, and anything else replaces the stored stream and retries a failed write of the announcement.
  * @param liveStates - Shared per-streamer live-state map.
  * @param state - Live state of the announcement.
  * @param stream - The live stream from Helix.
@@ -32,5 +33,6 @@ export async function refreshAnnouncement(
     state.currentGame = stream.game_name;
     state.title = stream.title;
     state.currentStream = stream;
+    if (state.unsaved) await saveAnnouncement(liveStates, state, isCurrent);
   }
 }
