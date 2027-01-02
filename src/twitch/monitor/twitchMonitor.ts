@@ -22,6 +22,7 @@ import { recordMonitorPoll, normalizeError } from '../../shared/healthStore';
 import { setTwitchChannelLive, markTwitchChannelsLiveChecked } from '../../shared/statusStore';
 import { createMutationQueue } from '../../shared/mutationQueue';
 import { dropUnmonitoredStreamStats, notifyStreamStatsPollWithoutStats } from './streamStatsStore';
+import { BackoffRetry } from '../eventsub/backoffRetry';
 
 const log = createLogger('TwitchMonitor');
 
@@ -43,16 +44,24 @@ const lifecycle = createMutationQueue();
 /** Counts stops, so that a start asked for before one gives up instead of bringing the monitor back. */
 let stops = 0;
 
+/** Retries a start or restart that failed, for as long as it takes: nothing else would bring the monitor back. */
+const loadRetry = new BackoffRetry(5_000, 60_000, Number.POSITIVE_INFINITY);
+
 // ─── Polling ───────────────────────────────────────────────────────────────
 
 /**
  * Polls the Twitch API for all monitored streamers' live status, dispatches the results, and
- * records the poll's success/failure into `healthStore`. No-ops if a poll is already in flight
- * or there are no streamers configured.
+ * records the poll's success/failure into `healthStore`. No-ops if a poll is already in flight.
+ * With no streamers configured there is nothing to ask, and the tick is recorded as a success.
  * @returns Resolves once the poll (and its dispatch) completes.
  */
 async function pollStreams(): Promise<void> {
-  if (pollRunning || streamersData.length === 0) return;
+  if (pollRunning) return;
+  if (streamersData.length === 0) {
+    // Keeps the health entry from going stale, or staying failed after a retried start.
+    recordMonitorPoll(true);
+    return;
+  }
   pollRunning = true;
   currentPollPromise = (async () => {
     try {
@@ -151,7 +160,41 @@ async function teardown(): Promise<void> {
  */
 export function startTwitchMonitor(): Promise<void> {
   const asked = stops;
-  return lifecycle.run('monitor', () => loadAndPoll(() => stops !== asked));
+  return lifecycle.run('monitor', () => loadOrRetry(() => stops !== asked));
+}
+
+/**
+ * Runs {@link loadAndPoll} and, when it fails, records a failed poll (so the owner is alerted) and schedules another
+ * try with backoff.
+ * @param stopped - True once the monitor has been stopped since the start was asked for.
+ * @returns Resolves once polling has started or the start has given up because of a stop; rejects when this attempt failed.
+ */
+async function loadOrRetry(stopped: () => boolean): Promise<void> {
+  try {
+    await loadAndPoll(stopped);
+  } catch (err) {
+    if (!stopped()) scheduleLoadRetry(stopped, err);
+    throw err;
+  }
+}
+
+/**
+ * Records a failed start and queues the next attempt behind any start or restart then running.
+ * @param stopped - True once the monitor has been stopped since the start was asked for.
+ * @param failure - What the failed attempt threw.
+ */
+function scheduleLoadRetry(stopped: () => boolean, failure: unknown): void {
+  recordMonitorPoll(false, `Monitor failed to start: ${normalizeError(failure)}`);
+  // Nothing will be polled until a start succeeds, but listeners that retry on every poll still need the tick.
+  notifyStreamStatsPollWithoutStats();
+  const delayMs = loadRetry.schedule(() => {
+    lifecycle.run('monitor', async () => {
+      // A restart that ran in the meantime has already started polling.
+      if (!pollTimer) await loadOrRetry(stopped);
+    }).catch((err: unknown) => log.error('Retrying the monitor start failed:', err));
+  });
+  // Never null: the attempts are unlimited.
+  log.warn(`Monitor start failed — retrying in ${delayMs! / 1000}s`);
 }
 
 /**
@@ -176,19 +219,23 @@ async function loadAndPoll(stopped: () => boolean): Promise<void> {
   const logins = streamersData.map((s) => s.twitch_name).filter((n): n is string => n !== null);
   const users = await getUsers(logins);
   if (stopped()) return;
-  loginToUserId = new Map(users.map((u) => [u.login.toLowerCase(), u.id]));
+  const userIds = new Map(users.map((u) => [u.login.toLowerCase(), u.id]));
   // A login no longer watched must not keep serving its last stats.
-  dropUnmonitoredStreamStats(loginToUserId.keys());
+  dropUnmonitoredStreamStats(userIds.keys());
 
   // Startup live-check: sync with any streams that went live/offline while bot was down
-  await holdImmediateChecks(performStartupLiveCheck(liveStates, loginToUserId, streamersData));
+  await holdImmediateChecks(performStartupLiveCheck(liveStates, userIds, streamersData));
   if (stopped()) return;
+  // Published only once the check has succeeded: until then the stored messages haven't been taken over, and an
+  // immediate check would post a second announcement beside one.
+  loginToUserId = userIds;
 
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
     retryWithNothingWatched(liveStates, loginToUserId.size);
     pollStreams().catch((err: unknown) => log.error('Poll error:', err));
   }, POLL_INTERVAL_MS);
+  loadRetry.reset();
   log.info(`Polling ${loginToUserId.size} streamer(s) every ${POLL_INTERVAL_MS / 1000}s`);
 }
 
@@ -198,6 +245,7 @@ async function loadAndPoll(stopped: () => boolean): Promise<void> {
  */
 export async function stopTwitchMonitor(): Promise<void> {
   stops++;
+  loadRetry.reset();
   await teardown();
   liveStates.clear();
   loginToUserId.clear();
@@ -211,6 +259,7 @@ export async function stopTwitchMonitor(): Promise<void> {
  */
 export async function shutdownTwitchMonitor(): Promise<void> {
   stops++;
+  loadRetry.reset();
   await teardown();
 
   // Delete all live announcements and clear DB state
@@ -255,6 +304,8 @@ export function restartTwitchMonitor(): Promise<void> {
 async function reload(stopped: () => boolean): Promise<void> {
   if (stopped()) return;
   log.info('Restarting...');
+  // This restart replaces any retry still waiting, and starts the backoff over.
+  loadRetry.reset();
   await teardown();
   for (const login of monitoredLogins()) loginsToRecheck.add(login);
 
@@ -263,7 +314,7 @@ async function reload(stopped: () => boolean): Promise<void> {
   loginToUserId.clear();
   streamersData = [];
 
-  await loadAndPoll(stopped);
+  await loadOrRetry(stopped);
 }
 
 /**

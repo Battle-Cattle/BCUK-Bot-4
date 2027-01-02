@@ -249,6 +249,52 @@ describe('postAnnouncement', () => {
   });
 });
 
+describe('a failed write of a published announcement (#1659)', () => {
+  /**
+   * Posts an announcement whose database write fails.
+   * @returns The live states and the state holding the unsaved post.
+   */
+  async function postUnsaved() {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down'));
+    const liveStates = new Map<string, LiveState>();
+    await postAnnouncement(liveStates, makeStreamer(), makeStream());
+    return { liveStates, state: liveStates.get('10')! };
+  }
+  const current = () => true;
+
+  it('is written again by a later poll, once', async () => {
+    const { liveStates, state } = await postUnsaved();
+
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+    expect(setStreamerLive).toHaveBeenLastCalledWith(10, 'msg1', 'ch1', 'Chess');
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(2);
+  });
+
+  it('is tried again when the retry fails too', async () => {
+    const { liveStates, state } = await postUnsaved();
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('still down'));
+
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(3);
+    expect(state.unsaved).toBe(false);
+  });
+
+  it('takes the post down when the retry finds the streamer removed', async () => {
+    const { liveStates, state } = await postUnsaved();
+    vi.mocked(setStreamerLive).mockResolvedValueOnce(false);
+
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+    expect(liveStates.size).toBe(0);
+  });
+});
+
 describe('postAnnouncement for a streamer removed while it was posting', () => {
   it('deletes the post and drops the live state', async () => {
     vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);

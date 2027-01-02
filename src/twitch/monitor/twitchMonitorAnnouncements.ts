@@ -29,8 +29,9 @@ const PERSIST_TIMEOUT_MS = 10_000;
 /**
  * Writes `streamerId`'s live status to the DB, serialized per streamer ID via {@link persistQueue}
  * so overlapping writes for the same streamer can't complete out of order. No-ops if `isCurrent`
- * reports superseded by the time this write reaches the front of the queue.
- * @param streamerId - DB row id of the streamer being written.
+ * reports superseded by the time this write reaches the front of the queue. A write that fails or times out marks
+ * `state` as `unsaved`, for {@link saveAnnouncement} to try again.
+ * @param state - Live state of the streamer being written.
  * @param message - Discord message and channel ids of the live announcement.
  * @param gameName - Current game name to record.
  * @param isCurrent - False once the write is out of date.
@@ -39,15 +40,19 @@ const PERSIST_TIMEOUT_MS = 10_000;
  *   skipped as stale. Rejects if the write fails or times out.
  */
 async function persistStreamerLive(
-  streamerId: number, message: { id: string; channelId: string }, gameName: string, isCurrent: () => boolean,
+  state: LiveState, message: { id: string; channelId: string }, gameName: string, isCurrent: () => boolean,
   onLateGone?: () => Promise<void>,
 ): Promise<boolean> {
+  const { streamerId } = state;
   return persistQueue.run(String(streamerId), async () => {
     if (!isCurrent()) return true;
     const write = setStreamerLive(streamerId, message.id, message.channelId, gameName);
     try {
-      return await withTimeout(write, PERSIST_TIMEOUT_MS, 'Persist streamer live status');
+      const stored = await withTimeout(write, PERSIST_TIMEOUT_MS, 'Persist streamer live status');
+      state.unsaved = false;
+      return stored;
     } catch (err) {
+      state.unsaved = true;
       // A write that outlasts the wait can still find the row gone, and its post then has to come down.
       void write.then((stored) => (stored ? undefined : onLateGone?.()))
         .catch((lateErr: unknown) => log.debug(`Late live-status write failed for streamer ${streamerId}:`, lateErr));
@@ -149,9 +154,10 @@ export async function postAnnouncement(
       return;
     }
 
-    liveStates.set(key, makeLiveState(streamerData, stream, msg.id, msg.channelId));
+    const state = makeLiveState(streamerData, stream, msg.id, msg.channelId);
+    liveStates.set(key, state);
 
-    if (!await persistStreamerLive(streamerData.id, msg, stream.game_name, isCurrent)) {
+    if (!await persistStreamerLive(state, msg, stream.game_name, isCurrent)) {
       await discardRemovedStreamerPost(liveStates, key, msg, stream.user_login);
     }
     if (!isCurrent()) return;
@@ -337,13 +343,13 @@ export async function editAnnouncement(
     const stored = { id: state.messageId!, channelId: state.channelId! };
     if (stored.id === previousMessageId) {
       // An edited message is the streamer's existing post, so it stays up even when the row has gone.
-      await persistStreamerLive(state.streamerId, stored, stream.game_name, isCurrent);
+      await persistStreamerLive(state, stored, stream.game_name, isCurrent);
       return;
     }
     const discard = () => discardRemovedStreamerPost(liveStates, String(state.streamerId), stored, state.login);
     // A message just sent is stored even if the caller has since been superseded, as long as it is still the post.
     const stillThePost = () => state.messageId === stored.id;
-    if (!await persistStreamerLive(state.streamerId, stored, stream.game_name, stillThePost, discard)) await discard();
+    if (!await persistStreamerLive(state, stored, stream.game_name, stillThePost, discard)) await discard();
   };
   try {
     const published = await publishEditedAnnouncement({ discordClient, state, message, embed, templateKey, isCurrent, onPublished, persist });
@@ -351,6 +357,30 @@ export async function editAnnouncement(
     await updateMultitwitch(group.id, liveStates);
   } catch (err) {
     log.error(`Failed to edit announcement for ${state.login}:`, err);
+  }
+}
+
+/**
+ * Writes an announcement whose earlier write failed to the streamer's row again. A failure is logged and left for the
+ * next poll.
+ * @param liveStates - Map of live streamer states, keyed by streamer DB row id.
+ * @param state - Live state of the announcement; nothing happens unless it is `unsaved`.
+ * @param isCurrent - See `withLoginLock`; false once a newer operation has superseded this one.
+ * @returns Resolves once the write has been tried.
+ */
+export async function saveAnnouncement(
+  liveStates: Map<string, LiveState>,
+  state: LiveState,
+  isCurrent: () => boolean,
+): Promise<void> {
+  if (!state.unsaved || !state.messageId || !state.channelId) return;
+  const message = { id: state.messageId, channelId: state.channelId };
+  // The row has gone, so nothing will ever take this post down.
+  const discard = () => discardRemovedStreamerPost(liveStates, String(state.streamerId), message, state.login);
+  try {
+    if (!await persistStreamerLive(state, message, state.currentGame, isCurrent, discard)) await discard();
+  } catch (err) {
+    log.error(`Failed to save announcement for ${state.login}:`, err);
   }
 }
 

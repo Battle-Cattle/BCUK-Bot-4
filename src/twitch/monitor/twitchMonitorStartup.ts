@@ -216,7 +216,8 @@ export async function handleOfflineStreamerOnStartup(
  * @param liveStates - Map of live streamer states, keyed by streamer DB row id (mutated in place).
  * @param loginToUserId - Map of lowercased Twitch login to Twitch user ID for all tracked streamers.
  * @param streamersData - Full streamer records (including stream group) from the database.
- * @returns Resolves once startup reconciliation and MultiTwitch refresh are complete.
+ * @returns Resolves once startup reconciliation and MultiTwitch refresh are complete; rejects, having changed
+ *   nothing, when the live streams can't be read.
  */
 export async function performStartupLiveCheck(
   liveStates: Map<string, LiveState>,
@@ -226,14 +227,9 @@ export async function performStartupLiveCheck(
   const userIds = Array.from(loginToUserId.values());
   if (userIds.length === 0) return;
 
-  let liveStreams: TwitchStream[];
   const snapshot = nextSnapshot();
-  try {
-    liveStreams = await getStreams(userIds);
-  } catch (err) {
-    log.error('Startup live-check failed:', err);
-    return;
-  }
+  // Not caught: polling without this check would announce afresh over the stored messages.
+  const liveStreams = await getStreams(userIds);
 
   const liveByUserId = new Map(
     liveStreams.filter((s) => s.type === 'live').map((s) => [s.user_id, s]),

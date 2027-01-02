@@ -275,9 +275,9 @@ describe('performStartupLiveCheck', () => {
     expect(getStreams).not.toHaveBeenCalled();
   });
 
-  it('returns and logs when getStreams throws', async () => {
+  it('rejects, changing nothing, when getStreams throws', async () => {
     vi.mocked(getStreams).mockRejectedValueOnce(new Error('API down'));
-    await expect(performStartupLiveCheck(new Map(), new Map([['alice', 'u1']]), [])).resolves.not.toThrow();
+    await expect(performStartupLiveCheck(new Map(), new Map([['alice', 'u1']]), [])).rejects.toThrow('API down');
     expect(setStreamerLive).not.toHaveBeenCalled();
   });
 
