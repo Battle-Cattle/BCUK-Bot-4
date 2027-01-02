@@ -30,7 +30,7 @@ router.post('/clip', ...requireStreamdeckPermission('clips.create'), async (req,
   try {
     const streamer = await resolveStreamerOrRespond(req, res);
     if (!streamer) return;
-    const result = await executeClipForApi(streamer);
+    const result = await executeClipForApi(streamer, req.apiKey!.id);
     if (result === 'ok') {
       res.json({ ok: true });
       return;

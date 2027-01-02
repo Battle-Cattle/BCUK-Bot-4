@@ -34,7 +34,7 @@ describe('POST /clip', () => {
   it('clips the key owner\'s channel', async () => {
     const res = await supertest(app()).post('/clip').expect(200);
     expect(res.body).toEqual({ ok: true });
-    expect(executeClipForApi).toHaveBeenCalledWith(STREAMER);
+    expect(executeClipForApi).toHaveBeenCalledWith(STREAMER, 7);
   });
 
   it('refuses a non-streamer', async () => {

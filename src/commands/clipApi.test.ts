@@ -5,7 +5,7 @@ const { mockLog } = vi.hoisted(() => ({ mockLog: { info: vi.fn(), warn: vi.fn(),
 vi.mock('../shared/logger', () => ({ createLogger: () => mockLog }));
 vi.mock('../shared/config', () => ({ GLOBAL_COOLDOWN_MS: 3_000 }));
 vi.mock('../twitch/twitchUserTokens', () => ({ getValidToken: vi.fn() }));
-vi.mock('../db', () => ({ getStreamerByTwitchUserId: vi.fn(), getClipConfigForStreamer: vi.fn() }));
+vi.mock('../db', () => ({ getStreamerByTwitchUserId: vi.fn(), getClipConfigForStreamer: vi.fn(), isKeyApprovedForGuild: vi.fn() }));
 vi.mock('../discord/discordApi', () => ({ sendDiscordChannelMessage: vi.fn() }));
 vi.mock('../twitch/twitchApi', () => ({ getStreams: vi.fn() }));
 // Keep the real error classes (the handler classifies failures with instanceof) and stub the Helix calls.
@@ -21,14 +21,15 @@ import {
   registerClipRuntime, CLIP_NOT_READABLE_REPLY, CLIP_RATE_LIMITED_REPLY, CLIP_CREATE_FAILED_REPLY,
 } from './clipRun';
 import { getValidToken } from '../twitch/twitchUserTokens';
-import { getStreamerByTwitchUserId, getClipConfigForStreamer } from '../db';
+import { getStreamerByTwitchUserId, getClipConfigForStreamer, isKeyApprovedForGuild } from '../db';
 import { sendDiscordChannelMessage } from '../discord/discordApi';
 import { getStreams } from '../twitch/twitchApi';
 import {
   createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
 
-const mockRuntime = { send: vi.fn() };
+const loginUserIds = new Map<string, string>();
+const mockRuntime = { send: vi.fn(), getLoginUserIds: () => loginUserIds };
 const STREAMER = { id: 7, twitch_user_id: 'bc1' } as any;
 const URL = 'https://clips.twitch.tv/AbC';
 const CHANNEL_MS = 30_000;
@@ -58,7 +59,9 @@ beforeEach(() => {
   vi.setSystemTime(mockNow);
   vi.clearAllMocks();
   mockRuntime.send.mockResolvedValue(undefined);
+  loginUserIds.clear();
   registerClipRuntime(mockRuntime);
+  vi.mocked(isKeyApprovedForGuild).mockResolvedValue(true);
   vi.mocked(getStreamerByTwitchUserId).mockResolvedValue(STREAMER);
   vi.mocked(getClipConfigForStreamer).mockResolvedValue({ ...DEFAULT_CONFIG });
   vi.mocked(sendDiscordChannelMessage).mockResolvedValue(true);
@@ -74,6 +77,7 @@ describe('executeClipForApi', () => {
   const OWNER = { id: 7, twitch_name: 'Chan', twitch_user_id: 'bc1' };
   const ANNOUNCEMENT = 'Chan has requested a clip';
   const DISCORD = '800000000000000001';
+  const KEY = 5;
 
   /** Lets the background wait for the clip finish. */
   const settle = () => vi.advanceTimersByTimeAsync(0);
@@ -83,7 +87,7 @@ describe('executeClipForApi', () => {
   });
 
   it('announces, creates the clip, then posts the link to chat and Discord', async () => {
-    await expect(executeClipForApi(OWNER)).resolves.toBe('ok');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
     await settle();
     expect(getStreams).toHaveBeenCalledWith(['bc1']);
     expect(createClip).toHaveBeenCalledWith('bc1', 'user-token');
@@ -95,22 +99,22 @@ describe('executeClipForApi', () => {
     mockRuntime.send.mockReturnValueOnce(new Promise(() => {}));
     let finish!: (url: string) => void;
     vi.mocked(waitForClip).mockReturnValue(new Promise((resolve) => { finish = resolve; }));
-    await expect(executeClipForApi(OWNER)).resolves.toBe('ok');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
     // Still running, so neither the app nor chat can start another, though the cooldowns have passed.
     vi.setSystemTime(mockNow + VIEWER_MS + 1);
-    await expect(executeClipForApi(OWNER)).resolves.toBe('busy');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('busy');
     await executeClipForTwitch(req());
     expect(createClip).toHaveBeenCalledTimes(1);
     finish(URL);
     await vi.advanceTimersByTimeAsync(5_000);
-    await expect(executeClipForApi(OWNER)).resolves.toBe('ok');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
   });
 
   it('works with !clip switched off and the role limited for the guild', async () => {
     vi.mocked(getClipConfigForStreamer).mockResolvedValue({
       guild_id: 'g1', enabled: false, min_role: 'moderator', discord_channel_id: DISCORD,
     });
-    await expect(executeClipForApi(OWNER)).resolves.toBe('ok');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
     await settle();
     expect(sendDiscordChannelMessage).toHaveBeenCalledTimes(1);
   });
@@ -123,7 +127,7 @@ describe('executeClipForApi', () => {
     }],
   ])('posts nothing anywhere when %s', async (_name, arrange) => {
     arrange();
-    await expect(executeClipForApi(OWNER)).resolves.toBe('offline');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('offline');
     await settle();
     expect(mockRuntime.send).not.toHaveBeenCalled();
     expect(sendDiscordChannelMessage).not.toHaveBeenCalled();
@@ -131,14 +135,45 @@ describe('executeClipForApi', () => {
 
   it('refuses, saying nothing, when the connected account is another channel', async () => {
     vi.mocked(getStreams).mockResolvedValue([{ user_login: 'oldchan', user_name: 'OldChan' } as any]);
-    await expect(executeClipForApi(OWNER)).resolves.toBe('not_authorised');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('not_authorised');
     expect(createClip).not.toHaveBeenCalled();
     expect(mockRuntime.send).not.toHaveBeenCalled();
   });
 
+  it('clips without posting to Discord when the key is not approved for the streamer\'s server', async () => {
+    vi.mocked(isKeyApprovedForGuild).mockResolvedValue(false);
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
+    await settle();
+    expect(isKeyApprovedForGuild).toHaveBeenCalledWith(KEY, 'g1');
+    expect(mockRuntime.send).toHaveBeenLastCalledWith('chan', `@Chan clip created: ${URL}`);
+    expect(sendDiscordChannelMessage).not.toHaveBeenCalled();
+  });
+
+  it('clips without posting to Discord when the approval cannot be checked', async () => {
+    vi.mocked(isKeyApprovedForGuild).mockRejectedValue(new Error('db'));
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
+    await settle();
+    expect(mockRuntime.send).toHaveBeenLastCalledWith('chan', `@Chan clip created: ${URL}`);
+    expect(sendDiscordChannelMessage).not.toHaveBeenCalled();
+  });
+
+  it('refuses a changed login the bot knows is another account, even without a live answer', async () => {
+    loginUserIds.set('chan', 'someone-else');
+    vi.mocked(getStreams).mockRejectedValue(new Error('boom'));
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('not_authorised');
+    expect(createClip).not.toHaveBeenCalled();
+    expect(mockRuntime.send).not.toHaveBeenCalled();
+  });
+
+  it('goes ahead without a live answer when the bot knows the login as the connected account', async () => {
+    loginUserIds.set('chan', 'bc1');
+    vi.mocked(getStreams).mockRejectedValue(new Error('boom'));
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
+  });
+
   it('goes on without a live answer, announcing once Twitch accepts the clip', async () => {
     vi.mocked(getStreams).mockReturnValue(new Promise(() => {}));
-    const result = executeClipForApi(OWNER);
+    const result = executeClipForApi(OWNER, KEY);
     await vi.advanceTimersByTimeAsync(3_000);
     await expect(result).resolves.toBe('ok');
     expect(mockRuntime.send.mock.calls[0]).toEqual(['chan', ANNOUNCEMENT]);
@@ -150,13 +185,13 @@ describe('executeClipForApi', () => {
     ['failed', new Error('boom'), CLIP_CREATE_FAILED_REPLY],
   ] as const)('returns %s and sends the !clip reply', async (result, err, reply) => {
     vi.mocked(createClip).mockRejectedValue(err);
-    await expect(executeClipForApi(OWNER)).resolves.toBe(result);
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe(result);
     expect(mockRuntime.send.mock.calls).toEqual([['chan', ANNOUNCEMENT], ['chan', `@Chan ${reply}`]]);
   });
 
   it('sends the !clip reply when the clip never becomes readable', async () => {
     vi.mocked(waitForClip).mockResolvedValue(null);
-    await expect(executeClipForApi(OWNER)).resolves.toBe('ok');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
     await settle();
     expect(mockRuntime.send).toHaveBeenLastCalledWith('chan', `@Chan ${CLIP_NOT_READABLE_REPLY}`);
     expect(sendDiscordChannelMessage).not.toHaveBeenCalled();
@@ -169,7 +204,7 @@ describe('executeClipForApi', () => {
     ['the settings cannot be read', () => vi.mocked(getClipConfigForStreamer).mockRejectedValue(new Error('db')), 'failed', OWNER],
   ] as const)('says nothing in chat when %s', async (_name, arrange, result, owner) => {
     arrange();
-    await expect(executeClipForApi(owner)).resolves.toBe(result);
+    await expect(executeClipForApi(owner, KEY)).resolves.toBe(result);
     expect(createClip).not.toHaveBeenCalled();
     expect(mockRuntime.send).not.toHaveBeenCalled();
   });
@@ -177,20 +212,20 @@ describe('executeClipForApi', () => {
   it('is stopped by the channel cooldown a chat !clip claimed', async () => {
     await executeClipForTwitch(req({ viewer: 'a' }));
     mockRuntime.send.mockClear();
-    await expect(executeClipForApi(OWNER)).resolves.toBe('busy');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('busy');
     expect(mockRuntime.send).not.toHaveBeenCalled();
   });
 
   it('shares the owner\'s viewer cooldown with chat', async () => {
     await executeClipForTwitch(req({ viewer: 'bc1' }));
     vi.setSystemTime(mockNow + CHANNEL_MS + 1);
-    await expect(executeClipForApi(OWNER)).resolves.toBe('busy');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('busy');
     vi.setSystemTime(mockNow + VIEWER_MS + 1);
-    await expect(executeClipForApi(OWNER)).resolves.toBe('ok');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
   });
 
   it('claims the cooldown chat sees', async () => {
-    await executeClipForApi(OWNER);
+    await executeClipForApi(OWNER, KEY);
     await settle();
     await executeClipForTwitch(req({ viewer: 'a' }));
     expect(createClip).toHaveBeenCalledTimes(1);
@@ -204,8 +239,8 @@ describe('executeClipForApi', () => {
     ['Create Clip fails', () => vi.mocked(createClip).mockRejectedValueOnce(new Error('boom')), 'failed'],
   ] as const)('releases the channel when %s', async (_name, arrange, result) => {
     arrange();
-    await expect(executeClipForApi(OWNER)).resolves.toBe(result);
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe(result);
     vi.setSystemTime(mockNow + VIEWER_MS + 1);
-    await expect(executeClipForApi(OWNER)).resolves.toBe('ok');
+    await expect(executeClipForApi(OWNER, KEY)).resolves.toBe('ok');
   });
 });

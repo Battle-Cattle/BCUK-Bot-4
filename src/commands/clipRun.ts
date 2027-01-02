@@ -106,7 +106,10 @@ export function chargeViewer(streamerId: number, viewerId: string): void {
 // ─── Twitch runtime (registered from index.ts before startTwitchBot) ─────────
 
 /** What a clip needs from the Twitch chat client. */
-export type ClipRuntime = TwitchSendRuntime;
+export interface ClipRuntime extends TwitchSendRuntime {
+  /** Channel login → Twitch user ID of the channels the bot is in. */
+  getLoginUserIds: () => ReadonlyMap<string, string>;
+}
 
 const clipRuntime = createRuntimeRegistry<ClipRuntime>();
 

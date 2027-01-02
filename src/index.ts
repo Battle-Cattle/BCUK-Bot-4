@@ -340,7 +340,7 @@ function registerTwitchRuntimes(): void {
   registerShoutoutRuntime({ send: sayInChannel });
   registerCountdownTwitchRuntime({ send: sayInChannel });
   registerFollowageRuntime({ send: sayInChannel });
-  registerClipRuntime({ send: sayInChannel });
+  registerClipRuntime({ send: sayInChannel, getLoginUserIds: getActiveChannelUserIds });
   registerWelcomeTwitchRuntime({ send: sayInChannel });
   registerAdvancedCommandRuntime({ send: sayInChannel, hasCompanionConnection });
   registerEventSubOverlayRuntime({ pushOverlayEvent });

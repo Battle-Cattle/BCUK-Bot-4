@@ -25,7 +25,7 @@ import {
   createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
 
-const mockRuntime = { send: vi.fn() };
+const mockRuntime = { send: vi.fn(), getLoginUserIds: () => new Map<string, string>() };
 const STREAMER = { id: 7, twitch_user_id: 'bc1' } as any;
 const URL = 'https://clips.twitch.tv/AbC';
 const CHANNEL_MS = 30_000;

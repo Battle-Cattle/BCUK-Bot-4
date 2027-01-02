@@ -1,7 +1,8 @@
 // A clip an app asks for, as if the streamer had typed `!clip`: the live check, the announcement, the
 // result the app gets, and answering before the clip is readable. The rest is in `clipRun.ts`.
 import { createLogger } from '../shared/logger';
-import { getClipConfigForStreamer } from '../db';
+import { getClipConfigForStreamer, isKeyApprovedForGuild } from '../db';
+import type { StreamerClipConfig } from '../db';
 import {
   createClip, resolveWithin, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
@@ -29,6 +30,13 @@ export interface ApiClipStreamer {
   twitch_name: string;
   /** Twitch user ID of the channel, or null when not known. */
   twitch_user_id: string | null;
+}
+
+/** What an API clip's checks work from. */
+interface ApiClipRequest {
+  streamer: ApiClipStreamer;
+  broadcasterId: string;
+  keyId: number;
 }
 
 /** An API clip that passed its checks, ready for Twitch to create. */
@@ -63,20 +71,54 @@ async function lookUpLive(channel: string, broadcasterId: string): Promise<Twitc
 }
 
 /**
+ * Reads where the clip may be posted in Discord. The key needs approval in the streamer's own server to
+ * post there; being approved elsewhere is not enough. The clip and chat messages don't depend on it.
+ * @param streamer - The channel's streamer.
+ * @param keyId - Id of the calling API key.
+ * @returns The guild's settings, or null when nothing may be posted.
+ */
+async function readDiscordTarget(streamer: ApiClipStreamer, keyId: number): Promise<StreamerClipConfig | null> {
+  const config = await getClipConfigForStreamer(streamer.id);
+  if (!config?.discord_channel_id) return config;
+  try {
+    if (await isKeyApprovedForGuild(keyId, config.guild_id)) return config;
+    log.warn(`[Twitch] !clip for streamer ${streamer.id}: API key ${keyId} is not approved for guild ${config.guild_id}, not posting to Discord`);
+  } catch (err) {
+    // Only the Discord post depends on the approval: never post without it, but still make the clip.
+    log.error(`[Twitch] !clip for streamer ${streamer.id}: could not check API key ${keyId}'s approval, not posting to Discord:`, err);
+  }
+  return null;
+}
+
+/**
+ * Tells whether the connected Twitch account is known to be another channel than the streamer's login,
+ * which a login changed without reconnecting leaves behind. Clipping it would announce in one channel
+ * and clip another.
+ * @param channel - Normalised Twitch channel login.
+ * @param actualId - Twitch user ID the login is known to have, if any.
+ * @param storedId - Twitch user ID of the connected account.
+ * @returns True (already logged) when they differ.
+ */
+function isOtherAccount(channel: string, actualId: string | undefined, storedId: string): boolean {
+  if (actualId === undefined || actualId === storedId) return false;
+  log.warn(`[Twitch] !clip in ${channel}: the connected Twitch account is a different channel, no clip made; update the streamer's Twitch name or reconnect Twitch`);
+  return true;
+}
+
+/**
  * Runs the checks an API clip passes before anything is said in chat. Nothing here posts to chat.
  * @param runtime - Chat runtime the clip will be announced with.
  * @param channel - Normalised Twitch channel login.
- * @param streamer - The channel's streamer.
- * @param broadcasterId - Twitch user ID of the channel.
+ * @param request - The channel's streamer, its Twitch user ID and the calling key.
  * @returns The prepared clip, or why there is none.
  */
 async function prepareApiClip(
   runtime: ClipRuntime,
   channel: string,
-  streamer: ApiClipStreamer,
-  broadcasterId: string,
+  { streamer, broadcasterId, keyId }: ApiClipRequest,
 ): Promise<PreparedApiClip | 'offline' | 'not_authorised'> {
-  const config = await getClipConfigForStreamer(streamer.id);
+  if (isOtherAccount(channel, runtime.getLoginUserIds().get(channel), broadcasterId)) return 'not_authorised';
+  const config = await readDiscordTarget(streamer, keyId);
   const token = await getClipToken(channel, broadcasterId);
   if (!token) return 'not_authorised';
   const streams = await lookUpLive(channel, broadcasterId);
@@ -84,9 +126,9 @@ async function prepareApiClip(
     log.info(`[Twitch] !clip in ${channel}: channel is offline, no clip made`);
     return 'offline';
   }
-  // A changed login keeps the old account's ID and token: never clip one channel and announce in another.
+  // For a channel the bot isn't in, the live stream's login is what shows a changed login.
   if (streams && streams[0]?.user_login.toLowerCase() !== channel) {
-    log.warn(`[Twitch] !clip in ${channel}: the connected Twitch account is a different channel, no clip made; the streamer needs to reconnect Twitch`);
+    log.warn(`[Twitch] !clip in ${channel}: the live stream belongs to another channel, no clip made; update the streamer's Twitch name or reconnect Twitch`);
     return 'not_authorised';
   }
   const viewer = streams?.[0]?.user_name || streamer.twitch_name;
@@ -130,18 +172,16 @@ async function createApiClip(prepared: PreparedApiClip): Promise<StartedApiClip 
  * Checks an API clip and creates it. Never rejects, so the caller always gets to release the slot.
  * @param runtime - Chat runtime the clip will be announced with.
  * @param channel - Normalised Twitch channel login.
- * @param streamer - The channel's streamer.
- * @param broadcasterId - Twitch user ID of the channel.
+ * @param request - The channel's streamer, its Twitch user ID and the calling key.
  * @returns The accepted clip, or why there is none.
  */
 async function startApiClip(
   runtime: ClipRuntime,
   channel: string,
-  streamer: ApiClipStreamer,
-  broadcasterId: string,
+  request: ApiClipRequest,
 ): Promise<StartedApiClip | ApiClipResult> {
   try {
-    const prepared = await prepareApiClip(runtime, channel, streamer, broadcasterId);
+    const prepared = await prepareApiClip(runtime, channel, request);
     return typeof prepared === 'string' ? prepared : await createApiClip(prepared);
   } catch (err) {
     log.error(`[Twitch] !clip failed in ${channel}:`, err);
@@ -153,11 +193,12 @@ async function startApiClip(
  * Makes a clip for an app, as if the streamer had typed `!clip` in their own chat: same cooldowns,
  * in-flight guard, replies and Discord post, with an announcement in place of the chat message. The
  * guild switching `!clip` off, or limiting its role, does not apply. An offline channel gets nothing
- * in chat or Discord.
+ * in chat or Discord. Discord is only posted to when the key is approved for the streamer's server.
  * @param streamer - The key owner's streamer record.
+ * @param keyId - Id of the calling API key.
  * @returns As soon as Twitch accepts the clip (`ok`) or it is refused; the link follows in chat later.
  */
-export async function executeClipForApi(streamer: ApiClipStreamer): Promise<ApiClipResult> {
+export async function executeClipForApi(streamer: ApiClipStreamer, keyId: number): Promise<ApiClipResult> {
   const runtime = getClipRuntime();
   const channel = normalizeTwitchChannelName(streamer.twitch_name);
   const broadcasterId = streamer.twitch_user_id;
@@ -166,7 +207,7 @@ export async function executeClipForApi(streamer: ApiClipStreamer): Promise<ApiC
   // The broadcaster's Twitch user ID is what chat keys their viewer cooldown on.
   if (!claimClipSlot(channel, streamer.id, broadcasterId)) return 'busy';
 
-  const started = await startApiClip(runtime, channel, streamer, broadcasterId);
+  const started = await startApiClip(runtime, channel, { streamer, broadcasterId, keyId });
   if (typeof started === 'string') {
     releaseClipSlot(channel);
     return started;
