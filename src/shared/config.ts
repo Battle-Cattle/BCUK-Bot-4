@@ -283,6 +283,15 @@ export function parseVapidConfig(env: NodeJS.ProcessEnv): { config: VapidConfig 
   return { config: { publicKey, privateKey, subject }, warning: null };
 }
 
+// Tiltify application credentials for charity donations (#1758). Without both, the feature is off.
+export const TILTIFY_CLIENT_ID = process.env.TILTIFY_CLIENT_ID?.trim() ?? '';
+export const TILTIFY_CLIENT_SECRET = process.env.TILTIFY_CLIENT_SECRET?.trim() ?? '';
+/** True when both Tiltify credentials are set, so the donation poll may run. */
+export const TILTIFY_ENABLED = TILTIFY_CLIENT_ID !== '' && TILTIFY_CLIENT_SECRET !== '';
+if (!TILTIFY_ENABLED && (TILTIFY_CLIENT_ID || TILTIFY_CLIENT_SECRET)) {
+  createLogger('Config').warn('Tiltify is off: TILTIFY_CLIENT_ID and TILTIFY_CLIENT_SECRET must both be set');
+}
+
 // OpenAI API key, used only for the owner-only "Suggest description" SFX feature.
 // Leave unset to keep that feature disabled — everything else works without it.
 export const OPENAI_API_KEY = process.env.OPENAI_API_KEY ?? '';

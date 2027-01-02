@@ -19,7 +19,7 @@ export const MONITOR_STALE_MS = 120_000;
  * How stale a scheduler's `lastRunAt` may get before a consumer should treat it as unhealthy.
  * Set to 2x the slowest scheduler's own tick interval (the counter-archive scheduler polls
  * hourly — see `src/commands/counterScheduler.ts`'s `POLL_INTERVAL_MS` — the widest interval of
- * the three schedulers tracked here) so a single missed tick of any tracked scheduler doesn't
+ * the schedulers tracked here) so a single missed tick of any tracked scheduler doesn't
  * false-positive, but two in a row does.
  */
 export const SCHEDULER_STALE_MS = 7_200_000;
@@ -68,7 +68,7 @@ export interface DiskHealth {
 }
 
 /** The set of scheduler names tracked by {@link recordSchedulerRun}. */
-export type SchedulerName = 'counter' | 'rewardPricing' | 'timer';
+export type SchedulerName = 'counter' | 'rewardPricing' | 'timer' | 'charity';
 
 /**
  * Clones a `Date | null` field so a snapshot's copy can never alias (and thus mutate) internal state.

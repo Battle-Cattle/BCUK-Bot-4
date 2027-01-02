@@ -259,6 +259,10 @@ Owner alerts (the `🔴 … is down` / `✅ … recovered` messages, the startup
 
 **Rotating the VAPID keys.** Every existing subscription is tied to the public key it was created under, so after a rotation nothing is delivered until the owner subscribes again from each browser. Generate the new pair, replace all three values (or just the keys), restart, then re-subscribe from the Health page in each browser.
 
+### Charity donations (Tiltify)
+
+Set `TILTIFY_CLIENT_ID` and `TILTIFY_CLIENT_SECRET` in `.env` (from an application in the Tiltify developer dashboard) and restart. The bot then reads each enabled campaign once a minute. Without both, the feature is off. Setting up a campaign and announcing donations are still to come (#1758).
+
 ### SFX file format
 
 Any format ffmpeg reads will play, but each play of most formats starts an ffmpeg process to decode and re-encode it, which adds a short delay before the sound is heard. A file that's already **48kHz stereo Opus in an `.ogg`, `.opus` or `.webm` file** goes to Discord as it is, with no ffmpeg step, so it starts fastest. To convert one (any other kind of `.ogg`, such as Vorbis or mono Opus, still plays through ffmpeg):

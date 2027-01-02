@@ -1009,6 +1009,70 @@ Per-guild settings for the Twitch `!clip` command. Sparse: a guild with no row g
 | `discord_channel_id` | `BIGINT` nullable | Text channel each created clip link is posted to, as plain text with no mentions; `NULL` (the default) posts nothing |
 | `updated_at` | `TIMESTAMP` | Set on every change |
 
+## `charity_campaign`
+
+A guild's Tiltify campaign and how the bot treats its donations. One row per guild: connecting a different campaign keeps the settings, switches the row off and deletes the old donations. Created by `0030_charity_campaign.sql`. Times compared with Tiltify's are Unix milliseconds.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `INT` PK | Auto-increment |
+| `guild_id` | `BIGINT` | FK to `guild.guild_id` ON DELETE CASCADE. Unique |
+| `tiltify_campaign_id` | `VARCHAR(64)` | Tiltify's id |
+| `tiltify_kind` | `ENUM('campaign','team_campaign')` | Which Tiltify resource the id belongs to |
+| `name` | `VARCHAR(255)` | Campaign name |
+| `url` | `VARCHAR(500)` nullable | Campaign page |
+| `currency` | `VARCHAR(10)` | Currency code of the total |
+| `goal_amount` | `DECIMAL(12,2)` nullable | Target |
+| `amount_raised` | `DECIMAL(12,2)` | Tiltify's total, including supporting campaigns. Defaults to `0` |
+| `enabled` | `TINYINT(1)` | Whether the campaign is polled. Defaults to `0` |
+| `paused` | `TINYINT(1)` | Holds announcements (part 4). Defaults to `0` |
+| `show_donor_name` | `TINYINT(1)` | Defaults to `1` |
+| `show_donor_message` | `TINYINT(1)` | Defaults to `0` |
+| `message_template` | `VARCHAR(500)` | Announcement wording |
+| `sfx_trigger_id` | `BIGINT` nullable | FK to `sfxtrigger.id` ON DELETE SET NULL |
+| `baseline_at_ms` | `BIGINT` nullable | When it was last switched on; earlier donations are history. `NULL` until first enabled |
+| `polled_through_ms` | `BIGINT` nullable | Start of the last poll that read every page |
+| `last_polled_at` | `DATETIME` nullable | When a poll last succeeded |
+| `last_poll_error` | `VARCHAR(500)` nullable | Why the latest poll failed; cleared by a success |
+| `created_at` | `TIMESTAMP` | |
+| `updated_at` | `TIMESTAMP` | Set on every change |
+
+## `charity_campaign_streamer`
+
+The streamers taking part in a campaign.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `campaign_id` | `INT` PK | FK to `charity_campaign.id` ON DELETE CASCADE |
+| `streamer_id` | `INT` PK | FK to `streamer.id` ON DELETE CASCADE |
+
+## `charity_campaign_channel`
+
+The Discord channels a campaign's donations are announced in.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `campaign_id` | `INT` PK | FK to `charity_campaign.id` ON DELETE CASCADE |
+| `discord_channel_id` | `BIGINT` PK | Text channel |
+
+## `charity_donation`
+
+Donations received for a campaign, kept until the campaign is replaced or its guild removed.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `BIGINT` PK | Auto-increment |
+| `campaign_id` | `INT` | FK to `charity_campaign.id` ON DELETE CASCADE |
+| `tiltify_donation_id` | `VARCHAR(64)` | Tiltify's id (`ascii_bin`). Unique per campaign |
+| `amount` | `DECIMAL(12,2)` | |
+| `currency` | `VARCHAR(10)` | |
+| `donor_name` | `VARCHAR(255)` nullable | |
+| `donor_comment` | `VARCHAR(1000)` nullable | The donor's message |
+| `completed_at_ms` | `BIGINT` | When Tiltify completed it |
+| `source` | `ENUM('history','poll','webhook')` | `history` is older than the baseline and never announced |
+| `announced_at` | `DATETIME` nullable | When it was claimed for announcing; `NULL` while waiting |
+| `created_at` | `TIMESTAMP` | |
+
 ## `schema_migrations`
 
 Which files in `migrations/` have been applied. Created and maintained by the migration runner (`src/db/migrations.ts`), not by a migration. Never edit it by hand except to recover from a failed migration (see the README).
