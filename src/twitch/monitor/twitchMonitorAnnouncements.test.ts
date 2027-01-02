@@ -350,6 +350,25 @@ describe('a failed write of a published announcement (#1659)', () => {
     expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
   });
 
+  it('leaves a post up when its write succeeded after timing out and the streamer is then removed', async () => {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    const write = deferred();
+    vi.mocked(setStreamerLive).mockReturnValueOnce(write.promise.then(() => true)).mockResolvedValueOnce(false);
+    const liveStates = new Map<string, LiveState>();
+    const posting = postAnnouncement(liveStates, makeStreamer(), makeStream());
+    await vi.advanceTimersByTimeAsync(10_000); // PERSIST_TIMEOUT_MS
+    await posting;
+    write.resolve();
+    await flushMicrotasks();
+    const state = liveStates.get('10');
+    if (!state) throw new Error('postAnnouncement stored no live state');
+
+    await refreshAnnouncement(liveStates, state, makeStream(), current);
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(2);
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+  });
+
   it('leaves an edited post up when the retry finds the streamer removed', async () => {
     vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
     vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down')).mockResolvedValueOnce(false);

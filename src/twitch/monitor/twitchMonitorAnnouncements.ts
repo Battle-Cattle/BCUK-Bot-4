@@ -54,8 +54,12 @@ async function persistStreamerLive(
       return stored;
     } catch (err) {
       state.unsaved = true;
-      // A write that outlasts the wait can still find the row gone, and its post then has to come down.
-      void write.then((stored) => (stored ? undefined : onLateGone?.()))
+      // A write that outlasts the wait can still find the row gone, and its post then has to come down. If it stored the
+      // message instead, the row now holds it; `unsaved` stays, as a newer write may have failed since.
+      void write.then(async (stored) => {
+        if (!stored) await onLateGone?.();
+        else if (state.messageId === message.id) state.unstored = false;
+      })
         .catch((lateErr: unknown) => log.debug(`Late live-status write failed for streamer ${streamerId}:`, lateErr));
       throw err;
     }
