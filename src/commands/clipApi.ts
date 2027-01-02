@@ -84,6 +84,11 @@ async function prepareApiClip(
     log.info(`[Twitch] !clip in ${channel}: channel is offline, no clip made`);
     return 'offline';
   }
+  // A changed login keeps the old account's ID and token: never clip one channel and announce in another.
+  if (streams && streams[0]?.user_login.toLowerCase() !== channel) {
+    log.warn(`[Twitch] !clip in ${channel}: the connected Twitch account is a different channel, no clip made; the streamer needs to reconnect Twitch`);
+    return 'not_authorised';
+  }
   const viewer = streams?.[0]?.user_name || streamer.twitch_name;
   return { job: { runtime, channel, viewer, config }, broadcasterId, token, confirmedLive: streams !== null };
 }

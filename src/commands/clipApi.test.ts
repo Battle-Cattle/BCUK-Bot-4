@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.mocked(getValidToken).mockResolvedValue('user-token');
   vi.mocked(createClip).mockResolvedValue('clip1');
   vi.mocked(waitForClip).mockResolvedValue(URL);
-  vi.mocked(getStreams).mockResolvedValue([{ user_name: 'Chan' } as any]);
+  vi.mocked(getStreams).mockResolvedValue([{ user_login: 'chan', user_name: 'Chan' } as any]);
 });
 
 afterEach(() => vi.useRealTimers());
@@ -127,6 +127,13 @@ describe('executeClipForApi', () => {
     await settle();
     expect(mockRuntime.send).not.toHaveBeenCalled();
     expect(sendDiscordChannelMessage).not.toHaveBeenCalled();
+  });
+
+  it('refuses, saying nothing, when the connected account is another channel', async () => {
+    vi.mocked(getStreams).mockResolvedValue([{ user_login: 'oldchan', user_name: 'OldChan' } as any]);
+    await expect(executeClipForApi(OWNER)).resolves.toBe('not_authorised');
+    expect(createClip).not.toHaveBeenCalled();
+    expect(mockRuntime.send).not.toHaveBeenCalled();
   });
 
   it('goes on without a live answer, announcing once Twitch accepts the clip', async () => {
