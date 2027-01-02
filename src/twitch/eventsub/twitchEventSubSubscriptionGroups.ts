@@ -108,7 +108,7 @@ export const SUBSCRIPTION_GROUPS: SubscriptionGroup[] = [
 /**
  * Returns the set of alert event types covered by at least one subscription group. Exported for
  * the exhaustiveness test in `twitchEventSubSubscriptionGroups.test.ts`, which asserts this covers
- * every member of `ALERT_EVENT_TYPES` — catching a new alert type being added without also being
+ * every member of `TWITCH_ALERT_EVENT_TYPES` — catching a new alert type being added without also being
  * wired into a subscription group's `alertTypes` (which would otherwise compile fine and only
  * surface as "the subscription is never created" at runtime).
  * @returns A new set of every alert type listed in any group's `alertTypes`.

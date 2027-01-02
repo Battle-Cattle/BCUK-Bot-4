@@ -117,7 +117,7 @@ export type { BotChatToken } from './db/twitchBotAuth';
 
 // ─── Alerts overlay ─────────────────────────────────────────────────────────
 
-export type { AlertEventType, TextAnimation } from './db/alertConfig';
+export type { AlertConfig, AlertEventType, TextAnimation } from './db/alertConfig';
 export { ALERT_EVENT_TYPES, ALERT_TEXT_ANIMATIONS } from './db/alertConfig';
 export { getAlertConfigsForStreamer, getAlertConfig, getEnabledAlertEventTypesBatch } from './db/alertConfig';
 export { findCachedAlertConfig } from './db/alertConfigCache';

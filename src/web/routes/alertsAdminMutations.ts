@@ -9,8 +9,8 @@ import { logAndRedirectError } from './errorHandling';
 import { pushAlertEvent } from './alertsOverlaySource';
 import { NOT_A_STREAMER_REDIRECT, parseEventType, parseEnumField } from './alertsShared';
 import { reloadEventSubSubscriptions } from '../../twitch/eventsub/twitchEventSub';
-import { fillTemplate } from '../../shared/textTemplate';
-import { TEST_ALERT_VARS } from './testAlertVars';
+import { ALERT_TYPES } from '../../shared/alertTypes';
+import { alertConfigAppearance, buildAlertPayload, type AlertAppearance } from '../../twitch/eventsub/alertPayload';
 
 const log = createLogger('AlertsAdmin');
 export const router = Router();
@@ -58,25 +58,20 @@ router.post('/settings/:eventType', requireAuth, csrfProtection, async (req, res
   }
 });
 
-/**
- * Builds the overlay URL for an uploaded alert asset (served by `GET /alerts/assets/:streamerId/:filename`).
- * @param streamerId - DB row ID of the owning streamer.
- * @param filename - The stored asset filename, or null/undefined if none is configured.
- * @returns The asset URL, or null when there is no asset.
- */
-export function alertAssetUrl(streamerId: number, filename: string | null | undefined): string | null {
-  return filename ? `/alerts/assets/${streamerId}/${filename}` : null;
-}
+/** What a test alert looks like for a streamer with no saved config for the event type. */
+const UNSAVED_APPEARANCE: AlertAppearance = {
+  messageTemplate: '', imageFilename: null, soundFilename: null, durationMs: 6000, textAnimation: 'none',
+};
 
 /**
  * POST /alerts/settings/:eventType/test — pushes the requesting streamer's actual saved
  * configuration (message template, image, sound, duration, text animation) for one event type
  * through their alerts-overlay SSE stream, so they can preview their real setup live in OBS
  * without waiting for a real Twitch event. The message template's placeholders are filled with
- * realistic sample values (see {@link TEST_ALERT_VARS}) — same as a real event — rather than
+ * realistic sample values (`sampleVars` in {@link ALERT_TYPES}) — same as a real event — rather than
  * left as raw `{placeholder}` text, so the streamer can actually see whether their template
  * reads correctly; any placeholder not recognised for the event type is left in place (via
- * `fillTemplate`'s `'keep'` fallback, matching `maybePushAlert`'s fallback for a real event) as
+ * the `'keep'` fallback, matching `maybePushAlert`'s fallback for a real event) as
  * a hint of a possible typo — this preview is a faithful match for what a real event will
  * actually render, not just an approximation. Falls back to a generic message if no config row
  * exists yet.
@@ -96,17 +91,13 @@ router.post('/settings/:eventType/test', requireAuth, csrfProtection, async (req
     if (!streamer.twitch_name) return res.redirect(NOT_A_STREAMER_REDIRECT);
 
     const config = await getAlertConfig(streamer.id, eventType);
-    const message = config
-      ? `[Test] ${fillTemplate(config.message_template, TEST_ALERT_VARS[eventType], 'keep')}`
-      : `Test alert — ${eventType}`;
-
+    const alert = buildAlertPayload(
+      eventType, streamer.id, config ? alertConfigAppearance(config) : UNSAVED_APPEARANCE,
+      ALERT_TYPES[eventType].sampleVars, 'keep',
+    );
     pushAlertEvent(streamer.twitch_name.toLowerCase(), {
-      type: eventType,
-      message,
-      imageUrl: alertAssetUrl(streamer.id, config?.image_filename),
-      soundUrl: alertAssetUrl(streamer.id, config?.sound_filename),
-      durationMs: config?.duration_ms ?? 6000,
-      textAnimation: config?.text_animation ?? 'none',
+      ...alert,
+      message: config ? `[Test] ${alert.message}` : `Test alert — ${eventType}`,
     });
 
     res.redirect('/alerts/settings?success=test_sent');

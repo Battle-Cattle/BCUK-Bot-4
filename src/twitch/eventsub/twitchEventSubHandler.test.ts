@@ -23,7 +23,7 @@ import { getStreamerById, findCachedAlertConfig, recordStreamerEvent } from '../
 import { buildShoutoutMessage } from '../../commands/shoutoutHandler';
 import { awardPointsForSub, awardPointsForGiftSub } from '../../commands/pointsEarnHandler';
 import { triggerImmediateLiveCheck } from '../monitor/twitchMonitor';
-import { TEST_ALERT_VARS } from '../../web/routes/testAlertVars';
+import { ALERT_TYPES } from '../../shared/alertTypes';
 
 const mockSend = vi.fn<(channel: string, message: string) => Promise<void>>();
 registerEventSubTwitchRuntime({ send: mockSend });
@@ -608,14 +608,14 @@ describe('companion events push', () => {
 });
 
 // ---------------------------------------------------------------------------
-// TEST_ALERT_VARS (alertsAdminMutations.ts's "Send Test Alert" preview) must stay in sync with
+// ALERT_TYPES' sampleVars (alertsAdminMutations.ts's "Send Test Alert" preview) must stay in sync with
 // the real vars each handler below actually builds — otherwise a renamed/removed real variable
 // silently leaves a stale `{placeholder}` in the live preview while the real handler works fine.
-// Probes every TEST_ALERT_VARS key through the real handler and asserts none come back as an
+// Probes every sampleVars key through the real handler and asserts none come back as an
 // unfilled `{placeholder}` (which 'keep' fallback would leave literally in place if the real
 // handler didn't actually provide that key).
 // ---------------------------------------------------------------------------
-describe('TEST_ALERT_VARS stays in sync with the real handlers\' template vars', () => {
+describe('sampleVars stays in sync with the real handlers\' template vars', () => {
   /** Builds a fake alert_config row, pass `overrides` to customize. */
   function makeAlert(overrides: object = {}) {
     return {
@@ -637,8 +637,8 @@ describe('TEST_ALERT_VARS stays in sync with the real handlers\' template vars',
     return Object.keys(vars).map((k) => `{${k}}`).join(' ');
   }
 
-  it('handleFollow provides every key TEST_ALERT_VARS.follow expects', async () => {
-    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'follow', message_template: probeAllKeys(TEST_ALERT_VARS.follow) }));
+  it('handleFollow provides every key ALERT_TYPES.follow.sampleVars expects', async () => {
+    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'follow', message_template: probeAllKeys(ALERT_TYPES.follow.sampleVars) }));
     await handleFollow('streamer', {
       user_login: 'testuser', user_name: 'TestUser', broadcaster_user_login: 'streamer',
     }, makeConfig(), STREAMER_ID);
@@ -646,8 +646,8 @@ describe('TEST_ALERT_VARS stays in sync with the real handlers\' template vars',
     expect(payload.message).not.toMatch(/\{[\w-]+\}/);
   });
 
-  it('handleSub provides every key TEST_ALERT_VARS.sub expects', async () => {
-    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'sub', message_template: probeAllKeys(TEST_ALERT_VARS.sub) }));
+  it('handleSub provides every key ALERT_TYPES.sub.sampleVars expects', async () => {
+    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'sub', message_template: probeAllKeys(ALERT_TYPES.sub.sampleVars) }));
     await handleSub('streamer', {
       user_login: 'subuser', user_name: 'SubUser', broadcaster_user_login: 'streamer', tier: '1000', is_gift: false,
     }, makeConfig(), STREAMER_ID);
@@ -655,8 +655,8 @@ describe('TEST_ALERT_VARS stays in sync with the real handlers\' template vars',
     expect(payload.message).not.toMatch(/\{[\w-]+\}/);
   });
 
-  it('handleResub provides every key TEST_ALERT_VARS.resub expects', async () => {
-    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'resub', message_template: probeAllKeys(TEST_ALERT_VARS.resub) }));
+  it('handleResub provides every key ALERT_TYPES.resub.sampleVars expects', async () => {
+    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'resub', message_template: probeAllKeys(ALERT_TYPES.resub.sampleVars) }));
     await handleResub('streamer', {
       user_login: 'resubuser', user_name: 'ResubUser', broadcaster_user_login: 'streamer',
       tier: '1000', cumulative_months: 6, streak_months: 3,
@@ -665,8 +665,8 @@ describe('TEST_ALERT_VARS stays in sync with the real handlers\' template vars',
     expect(payload.message).not.toMatch(/\{[\w-]+\}/);
   });
 
-  it('handleGiftSub provides every key TEST_ALERT_VARS.giftsub expects', async () => {
-    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'giftsub', message_template: probeAllKeys(TEST_ALERT_VARS.giftsub) }));
+  it('handleGiftSub provides every key ALERT_TYPES.giftsub.sampleVars expects', async () => {
+    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'giftsub', message_template: probeAllKeys(ALERT_TYPES.giftsub.sampleVars) }));
     await handleGiftSub('streamer', {
       user_login: 'gifter', user_name: 'GifterDisplay', broadcaster_user_login: 'streamer',
       total: 5, tier: '1000', is_anonymous: false,
@@ -675,8 +675,8 @@ describe('TEST_ALERT_VARS stays in sync with the real handlers\' template vars',
     expect(payload.message).not.toMatch(/\{[\w-]+\}/);
   });
 
-  it('handleRaid provides every key TEST_ALERT_VARS.raid expects', async () => {
-    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'raid', message_template: probeAllKeys(TEST_ALERT_VARS.raid) }));
+  it('handleRaid provides every key ALERT_TYPES.raid.sampleVars expects', async () => {
+    vi.mocked(findCachedAlertConfig).mockResolvedValue(makeAlert({ event_type: 'raid', message_template: probeAllKeys(ALERT_TYPES.raid.sampleVars) }));
     await handleRaid('streamer', {
       from_broadcaster_user_login: 'raider', from_broadcaster_user_name: 'RaiderDisplay',
       to_broadcaster_user_login: 'streamer', viewers: 42,

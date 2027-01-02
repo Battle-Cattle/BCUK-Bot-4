@@ -4,6 +4,7 @@ import { csrfProtection } from '../csrf';
 import { requireAuth } from '../middleware';
 import { getSessionUser } from '../session';
 import { getStreamerByDiscordId, getAlertConfigsForStreamer, ALERT_EVENT_TYPES, ALERT_TEXT_ANIMATIONS } from '../../db';
+import { ALERT_TYPES } from '../../shared/alertTypes';
 import { PUBLIC_URL, ALERT_STATUS_MAX_SSE_PER_STREAMER } from '../../shared/config';
 import { filterQueryParam } from './validation';
 import { renderView } from './viewHelpers';
@@ -50,6 +51,7 @@ router.get('/settings', requireAuth, csrfProtection, async (req, res) => {
       csrfToken: req.csrfToken(),
       streamer,
       eventTypes: ALERT_EVENT_TYPES,
+      alertTypes: ALERT_TYPES,
       textAnimations: ALERT_TEXT_ANIMATIONS,
       configByType,
       baseUrl: PUBLIC_URL,
