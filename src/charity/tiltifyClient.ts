@@ -186,6 +186,23 @@ function checkReadable(donations: CharityDonationDetails[], unreadable: number, 
 }
 
 /**
+ * Fetches one page of a donation list.
+ * @param path - Path and query of the page.
+ * @param signal - Aborts the request.
+ * @returns The page's raw donations, and the cursor of the next page or null on the last one.
+ * @throws If the request fails or the answer has no list.
+ */
+async function getDonationPage(path: string, signal: AbortSignal | undefined): Promise<{ items: unknown[]; after: string | null }> {
+  const res = await get(path, signal);
+  if (!res.ok) throw new Error(`Tiltify donations request failed: ${res.status}`);
+  const body = asRecord(await res.json());
+  if (!Array.isArray(body.data)) throw new Error('Tiltify donations response had no list');
+  const { after } = asRecord(body.metadata);
+  const more = typeof after === 'string' && after !== '' && body.data.length > 0;
+  return { items: body.data, after: more ? after : null };
+}
+
+/**
  * Fetches every donation completed after a time, following all the pages. Their order is not
  * documented, so callers must not rely on it.
  * @param kind - Whether the id is a campaign's or a team campaign's.
@@ -207,19 +224,13 @@ export async function listTiltifyDonations(
   const seenCursors = new Set<string>();
   let unreadable = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await get(`${path}?${query.toString()}`, signal);
-    if (!res.ok) throw new Error(`Tiltify donations request failed: ${res.status}`);
-    const body = asRecord(await res.json());
-    if (!Array.isArray(body.data)) throw new Error('Tiltify donations response had no list');
-    for (const raw of body.data) {
+    const { items, after } = await getDonationPage(`${path}?${query.toString()}`, signal);
+    for (const raw of items) {
       const donation = parseTiltifyDonation(raw);
       if (donation) donations.push(donation);
       else unreadable += 1;
     }
-    const { after } = asRecord(body.metadata);
-    if (typeof after !== 'string' || after === '' || body.data.length === 0) {
-      return checkReadable(donations, unreadable, `${kind} ${tiltifyId}`);
-    }
+    if (after === null) return checkReadable(donations, unreadable, `${kind} ${tiltifyId}`);
     if (seenCursors.has(after)) break;
     seenCursors.add(after);
     query.set('after', after);
