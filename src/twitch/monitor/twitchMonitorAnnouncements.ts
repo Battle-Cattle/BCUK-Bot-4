@@ -50,6 +50,7 @@ async function persistStreamerLive(
     try {
       const stored = await withTimeout(write, PERSIST_TIMEOUT_MS, 'Persist streamer live status');
       state.unsaved = false;
+      state.unstored = false;
       return stored;
     } catch (err) {
       state.unsaved = true;
@@ -154,7 +155,7 @@ export async function postAnnouncement(
       return;
     }
 
-    const state = makeLiveState(streamerData, stream, msg.id, msg.channelId);
+    const state: LiveState = { ...makeLiveState(streamerData, stream, msg.id, msg.channelId), unstored: true };
     liveStates.set(key, state);
 
     if (!await persistStreamerLive(state, msg, stream.game_name, isCurrent)) {
@@ -185,6 +186,7 @@ async function repost(ctx: PublishContext): Promise<boolean> {
   }
   state.messageId = msg.id;
   state.channelId = msg.channelId;
+  state.unstored = true;
   onPublished();
   return true;
 }
@@ -375,10 +377,12 @@ export async function saveAnnouncement(
 ): Promise<void> {
   if (!state.unsaved || !state.messageId || !state.channelId) return;
   const message = { id: state.messageId, channelId: state.channelId };
-  // The row has gone, so nothing will ever take this post down.
-  const discard = () => discardRemovedStreamerPost(liveStates, String(state.streamerId), message, state.login);
+  // If the row has gone, nothing will ever take down a post it never held. One it did hold stays up, as for any edit.
+  const discard = state.unstored
+    ? () => discardRemovedStreamerPost(liveStates, String(state.streamerId), message, state.login)
+    : undefined;
   try {
-    if (!await persistStreamerLive(state, message, state.currentGame, isCurrent, discard)) await discard();
+    if (!await persistStreamerLive(state, message, state.currentGame, isCurrent, discard)) await discard?.();
   } catch (err) {
     log.error(`Failed to save announcement for ${state.login}:`, err);
   }

@@ -185,8 +185,8 @@ async function loadOrRetry(stopped: () => boolean): Promise<void> {
  */
 function scheduleLoadRetry(stopped: () => boolean, failure: unknown): void {
   recordMonitorPoll(false, `Monitor failed to start: ${normalizeError(failure)}`);
-  // Nothing will be polled until a start succeeds, but listeners that retry on every poll still need the tick.
-  notifyStreamStatsPollWithoutStats();
+  // The stats listeners are not ticked: with nothing read yet, the offline reward pause would take every channel to be
+  // live and unpause its rewards.
   const delayMs = loadRetry.schedule(() => {
     lifecycle.run('monitor', async () => {
       // A restart that ran in the meantime has already started polling.

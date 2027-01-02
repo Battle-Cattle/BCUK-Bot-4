@@ -259,7 +259,9 @@ describe('a failed write of a published announcement (#1659)', () => {
     vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down'));
     const liveStates = new Map<string, LiveState>();
     await postAnnouncement(liveStates, makeStreamer(), makeStream());
-    return { liveStates, state: liveStates.get('10')! };
+    const state = liveStates.get('10');
+    if (!state) throw new Error('postAnnouncement stored no live state');
+    return { liveStates, state };
   }
   const current = () => true;
 
@@ -302,6 +304,24 @@ describe('a failed write of a published announcement (#1659)', () => {
     expect(setStreamerLive).toHaveBeenCalledTimes(2);
     expect(setStreamerLive).toHaveBeenLastCalledWith(10, messageId, 'ch1', 'Art');
     expect(state.unsaved).toBe(false);
+    // The second refresh only writes: nothing is published again.
+    expect(channel.send).toHaveBeenCalledTimes(deleteOld ? 1 : 0);
+    expect(channel._message.edit).toHaveBeenCalledTimes(deleteOld ? 0 : 1);
+  });
+
+  it('leaves an edited post up when the retry finds the streamer removed', async () => {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down')).mockResolvedValueOnce(false);
+    const state = makeLiveState();
+    const liveStates = new Map([['10', state]]);
+    const stream = makeStream({ game_name: 'Art' });
+
+    await refreshAnnouncement(liveStates, state, stream, current);
+    await refreshAnnouncement(liveStates, state, stream, current);
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(2);
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+    expect(liveStates.size).toBe(1);
   });
 
   it('takes the post down when the retry finds the streamer removed', async () => {

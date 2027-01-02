@@ -22,6 +22,7 @@ import { startTwitchMonitor, restartTwitchMonitor, stopTwitchMonitor, triggerImm
 import { getAllStreamersWithGroups } from '../../db';
 import { getUsers, getStreams } from '../twitchApi';
 import { getTextChannel, tryDeleteDiscordMessage, tryEditDiscordMessage } from '../../discord/discordUtils';
+import { onStreamStatsUpdated } from './streamStatsStore';
 import { getHealthSnapshot } from '../../shared/healthStore';
 import { deriveComponentOks } from '../../discord/ownerAlertHealth';
 
@@ -73,6 +74,16 @@ describe('a monitor start that fails (#1730)', () => {
 
     expect(getStreams).toHaveBeenCalledTimes(2);
     expect(monitorHealth()).toEqual({ ok: true, error: null });
+  });
+
+  it('does not tick the stats listeners, which would take a channel with no reading to be live', async () => {
+    const listener = vi.fn();
+    onStreamStatsUpdated(listener);
+    vi.mocked(getUsers).mockRejectedValueOnce(new Error('Helix down'));
+
+    await expect(startTwitchMonitor()).rejects.toThrow('Helix down');
+
+    expect(listener).not.toHaveBeenCalled();
   });
 
   it('backs off between repeated failures', async () => {
@@ -137,12 +148,12 @@ describe('a monitor start that fails (#1730)', () => {
     expect(getStreams).toHaveBeenCalledTimes(1);
     expect(getTextChannel).not.toHaveBeenCalled();
 
-    vi.mocked(getTextChannel).mockResolvedValue({ send: vi.fn() } as never);
+    const send = vi.fn();
+    vi.mocked(getTextChannel).mockResolvedValue({ send } as never);
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(tryEditDiscordMessage).toHaveBeenCalledWith(expect.anything(), '111', 'old-msg', expect.anything());
-    const channel = await vi.mocked(getTextChannel).mock.results[0]!.value as unknown as { send: () => void };
-    expect(channel.send).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('counts a tick with no streamers configured as a successful poll', async () => {
