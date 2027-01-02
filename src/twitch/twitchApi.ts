@@ -222,6 +222,8 @@ export async function getUsers(logins: string[]): Promise<TwitchUser[]> {
 export interface TwitchStream {
   user_id: string;
   user_login: string;
+  /** Display name (Helix always sends it; optional for older fixtures). */
+  user_name?: string;
   game_name: string;
   title: string;
   thumbnail_url: string;

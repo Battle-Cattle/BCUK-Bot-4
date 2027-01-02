@@ -753,7 +753,7 @@ Expected constraints and behavior:
 - A key is expired once `last_used_at + inactivity_days` has passed (`src/db/apiKeyExpiry.ts`); no column records it. It is refused with `key_expired`, stays listed and counts toward the 25, until its owner turns it back on or regenerates it. It can't be edited while expired.
 - Keys revoked, or expired, for over a year are deleted hourly (`src/web/apiKeyMaintenance.ts`), with their permissions.
 - A lookup (`findActiveKeyByHash` in `src/db/apiKeys.ts`) only matches an unrevoked key whose owner still belongs to a guild or is the bot owner, and re-verifies the hash with a timing-safe comparison.
-- Each route requires one permission: Stream Deck routes one of the six other than `companion.events`, companion routes `companion.events`. `GET /api/key` takes any key.
+- Each route requires one permission: Stream Deck routes one of the seven other than `companion.events`, companion routes `companion.events`. `GET /api/key` takes any key.
 - A key is refused in a server when its `secret_created_at` is not later than that server's `api_guild_approval.last_revoked_at` for its owner, even after re-approval, until the secret is replaced.
 - Creating, editing, regenerating and revoking all keys lock the owner's `user` row first, so two requests can't pass the limit together or both replace one secret. Revoking one key is a single `UPDATE`.
 - Each app login makes a new `app_login` key with the permissions allowed on the consent page and revokes nothing. An app logging out revokes the key it calls with.
@@ -766,7 +766,7 @@ One row per permission a key holds.
 | Column | Type | Notes |
 | --- | --- | --- |
 | `api_key_id` | `INT UNSIGNED` | FK to `api_key.id` ON DELETE CASCADE |
-| `permission` | `VARCHAR(50)` ASCII | `sfx.play`, `voice.control`, `commands.trigger`, `commands.manage`, `raffle.start`, `videos.play` or `companion.events` (`src/shared/apiPermissions.ts`); unknown values are ignored |
+| `permission` | `VARCHAR(50)` ASCII | `sfx.play`, `voice.control`, `commands.trigger`, `commands.manage`, `raffle.start`, `videos.play`, `companion.events` or `clips.create` (`src/shared/apiPermissions.ts`); unknown values are ignored |
 
 Expected constraints and behavior:
 

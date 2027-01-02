@@ -25,6 +25,8 @@ vi.mock('./streamdeckAdvancedCommands', async () => ({ default: (await import('e
 vi.mock('./streamdeckSharedVideos', async () => ({ default: (await import('express')).Router() }));
 // Same for the raffle sub-router (streamdeckRaffle.test.ts).
 vi.mock('./streamdeckRaffle', async () => ({ default: (await import('express')).Router() }));
+// And the clip one (streamdeckClip.test.ts).
+vi.mock('./streamdeckClip', async () => ({ default: (await import('express')).Router() }));
 
 vi.mock('../../audio/soundSelector', () => ({
   pickWeightedRandom: vi.fn(),

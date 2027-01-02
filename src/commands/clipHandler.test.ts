@@ -14,10 +14,10 @@ vi.mock('../twitch/twitchClips', async () => ({
   waitForClip: vi.fn(),
 }));
 
+import { executeClipForTwitch, type ClipRequest } from './clipHandler';
 import {
-  executeClipForTwitch, registerClipRuntime, type ClipRequest,
-  CLIP_NOT_READABLE_REPLY, CLIP_RATE_LIMITED_REPLY, CLIP_CREATE_FAILED_REPLY,
-} from './clipHandler';
+  registerClipRuntime, CLIP_NOT_READABLE_REPLY, CLIP_RATE_LIMITED_REPLY, CLIP_CREATE_FAILED_REPLY,
+} from './clipRun';
 import { getValidToken } from '../twitch/twitchUserTokens';
 import { getStreamerByTwitchUserId, getClipConfigForStreamer } from '../db';
 import { sendDiscordChannelMessage } from '../discord/discordApi';
@@ -25,7 +25,7 @@ import {
   createClip, waitForClip, ClipOfflineError, ClipMissingScopeError, ClipRateLimitError,
 } from '../twitch/twitchClips';
 
-const mockRuntime = { send: vi.fn() };
+const mockRuntime = { send: vi.fn(), getLoginUserIds: () => new Map<string, string>() };
 const STREAMER = { id: 7, twitch_user_id: 'bc1' } as any;
 const URL = 'https://clips.twitch.tv/AbC';
 const CHANNEL_MS = 30_000;

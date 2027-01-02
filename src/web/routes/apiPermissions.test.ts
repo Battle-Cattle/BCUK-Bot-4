@@ -43,6 +43,7 @@ const EXPECTED: Record<string, string[]> = {
   'POST /api/streamdeck/advanced-commands/trigger': ['commands.trigger'],
   'POST /api/streamdeck/advanced-commands/enabled': ['commands.manage'],
   'POST /api/streamdeck/raffle': ['raffle.start'],
+  'POST /api/streamdeck/clip': ['clips.create'],
   'GET /api/streamdeck/shared-videos': ['videos.play'],
   'POST /api/streamdeck/shared-videos/trigger': ['videos.play'],
   'GET /api/companion/events': ['companion.events'],
