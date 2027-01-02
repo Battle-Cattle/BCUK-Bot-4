@@ -1,7 +1,8 @@
 import { createLogger } from '../../shared/logger';
 import type { TwitchStream } from '../twitchApi';
 import type { LiveState } from './twitchMonitorTypes';
-import { editAnnouncement, saveAnnouncement } from './twitchMonitorAnnouncements';
+import { editAnnouncement } from './twitchMonitorAnnouncements';
+import { saveAnnouncement } from './twitchMonitorPersist';
 
 const log = createLogger('TwitchMonitor');
 
