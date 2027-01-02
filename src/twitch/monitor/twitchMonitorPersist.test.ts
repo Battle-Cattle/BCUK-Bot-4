@@ -72,6 +72,45 @@ describe('writes for one streamer', () => {
   });
 });
 
+describe('a write for a message the state has since left', () => {
+  /**
+   * Starts a write for `msg1`, then moves the state on to `msg2`, which no row has held.
+   * @returns The state, the call that lets the write succeed and the pending store.
+   */
+  function startThenReplace() {
+    const write = deferred();
+    vi.mocked(setStreamerLive).mockReturnValueOnce(write.promise.then(() => true));
+    const state = makeState();
+    const store = storeEditedPost(new Map(), state, 'Chess', current);
+    Object.assign(state, { messageId: 'msg2', unstored: true, unsaved: false });
+    return { state, finish: write.resolve, store };
+  }
+
+  it('does not mark the replacement as stored', async () => {
+    const { state, finish, store } = startThenReplace();
+    await flushMicrotasks();
+
+    finish();
+    await store;
+
+    expect(state.unstored).toBe(true);
+  });
+
+  it('marks the replacement unsaved when it lands after timing out, as it may have overwritten it', async () => {
+    const { state, finish, store } = startThenReplace();
+    const failed = expect(store).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(10_000); // PERSIST_TIMEOUT_MS
+    await failed;
+    state.unsaved = false; // the replacement's own write has since succeeded
+
+    finish();
+    await flushMicrotasks();
+
+    expect(state.unsaved).toBe(true);
+    expect(state.unstored).toBe(true);
+  });
+});
+
 describe('a write that finds the streamer row gone', () => {
   beforeEach(() => {
     vi.mocked(setStreamerLive).mockResolvedValue(false);

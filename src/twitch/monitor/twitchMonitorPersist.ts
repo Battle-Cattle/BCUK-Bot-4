@@ -48,7 +48,8 @@ async function persistStreamerLive(
       const stored = await withTimeout(write, PERSIST_TIMEOUT_MS, 'Persist streamer live status');
       state.unsaved = false;
       // Left set when the row has gone: the caller's discard reads it to decide whether the row ever held the post.
-      if (stored) state.unstored = false;
+      // Only for the message just written: a newer operation may have moved the state on while the write was out.
+      if (stored && state.messageId === message.id) state.unstored = false;
       return stored;
     } catch (err) {
       state.unsaved = true;
@@ -57,6 +58,8 @@ async function persistStreamerLive(
       void write.then(async (stored) => {
         if (!stored) await onLateGone?.();
         else if (state.messageId === message.id) state.unstored = false;
+        // This write may have landed over the newer message's, so a later poll writes that one again.
+        else state.unsaved = true;
       })
         .catch((lateErr: unknown) => log.debug(`Late live-status write failed for streamer ${streamerId}:`, lateErr));
       throw err;
