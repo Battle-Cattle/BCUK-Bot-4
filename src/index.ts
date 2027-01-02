@@ -31,7 +31,7 @@ import { registerMultiTwitchRuntime } from './commands/multiCommandHandler';
 import { registerShoutoutRuntime } from './commands/shoutoutHandler';
 import { registerCountdownTwitchRuntime } from './commands/countdownHandler';
 import { registerFollowageRuntime } from './commands/followageHandler';
-import { registerClipRuntime } from './commands/clipHandler';
+import { registerClipRuntime } from './commands/clipRun';
 import { registerWelcomeTwitchRuntime } from './twitch/welcome/welcomeOnFirstMessage';
 import { registerAdvancedCommandRuntime } from './commands/advancedCommands/advancedCommandRuntime';
 import { sweepPendingAdvancedCommandUsage } from './commands/advancedCommands/advancedCommandRefunds';

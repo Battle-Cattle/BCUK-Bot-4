@@ -14,10 +14,10 @@ vi.mock('../twitch/twitchClips', async () => ({
   waitForClip: vi.fn(),
 }));
 
+import { executeClipForTwitch, type ClipRequest } from './clipHandler';
 import {
-  executeClipForTwitch, registerClipRuntime, type ClipRequest,
-  CLIP_NOT_READABLE_REPLY, CLIP_RATE_LIMITED_REPLY, CLIP_CREATE_FAILED_REPLY,
-} from './clipHandler';
+  registerClipRuntime, CLIP_NOT_READABLE_REPLY, CLIP_RATE_LIMITED_REPLY, CLIP_CREATE_FAILED_REPLY,
+} from './clipRun';
 import { getValidToken } from '../twitch/twitchUserTokens';
 import { getStreamerByTwitchUserId, getClipConfigForStreamer } from '../db';
 import { sendDiscordChannelMessage } from '../discord/discordApi';

@@ -9,6 +9,7 @@ export const API_PERMISSIONS = [
   'raffle.start',
   'videos.play',
   'companion.events',
+  'clips.create',
 ] as const;
 
 /** One permission an API key can hold. */
@@ -23,6 +24,7 @@ export const API_PERMISSION_LABELS: Readonly<Record<ApiPermission, string>> = {
   'raffle.start': 'Start a raffle',
   'videos.play': 'List and play shared videos',
   'companion.events': 'Receive companion events and report back on them',
+  'clips.create': 'Make a Twitch clip of your stream',
 };
 
 /** The permission for the companion routes. */
