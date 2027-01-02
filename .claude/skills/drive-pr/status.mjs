@@ -146,7 +146,7 @@ function main(pr, acceptedRisk, acceptedCarried) {
     threads: readPart(() => ghPages(`pulls/${pr}/ccr/review_threads`).flat()),
     comments: readPart(() => ghPages(`issues/${pr}/comments`).flat()),
     reviews: readPart(() => ghPages(`pulls/${pr}/reviews`).flat()),
-    // Only chooses the next request, and a finding it can't read counts as above Minor, so it never blocks.
+    // Only chooses the next request, so a failed read never blocks: an inline-only review then counts as above Minor.
     reviewComments: readPart(() => ghPages(`pulls/${pr}/comments`).flat()),
     // Advisory only (it never changes the verdict), so a failure to read it just leaves the line out.
     pulls: readPart(() => ghPages('pulls?state=open').flat()),
