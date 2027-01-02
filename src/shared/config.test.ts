@@ -548,3 +548,15 @@ describe('config — VAPID / Web Push', () => {
     expect(warn.mock.calls[0]![0]).not.toContain(value);
   });
 });
+
+describe('config — Tiltify', () => {
+  it.each([
+    ['both credentials', 'id', 'secret', true],
+    ['only the id', 'id', undefined, false],
+    ['only the secret', undefined, 'secret', false],
+    ['neither', undefined, undefined, false],
+  ])('with %s, sets TILTIFY_ENABLED', async (_label, id, secret, enabled) => {
+    const config = await loadConfig({ TILTIFY_CLIENT_ID: id, TILTIFY_CLIENT_SECRET: secret });
+    expect(config.TILTIFY_ENABLED).toBe(enabled);
+  });
+});

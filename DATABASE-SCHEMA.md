@@ -1057,7 +1057,7 @@ The Discord channels a campaign's donations are announced in.
 
 ## `charity_donation`
 
-Donations received for a campaign, kept until the campaign is replaced or its guild removed.
+Donations received for a campaign, kept until the campaign is replaced. Removing the bot from a server keeps the `guild` row, so it keeps these too.
 
 | Column | Type | Notes |
 | --- | --- | --- |

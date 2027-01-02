@@ -67,6 +67,35 @@ describe('charity campaigns (real MySQL)', () => {
     expect((await donations(campaign.id))[0]!.source).toBe('history');
   });
 
+  it('keeps one campaign per guild, and deletes everything under a deleted campaign or guild', async () => {
+    const campaign = await enabledCampaign(0);
+    await expect(insertRow('charity_campaign', { guild_id: campaign.guildId })).rejects.toThrow();
+
+    for (const table of ['guild', 'charity_campaign'] as const) {
+      const target = table === 'guild' ? await enabledCampaign(0) : campaign;
+      await insertRow('charity_campaign_streamer', { campaign_id: target.id });
+      await insertRow('charity_campaign_channel', { campaign_id: target.id });
+      await storeCharityPollResult(target, { campaign: CAMPAIGN, donations: [donation(table, 5)], polledThroughMs: 10 });
+      await getPool().execute(
+        table === 'guild' ? 'DELETE FROM guild WHERE guild_id = ?' : 'DELETE FROM charity_campaign WHERE guild_id = ?',
+        [target.guildId],
+      );
+      for (const child of ['charity_campaign_streamer', 'charity_campaign_channel', 'charity_donation']) {
+        const [rows] = await getPool().query<mysql.RowDataPacket[]>(`SELECT 1 FROM ${child} WHERE campaign_id = ?`, [target.id]);
+        expect(rows, child).toEqual([]);
+      }
+    }
+  });
+
+  it('clears the sound when its SFX trigger is deleted', async () => {
+    const campaign = await enabledCampaign(0);
+    const sfxId = Number((await insertRow('sfxtrigger')).id); // a fresh test row: a small number
+    await getPool().execute('UPDATE charity_campaign SET sfx_trigger_id = ? WHERE id = ?', [sfxId, campaign.id]);
+    await getPool().execute('DELETE FROM sfxtrigger WHERE id = ?', [sfxId]);
+    const [rows] = await getPool().query<mysql.RowDataPacket[]>('SELECT sfx_trigger_id FROM charity_campaign WHERE id = ?', [campaign.id]);
+    expect(rows[0]!.sfx_trigger_id).toBeNull();
+  });
+
   it('clears the backlog when switched back on, and drops donations when the campaign is swapped', async () => {
     const campaign = await enabledCampaign(0);
     await storeCharityPollResult(campaign, { campaign: CAMPAIGN, donations: [donation('a', 5)], polledThroughMs: 10 });

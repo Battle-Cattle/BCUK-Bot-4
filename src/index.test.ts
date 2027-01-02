@@ -734,6 +734,22 @@ describe('shutdown', () => {
     expect(announceOrder).toBeLessThan(stopTwitchOrder!);
   });
 
+  it('stops the donation poll before the bots disconnect and the DB pool closes', async () => {
+    const { stopDonationPoll } = await import('./charity/donationPoll.js');
+    const { stopTwitchBot } = await import('./twitch/twitchBot.js');
+    const { stopDiscordBot } = await import('./discord/discordBot.js');
+    const db = await import('./db.js');
+
+    await runMain();
+    process.emit('SIGINT');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const [pollOrder] = vi.mocked(stopDonationPoll).mock.invocationCallOrder;
+    expect(pollOrder).toBeLessThan(vi.mocked(stopTwitchBot).mock.invocationCallOrder[0]!);
+    expect(pollOrder).toBeLessThan(vi.mocked(stopDiscordBot).mock.invocationCallOrder[0]!);
+    expect(pollOrder).toBeLessThan(vi.mocked(db.closePool).mock.invocationCallOrder[0]!);
+  });
+
   it('stops the web panel after the shutdown announcement and before the bots disconnect', async () => {
     const { announceShutdown } = await import('./discord/ownerAlerts.js');
     const { stopWebPanel } = await import('./web/server.js');

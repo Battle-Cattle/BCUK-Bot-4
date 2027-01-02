@@ -158,8 +158,8 @@
               events per connected Twitch channel. Older events are deleted automatically as new ones come
               in, so this data is never kept indefinitely. It's deleted immediately, in full, if the
               channel is removed from stream monitoring or its owner's account is removed.</li>
-            <li>Charity donation records are kept until the server connects a different campaign or is removed
-              from the bot.</li>
+            <li>Charity donation records are kept until the server connects a different campaign. Removing the bot from
+              a server does not delete them; you can ask a server administrator to delete them.</li>
             <li>A welcome message is kept until you replace it or the streamer removes it. Removing it deletes
               the text, but we keep your Twitch user ID, login, display name and welcome times, so the removed message can't come back. The text you typed when redeeming also stays in that streamer's
               Recent Events, described above, until newer events push it out; removing or replacing the

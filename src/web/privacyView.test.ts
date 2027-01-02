@@ -88,6 +88,7 @@ describe('privacy view — charity donations (#1760)', () => {
     const text = html.replace(/\s+/g, ' ');
     expect(text).toContain('the name and message you gave with the donation');
     expect(text).toContain('<strong>Tiltify</strong>');
-    expect(text).toContain('Charity donation records are kept until');
+    expect(text).toContain('Charity donation records are kept until the server connects a different campaign.');
+    expect(text).toContain('Removing the bot from a server does not delete them');
   });
 });
