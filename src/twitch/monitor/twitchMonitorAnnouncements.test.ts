@@ -284,6 +284,26 @@ describe('a failed write of a published announcement (#1659)', () => {
     expect(state.unsaved).toBe(false);
   });
 
+  it.each([
+    ['an edit', false, 'msg1'],
+    ['a delete-and-repost', true, 'msg2'],
+  ])('is written again after %s for a game change failed to save', async (_case, deleteOld, messageId) => {
+    const channel = makeTextChannel();
+    channel.send.mockResolvedValue({ id: 'msg2', channelId: 'ch1' });
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down'));
+    const state = makeLiveState({ group: makeGroup({ delete_old_posts: deleteOld }) });
+    const liveStates = new Map([['10', state]]);
+    const stream = makeStream({ game_name: 'Art' });
+
+    await refreshAnnouncement(liveStates, state, stream, current);
+    await refreshAnnouncement(liveStates, state, stream, current);
+
+    expect(setStreamerLive).toHaveBeenCalledTimes(2);
+    expect(setStreamerLive).toHaveBeenLastCalledWith(10, messageId, 'ch1', 'Art');
+    expect(state.unsaved).toBe(false);
+  });
+
   it('takes the post down when the retry finds the streamer removed', async () => {
     const { liveStates, state } = await postUnsaved();
     vi.mocked(setStreamerLive).mockResolvedValueOnce(false);

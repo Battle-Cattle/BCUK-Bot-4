@@ -21,7 +21,7 @@ vi.mock('../twitchApi', () => ({ getUsers: vi.fn(), getStreams: vi.fn() }));
 import { startTwitchMonitor, restartTwitchMonitor, stopTwitchMonitor, triggerImmediateLiveCheck } from './twitchMonitor';
 import { getAllStreamersWithGroups } from '../../db';
 import { getUsers, getStreams } from '../twitchApi';
-import { getTextChannel, tryEditDiscordMessage } from '../../discord/discordUtils';
+import { getTextChannel, tryDeleteDiscordMessage, tryEditDiscordMessage } from '../../discord/discordUtils';
 import { getHealthSnapshot } from '../../shared/healthStore';
 import { deriveComponentOks } from '../../discord/ownerAlertHealth';
 
@@ -94,6 +94,29 @@ describe('a monitor start that fails (#1730)', () => {
     await stopTwitchMonitor();
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not schedule a retry for an attempt that fails after a stop', async () => {
+    let fail!: (err: Error) => void;
+    vi.mocked(getUsers).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const start = expect(startTwitchMonitor()).rejects.toThrow('Helix down');
+    await vi.advanceTimersByTimeAsync(0);
+
+    await stopTwitchMonitor();
+    fail(new Error('Helix down'));
+    await start;
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('deletes the stored post on retry when the stream ended and the startup live-check had failed', async () => {
+    vi.mocked(getStreams).mockRejectedValueOnce(new Error('API down')).mockResolvedValue([]);
+    await expect(startTwitchMonitor()).rejects.toThrow('API down');
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('111', 'old-msg');
   });
 
   it('is replaced by a restart that succeeds while a retry is waiting', async () => {
