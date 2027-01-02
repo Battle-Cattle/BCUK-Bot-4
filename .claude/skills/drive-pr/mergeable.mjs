@@ -40,7 +40,7 @@ export function nextCodeRabbitRequest(review, { cleanAtHead = false, pageAboveMi
 function architectureReasons(archRisk, head, accepted) {
   if (!archRisk || !NEEDS_ACCEPTANCE.has(archRisk.level)) return [];
   if (archRisk.stale) return [`CodeRabbit's Security architecture risk is ${archRisk.level} for ${archRisk.sha}, not the head ${head.slice(0, 7)}: wait for the review of the head, or request one if a rate limit stopped it`];
-  return accepted ? [] : [`Security architecture risk is ${archRisk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`];
+  return accepted ? [] : [`Security architecture risk is ${archRisk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk=${head.slice(0, 7)})`];
 }
 
 /**
@@ -52,9 +52,9 @@ function architectureReasons(archRisk, head, accepted) {
 function reviewBodyReasons(review, accepted) {
   if (!review || review.stale || accepted) return [];
   const out = [];
-  if (review.unreadable) out.push('CodeRabbit review body could not be read (its layout has probably changed; raise an issue so parsers.mjs learns it): read it by hand, fix its findings or have the owner accept them and pass --accepted-risk');
+  if (review.unreadable) out.push('CodeRabbit review body could not be read (its layout has probably changed; raise an issue so parsers.mjs learns it): read it by hand, fix its findings or have the owner accept them and pass --accepted-risk=<head sha>');
   const bodyOnly = review.findings.filter((g) => !g.inThread).reduce((n, g) => n + g.count, 0);
-  if (bodyOnly) out.push(`${bodyOnly} CodeRabbit review-body finding${bodyOnly === 1 ? '' : 's'} with no thread (fix them, or have the owner accept them and pass --accepted-risk)`);
+  if (bodyOnly) out.push(`${bodyOnly} CodeRabbit review-body finding${bodyOnly === 1 ? '' : 's'} with no thread (fix them, or have the owner accept them and pass --accepted-risk=<head sha>)`);
   return out;
 }
 
@@ -74,7 +74,7 @@ function codeRabbitReasons(s, accepted, acceptedCarried) {
   if (!risk) out.push("CodeRabbit's Merge Risk is missing");
   else if (risk.stale) out.push(`CodeRabbit's Merge Risk covers ${risk.sha}, not the head ${s.head.slice(0, 7)}`);
   if (out.length && limited) out[out.length - 1] += waitSpent ? ` (the rate limit's stated wait has passed: post ${next} now)` : ' (CodeRabbit is rate-limited: schedule the send_later wake-up now)';
-  if (risk && !risk.stale && NEEDS_ACCEPTANCE.has(risk.level) && !accepted) out.push(`Merge Risk is ${risk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk)`);
+  if (risk && !risk.stale && NEEDS_ACCEPTANCE.has(risk.level) && !accepted) out.push(`Merge Risk is ${risk.level}: resolve it or get the owner's explicit acceptance (then pass --accepted-risk=${s.head.slice(0, 7)})`);
   if (carried && !reviewAtHead && !acceptedCarried) out.push("earlier Architecture findings still apply (fix them, or have the owner accept them and pass --accepted-carried)");
   out.push(...architectureReasons(archRisk, s.head, accepted), ...reviewBodyReasons(s.review, accepted));
   return out;
@@ -83,18 +83,19 @@ function codeRabbitReasons(s, accepted, acceptedCarried) {
 /**
  * Decides whether the PR may be called ready to merge.
  * @param s the summary `summarize` returns
- * @param options `acceptedRisk`: the owner has explicitly accepted a Moderate or higher Merge Risk or Security architecture risk;
+ * @param options `acceptedRisk`: the commit at which the owner explicitly accepted a Moderate or higher Merge Risk or Security architecture risk, or body findings (it counts only while that is the head);
  * `acceptedCarried`: the owner has explicitly accepted the carried-forward Architecture findings themselves
  * @returns `Mergeable: yes`, or `Mergeable: no — <reasons>`
  */
-export function mergeVerdict(s, { acceptedRisk = false, acceptedCarried = false } = {}) {
+export function mergeVerdict(s, { acceptedRisk, acceptedCarried = false } = {}) {
+  const accepted = Boolean(acceptedRisk) && s.head.startsWith(acceptedRisk);
   const failing = s.checks.filter((c) => !['success', 'skipped', 'neutral'].includes(c.state));
   const reasons = [];
   for (const [part, why] of Object.entries(s.unavailable ?? {})) reasons.push(`${part} unavailable (${why})`);
   if (!s.unavailable?.checks && s.checks.length === 0) reasons.push('no check runs reported yet');
   if (failing.length) reasons.push(`checks not green (${failing.map((c) => `${c.name} ${c.state}`).join(', ')})`);
   if (s.threads.length) reasons.push(`${s.threads.length} unresolved review thread${s.threads.length === 1 ? '' : 's'}`);
-  reasons.push(...codeRabbitReasons(s, acceptedRisk, acceptedCarried));
+  reasons.push(...codeRabbitReasons(s, accepted, acceptedCarried));
   if (!s.unavailable?.comments && !s.qlty.sha) reasons.push('no Qlty report yet');
   else if (s.qlty.stale) reasons.push(`the Qlty report is for ${s.qlty.sha.slice(0, 7)}, not the head`);
   return reasons.length ? `Mergeable: no — ${reasons.join('; ')}` : 'Mergeable: yes';

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { mergeVerdict } from './mergeable.mjs';
-import { parseArchitectureRisk, parseReviewFindings, render, reviewBodyUnreadable, summarize } from './status.mjs';
+import { parseArchitectureRisk, parseArgs, parseReviewFindings, render, reviewBodyUnreadable, summarize } from './status.mjs';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const V1 = readFileSync(new URL('./fixtures/review-v1-1487.md', import.meta.url), 'utf8');
@@ -20,6 +20,7 @@ const base = { head: HEAD, checkRuns: [{ name: 'Build', status: 'completed', con
 const qlty = { user: { login: 'qltysh[bot]' }, body: `Commit ${HEAD}` };
 const summary = (comments, reviews = []) => summarize({ ...base, comments: [...comments, qlty], reviews });
 const verdict = (comments, reviews, options) => mergeVerdict(summary(comments, reviews), options);
+const inlineBadge = (level) => `<picture><img src="x.svg"></picture> ${level}** · **Functional Correctness**`;
 
 describe('the v1 review body layout (#1490)', () => {
   it('reads the four groups of the real #1487 review: Architecture Minor 2, Major, Minor and Outside diff', () => {
@@ -92,7 +93,57 @@ describe('a review body in a layout the parser does not know', () => {
 
   it('says no, naming the layout change, until the owner accepts', () => {
     assert.match(verdict([cr(merge)], [review(unknown)]), /Mergeable: no — .*review body could not be read \(its layout has probably changed; raise an issue/);
-    assert.equal(verdict([cr(merge)], [review(unknown)], { acceptedRisk: true }), 'Mergeable: yes');
+    assert.equal(verdict([cr(merge)], [review(unknown)], { acceptedRisk: HEAD }), 'Mergeable: yes');
+  });
+});
+
+describe('a review with only inline findings (#1753)', () => {
+  // Trimmed from review 6589364969 on #1751.
+  const body = [
+    '<!-- actionable-findings-layout:v1 -->',
+    '#### Actionable comments posted: [1](<https://app.coderabbit.ai/change-stack/o/r/pull/1751>)',
+    '<!-- actionable-inline:d54d755574a37a28 -->',
+    '<details>\n<summary>Prompt to fix issues</summary>\n\nInline comments:\n- Line 88: ...\n</details>',
+  ].join('\n\n');
+
+  it('reads as a review with no body-only findings, so it does not block the verdict', () => {
+    assert.equal(reviewBodyUnreadable(body), false);
+    assert.deepEqual(parseReviewFindings(body), []);
+    assert.equal(verdict([cr(merge)], [review(body)]), 'Mergeable: yes');
+  });
+
+  it('takes the severity from the inline comments, and counts one it cannot read as above Minor', () => {
+    const comment = (level, extra = {}) => ({ user: { login: 'coderabbitai[bot]' }, pull_request_review_id: 7, body: inlineBadge(level), ...extra });
+    const next = (reviewComments) => summarize({ ...base, comments: [cr(merge), qlty], reviews: [{ ...review(body), id: 7 }], reviewComments }).coderabbit.next;
+    assert.equal(next([comment('Minor')]), '@coderabbitai review');
+    assert.equal(next([comment('Major')]), '@coderabbitai full review');
+    assert.equal(next([comment('Unheard-of')]), '@coderabbitai full review');
+    assert.equal(next([]), '@coderabbitai full review');
+    assert.equal(next([comment('Minor', { pull_request_review_id: 8 })]), '@coderabbitai full review');
+    assert.equal(next([comment('Minor', { in_reply_to_id: 1 })]), '@coderabbitai full review');
+  });
+
+  it('stays unreadable when the count and the markers disagree, or the body has findings of its own', () => {
+    assert.equal(reviewBodyUnreadable(body.replace('[1]', '[2]')), true);
+    assert.equal(reviewBodyUnreadable(`${body}\n<!-- review-body-findings -->`), true);
+    assert.equal(reviewBodyUnreadable(body.replace('<!-- actionable-findings-layout:v1 -->', '').replace('[1]', '[2]')), true);
+  });
+});
+
+describe('an acceptance of the risks (--accepted-risk=<sha>)', () => {
+  const comments = [cr(`${merge}${arch('Moderate')}`)];
+
+  it('covers only the head it names', () => {
+    assert.equal(verdict(comments, [], { acceptedRisk: HEAD.slice(0, 7) }), 'Mergeable: yes');
+    assert.match(verdict(comments, [], { acceptedRisk: 'c835600' }), /Security architecture risk is Moderate: .*--accepted-risk=a1b2c3d\)/);
+  });
+
+  it('is read from the command line with its commit, and refused without one', () => {
+    assert.deepEqual(parseArgs(['12', '--accepted-risk=a1b2c3d', '--accepted-carried']), { pr: 12, acceptedRisk: 'a1b2c3d', acceptedCarried: true });
+    assert.deepEqual(parseArgs(['12']), { pr: 12, acceptedRisk: undefined, acceptedCarried: false });
+    assert.equal(parseArgs(['12', '--accepted-risk']), null);
+    assert.equal(parseArgs(['12', '--accepted-risk=abc']), null);
+    assert.equal(parseArgs(['x']), null);
   });
 });
 
@@ -109,12 +160,12 @@ describe('the Security architecture risk (#1494)', () => {
   it('says no for Moderate or higher until the owner accepts it, however low the Merge Risk reads', () => {
     const comments = [cr(`${merge}${arch('Moderate')}`)];
     assert.match(verdict(comments), /Security architecture risk is Moderate: resolve it or get the owner's explicit acceptance/);
-    assert.equal(verdict(comments, [], { acceptedRisk: true }), 'Mergeable: yes');
+    assert.equal(verdict(comments, [], { acceptedRisk: HEAD.slice(0, 7) }), 'Mergeable: yes');
   });
 
   it('does not block a Low rating or a walkthrough with none, and blocks a Moderate one that covers an older commit', () => {
     assert.equal(verdict([cr(`${merge}${arch('Low')}`)]), 'Mergeable: yes');
     assert.equal(verdict([cr(merge)]), 'Mergeable: yes');
-    assert.match(verdict([cr(`${merge}${arch('Moderate', 'c8356')}`)], [], { acceptedRisk: true }), /Security architecture risk is Moderate for c8356, not the head a1b2c3d/);
+    assert.match(verdict([cr(`${merge}${arch('Moderate', 'c8356')}`)], [], { acceptedRisk: HEAD }), /Security architecture risk is Moderate for c8356, not the head a1b2c3d/);
   });
 });

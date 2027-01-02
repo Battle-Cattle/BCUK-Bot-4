@@ -116,6 +116,27 @@ export function parseReviewFindings(body) {
 const KNOWN_LAYOUTS = new Set(['v1']);
 
 /**
+ * Reads how many inline comments a review body says it posted.
+ * @param body the review body text
+ * @returns the count, 0 when the body states none
+ */
+function postedCount(body) {
+  return Number(/Actionable comments posted:\s*\[?(\d+)/.exec(body)?.[1] ?? 0);
+}
+
+/**
+ * Says whether a review body is for a review whose findings are all inline comments: it counts the comments
+ * posted, carries one marker for each and lists no finding of its own (#1753).
+ * @param body the review body text
+ * @returns true when every finding has its own thread
+ */
+function isInlineOnly(body) {
+  const posted = postedCount(body);
+  const marked = body.match(/<!-- actionable-inline:/g)?.length ?? 0;
+  return posted > 0 && posted === marked && !/review-body-findings|review-finding-badges/.test(body);
+}
+
+/**
  * Says whether a review body is in a layout this parser can't be trusted to read: a layout version it
  * doesn't know (CodeRabbit changed it, even if some groups still parse), or findings markup with no
  * finding group recognised. Such a body must never read as "no findings", and the session raises an
@@ -127,21 +148,28 @@ export function reviewBodyUnreadable(body) {
   if (/No actionable comments were generated/i.test(body)) return false;
   const version = /actionable-findings-layout:(\w+)/.exec(body)?.[1];
   if (version !== undefined && !KNOWN_LAYOUTS.has(version)) return true;
-  if (parseReviewFindings(body).length > 0) return false;
-  return version !== undefined || /^## Review comments|Actionable comments posted:\s*[1-9]/m.test(body);
+  if (parseReviewFindings(body).length > 0 || isInlineOnly(body)) return false;
+  return version !== undefined || /^## Review comments|Actionable comments posted:\s*\[?[1-9]/m.test(body);
 }
 
 // The ways CodeRabbit marks a finding above Minor: a review body's badge, severity comment or location
 // line.
 const ABOVE_MINOR = /alt="(?:Critical|Major|High)"|<!-- severity:(?:critical|major|high) -->|· <strong>(?:Critical|Major|High)<\/strong>/i;
 
+// An inline comment's header badge when it is Minor or lower: `</picture> Minor** · …`.
+const INLINE_MINOR_OR_LOWER = /<\/picture>\s*(?:Minor|Trivial|Info)\*\*/;
+
 /**
- * Says whether a CodeRabbit review body reports a finding above Minor severity.
+ * Says whether a CodeRabbit review reports a finding above Minor severity. An inline-only body states no
+ * severity, so its comments are read: one that is missing or shows no Minor-or-lower badge counts as above.
  * @param body the review text
- * @returns true when any finding is Major or higher
+ * @param inline the texts of the review's inline comments
+ * @returns true when any finding is Major or higher, or its severity can't be read
  */
-export function reportsAboveMinor(body) {
-  return ABOVE_MINOR.test(body);
+export function reportsAboveMinor(body, inline = []) {
+  if (ABOVE_MINOR.test(body)) return true;
+  if (!isInlineOnly(body)) return false;
+  return inline.length < postedCount(body) || !inline.every((c) => INLINE_MINOR_OR_LOWER.test(c));
 }
 
 /**
