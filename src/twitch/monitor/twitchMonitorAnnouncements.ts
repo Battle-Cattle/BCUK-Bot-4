@@ -334,7 +334,6 @@ export async function editAnnouncement(
   );
   const embed = buildEmbed(stream);
 
-  const previousMessageId = state.messageId;
   const onPublished = () => {
     state.currentGame = stream.game_name;
     state.title = stream.title;
@@ -343,8 +342,8 @@ export async function editAnnouncement(
   };
   const persist = async () => {
     const stored = { id: state.messageId!, channelId: state.channelId! };
-    if (stored.id === previousMessageId) {
-      // An edited message is the streamer's existing post, so it stays up even when the row has gone.
+    if (!state.unstored) {
+      // An edited message the row holds is the streamer's existing post, so it stays up even when the row has gone.
       await persistStreamerLive(state, stored, stream.game_name, isCurrent);
       return;
     }

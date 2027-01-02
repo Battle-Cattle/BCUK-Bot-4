@@ -309,6 +309,47 @@ describe('a failed write of a published announcement (#1659)', () => {
     expect(channel._message.edit).toHaveBeenCalledTimes(deleteOld ? 0 : 1);
   });
 
+  it('takes an unsaved repost down when the retry finds the streamer removed', async () => {
+    const channel = makeTextChannel();
+    channel.send.mockResolvedValue({ id: 'msg2', channelId: 'ch1' });
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(channel) as any);
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down')).mockResolvedValueOnce(false);
+    const state = makeLiveState({ group: makeGroup({ delete_old_posts: true }) });
+    const liveStates = new Map([['10', state]]);
+    const stream = makeStream({ game_name: 'Art' });
+
+    await refreshAnnouncement(liveStates, state, stream, current);
+    await refreshAnnouncement(liveStates, state, stream, current);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg2');
+    expect(liveStates.size).toBe(0);
+  });
+
+  it('takes a never-saved post down when an edit of it finds the streamer removed', async () => {
+    const { liveStates, state } = await postUnsaved();
+    vi.mocked(setStreamerLive).mockResolvedValueOnce(false);
+
+    await refreshAnnouncement(liveStates, state, makeStream({ game_name: 'Art' }), current);
+
+    expect(tryDeleteDiscordMessage).toHaveBeenCalledWith('ch1', 'msg1');
+    expect(liveStates.size).toBe(0);
+  });
+
+  it('leaves a saved post up when a later edit fails to save and the streamer is then removed', async () => {
+    vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
+    const liveStates = new Map<string, LiveState>();
+    await postAnnouncement(liveStates, makeStreamer(), makeStream());
+    const state = liveStates.get('10');
+    if (!state) throw new Error('postAnnouncement stored no live state');
+    vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down')).mockResolvedValueOnce(false);
+    const stream = makeStream({ game_name: 'Art' });
+
+    await refreshAnnouncement(liveStates, state, stream, current);
+    await refreshAnnouncement(liveStates, state, stream, current);
+
+    expect(tryDeleteDiscordMessage).not.toHaveBeenCalled();
+  });
+
   it('leaves an edited post up when the retry finds the streamer removed', async () => {
     vi.mocked(getDiscordClient).mockReturnValue(makeDiscordClient(makeTextChannel()) as any);
     vi.mocked(setStreamerLive).mockRejectedValueOnce(new Error('DB down')).mockResolvedValueOnce(false);
