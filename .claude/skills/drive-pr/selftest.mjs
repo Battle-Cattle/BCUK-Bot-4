@@ -155,7 +155,7 @@ describe('CodeRabbit review-body findings', () => {
     assert.match(mergeVerdict(summary), /earlier Architecture findings still apply/);
     assert.doesNotMatch(mergeVerdict(summary), /CodeRabbit's review is/);
     // Accepting a Merge Risk doesn't accept the carried findings.
-    assert.match(mergeVerdict(summary, { acceptedRisk: true }), /earlier Architecture findings still apply/);
+    assert.match(mergeVerdict(summary, { acceptedRisk: HEAD }), /earlier Architecture findings still apply/);
     assert.doesNotMatch(mergeVerdict(summary, { acceptedCarried: true }), /Architecture findings/);
     // The sentence outside the review status block says nothing about this review.
     const quoted = `${WALKTHROUGH.replace('No actionable comments were generated in the recent review.', '')}\nArchitecture findings still apply to this revision.`;
@@ -258,7 +258,7 @@ describe('the Mergeable verdict (#1410)', () => {
   it('says no for a Moderate or higher Merge Risk until the owner has accepted it', () => {
     const moderate = [cr(risk('a1b2c').replaceAll('Low', 'Moderate')), qlty(HEAD)];
     assert.match(verdict({ comments: moderate }), /Merge Risk is Moderate: resolve it or get the owner's explicit acceptance/);
-    assert.equal(verdict({ comments: moderate }, { acceptedRisk: true }), 'Mergeable: yes');
+    assert.equal(verdict({ comments: moderate }, { acceptedRisk: HEAD }), 'Mergeable: yes');
   });
 
   it('says no when no check runs are reported, or no Qlty report exists yet', () => {
@@ -269,7 +269,7 @@ describe('the Mergeable verdict (#1410)', () => {
   it('says no for review-body findings that have no thread, until the owner accepts them', () => {
     const outside = verdict({ reviews: [review(OUTSIDE, HEAD)] });
     assert.match(outside, /1 CodeRabbit review-body finding with no thread/);
-    assert.equal(verdict({ reviews: [review(OUTSIDE, HEAD)] }, { acceptedRisk: true }), 'Mergeable: yes');
+    assert.equal(verdict({ reviews: [review(OUTSIDE, HEAD)] }, { acceptedRisk: HEAD }), 'Mergeable: yes');
     assert.equal(verdict({ reviews: [review(INLINE, HEAD)] }), 'Mergeable: yes');
   });
 

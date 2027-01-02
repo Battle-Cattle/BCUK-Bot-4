@@ -1,6 +1,6 @@
 // status: one-call state of a pull request for drive-pr and pr-triage.
 //
-//   node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk] [--accepted-carried]
+//   node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk=<sha>] [--accepted-carried]
 //
 // Prints the head sha, each check's state, unresolved review threads, the findings in CodeRabbit's
 // latest review body (Outside diff, Nitpick, Duplicate and Architecture findings have no thread, so
@@ -13,8 +13,8 @@
 // skipped by path filters is reported as skipped, the CodeRabbit request to post next is named, a part
 // GitHub couldn't serve (a 5xx after retries) prints as unavailable while the rest still prints, and
 // the last line is a one-line `Mergeable: yes` or `Mergeable: no — <reasons>` verdict
-// (`--accepted-risk` records that the owner accepted a Moderate or higher Merge Risk or Security
-// architecture risk; `--accepted-carried` that they accepted the carried-forward Architecture findings). Reads through
+// (`--accepted-risk=<sha>` records that the owner accepted a Moderate or higher Merge Risk or Security
+// architecture risk, or body findings, as of that commit; it covers nothing once the head moves; `--accepted-carried` that they accepted the carried-forward Architecture findings). Reads through
 // `gh api` (REST); `summarize` and `render` are pure so selftest.mjs runs them on recorded fixtures
 // with no network.
 
@@ -76,10 +76,10 @@ function fromChangeStack(page, { risk, archRisk, cleanAtHead, head }) {
 
 /**
  * Condenses the raw API answers into the facts drive-pr needs.
- * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments` and the PR `reviews`, `otherOpen`: the numbers of the other open non-draft PRs, `unavailable`: the parts that couldn't be read, by name, with why, `changeStack`: what readChangeStack returned, if it ran, and `now`: the current time in milliseconds (a parameter so the self-tests can fix the clock)
+ * @param raw the head sha `head`, the `checkRuns` array, the `threads` array, the issue `comments`, the PR `reviews` and their inline `reviewComments`, `otherOpen`: the numbers of the other open non-draft PRs, `unavailable`: the parts that couldn't be read, by name, with why, `changeStack`: what readChangeStack returned, if it ran, and `now`: the current time in milliseconds (a parameter so the self-tests can fix the clock)
  * @returns the head sha, check states, unresolved threads, CodeRabbit's review-body findings, Merge Risk, its Security architecture risk, whether CodeRabbit's limit notice is still in force and when its stated wait ends, the next CodeRabbit request, whether CodeRabbit skipped the PR by path filters, Qlty's commit, the other open non-draft PRs and the unavailable parts
  */
-export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], otherOpen = [], unavailable = {}, changeStack, now = Date.now() }) {
+export function summarize({ head, checkRuns = [], threads = [], comments = [], reviews = [], reviewComments = [], otherOpen = [], unavailable = {}, changeStack, now = Date.now() }) {
   const coderabbit = comments.filter((c) => c.user?.login === CODERABBIT);
   const risk = coderabbit.map((c) => parseMergeRisk(c.body)).findLast(Boolean) ?? null;
   const walkthroughArchRisk = coderabbit.map((c) => parseArchitectureRisk(c.body)).findLast(Boolean) ?? null;
@@ -98,7 +98,9 @@ export function summarize({ head, checkRuns = [], threads = [], comments = [], r
   // A reply on a review thread is also a review object, with an empty body: it isn't the latest review.
   const review = reviews.filter((r) => r.user?.login === CODERABBIT && r.body?.trim()).at(-1);
   const skipped = !risk && !review && coderabbit.some((c) => skipsHead(c.body, head));
-  const latest = review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? ''), unreadable: reviewBodyUnreadable(review.body ?? ''), aboveMinor: reportsAboveMinor(review.body ?? '') };
+  // Top-level comments of that review only: a reply belongs to another review object.
+  const inline = review ? reviewComments.filter((c) => c.pull_request_review_id === review.id && !c.in_reply_to_id && c.user?.login === CODERABBIT).map((c) => c.body) : [];
+  const latest = review && { sha: review.commit_id ?? null, stale: isStale(review.commit_id ?? null, head), findings: parseReviewFindings(review.body ?? ''), unreadable: reviewBodyUnreadable(review.body ?? ''), aboveMinor: reportsAboveMinor(review.body ?? '', inline) };
   const page = fromChangeStack(skipped ? undefined : changeStack, { risk, archRisk: walkthroughArchRisk, cleanAtHead, head });
   const { archRisk } = page;
   const next = nextCodeRabbitRequest(latest, { cleanAtHead, pageAboveMinor: page.aboveMinor });
@@ -129,7 +131,7 @@ export function readRatedChangeStack(pr, comments, read = readChangeStack) {
 /**
  * Fetches a PR's state and prints the report.
  * @param pr the pull request number
- * @param acceptedRisk whether the owner has explicitly accepted a Moderate or higher Merge Risk
+ * @param acceptedRisk the commit the owner's explicit acceptance of the risks and body findings covers, or undefined
  * @param acceptedCarried whether the owner has explicitly accepted the carried-forward Architecture findings
  */
 function main(pr, acceptedRisk, acceptedCarried) {
@@ -144,10 +146,12 @@ function main(pr, acceptedRisk, acceptedCarried) {
     threads: readPart(() => ghPages(`pulls/${pr}/ccr/review_threads`).flat()),
     comments: readPart(() => ghPages(`issues/${pr}/comments`).flat()),
     reviews: readPart(() => ghPages(`pulls/${pr}/reviews`).flat()),
+    // Only chooses the next request, so a failed read never blocks: an inline-only review then counts as above Minor.
+    reviewComments: readPart(() => ghPages(`pulls/${pr}/comments`).flat()),
     // Advisory only (it never changes the verdict), so a failure to read it just leaves the line out.
     pulls: readPart(() => ghPages('pulls?state=open').flat()),
   };
-  const unavailable = Object.fromEntries(Object.entries(parts).filter(([name, part]) => name !== 'pulls' && part.unavailable).map(([name, part]) => [name, part.unavailable]));
+  const unavailable = Object.fromEntries(Object.entries(parts).filter(([name, part]) => !['pulls', 'reviewComments'].includes(name) && part.unavailable).map(([name, part]) => [name, part.unavailable]));
   const summary = summarize({
     head,
     changeStack: readRatedChangeStack(pr, parts.comments.data),
@@ -155,17 +159,36 @@ function main(pr, acceptedRisk, acceptedCarried) {
     threads: parts.threads.data,
     comments: parts.comments.data,
     reviews: parts.reviews.data,
+    reviewComments: parts.reviewComments.data,
     otherOpen: parts.pulls.data ? otherReviewablePrs(parts.pulls.data, pr) : [],
     unavailable,
   });
   process.stdout.write(`${render(summary, pr)}\n${mergeVerdict(summary, { acceptedRisk, acceptedCarried })}\n`);
 }
 
+/**
+ * Reads the command line. An acceptance names the commit it covers, so that a later push isn't covered by it.
+ * @param args the arguments after the script's path
+ * @returns `pr`, `acceptedRisk` (the accepted commit, or undefined) and `acceptedCarried`, or null when the arguments are not usable
+ */
+export function parseArgs([number, ...flags]) {
+  const pr = Number(number);
+  if (!Number.isInteger(pr) || pr < 1) return null;
+  const out = { pr, acceptedRisk: undefined, acceptedCarried: false };
+  for (const flag of flags) {
+    const sha = /^--accepted-risk=([0-9a-f]{7,40})$/.exec(flag)?.[1];
+    if (sha) out.acceptedRisk = sha;
+    else if (flag === '--accepted-carried') out.acceptedCarried = true;
+    else return null;
+  }
+  return out;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const pr = Number(process.argv[2]);
-  if (!Number.isInteger(pr) || pr < 1) {
-    process.stderr.write('usage: node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk] [--accepted-carried]\n');
+  const args = parseArgs(process.argv.slice(2));
+  if (!args) {
+    process.stderr.write('usage: node .claude/skills/drive-pr/status.mjs <pr-number> [--accepted-risk=<sha the owner accepted>] [--accepted-carried]\n');
     process.exit(2);
   }
-  main(pr, process.argv.includes('--accepted-risk'), process.argv.includes('--accepted-carried'));
+  main(args.pr, args.acceptedRisk, args.acceptedCarried);
 }
