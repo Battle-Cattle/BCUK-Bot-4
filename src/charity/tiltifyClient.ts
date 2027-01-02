@@ -169,6 +169,23 @@ export async function getTiltifyCampaign(
 }
 
 /**
+ * Fails a poll whose donations could all not be read, which means Tiltify's format isn't what this
+ * expects: succeeding would move the poll position past them for good. One bad donation among good
+ * ones is only logged, so it can't block every later poll.
+ * @param donations - The donations that were read.
+ * @param unreadable - How many were not.
+ * @param campaign - Kind and id of the campaign, for the log.
+ * @returns The donations that were read.
+ * @throws If there were donations and none could be read.
+ */
+function checkReadable(donations: CharityDonationDetails[], unreadable: number, campaign: string): CharityDonationDetails[] {
+  if (unreadable === 0) return donations;
+  if (donations.length === 0) throw new Error(`Tiltify sent ${unreadable} donation(s) and none could be read`);
+  log.warn(`Skipping ${unreadable} unreadable donation(s) on ${campaign}`);
+  return donations;
+}
+
+/**
  * Fetches every donation completed after a time, following all the pages. Their order is not
  * documented, so callers must not rely on it.
  * @param kind - Whether the id is a campaign's or a team campaign's.
@@ -176,7 +193,7 @@ export async function getTiltifyCampaign(
  * @param completedAfterMs - Earliest completion time wanted.
  * @param signal - Aborts the requests.
  * @returns The usable donations; an unreadable one is logged and left out.
- * @throws If a request fails or the paging doesn't end.
+ * @throws If a request fails, the paging doesn't end, or there were donations and none could be read.
  */
 export async function listTiltifyDonations(
   kind: TiltifyKind,
@@ -188,6 +205,7 @@ export async function listTiltifyDonations(
   const query = new URLSearchParams({ limit: String(PAGE_SIZE), completed_after: new Date(completedAfterMs).toISOString() });
   const donations: CharityDonationDetails[] = [];
   const seenCursors = new Set<string>();
+  let unreadable = 0;
   for (let page = 0; page < MAX_PAGES; page++) {
     const res = await get(`${path}?${query.toString()}`, signal);
     if (!res.ok) throw new Error(`Tiltify donations request failed: ${res.status}`);
@@ -196,10 +214,12 @@ export async function listTiltifyDonations(
     for (const raw of body.data) {
       const donation = parseTiltifyDonation(raw);
       if (donation) donations.push(donation);
-      else log.warn(`Skipping an unreadable donation on ${kind} ${tiltifyId}`);
+      else unreadable += 1;
     }
     const { after } = asRecord(body.metadata);
-    if (typeof after !== 'string' || after === '' || body.data.length === 0) return donations;
+    if (typeof after !== 'string' || after === '' || body.data.length === 0) {
+      return checkReadable(donations, unreadable, `${kind} ${tiltifyId}`);
+    }
     if (seenCursors.has(after)) break;
     seenCursors.add(after);
     query.set('after', after);

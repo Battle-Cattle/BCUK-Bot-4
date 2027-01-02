@@ -14,6 +14,7 @@ vi.mock('../shared/logger', async () => {
 
 import { listEnabledCharityCampaigns, storeCharityPollResult, recordCharityPollError } from '../db';
 import { recordSchedulerRun } from '../shared/healthStore';
+import { waitFor } from '../test-utils/waitFor';
 import { getTiltifyCampaign, listTiltifyDonations } from './tiltifyClient';
 import { runDonationPoll, startDonationPoll, stopDonationPoll } from './donationPoll';
 
@@ -90,6 +91,20 @@ describe('startDonationPoll and stopDonationPoll', () => {
     config.TILTIFY_ENABLED = false;
     startDonationPoll();
     expect(listEnabledCharityCampaigns).not.toHaveBeenCalled();
+  });
+
+  it('waits for a store already under way before stopping', async () => {
+    let finish!: () => void;
+    vi.mocked(storeCharityPollResult).mockImplementation(() => new Promise((resolve) => { finish = () => resolve(0); }));
+    startDonationPoll();
+    await waitFor(() => expect(storeCharityPollResult).toHaveBeenCalled());
+    let stopped = false;
+    const stopping = stopDonationPoll().then(() => { stopped = true; });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(stopped).toBe(false);
+    finish();
+    await stopping;
+    expect(stopped).toBe(true);
   });
 
   it('cuts off a request in flight without recording it as a failure', async () => {

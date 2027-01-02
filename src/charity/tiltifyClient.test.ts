@@ -150,6 +150,12 @@ describe('listTiltifyDonations', () => {
     expect(new URL(fetchMock.mock.calls[2]![0]).searchParams.get('after')).toBe('next');
   });
 
+  it('fails when there were donations and none could be read', async () => {
+    const { listTiltifyDonations } = await client();
+    fetchMock.mockResolvedValueOnce(tokenResponse()).mockResolvedValueOnce(page(['not an id'], null));
+    await expect(listTiltifyDonations('campaign', 'c', 0)).rejects.toThrow('none could be read');
+  });
+
   it('fails when a cursor repeats', async () => {
     const { listTiltifyDonations } = await client();
     fetchMock.mockImplementation(async (url) => (url.endsWith('/oauth/token') ? tokenResponse() : page(['a'], 'same')));

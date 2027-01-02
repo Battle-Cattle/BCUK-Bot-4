@@ -50,6 +50,23 @@ describe('charity campaigns (real MySQL)', () => {
     await expect(getCharityCampaignForGuild(first.guildId)).resolves.toMatchObject({ polledThroughMs: 2000 });
   });
 
+  it('stores nothing and keeps the poll position when one donation of a batch fails', async () => {
+    const campaign = await enabledCampaign(0);
+    const bad = { ...donation('b', 6), currency: 'TOO-LONG-CODE' };
+    await expect(storeCharityPollResult(campaign, { campaign: CAMPAIGN, donations: [donation('a', 5), bad], polledThroughMs: 10 }))
+      .rejects.toThrow();
+    await expect(donations(campaign.id)).resolves.toEqual([]);
+    await expect(getCharityCampaignForGuild(campaign.guildId)).resolves.toMatchObject({ polledThroughMs: null });
+  });
+
+  it('stores an older donation as history when re-enabled while a poll was in flight', async () => {
+    const campaign = await enabledCampaign(0);
+    await setCharityCampaignEnabled(campaign.guildId, false);
+    await setCharityCampaignEnabled(campaign.guildId, true, 100);
+    await storeCharityPollResult(campaign, { campaign: CAMPAIGN, donations: [donation('a', 50)], polledThroughMs: 60 });
+    expect((await donations(campaign.id))[0]!.source).toBe('history');
+  });
+
   it('clears the backlog when switched back on, and drops donations when the campaign is swapped', async () => {
     const campaign = await enabledCampaign(0);
     await storeCharityPollResult(campaign, { campaign: CAMPAIGN, donations: [donation('a', 5)], polledThroughMs: 10 });

@@ -211,7 +211,7 @@ export async function storeCharityPollResult(target: CharityPollTarget, result: 
   return withTransactionOrNotFound(async (conn, notFound) => {
     const [rows] = await conn.execute<mysql.RowDataPacket[]>(
       `SELECT baseline_at_ms FROM charity_campaign
-       WHERE id = ? AND tiltify_kind = ? AND tiltify_campaign_id = ? AND enabled = 1 FOR UPDATE`,
+       WHERE id = ? AND tiltify_kind = ? AND tiltify_campaign_id = ? AND enabled = 1 AND baseline_at_ms IS NOT NULL FOR UPDATE`,
       [target.id, target.kind, target.tiltifyId],
     );
     if (!rows[0]) return notFound();
