@@ -342,3 +342,10 @@ export { listViewerWelcomes, updateViewerWelcomeMessage, claimViewerWelcome, get
 export type { ViewerWelcome, ViewerWelcomeEditor, RedeemedViewerWelcome, ViewerWelcomeSettings, ViewerWelcomeState, LiveWelcomeReward, ViewerWelcomeClaim } from './db/viewerWelcome';
 export { hasViewerWelcome } from './db/viewerWelcomeCache';
 export { saveRedeemedViewerWelcome, deleteViewerWelcome, enableViewerWelcomes, disableViewerWelcomes, adoptViewerWelcomeAccount } from './db/viewerWelcomeWrites';
+export type {
+  TiltifyKind, CharityCampaign, CharityCampaignDetails, CharityDonationDetails, CharityPollTarget,
+} from './db/charity';
+export {
+  getCharityCampaignForGuild, listEnabledCharityCampaigns, connectCharityCampaign, setCharityCampaignEnabled,
+  storeCharityPollResult, recordCharityPollError,
+} from './db/charity';

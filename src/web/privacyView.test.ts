@@ -81,3 +81,14 @@ describe('privacy view — viewer records and files that outlive an account (#16
     expect(html).toContain('Your own overlay video files are removed afterwards by a scheduled cleanup, but uploaded alert images and sounds are not deleted automatically');
   });
 });
+
+describe('privacy view — charity donations (#1760)', () => {
+  it('says what is stored about a donor, who supplies it and how long it is kept', async () => {
+    const html = await ejs.renderFile(viewPath, { user: null, csrfToken: '' });
+    const text = html.replace(/\s+/g, ' ');
+    expect(text).toContain('the name and message you gave with the donation');
+    expect(text).toContain('<strong>Tiltify</strong>');
+    expect(text).toContain('Charity donation records are kept until the server connects a different campaign.');
+    expect(text).toContain('Removing the bot from a server does not delete them');
+  });
+});

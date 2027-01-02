@@ -126,6 +126,10 @@ vi.mock('./twitch/rewardOfflinePause', () => ({
   startRewardOfflinePause: vi.fn(),
   stopRewardOfflinePause: vi.fn(),
 }));
+vi.mock('./charity/donationPoll', () => ({
+  startDonationPoll: vi.fn(),
+  stopDonationPoll: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('./shared/debugLogging', () => ({
   restoreDebugLogging: vi.fn().mockResolvedValue(null),
   startDebugLogPruning: vi.fn(),
@@ -428,6 +432,7 @@ describe('startup — reward pricing scheduler', () => {
     const { startOverlayOrphanSweep } = await import('./web/routes/overlayOrphanSweep.js');
     const { startRewardPricingScheduler } = await import('./twitch/pricing/rewardPricingScheduler.js');
     const { startRewardOfflinePause } = await import('./twitch/rewardOfflinePause.js');
+    const { startDonationPoll } = await import('./charity/donationPoll.js');
     const { startEventSub } = await import('./twitch/eventsub/twitchEventSub.js');
     const { startEventSubReconciliation } = await import('./twitch/eventsub/twitchEventSubReconciliation.js');
     const { startChannelReconciliationPoll } = await import('./twitch/twitchChannelReconciliationPoll.js');
@@ -446,6 +451,7 @@ describe('startup — reward pricing scheduler', () => {
     expect(vi.mocked(startApiKeyMaintenance)).toHaveBeenCalledOnce();
     expect(vi.mocked(startRewardPricingScheduler)).toHaveBeenCalledOnce();
     expect(vi.mocked(startRewardOfflinePause)).toHaveBeenCalledOnce();
+    expect(vi.mocked(startDonationPoll)).toHaveBeenCalledOnce();
     expect(vi.mocked(startEventLoopMonitor)).toHaveBeenCalledOnce();
     expect(vi.mocked(startDiskSpaceMonitor)).toHaveBeenCalledOnce();
     expect(vi.mocked(checkUploadFolderPermissions)).toHaveBeenCalledExactlyOnceWith(vi.mocked(sendOwnerAlert));
@@ -726,6 +732,22 @@ describe('shutdown', () => {
     expect(stopWatcherOrder).toBeLessThan(announceOrder!);
     expect(announceOrder).toBeLessThan(stopDiscordOrder!);
     expect(announceOrder).toBeLessThan(stopTwitchOrder!);
+  });
+
+  it('stops the donation poll before the bots disconnect and the DB pool closes', async () => {
+    const { stopDonationPoll } = await import('./charity/donationPoll.js');
+    const { stopTwitchBot } = await import('./twitch/twitchBot.js');
+    const { stopDiscordBot } = await import('./discord/discordBot.js');
+    const db = await import('./db.js');
+
+    await runMain();
+    process.emit('SIGINT');
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const [pollOrder] = vi.mocked(stopDonationPoll).mock.invocationCallOrder;
+    expect(pollOrder).toBeLessThan(vi.mocked(stopTwitchBot).mock.invocationCallOrder[0]!);
+    expect(pollOrder).toBeLessThan(vi.mocked(stopDiscordBot).mock.invocationCallOrder[0]!);
+    expect(pollOrder).toBeLessThan(vi.mocked(db.closePool).mock.invocationCallOrder[0]!);
   });
 
   it('stops the web panel after the shutdown announcement and before the bots disconnect', async () => {

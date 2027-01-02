@@ -51,6 +51,7 @@ import { startRewardOfflinePause, stopRewardOfflinePause } from './twitch/reward
 import { abortTwitchReads } from './twitch/twitchApi';
 import { registerRewardPricingRuntime } from './twitch/pricing/rewardPricingService';
 import { startTimerCommandScheduler, stopTimerCommandScheduler, registerTimerCommandsRuntime } from './twitch/timers/timerCommandScheduler';
+import { startDonationPoll, stopDonationPoll } from './charity/donationPoll';
 import { createLogger, flushLogs } from './shared/logger';
 import { withTimeout } from './shared/withTimeout';
 import { startEventLoopMonitor, stopEventLoopMonitor } from './shared/eventLoopMonitor';
@@ -264,6 +265,7 @@ async function teardown(): Promise<void> {
   await safeStop('reward pricing scheduler', stopRewardPricingScheduler);
   await safeStop('reward offline pause', stopRewardOfflinePause);
   await safeStop('timer command scheduler', stopTimerCommandScheduler);
+  await safeStop('charity donation poll', stopDonationPoll);
   // Again, for a pass that outlasted the first wait: its reads are cancelled now, and the pool mustn't close under it.
   await safeStop('EventSub reconciliation', stopReconciliation);
   await safeStop('EventSub', () => stopEventSub());
@@ -487,6 +489,7 @@ async function main(): Promise<void> {
   startRewardPricingScheduler();
   startRewardOfflinePause();
   startTimerCommandScheduler();
+  startDonationPoll();
   startOverlayOrphanSweep();
   startApiKeyMaintenance();
   startDbHealthCheck();

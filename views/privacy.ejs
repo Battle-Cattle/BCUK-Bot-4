@@ -5,7 +5,7 @@
   <main class="container">
     <section class="section">
       <h2 class="section-title">Privacy &amp; Cookies</h2>
-      <p class="muted mb-075">Last updated: 28 December 2026</p>
+      <p class="muted mb-075">Last updated: 2 January 2027</p>
 
       <p class="mb-1">In short: we only store what's needed to run the bot and dashboard. We don't use analytics,
         advertising, or tracking cookies, and we don't record or store your Discord or Twitch chat
@@ -87,10 +87,13 @@
               in that streamer's Recent Events.</li>
             <li>If a streamer excludes your Twitch account from earning Loyalty Points on a
               channel: your Twitch login.</li>
+            <li>If you donate to a charity campaign a server has connected through Tiltify: the name and message you
+              gave with the donation, the amount, currency and time, and Tiltify's ID for it. We never receive your
+              payment details or email address.</li>
           </ul>
           <p>The Recent Events feed, Loyalty Points balances and exclusions, welcome messages, companion confirmation
             records, advanced command uses and raffle wins above are the data we store about Twitch viewers who
-            aren't signed-in users of this site.</p>
+            aren't signed-in users of this site. The charity donation records are the data we store about donors.</p>
           <p>We do not record or transcribe voice channel audio, and we do not store the content of Discord
             messages or Twitch chat (text typed with a channel point redemption, described above, is the
             exception). The bot reads messages to spot its own commands and, on a channel
@@ -110,6 +113,8 @@
             <li><strong>Discord</strong>, for login, avatars, the bot itself, and passkey confirmation DMs.</li>
             <li><strong>Twitch</strong>, for the Twitch chat bot, chat commands, and stream notifications
               you opt into.</li>
+            <li><strong>Tiltify</strong>, where a server has connected a charity campaign: the bot reads that
+              campaign's totals and donations from it.</li>
             <li><strong>OpenAI</strong>, only when the bot owner uses the optional "suggest a description"
               tool for a sound effect. That sends up to 5 of the sound effect's audio clips and its trigger
               command to OpenAI to draft a description. No account details are sent, but the clips and
@@ -153,6 +158,8 @@
               events per connected Twitch channel. Older events are deleted automatically as new ones come
               in, so this data is never kept indefinitely. It's deleted immediately, in full, if the
               channel is removed from stream monitoring or its owner's account is removed.</li>
+            <li>Charity donation records are kept until the server connects a different campaign. Removing the bot from
+              a server does not delete them; you can ask a server administrator to delete them.</li>
             <li>A welcome message is kept until you replace it or the streamer removes it. Removing it deletes
               the text, but we keep your Twitch user ID, login, display name and welcome times, so the removed message can't come back. The text you typed when redeeming also stays in that streamer's
               Recent Events, described above, until newer events push it out; removing or replacing the
